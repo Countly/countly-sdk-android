@@ -114,7 +114,7 @@ public class scPF_WorkCountTests {
      * @throws Exception when the scenario is interrupted or the counts cannot be written
      */
     private void countScenario(RequestScenarios.Scenario scenario) throws Exception {
-        count(scenario.name.replace('-', '_'), scenario.config(), scenario.calls, null);
+        count(scenario.name, scenario.config(), scenario.calls, null);
     }
 
     /**
