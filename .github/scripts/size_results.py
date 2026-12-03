@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Measures what a release AAR adds to an app and writes it in the result format perf_report.py reads.
+"""
+Measures what a release AAR adds to an app and writes it in the result format perf_report.py reads.
 
 For each AAR: its size, and its classes.jar converted with d8 (release, the SDK's minimum API) into dex, whose size,
 class count and method reference count come from the dex header. Every value is exact, so a re-run gives the same
@@ -50,7 +51,7 @@ def measure(name, aar, build_tools, android_jar, min_api):
 
 def main():
     """Parses the arguments and writes the entries of every AAR to the output file."""
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description=__doc__.strip().splitlines()[0])
     parser.add_argument("--build-tools", required=True, help="Android build-tools directory with d8 and dexdump")
     parser.add_argument("--android-jar", required=True, help="android.jar to resolve platform classes against")
     parser.add_argument("--min-api", type=int, default=21)

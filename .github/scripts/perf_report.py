@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Compares the performance results of a pull request's base and head and writes a Markdown report.
+"""
+Compares the performance results of a pull request's base and head and writes a Markdown report.
 
 The same script runs in every Countly SDK repository. Each SDK's own harness writes its results in one format: a JSON
 array of entries {"metric", "unit", "better": "lower" or "higher", and either "value" (an exact count) or "values" (one
@@ -121,7 +122,7 @@ def history(head):
 
 def main():
     """Parses the arguments, compares the two result files and prints the report."""
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description=__doc__.strip().splitlines()[0])
     parser.add_argument("--base", help="results of the base branch; leave out to report the head alone")
     parser.add_argument("--head", required=True, help="results of the pull request's head")
     parser.add_argument("--title", required=True, help="heading of the report")

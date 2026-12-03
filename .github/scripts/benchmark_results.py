@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Turns the androidx.benchmark JSON of each round into the result format perf_report.py reads.
+"""
+Turns the androidx.benchmark JSON of each round into the result format perf_report.py reads.
 
 Each benchmark gives two entries: its median time per call and its median allocations per call, one value per round in
 round order, so perf_report.py can pair round i of the base with round i of the head.
