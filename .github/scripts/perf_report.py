@@ -150,7 +150,9 @@ def signed(value, unit):
 
 
 def human(value, unit):
-    """A value in the unit a reader thinks in: kB above ten thousand bytes, MB above a thousand kB, ms and us for ns."""
+    """A value in the unit a reader thinks in: kB from 10,000 bytes, MB from 1,000 KB, ms and us for ns, M from a million."""
+    if unit == "" and abs(value) >= 1000000:
+        return f"{value / 1000000:,.1f} M"
     if unit == "bytes" and abs(value) >= 10000:
         return f"{value / 1000:,.1f} kB"
     if unit == "KB" and abs(value) >= 1000:
