@@ -292,15 +292,11 @@ jobs:
         id: check
         run: |
           status=0
-          python3 .github/scripts/leak_audit.py --allowlist .github/leak-allowlist.txt \
-            sdk/build/outputs/connected_android_test_additional_output > "$RUNNER_TEMP/leaks.md" || status=$?
+          python3 .github/scripts/leak_audit.py --sources sdk/src/main/java --allowlist .github/leak-allowlist.txt \
+            --verdict "$RUNNER_TEMP/leaks-verdict.txt" sdk/build/outputs/connected_android_test_additional_output > "$RUNNER_TEMP/leaks.md" || status=$?
           cat "$RUNNER_TEMP/leaks.md" >> "$GITHUB_STEP_SUMMARY"
           mkdir -p "$RUNNER_TEMP/ci-report-leaks"
-          verdict="No leaks through SDK classes"
-          if [ "$status" -ne 0 ]; then
-            verdict="1 failed: leaks through SDK classes or an incomplete run"
-          fi
-          { printf 'Leaks\n%s\n' "$verdict"; tail -n +3 "$RUNNER_TEMP/leaks.md"; } > "$RUNNER_TEMP/ci-report-leaks/report.md"
+          { printf 'Leaks\n'; cat "$RUNNER_TEMP/leaks-verdict.txt"; tail -n +3 "$RUNNER_TEMP/leaks.md"; } > "$RUNNER_TEMP/ci-report-leaks/report.md"
           exit "$status"
 
       - name: Upload the CI report fragment
