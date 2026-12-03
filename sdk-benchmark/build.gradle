@@ -34,6 +34,7 @@ dependencies {
   androidTestImplementation 'androidx.test:runner:1.7.0'
   androidTestImplementation 'androidx.test.ext:junit:1.3.0'
   androidTestImplementation 'junit:junit:4.13.2'
+  androidTestImplementation 'com.squareup.okhttp3:mockwebserver:5.5.1'
 
   constraints {
     // benchmark-traceprocessor 1.5.0 brings wire-runtime 6.4.0 (GHSA-9rm7-3qhh-h2mc); 6.4.5 is the fixed release of 6.x

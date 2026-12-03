@@ -126,6 +126,23 @@ public class SdkCallBenchmarks {
     }
 
     /**
+     * Two user properties set and saved, which queues a user details request.
+     */
+    @Test
+    public void userProfileSave() {
+        Map<String, Object> properties = new HashMap<>();
+        properties.put("tier", "gold");
+        BenchmarkState state = benchmarkRule.getState();
+        int calls = 0;
+        while (state.keepRunning()) {
+            properties.put("visits", calls);
+            Countly.sharedInstance().userProfile().setProperties(properties);
+            Countly.sharedInstance().userProfile().save();
+            calls = clearEveryCycle(state, calls);
+        }
+    }
+
+    /**
      * Starting a view and stopping it again.
      */
     @Test

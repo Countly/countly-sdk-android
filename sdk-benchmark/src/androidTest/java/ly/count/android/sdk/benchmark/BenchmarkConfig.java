@@ -21,12 +21,22 @@ public final class BenchmarkConfig {
      * @return config
      */
     public static CountlyConfig of(Application application) {
-        return new CountlyConfig(application, "benchmark-app-key", "https://benchmark.example")
+        return sendingTo(application, "https://benchmark.example").setSDKBehaviorSettings(NETWORKING_OFF);
+    }
+
+    /**
+     * The same config with networking on, for the benchmarks that send requests to a local server.
+     *
+     * @param application the test application
+     * @param serverUrl the server the request queue is sent to
+     * @return config
+     */
+    public static CountlyConfig sendingTo(Application application, String serverUrl) {
+        return new CountlyConfig(application, "benchmark-app-key", serverUrl)
             .setDeviceId("benchmark-device")
             .enableManualSessionControl()
             .setTrackOrientationChanges(false)
             .disableHealthCheck()
-            .disableSDKBehaviorSettingsUpdates()
-            .setSDKBehaviorSettings(NETWORKING_OFF);
+            .disableSDKBehaviorSettingsUpdates();
     }
 }

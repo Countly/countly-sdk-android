@@ -4,7 +4,8 @@
 # of the base with round i of the head. A micro benchmark gives its time and allocations per call; a macro benchmark its
 # startup time, traced sections and memory, and frame times as their 50th and 90th percentiles. The unit comes from the
 # metric's suffix (timeNs, timeToInitialDisplayMs, memoryHeapSizeLastKb); a trace section's mode word (First, Sum) is
-# dropped. A frame count says how much was drawn, not how well, so it is left out.
+# dropped. A frame count says how much was drawn, not how well, so it is left out. A benchmark that makes several calls
+# per iteration (CALLS_PER_ITERATION) is divided down to one call, the unit every SDK reports.
 #
 # usage: benchmark_results.py ROUND_DIR OUT_FILE
 
@@ -17,6 +18,8 @@ import sys
 KNOWN = {"timeNs": ("time", "ns"), "allocationCount": ("allocations", "")}
 UNITS = {"Ns": "ns", "Ms": "ms", "Kb": "KB", "Count": ""}
 SKIPPED = {"frameCount"}
+# QueueDrainBenchmark.QUEUED: each iteration drains this many requests
+CALLS_PER_ITERATION = {"queueDrain": 100}
 
 
 def metric_name(key):
@@ -48,7 +51,10 @@ def main():
                 if key in SKIPPED:
                     continue
                 metric, unit = metric_name(key)
-                series.setdefault(f"{name}.{metric}", (unit, []))[1].append(values["median"])
+                median = values["median"]
+                if name in CALLS_PER_ITERATION:
+                    median /= CALLS_PER_ITERATION[name]
+                series.setdefault(f"{name}.{metric}", (unit, []))[1].append(median)
             for key, values in bench.get("sampledMetrics", {}).items():
                 metric, unit = metric_name(key)
                 for percentile in ("P50", "P90"):
