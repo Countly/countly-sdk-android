@@ -1,7 +1,10 @@
 package ly.count.android.sdk.macrobenchmark;
 
 import android.content.Intent;
+import android.os.ParcelFileDescriptor;
 import androidx.test.platform.app.InstrumentationRegistry;
+import java.io.FileInputStream;
+import java.io.IOException;
 
 /**
  * The benchmark host flavor a run measures, picked by the instrumentation argument {@code target}: {@code withSdk}
@@ -23,6 +26,22 @@ final class HostApp {
     static String packageName() {
         String target = InstrumentationRegistry.getArguments().getString("target", "withSdk");
         return "withoutSdk".equals(target) ? PACKAGE + ".nosdk" : PACKAGE;
+    }
+
+    /**
+     * Clears the flavor's app data, so a cold start begins from empty storage whatever ran before it.
+     */
+    static void clearData() {
+        ParcelFileDescriptor output = InstrumentationRegistry.getInstrumentation().getUiAutomation().executeShellCommand("pm clear " + packageName());
+        try (FileInputStream in = new ParcelFileDescriptor.AutoCloseInputStream(output)) {
+            byte[] buffer = new byte[256];
+            // reading to the end waits for the command to finish
+            while (in.read(buffer) != -1) {
+                continue;
+            }
+        } catch (IOException e) {
+            throw new IllegalStateException("could not clear the data of " + packageName(), e);
+        }
     }
 
     /**

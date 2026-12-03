@@ -30,7 +30,8 @@ public class AppStartBenchmark {
     public MacrobenchmarkRule benchmarkRule = new MacrobenchmarkRule();
 
     /**
-     * Cold starts with empty storage, fully compiled ahead of time as an app store install is after a while.
+     * Cold starts from empty app data, as the first start after an install, fully compiled ahead of time as an app store
+     * install is after a while. Clearing the data keeps what other benchmarks stored out of these starts.
      */
     @Test
     public void coldStart() {
@@ -39,6 +40,10 @@ public class AppStartBenchmark {
             new CompilationMode.Full(),
             StartupMode.COLD,
             ITERATIONS,
+            scope -> {
+                HostApp.clearData();
+                return Unit.INSTANCE;
+            },
             scope -> {
                 scope.pressHome();
                 scope.startActivityAndWait();
@@ -53,7 +58,7 @@ public class AppStartBenchmark {
     @Test
     public void coldStartWithFullQueue() {
         benchmarkRule.measureRepeated(HostApp.packageName(),
-            Arrays.asList(new StartupTimingMetric(), INIT_ON_MAIN_THREAD),
+            Arrays.asList(new StartupTimingMetric(), INIT_ON_MAIN_THREAD, new MemoryUsageMetric(MemoryUsageMetric.Mode.Last)),
             new CompilationMode.Full(),
             StartupMode.COLD,
             ITERATIONS,
