@@ -4,9 +4,9 @@ import androidx.benchmark.macro.CompilationMode;
 import androidx.benchmark.macro.MemoryUsageMetric;
 import androidx.benchmark.macro.StartupMode;
 import androidx.benchmark.macro.StartupTimingMetric;
+import androidx.benchmark.macro.TraceSectionMetric;
 import androidx.benchmark.macro.junit4.MacrobenchmarkRule;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
-import androidx.test.platform.app.InstrumentationRegistry;
 import java.util.Arrays;
 import kotlin.Unit;
 import org.junit.Rule;
@@ -14,31 +14,53 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 
 /**
- * What the SDK costs an app at start: the benchmark host started cold, measuring the time to its first frame and its
- * memory once started. The instrumentation argument {@code target} picks the flavor: {@code withSdk} (the default) or
- * {@code withoutSdk}. CI runs the two interleaved, round after round, and reports the difference as the SDK's cost.
+ * What the SDK costs an app at start: the benchmark host started cold, measuring the time to its first frame, the time
+ * the SDK's init holds the main thread (the host traces it), and the memory once started. CI runs each flavor of the
+ * host, interleaved round after round, and reports the difference as the SDK's cost.
  */
 @RunWith(AndroidJUnit4.class)
 public class AppStartBenchmark {
 
-    private static final String HOST = "ly.count.android.benchmarkhost";
     private static final int ITERATIONS = 5;
+    private static final int FULL_QUEUE = 1000;
+    /** The host's trace section around Countly.init, reported as sdkInit. */
+    private static final TraceSectionMetric INIT_ON_MAIN_THREAD = new TraceSectionMetric("Countly.init", TraceSectionMetric.Mode.First.INSTANCE, "sdkInit");
 
     @Rule
     public MacrobenchmarkRule benchmarkRule = new MacrobenchmarkRule();
 
     /**
-     * Cold starts of the chosen host flavor, fully compiled ahead of time as an app store install is after a while.
+     * Cold starts with empty storage, fully compiled ahead of time as an app store install is after a while.
      */
     @Test
     public void coldStart() {
-        String target = InstrumentationRegistry.getArguments().getString("target", "withSdk");
-        String packageName = "withoutSdk".equals(target) ? HOST + ".nosdk" : HOST;
-        benchmarkRule.measureRepeated(packageName,
-            Arrays.asList(new StartupTimingMetric(), new MemoryUsageMetric(MemoryUsageMetric.Mode.Last)),
+        benchmarkRule.measureRepeated(HostApp.packageName(),
+            Arrays.asList(new StartupTimingMetric(), INIT_ON_MAIN_THREAD, new MemoryUsageMetric(MemoryUsageMetric.Mode.Last)),
             new CompilationMode.Full(),
             StartupMode.COLD,
             ITERATIONS,
+            scope -> {
+                scope.pressHome();
+                scope.startActivityAndWait();
+                return Unit.INSTANCE;
+            });
+    }
+
+    /**
+     * Cold starts while the SDK's stored request queue is full, as after a long time offline: before each start the
+     * host fills the queue, then the process is killed and the page cache dropped, so init reads it back from disk.
+     */
+    @Test
+    public void coldStartWithFullQueue() {
+        benchmarkRule.measureRepeated(HostApp.packageName(),
+            Arrays.asList(new StartupTimingMetric(), INIT_ON_MAIN_THREAD),
+            new CompilationMode.Full(),
+            StartupMode.COLD,
+            ITERATIONS,
+            scope -> {
+                scope.startActivityAndWait(HostApp.screen("MainActivity").putExtra("prefill", FULL_QUEUE));
+                return Unit.INSTANCE;
+            },
             scope -> {
                 scope.pressHome();
                 scope.startActivityAndWait();
