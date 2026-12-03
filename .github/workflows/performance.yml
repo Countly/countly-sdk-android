@@ -1,7 +1,8 @@
 # What the SDK costs the apps it ships in, measured on every pull request against its base branch.
 #
 # Size: the release AAR and the dex it becomes, exact counts. Growth past SIZE_ALLOWANCE percent fails the job unless
-# the pull request carries the performance-approved label.
+# the pull request carries the performance-approved label, read when the job runs, so re-running it after adding the
+# label is enough.
 # Call cost: the sdk-benchmark module's benchmarks, run for the base SDK and the head SDK interleaved on one emulator
 # (base, head, then head, base, for ROUNDS rounds), so both see the same emulator and the same minute. The base build
 # takes the head's benchmarks and the base's sdk/ folder. Emulator timings are noisy, so this part only reports.
@@ -45,6 +46,9 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       report: ${{ steps.report.outputs.report }}
     steps:
@@ -83,7 +87,9 @@ jobs:
       - name: Report
         id: report
         env:
-          APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'performance-approved') }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
         run: |
           status=0
           python3 .github/scripts/perf_report.py --base "$RUNNER_TEMP/size-base.json" --head "$RUNNER_TEMP/size-head.json" \
@@ -97,10 +103,14 @@ jobs:
           fi
           mkdir -p "$RUNNER_TEMP/ci-report-size"
           { printf 'Size\n%s\n' "$verdict"; tail -n +3 "$RUNNER_TEMP/size.md"; } > "$RUNNER_TEMP/ci-report-size/report.md"
-          if [ "$status" -eq 1 ] && [ "$APPROVED" = "true" ]; then
+          approved=false
+          if [ "$status" -eq 1 ]; then
+            approved=$(gh api "repos/$REPO/issues/$PR/labels" --jq 'any(.[]; .name == "performance-approved")')
+          fi
+          if [ "$status" -eq 1 ] && [ "$approved" = "true" ]; then
             echo "::warning title=Size::The AAR grew past the ${SIZE_ALLOWANCE}% allowance; the performance-approved label accepts it."
           elif [ "$status" -eq 1 ]; then
-            echo "::error title=Size::The AAR grew past the ${SIZE_ALLOWANCE}% allowance. If that is deliberate, add the performance-approved label."
+            echo "::error title=Size::The AAR grew past the ${SIZE_ALLOWANCE}% allowance. If that is deliberate, add the performance-approved label and re-run this job."
             echo "failed=true" >> "$GITHUB_OUTPUT"
           elif [ "$status" -ne 0 ]; then
             exit "$status"
