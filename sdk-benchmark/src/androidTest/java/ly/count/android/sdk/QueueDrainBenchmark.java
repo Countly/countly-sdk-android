@@ -35,6 +35,7 @@ import org.junit.runner.RunWith;
 public class QueueDrainBenchmark {
 
     static final int QUEUED = 100;
+    private static final long DRAIN_LIMIT_NS = 30_000_000_000L;
 
     @Rule
     public BenchmarkRule benchmarkRule = new BenchmarkRule();
@@ -43,7 +44,8 @@ public class QueueDrainBenchmark {
     private final MockWebServer server = new MockWebServer();
 
     /**
-     * Starts the local server and the SDK, sending to it, from empty storage.
+     * Starts the local server and the SDK, sending to it, from empty storage. The storage is cleared before init, since
+     * behavior settings another benchmark left behind would switch networking off and the queue would never drain.
      *
      * @throws IOException when the server cannot start
      */
@@ -58,6 +60,7 @@ public class QueueDrainBenchmark {
         server.start();
         String url = server.url("/").toString();
         Countly.sharedInstance().halt();
+        new CountlyStore(application, new ModuleLog()).clear();
         Countly.sharedInstance().init(BenchmarkConfig.sendingTo(application, url.substring(0, url.length() - 1)));
     }
 
@@ -73,7 +76,8 @@ public class QueueDrainBenchmark {
     }
 
     /**
-     * {@value #QUEUED} stored requests sent until the queue is empty.
+     * {@value #QUEUED} stored requests sent until the queue is empty. A queue that has not drained within 30 seconds
+     * fails the benchmark instead of holding the run.
      *
      * @throws InterruptedException when waiting for the queue is interrupted
      */
@@ -88,7 +92,11 @@ public class QueueDrainBenchmark {
             store.replaceRequests(queued);
             state.resumeTiming();
             Countly.sharedInstance().requestQueue().attemptToSendStoredRequests();
+            long deadline = System.nanoTime() + DRAIN_LIMIT_NS;
             while (store.getRequests().length > 0) {
+                if (System.nanoTime() > deadline) {
+                    throw new AssertionError("the request queue did not drain in 30 seconds");
+                }
                 Thread.sleep(1);
             }
         }
