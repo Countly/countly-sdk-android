@@ -26,19 +26,29 @@ for apk in "$with_sdk" "$without_sdk" "$test_apk"; do
   adb install -t "$apk" > /dev/null
 done
 
-# Runs the benchmark against one host flavor and keeps its JSON.
+# A cold start only counts once its first frame is drawn, which never happens behind a dark or locked screen.
+wake_screen() {
+  adb shell input keyevent KEYCODE_WAKEUP > /dev/null 2>&1 || true
+  adb shell wm dismiss-keyguard > /dev/null 2>&1 || true
+}
+
+# Runs the benchmark against one host flavor and keeps its JSON. The output is shown as it comes, and a run that takes
+# longer than RUN_TIMEOUT seconds is stopped, so a stuck phone fails the job instead of holding it for an hour.
 #   $1 side name (base or head), $2 the target argument (withoutSdk or withSdk), $3 round number
 run_side() {
   adb shell rm -rf "$media" > /dev/null 2>&1 || true
-  local log
+  wake_screen
+  mkdir -p "$out/$1"
+  local log="$out/$1/$3.log" limit=""
+  if command -v timeout > /dev/null; then
+    limit="timeout ${RUN_TIMEOUT:-600}"
+  fi
   # shellcheck disable=SC2086
-  log=$(adb shell am instrument -w ${MACRO_ARGS:-} -e target "$2" "$package/androidx.test.runner.AndroidJUnitRunner")
-  if ! grep -q '^OK (' <<< "$log"; then
-    echo "$log"
-    echo "::error::The $2 macro benchmark failed in round $3"
+  $limit adb shell am instrument -w ${MACRO_ARGS:-} -e target "$2" "$package/androidx.test.runner.AndroidJUnitRunner" | tee "$log" || true
+  if ! grep -q '^OK (' "$log"; then
+    echo "::error::The $2 macro benchmark failed or timed out in round $3"
     exit 1
   fi
-  mkdir -p "$out/$1"
   adb pull "$media/$package-benchmarkData.json" "$out/$1/$3.json" > /dev/null
   echo "round $3 $2 done"
 }
