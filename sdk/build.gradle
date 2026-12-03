@@ -91,8 +91,9 @@ dependencies {
   androidTestImplementation "com.squareup.okhttp3:mockwebserver:5.5.1"
 }
 
-// After a deliberate change to the requests the SDK queues: run the connected tests, then this task, which writes the
-// records the failing scRQ_RequestScenarioTests printed into api/requests/. Check the difference and add a CHANGELOG.md line.
+// After a deliberate change to the requests the SDK queues or the work it does: run the connected tests, then this task,
+// which writes the records the failing scRQ_RequestScenarioTests and scPF_WorkCountTests printed into api/requests/ and
+// api/performance/. Check the difference; a changed request record also needs a CHANGELOG.md line.
 tasks.register('requestsUpdate') {
   description = 'Writes the records the last connected test run printed into api/.'
   def results = layout.buildDirectory.dir('outputs/androidTest-results/connected')

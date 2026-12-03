@@ -1,0 +1,26 @@
+[
+  {
+    "better": "lower",
+    "metric": "storage_writes",
+    "unit": "count",
+    "value": 18
+  },
+  {
+    "better": "lower",
+    "metric": "storage_bytes",
+    "unit": "bytes, digit runs as one",
+    "value": 12704
+  },
+  {
+    "better": "lower",
+    "metric": "requests_queued",
+    "unit": "count",
+    "value": 7
+  },
+  {
+    "better": "lower",
+    "metric": "request_bytes",
+    "unit": "bytes, digit runs as one",
+    "value": 2581
+  }
+]
