@@ -59,9 +59,28 @@ public class LeakAuditListener extends RunListener {
                 String path = trace == null ? "" : trace.toSimplePathString().replace('\n', ' ').replace('\t', ' ');
                 write(test + "\t" + leak.getSignature() + "\t" + leak.getShortDescription().replace('\t', ' ') + "\t" + path);
             }
-        } catch (RuntimeException e) {
+        } catch (Throwable e) {
+            // anything else thrown here would make JUnit drop this listener and leave the rest of the suite unchecked
             Log.w(TAG, "leak check failed after " + test, e);
             write(test + "\terror\t" + e.getClass().getSimpleName() + "\t" + String.valueOf(e.getMessage()).replace('\n', ' '));
+        } finally {
+            deleteHeapDumps();
+        }
+    }
+
+    /**
+     * Deletes the heap dumps LeakCanary leaves in the test app's files directory. Each is as large as the heap, and
+     * a few dozen fill an emulator's disk, after which every later check fails.
+     */
+    private static void deleteHeapDumps() {
+        File[] dumps = InstrumentationRegistry.getInstrumentation().getTargetContext().getFilesDir().listFiles((dir, name) -> name.endsWith(".hprof"));
+        if (dumps == null) {
+            return;
+        }
+        for (File dump : dumps) {
+            if (!dump.delete()) {
+                Log.w(TAG, "could not delete " + dump);
+            }
         }
     }
 
