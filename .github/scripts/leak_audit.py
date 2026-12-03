@@ -108,7 +108,7 @@ def main():
     found, lines, unfinished = read_records(args.records)
     new, known, outside, errors = classify(lines, allowlist(args.allowlist), main_classes(args.sources))
     failures = len(new) + len(errors) + len(unfinished) + (0 if found else 1)
-    out = ["## Leak audit", ""]
+    out = ["#### Leaks (LeakCanary)", ""]
     if not found:
         out.append("No leak records: the listener did not run.\n")
     out += [f"The run on {device} did not finish, so the audit covers only part of the suite.\n" for device in unfinished]

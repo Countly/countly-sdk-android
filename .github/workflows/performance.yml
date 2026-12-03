@@ -12,11 +12,11 @@
 # (base, head, then head, base, for ROUNDS rounds), so both see the same emulator and the same minute. The base build
 # takes the head's benchmarks and the base's sdk/ folder; when those do not build (a new benchmark for an API the base
 # lacks), the head runs alone. Emulator timings are noisy, so this part only reports.
-# Leaks: the whole instrumented suite with LeakCanary checking after each test; a leak through an SDK class that
+# Hygiene: the whole instrumented suite with LeakCanary checking after each test; a leak through an SDK class that
 # .github/leak-allowlist.txt does not list fails the job.
 # History: every push to staging measures the head alone and adds it to the chart on the gh-pages branch. Pull requests
 # run the same step without pushing, so a broken history step shows before the merge.
-# The reports go to the job summaries and to one comment on the pull request, in the order Size, Work, Call cost. .github/scripts/perf_report.py, which
+# The reports go to the job summaries and to one comment on the pull request, in the order Size, Work, Call cost, Hygiene. .github/scripts/perf_report.py, which
 # compares the results, is the same in every SDK repository.
 name: Performance
 
@@ -407,11 +407,13 @@ jobs:
           fail-on-alert: false
           comment-on-alert: false
 
-  leaks:
-    name: Leaks
+  hygiene:
+    name: Hygiene
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 75
+    outputs:
+      report: ${{ steps.check.outputs.report }}
     steps:
       - name: Check out the SDK
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -455,17 +457,20 @@ jobs:
           status=0
           python3 .github/scripts/leak_audit.py --sources sdk/src/main/java --allowlist .github/leak-allowlist.txt \
             --verdict "$RUNNER_TEMP/leaks-verdict.txt" sdk/build/outputs/connected_android_test_additional_output > "$RUNNER_TEMP/leaks.md" || status=$?
-          cat "$RUNNER_TEMP/leaks.md" >> "$GITHUB_STEP_SUMMARY"
-          mkdir -p "$RUNNER_TEMP/ci-report-leaks"
-          { printf 'Leaks\n'; cat "$RUNNER_TEMP/leaks-verdict.txt"; tail -n +3 "$RUNNER_TEMP/leaks.md"; } > "$RUNNER_TEMP/ci-report-leaks/report.md"
+          { printf '### Hygiene\n\n'; cat "$RUNNER_TEMP/leaks.md"; } > "$RUNNER_TEMP/hygiene.md"
+          cat "$RUNNER_TEMP/hygiene.md" >> "$GITHUB_STEP_SUMMARY"
+          delimiter="EOF_$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
+          { echo "report<<$delimiter"; cat "$RUNNER_TEMP/hygiene.md"; echo "$delimiter"; } >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/ci-report-hygiene"
+          { printf 'Hygiene\n'; cat "$RUNNER_TEMP/leaks-verdict.txt"; tail -n +3 "$RUNNER_TEMP/hygiene.md"; } > "$RUNNER_TEMP/ci-report-hygiene/report.md"
           exit "$status"
 
       - name: Upload the CI report fragment
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ci-report-leaks
-          path: ${{ runner.temp }}/ci-report-leaks
+          name: ci-report-hygiene
+          path: ${{ runner.temp }}/ci-report-hygiene
           if-no-files-found: ignore
 
       - name: Upload the leak records
@@ -553,11 +558,12 @@ jobs:
 
   comment:
     name: Comment the performance report
-    needs: [size, work, timing]
+    needs: [size, work, timing, hygiene]
     # A fork's or Dependabot's pull request only gets a read-only token, so its report stays in the job summaries.
     if: >-
       always() && github.event_name == 'pull_request' &&
-      (needs.size.outputs.report != '' || needs.work.outputs.report != '' || needs.timing.outputs.report != '') &&
+      (needs.size.outputs.report != '' || needs.work.outputs.report != '' ||
+       needs.timing.outputs.report != '' || needs.hygiene.outputs.report != '') &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-24.04
@@ -572,9 +578,12 @@ jobs:
           SIZE: ${{ needs.size.outputs.report }}
           WORK: ${{ needs.work.outputs.report }}
           TIMING: ${{ needs.timing.outputs.report }}
+          HYGIENE: ${{ needs.hygiene.outputs.report }}
+          APP_IMPACT: 'App impact: measured by the App impact workflow on staging pushes and on pull requests that change the benchmark app.'
         run: |
-          body=$(printf '<!-- countly-performance -->\n%s\n\n%s\n\n%s\n' \
-            "${SIZE:-Size: not measured in this run.}" "${WORK:-Work: not counted in this run.}" "${TIMING:-Call cost: not measured in this run.}")
+          body=$(printf '<!-- countly-performance -->\n%s\n\n%s\n\n%s\n\n%s\n\n%s\n' \
+            "${SIZE:-Size: not measured in this run.}" "${WORK:-Work: not counted in this run.}" \
+            "${TIMING:-Call cost: not measured in this run.}" "$APP_IMPACT" "${HYGIENE:-Hygiene: not checked in this run.}")
           id=$(gh api --paginate "repos/$REPO/issues/$PR/comments" --jq \
             '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- countly-performance -->"))) | .id' | tail -n 1)
           if [ -n "$id" ]; then
