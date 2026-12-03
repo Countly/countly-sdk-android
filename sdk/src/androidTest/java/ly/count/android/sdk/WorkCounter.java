@@ -13,7 +13,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * Counts the storage work the SDK does through the SharedPreferences of a wrapped context: how many edits it saves and how
  * many bytes they hold. Byte counts read every run of digits as one character, so timestamps, hours and durations do not
  * change them from run to run while a new field or a rewritten queue does. It also counts the immediate requests the SDK
- * sends outside its request queue, such as the behavior settings fetch and the health check.
+ * sends outside its request queue, such as the behavior settings fetch and the health check, that a server answers.
  * <p>
  * Only storage reached through the config's context is counted, which is CountlyStore's. The preferences of a generated
  * device ID go through the application context, which has to stay the real Application for lifecycle callbacks, so
@@ -23,7 +23,7 @@ final class WorkCounter {
 
     final AtomicInteger writes = new AtomicInteger();
     final AtomicLong bytesWritten = new AtomicLong();
-    final AtomicInteger immediateRequests = new AtomicInteger();
+    final AtomicInteger answeredImmediateRequests = new AtomicInteger();
 
     /**
      * A context whose SharedPreferences report to this counter. The application context it hands out stays the real one,
@@ -42,8 +42,8 @@ final class WorkCounter {
     }
 
     /**
-     * An immediate request generator that counts every request sent with networking on and passes it to the SDK's own
-     * request makers, so the requests still go out as they would without the counter.
+     * An immediate request generator that passes every request to the SDK's own request makers, so the requests still go
+     * out as they would without the counter, and counts those a server answered.
      *
      * @return the counting generator
      */
@@ -62,18 +62,19 @@ final class WorkCounter {
     }
 
     /**
-     * A request maker that counts each request sent with networking on before handing it to the real maker.
+     * A request maker that hands each request to the real maker and counts it when the answer arrives; a failed request
+     * gets no answer.
      *
      * @param maker the real maker
      * @return the counting maker
      */
     private ImmediateRequestI counted(ImmediateRequestI maker) {
-        return (requestData, customEndpoint, cp, requestShouldBeDelayed, networkingIsEnabled, callback, log) -> {
-            if (networkingIsEnabled) {
-                immediateRequests.incrementAndGet();
+        return (requestData, customEndpoint, cp, requestShouldBeDelayed, networkingIsEnabled, callback, log) -> maker.doWork(requestData, customEndpoint, cp, requestShouldBeDelayed, networkingIsEnabled, response -> {
+            if (response != null) {
+                answeredImmediateRequests.incrementAndGet();
             }
-            maker.doWork(requestData, customEndpoint, cp, requestShouldBeDelayed, networkingIsEnabled, callback, log);
-        };
+            callback.callback(response);
+        }, log);
     }
 
     /**

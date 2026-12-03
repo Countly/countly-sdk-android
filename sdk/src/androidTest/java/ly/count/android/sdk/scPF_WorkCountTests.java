@@ -24,8 +24,10 @@ import org.junit.runner.RunWith;
 
 /**
  * The work each scenario costs the host app, counted exactly: the storage edits the SDK saves and their size, the requests
- * left in its queue and their size, and the requests it sends. Sizes count every run of digits as one byte, so values that
- * change from run to run keep the counts fixed. Each test writes its counts to work-[scenario].json in the additional test
+ * the calls add to its queue and their size, and the requests a server answers. Sizes count every run of digits as one
+ * byte, so values that change from run to run keep the counts fixed. The five shared scenarios run offline, so the queue
+ * keeps every request they add; queue_drain is the one scenario a server answers, and its queue is stored before the
+ * counted calls. Each test writes its counts to work-[scenario].json in the additional test
  * output directory, in the result format every Countly SDK uses; CI runs these tests for the base and the head of a pull
  * request and fails on any count that grew.
  */
@@ -123,7 +125,7 @@ public class scPF_WorkCountTests {
      * @param scenario scenario name, the first part of each metric name
      * @param config the init config, which gets the counting context and fixed ID generators
      * @param calls the calls to count
-     * @param server the server the queue is sent to, whose received requests count as sent, or null when there is none
+     * @param server the server the queue is sent to, which answers every request, or null when the scenario is offline
      * @throws Exception when the calls are interrupted or the counts cannot be written
      */
     private void count(String scenario, CountlyConfig config, RequestScenarios.Calls calls, @Nullable MockWebServer server) throws Exception {
@@ -143,7 +145,7 @@ public class scPF_WorkCountTests {
         for (String request : requests) {
             requestBytes += WorkCounter.normalizedBytes(request);
         }
-        int sent = counter.immediateRequests.get() + (server == null ? 0 : server.getRequestCount());
+        int sent = counter.answeredImmediateRequests.get() + (server == null ? 0 : server.getRequestCount());
         countly.halt();
 
         write(scenario, "[\n"
