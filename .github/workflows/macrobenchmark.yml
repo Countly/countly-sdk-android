@@ -6,14 +6,16 @@
 # time offline with a full request queue, and frame times while moving between two screens with view tracking on. The
 # report gives the difference as the SDK's cost, beside the size the SDK adds to the minified app.
 #
-# It runs on the GitHub emulator nightly, on demand, and on pull requests that change the macro benchmark itself.
-# A real phone of the Countly Device Farm runs it on demand only (device: phone): the farm's phone blocks cold starts
-# that the shell launches, so it is not dependable yet. Nightly and on-demand runs add the results to the gh-pages chart.
+# It runs on the GitHub emulator for every push to staging, on demand, and on pull requests that change the macro
+# benchmark or the scripts that report it. A real phone of the Countly Device Farm runs it on demand only (device:
+# phone): the farm's phone blocks cold starts that the shell launches, so it is not dependable yet. Pushes to staging
+# add the results to the gh-pages chart.
 name: App impact
 
 on:
-  schedule:
-    - cron: '17 1 * * *'
+  push:
+    branches:
+      - staging
   workflow_dispatch:
     inputs:
       device:
@@ -31,7 +33,10 @@ on:
       - 'benchmark-host/**'
       - 'sdk-macrobenchmark/**'
       - '.github/scripts/macrobenchmark_rounds.sh'
+      - '.github/scripts/instrument_run.sh'
       - '.github/scripts/app_impact_report.sh'
+      - '.github/scripts/benchmark_results.py'
+      - '.github/scripts/perf_report.py'
       - '.github/workflows/macrobenchmark.yml'
 
 permissions:
@@ -131,8 +136,6 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    outputs:
-      chart: Countly Android SDK app impact (real phone)
     env:
       FARM_URL: https://test-deniz.count.ly/command-center/farm
     steps:
@@ -197,10 +200,8 @@ jobs:
 
   history:
     name: History
-    needs: [emulator, phone]
-    if: >-
-      always() && github.event_name != 'pull_request' &&
-      (needs.emulator.result == 'success' || needs.phone.result == 'success')
+    needs: emulator
+    if: always() && github.event_name == 'push' && needs.emulator.result == 'success'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -226,7 +227,7 @@ jobs:
       - name: Store the history
         uses: benchmark-action/github-action-benchmark@4322e5726e6334590d251fc4f92bec0efafc45dc # v1.22.2
         with:
-          name: ${{ needs.emulator.outputs.chart || needs.phone.outputs.chart }}
+          name: ${{ needs.emulator.outputs.chart }}
           tool: customSmallerIsBetter
           output-file-path: ${{ runner.temp }}/app-impact/history.json
           github-token: ${{ github.token }}
