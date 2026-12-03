@@ -99,7 +99,7 @@ jobs:
           { echo "report<<$delimiter"; cat "$RUNNER_TEMP/size.md"; echo "$delimiter"; } >> "$GITHUB_OUTPUT"
           verdict="Within the ${SIZE_ALLOWANCE}% allowance"
           if [ "$status" -eq 1 ]; then
-            verdict="Grew past the ${SIZE_ALLOWANCE}% allowance"
+            verdict="$(grep -c 'over the' "$RUNNER_TEMP/size.md") failed: grew past the ${SIZE_ALLOWANCE}% allowance"
           fi
           mkdir -p "$RUNNER_TEMP/ci-report-size"
           { printf 'Size\n%s\n' "$verdict"; tail -n +3 "$RUNNER_TEMP/size.md"; } > "$RUNNER_TEMP/ci-report-size/report.md"
