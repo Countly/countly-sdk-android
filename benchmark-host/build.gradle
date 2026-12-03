@@ -1,0 +1,45 @@
+apply plugin: 'com.android.application'
+
+// The app the macro benchmarks start. The withSdk flavor starts the SDK in Application.onCreate as an integrator does;
+// withoutSdk is the same app without the SDK at all. The difference between the two is what the SDK costs an app.
+android {
+  namespace 'ly.count.android.benchmarkhost'
+  compileSdk 37
+
+  defaultConfig {
+    applicationId 'ly.count.android.benchmarkhost'
+    minSdk 24
+    targetSdk 37
+    versionCode 1
+    versionName '1.0'
+  }
+
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_1_8
+    targetCompatibility JavaVersion.VERSION_1_8
+  }
+
+  flavorDimensions 'sdk'
+  productFlavors {
+    withSdk {
+      dimension 'sdk'
+    }
+    withoutSdk {
+      dimension 'sdk'
+      applicationIdSuffix '.nosdk'
+    }
+  }
+
+  // Release as an app store build is made: R8 on, not debuggable. The debug key only lets CI install it.
+  buildTypes {
+    release {
+      minifyEnabled true
+      proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+      signingConfig signingConfigs.debug
+    }
+  }
+}
+
+dependencies {
+  withSdkImplementation project(':sdk')
+}
