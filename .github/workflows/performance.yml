@@ -5,7 +5,8 @@
 # label is enough.
 # Call cost: the sdk-benchmark module's benchmarks, run for the base SDK and the head SDK interleaved on one emulator
 # (base, head, then head, base, for ROUNDS rounds), so both see the same emulator and the same minute. The base build
-# takes the head's benchmarks and the base's sdk/ folder. Emulator timings are noisy, so this part only reports.
+# takes the head's benchmarks and the base's sdk/ folder; when those do not build (a new benchmark for an API the base
+# lacks), the head runs alone. Emulator timings are noisy, so this part only reports.
 # Leaks: the whole instrumented suite with LeakCanary checking after each test; a leak through an SDK class that
 # .github/leak-allowlist.txt does not list fails the job.
 # History: every push to staging measures the head alone and adds it to the chart on the gh-pages branch. Pull requests
@@ -160,13 +161,19 @@ jobs:
 
       # The head's benchmarks and build files with the base branch's sdk/ folder, so only the SDK differs.
       - name: Build the base benchmarks
+        id: base
         run: |
           git worktree add --detach "$RUNNER_TEMP/base" HEAD
           cd "$RUNNER_TEMP/base"
           rm -rf sdk
           git checkout HEAD^1 -- sdk
-          ./gradlew :sdk-benchmark:assembleAndroidTest
-          cp sdk-benchmark/build/outputs/apk/androidTest/release/sdk-benchmark-release-androidTest.apk "$RUNNER_TEMP/base.apk"
+          if ./gradlew :sdk-benchmark:assembleAndroidTest; then
+            cp sdk-benchmark/build/outputs/apk/androidTest/release/sdk-benchmark-release-androidTest.apk "$RUNNER_TEMP/base.apk"
+            echo "apk=$RUNNER_TEMP/base.apk" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning title=Call cost::The head's benchmarks do not build against the base SDK, so the head runs alone."
+            echo "apk=-" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Enable KVM
         run: |
@@ -181,15 +188,22 @@ jobs:
           target: google_apis
           arch: x86_64
           disable-animations: true
-          script: bash .github/scripts/benchmark_rounds.sh "${{ runner.temp }}/base.apk" "${{ runner.temp }}/head.apk" "${{ runner.temp }}/rounds" "${{ env.ROUNDS }}"
+          script: bash .github/scripts/benchmark_rounds.sh "${{ steps.base.outputs.apk }}" "${{ runner.temp }}/head.apk" "${{ runner.temp }}/rounds" "${{ env.ROUNDS }}"
 
       - name: Report
         id: report
+        env:
+          BASE_APK: ${{ steps.base.outputs.apk }}
         run: |
-          python3 .github/scripts/benchmark_results.py "$RUNNER_TEMP/rounds/base" "$RUNNER_TEMP/timing-base.json"
           python3 .github/scripts/benchmark_results.py "$RUNNER_TEMP/rounds/head" "$RUNNER_TEMP/timing-head.json"
-          python3 .github/scripts/perf_report.py --base "$RUNNER_TEMP/timing-base.json" --head "$RUNNER_TEMP/timing-head.json" \
-            --title "Call cost on the emulator (report only, $ROUNDS rounds)" --history "$RUNNER_TEMP/history.json" > "$RUNNER_TEMP/timing.md"
+          if [ "$BASE_APK" = "-" ]; then
+            python3 .github/scripts/perf_report.py --head "$RUNNER_TEMP/timing-head.json" --history "$RUNNER_TEMP/history.json" \
+              --title "Call cost on the emulator (head alone: its benchmarks do not build against the base SDK)" > "$RUNNER_TEMP/timing.md"
+          else
+            python3 .github/scripts/benchmark_results.py "$RUNNER_TEMP/rounds/base" "$RUNNER_TEMP/timing-base.json"
+            python3 .github/scripts/perf_report.py --base "$RUNNER_TEMP/timing-base.json" --head "$RUNNER_TEMP/timing-head.json" \
+              --title "Call cost on the emulator (report only, $ROUNDS rounds)" --history "$RUNNER_TEMP/history.json" > "$RUNNER_TEMP/timing.md"
+          fi
           cat "$RUNNER_TEMP/timing.md" >> "$GITHUB_STEP_SUMMARY"
           delimiter="EOF_$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
           { echo "report<<$delimiter"; cat "$RUNNER_TEMP/timing.md"; echo "$delimiter"; } >> "$GITHUB_OUTPUT"
