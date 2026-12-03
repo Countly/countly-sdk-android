@@ -5,10 +5,13 @@ import androidx.benchmark.BenchmarkState;
 import androidx.benchmark.junit4.BenchmarkRule;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 import ly.count.android.sdk.Countly;
 import ly.count.android.sdk.CountlyConfig;
+import ly.count.android.sdk.CountlyStore;
+import ly.count.android.sdk.ModuleLog;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Rule;
@@ -26,7 +29,6 @@ import org.junit.runner.RunWith;
 @RunWith(AndroidJUnit4.class)
 public class SdkCallBenchmarks {
 
-    private static final String NETWORKING_OFF = "{\"t\":1,\"v\":1,\"c\":{\"networking\":false}}";
     private static final int FULL_QUEUE = 1000;
     private static final int CYCLE = 100;
 
@@ -70,6 +72,26 @@ public class SdkCallBenchmarks {
         while (state.keepRunning()) {
             state.pauseTiming();
             tearDown();
+            state.resumeTiming();
+            Countly.sharedInstance().init(config());
+        }
+    }
+
+    /**
+     * A first init while storage already holds a full request queue, as after a long time offline. The stored queue is
+     * cached in memory by then, so this is the SDK's own work on a full queue during init; reading it from disk on a
+     * cold start is in the macro benchmarks.
+     */
+    @Test
+    public void initWithFullQueue() {
+        String[] full = new String[FULL_QUEUE];
+        Arrays.fill(full, "benchmark=request");
+        CountlyStore store = new CountlyStore(application, new ModuleLog());
+        BenchmarkState state = benchmarkRule.getState();
+        while (state.keepRunning()) {
+            state.pauseTiming();
+            Countly.sharedInstance().halt();
+            store.replaceRequests(full);
             state.resumeTiming();
             Countly.sharedInstance().init(config());
         }
@@ -144,18 +166,11 @@ public class SdkCallBenchmarks {
     }
 
     /**
-     * The config every benchmark starts from: manual sessions, a fixed device ID, networking, health checks and
-     * behavior setting updates off, logging off as in a release app.
+     * The config every benchmark starts from.
      *
      * @return config
      */
     private CountlyConfig config() {
-        return new CountlyConfig(application, "benchmark-app-key", "https://benchmark.example")
-            .setDeviceId("benchmark-device")
-            .enableManualSessionControl()
-            .setTrackOrientationChanges(false)
-            .disableHealthCheck()
-            .disableSDKBehaviorSettingsUpdates()
-            .setSDKBehaviorSettings(NETWORKING_OFF);
+        return BenchmarkConfig.of(application);
     }
 }
