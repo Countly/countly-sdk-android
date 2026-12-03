@@ -23,6 +23,9 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
 
+      - name: Use the Maven Central mirror
+        run: mkdir -p ~/.gradle/init.d && cp .github/scripts/maven-mirror.init.gradle ~/.gradle/init.d/
+
       - name: Set up Java
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
