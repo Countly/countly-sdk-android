@@ -17,10 +17,12 @@ package=ly.count.android.sdk.benchmark.test
 runner=androidx.benchmark.junit4.AndroidBenchmarkRunner
 media=/sdcard/Android/media/$package
 
-# Installs one APK, compiles it ahead of time as the benchmark library requires, runs it and keeps its JSON.
+# Installs one APK, compiles it ahead of time as the benchmark library requires, runs it from empty app data and keeps
+# its JSON.
 #   $1 side name, $2 APK, $3 round number
 run_side() {
   adb install -r -t "$2" > /dev/null
+  adb shell pm clear "$package" > /dev/null
   adb shell cmd package compile -f -m speed "$package" > /dev/null
   adb shell rm -rf "$media" > /dev/null 2>&1 || true
   mkdir -p "$out/$1"
