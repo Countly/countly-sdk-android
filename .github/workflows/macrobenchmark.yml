@@ -80,7 +80,11 @@ jobs:
       - name: Take the phone and tunnel adb
         run: node .github/farm/client.mjs open
 
+      # The farm's phone blocks the broadcast that asks a stopped app to drop its shader cache before a cold start, so a
+      # failed drop only warns. It hits both flavors alike, so their difference still holds.
       - name: Run without and with the SDK interleaved
+        env:
+          MACRO_ARGS: -e androidx.benchmark.dropShaders.throwOnFailure false
         run: |
           bash .github/scripts/macrobenchmark_rounds.sh \
             benchmark-host/build/outputs/apk/withSdk/release/benchmark-host-withSdk-release.apk \
