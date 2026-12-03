@@ -30,7 +30,8 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # a newer push to a pull request replaces its run; staging runs queue, so every merge reaches the history
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   JAVA_V: 17
@@ -64,6 +65,7 @@ jobs:
         with:
           java-version: ${{ env.JAVA_V }}
           distribution: ${{ env.JAVA_DIST }}
+          cache: gradle
 
       - name: Set up the Android SDK
         uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
@@ -148,6 +150,7 @@ jobs:
         with:
           java-version: ${{ env.JAVA_V }}
           distribution: ${{ env.JAVA_DIST }}
+          cache: gradle
 
       - name: Set up the Android SDK
         uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
@@ -262,6 +265,7 @@ jobs:
         with:
           java-version: ${{ env.JAVA_V }}
           distribution: ${{ env.JAVA_DIST }}
+          cache: gradle
 
       - name: Set up the Android SDK
         uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
@@ -333,6 +337,7 @@ jobs:
         with:
           java-version: ${{ env.JAVA_V }}
           distribution: ${{ env.JAVA_DIST }}
+          cache: gradle
 
       - name: Set up the Android SDK
         uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
