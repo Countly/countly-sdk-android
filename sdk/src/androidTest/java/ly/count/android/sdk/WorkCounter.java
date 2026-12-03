@@ -13,6 +13,10 @@ import java.util.concurrent.atomic.AtomicLong;
  * Counts the storage work the SDK does through the SharedPreferences of a wrapped context: how many edits it saves and how
  * many bytes they hold. Byte counts read every run of digits as one character, so timestamps, hours and durations do not
  * change them from run to run while a new field or a rewritten queue does.
+ * <p>
+ * Only storage reached through the config's context is counted, which is CountlyStore's. The preferences of a generated
+ * device ID go through the application context, which has to stay the real Application for lifecycle callbacks, so
+ * their writes are not counted; the request scenarios use a fixed device ID.
  */
 final class WorkCounter {
 
