@@ -1,15 +1,12 @@
 #!/usr/bin/env python3
-"""
-Checks the leaks LeakAuditListener recorded against an allowlist and writes a Markdown summary.
-
-A leak counts when its leak trace passes through a class of the SDK's main sources (--sources) and no allowlist entry
-matches it. Test classes share the SDK's package, so the trace's class names are looked up among the main source files
-rather than matched by package. Each allowlist line is a text that the leak's signature, short description or trace
-path contains, followed by "# reason". Other leaks are listed but never fail. A run that never finished, or a leak
-check that threw, fails, because then the audit saw only part of the suite.
-
-usage: leak_audit.py --sources DIR --allowlist FILE [--verdict FILE] RECORD_DIR
-"""
+"""Checks the leaks LeakAuditListener recorded against an allowlist and writes a Markdown summary."""
+# A leak counts when its leak trace passes through a class of the SDK's main sources (--sources) and no allowlist entry
+# matches it. Test classes share the SDK's package, so the trace's class names are looked up among the main source files
+# rather than matched by package. Each allowlist line is a text that the leak's signature, short description or trace
+# path contains, followed by "# reason". Other leaks are listed but never fail. A run that never finished, or a leak
+# check that threw, fails, because then the audit saw only part of the suite.
+#
+# usage: leak_audit.py --sources DIR --allowlist FILE [--verdict FILE] RECORD_DIR
 
 import argparse
 import os
@@ -101,7 +98,7 @@ def section(title, items, folded):
 
 def main():
     """Reads the records, prints the summary, writes the verdict line and returns 1 when the audit fails."""
-    parser = argparse.ArgumentParser(description=__doc__.strip().splitlines()[0])
+    parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sources", required=True, help="the SDK's main Java source root")
     parser.add_argument("--allowlist", required=True)
     parser.add_argument("--verdict", help="file for the one-line verdict the CI report shows")

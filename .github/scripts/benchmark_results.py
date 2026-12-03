@@ -1,13 +1,10 @@
 #!/usr/bin/env python3
-"""
-Turns the androidx.benchmark JSON of each round into the result format perf_report.py reads.
-
-Each metric of each benchmark gives one entry, one median per round in round order, so perf_report.py can pair round i
-of the base with round i of the head. A micro benchmark gives its time and allocations per call; a macro benchmark its
-startup time and memory. The unit comes from the metric's suffix (timeNs, timeToInitialDisplayMs, memoryHeapSizeLastKb).
-
-usage: benchmark_results.py ROUND_DIR OUT_FILE
-"""
+"""Turns the androidx.benchmark JSON of each round into the result format perf_report.py reads."""
+# Each metric of each benchmark gives one entry, one median per round in round order, so perf_report.py can pair round i
+# of the base with round i of the head. A micro benchmark gives its time and allocations per call; a macro benchmark its
+# startup time and memory. The unit comes from the metric's suffix (timeNs, timeToInitialDisplayMs, memoryHeapSizeLastKb).
+#
+# usage: benchmark_results.py ROUND_DIR OUT_FILE
 
 import json
 import os
@@ -32,7 +29,7 @@ def metric_name(key):
 def main():
     """Reads <ROUND_DIR>/<n>.json in round order and writes the combined entries."""
     if len(sys.argv) != 3:
-        sys.exit(__doc__)
+        sys.exit("usage: benchmark_results.py ROUND_DIR OUT_FILE")
     round_dir, out_file = sys.argv[1], sys.argv[2]
     files = sorted((f for f in os.listdir(round_dir) if re.fullmatch(r"\d+\.json", f)), key=lambda f: int(f[:-5]))
     if not files:

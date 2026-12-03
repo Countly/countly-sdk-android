@@ -1,16 +1,13 @@
 #!/usr/bin/env python3
-"""
-Compares the performance results of a pull request's base and head and writes a Markdown report.
-
-The same script runs in every Countly SDK repository. Each SDK's own harness writes its results in one format: a JSON
-array of entries {"metric", "unit", "better": "lower" or "higher", and either "value" (an exact count) or "values" (one
-timed measurement per round)}. Exact counts are compared as they are. Timed values are compared round by round: base
-and head ran interleaved on one device, so round i of each saw the same conditions, and the report gives the median of
-the head/base ratios with a bootstrap 95% confidence interval.
-
-Exit status: 1 when --gate is given and an exact count grew past its allowance, or a timed value is slower past its
-threshold with the whole interval beyond it; 2 when the input cannot be read; 0 otherwise.
-"""
+"""Compares the performance results of a pull request's base and head and writes a Markdown report."""
+# The same script runs in every Countly SDK repository. Each SDK's own harness writes its results in one format: a JSON
+# array of entries {"metric", "unit", "better": "lower" or "higher", and either "value" (an exact count) or "values" (one
+# timed measurement per round)}. Exact counts are compared as they are. Timed values are compared round by round: base
+# and head ran interleaved on one device, so round i of each saw the same conditions, and the report gives the median of
+# the head/base ratios with a bootstrap 95% confidence interval.
+#
+# Exit status: 1 when --gate is given and an exact count grew past its allowance, or a timed value is slower past its
+# threshold with the whole interval beyond it; 2 when the input cannot be read; 0 otherwise.
 
 import argparse
 import json
@@ -137,7 +134,7 @@ def history(head):
 
 def main():
     """Parses the arguments, compares the two result files and prints the report."""
-    parser = argparse.ArgumentParser(description=__doc__.strip().splitlines()[0])
+    parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", help="results of the base branch; leave out to report the head alone")
     parser.add_argument("--head", required=True, help="results of the pull request's head")
     parser.add_argument("--title", required=True, help="heading of the report")

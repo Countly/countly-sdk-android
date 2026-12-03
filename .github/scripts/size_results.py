@@ -1,14 +1,11 @@
 #!/usr/bin/env python3
-"""
-Measures what a release AAR adds to an app and writes it in the result format perf_report.py reads.
-
-For each AAR: its size, and its classes.jar converted with d8 (release, the SDK's minimum API) into dex, whose size,
-class count and method reference count come from the dex header. Every value is exact, so a re-run gives the same
-numbers.
-
-usage: size_results.py [--build-tools DIR] [--android-jar FILE] --out FILE NAME=AAR [NAME=AAR ...]
-Both tools default to the newest ones under $ANDROID_HOME.
-"""
+"""Measures what a release AAR adds to an app and writes it in the result format perf_report.py reads."""
+# For each AAR: its size, and its classes.jar converted with d8 (release, the SDK's minimum API) into dex, whose size,
+# class count and method reference count come from the dex header. Every value is exact, so a re-run gives the same
+# numbers.
+#
+# usage: size_results.py [--build-tools DIR] [--android-jar FILE] --out FILE NAME=AAR [NAME=AAR ...]
+# Both tools default to the newest ones under $ANDROID_HOME.
 
 import argparse
 import glob
@@ -61,7 +58,7 @@ def newest(pattern):
 
 def main():
     """Parses the arguments and writes the entries of every AAR to the output file."""
-    parser = argparse.ArgumentParser(description=__doc__.strip().splitlines()[0])
+    parser = argparse.ArgumentParser(description=__doc__)
     sdk = os.environ.get("ANDROID_HOME", "")
     parser.add_argument("--build-tools", default=newest(os.path.join(sdk, "build-tools", "*")),
                         help="Android build-tools directory with d8 and dexdump")
