@@ -16,5 +16,10 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- exported so the macro benchmark, another app, can start it -->
+        <activity
+            android:name=".SecondActivity"
+            android:exported="true" />
     </application>
 </manifest>
