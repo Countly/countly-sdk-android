@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Runs the macro benchmark for the benchmark host without the SDK (base) and with it (head), interleaved on the
+# connected device, so that each round of the two sees the same device state. The order flips every round. Each run's
+# benchmark JSON goes to <out>/<side>/<round>.json.
+#   $1 host APK with the SDK
+#   $2 host APK without the SDK
+#   $3 macro benchmark test APK
+#   $4 output directory
+#   $5 number of rounds
+# MACRO_ARGS adds instrumentation arguments, such as "-e androidx.benchmark.suppressErrors EMULATOR" for a local run.
+set -euo pipefail
+with_sdk=$1
+without_sdk=$2
+test_apk=$3
+out=$4
+rounds=$5
+package=ly.count.android.sdk.macrobenchmark
+media=/sdcard/Android/media/$package
+
+# A host signed with another key cannot be updated in place, so each is installed fresh.
+for apk in "$with_sdk" "$without_sdk" "$test_apk"; do
+  adb install -r -t "$apk" > /dev/null 2>&1 || {
+    adb uninstall "$(aapt2 dump packagename "$apk" 2>/dev/null || true)" > /dev/null 2>&1 || true
+    adb install -r -t "$apk" > /dev/null
+  }
+done
+
+# Runs the benchmark against one host flavor and keeps its JSON.
+#   $1 side name (base or head), $2 the target argument (withoutSdk or withSdk), $3 round number
+run_side() {
+  adb shell rm -rf "$media" > /dev/null 2>&1 || true
+  local log
+  # shellcheck disable=SC2086
+  log=$(adb shell am instrument -w ${MACRO_ARGS:-} -e target "$2" "$package/androidx.test.runner.AndroidJUnitRunner")
+  if ! grep -q '^OK (' <<< "$log"; then
+    echo "$log"
+    echo "::error::The $2 macro benchmark failed in round $3"
+    exit 1
+  fi
+  mkdir -p "$out/$1"
+  adb pull "$media/$package-benchmarkData.json" "$out/$1/$3.json" > /dev/null
+  echo "round $3 $2 done"
+}
+
+for round in $(seq 1 "$rounds"); do
+  if [ $((round % 2)) -eq 1 ]; then
+    run_side base withoutSdk "$round"
+    run_side head withSdk "$round"
+  else
+    run_side head withSdk "$round"
+    run_side base withoutSdk "$round"
+  fi
+done

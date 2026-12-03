@@ -10,6 +10,7 @@ on:  # zizmor: ignore[dangerous-triggers] the job reads the pull request's artif
     workflows:
       - "CodeQL"
       - "Dependency Security Scan"
+      - "App impact (real phone)"
       - "Device tests (Android)"
       - "Performance"
       - "Public API changelog"

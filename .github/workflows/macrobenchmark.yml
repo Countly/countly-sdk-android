@@ -1,0 +1,169 @@
+# What the SDK costs an app, measured from outside on a real phone of the Countly Device Farm (macro benchmarking).
+#
+# The benchmark-host app is built twice, with the SDK started in Application.onCreate and without the SDK at all. The
+# sdk-macrobenchmark test cold starts each, interleaved round by round (without, with, then with, without), and records
+# the time to the first frame and the memory once started. The report gives the difference as the SDK's cost, beside
+# the size the SDK adds to the minified app.
+#
+# It runs nightly, on demand, and on pull requests that change the macro benchmark itself, so it does not take the
+# phone from every pull request's device tests. A fork's or Dependabot's pull request cannot reach the farm (no OIDC
+# token), so the job skips them. Nightly and on-demand runs also add the results to the chart on the gh-pages branch.
+name: App impact (real phone)
+
+on:
+  schedule:
+    - cron: '17 1 * * *'
+  workflow_dispatch:
+  pull_request:
+    branches:
+      - master
+      - staging
+    paths:
+      - 'benchmark-host/**'
+      - 'sdk-macrobenchmark/**'
+      - '.github/scripts/macrobenchmark_rounds.sh'
+      - '.github/workflows/macrobenchmark.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  JAVA_V: 17
+  JAVA_DIST: corretto
+  ROUNDS: 5
+
+jobs:
+  measure:
+    name: App impact on a real phone
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login != 'dependabot[bot]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      FARM_URL: https://test-deniz.count.ly/command-center/farm
+    steps:
+      - name: Check out the SDK
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: ${{ env.JAVA_V }}
+          distribution: ${{ env.JAVA_DIST }}
+          cache: gradle
+
+      - name: Set up the Android SDK
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: platform-tools
+
+      - name: Build both hosts and the benchmark
+        run: ./gradlew :benchmark-host:assembleWithSdkRelease :benchmark-host:assembleWithoutSdkRelease :sdk-macrobenchmark:assembleRelease
+
+      - name: Join the device farm queue
+        run: node .github/farm/client.mjs oidc countly-sdk-android
+
+      - name: Take the phone and tunnel adb
+        run: node .github/farm/client.mjs open
+
+      - name: Run without and with the SDK interleaved
+        run: |
+          bash .github/scripts/macrobenchmark_rounds.sh \
+            benchmark-host/build/outputs/apk/withSdk/release/benchmark-host-withSdk-release.apk \
+            benchmark-host/build/outputs/apk/withoutSdk/release/benchmark-host-withoutSdk-release.apk \
+            sdk-macrobenchmark/build/outputs/apk/release/sdk-macrobenchmark-release.apk \
+            "$RUNNER_TEMP/rounds" "$ROUNDS"
+
+      - name: Give the phone back
+        if: always() && env.FARM_TOKEN != ''
+        run: node .github/farm/client.mjs release "${{ job.status }}"
+
+      - name: Report
+        id: report
+        run: |
+          python3 .github/scripts/benchmark_results.py "$RUNNER_TEMP/rounds/base" "$RUNNER_TEMP/without.json"
+          python3 .github/scripts/benchmark_results.py "$RUNNER_TEMP/rounds/head" "$RUNNER_TEMP/with.json"
+          # the size of each minified host APK goes in as an exact count beside the timings
+          python3 - "$RUNNER_TEMP" <<'PY'
+          import json, os, sys
+          tmp = sys.argv[1]
+          for side, flavor in (("without", "withoutSdk"), ("with", "withSdk")):
+              path = os.path.join(tmp, side + ".json")
+              entries = json.load(open(path))
+              apk = f"benchmark-host/build/outputs/apk/{flavor}/release/benchmark-host-{flavor}-release.apk"
+              entries.append({"metric": "app.apk_bytes", "unit": "bytes", "better": "lower", "value": os.path.getsize(apk)})
+              json.dump(entries, open(path, "w"), indent=2)
+          PY
+          python3 .github/scripts/perf_report.py --base "$RUNNER_TEMP/without.json" --head "$RUNNER_TEMP/with.json" \
+            --base-label "Without the SDK" --head-label "With the SDK" --history "$RUNNER_TEMP/history.json" \
+            --title "What the SDK costs an app on a real phone ($ROUNDS rounds)" > "$RUNNER_TEMP/impact.md"
+          cat "$RUNNER_TEMP/impact.md" >> "$GITHUB_STEP_SUMMARY"
+          mkdir -p "$RUNNER_TEMP/ci-report-app-impact"
+          { printf 'App impact\nMeasured on a real phone, report only\n'; tail -n +3 "$RUNNER_TEMP/impact.md"; } > "$RUNNER_TEMP/ci-report-app-impact/report.md"
+
+      - name: Upload the CI report fragment
+        if: ${{ !cancelled() && steps.report.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-report-app-impact
+          path: ${{ runner.temp }}/ci-report-app-impact
+          if-no-files-found: ignore
+
+      - name: Upload the results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app-impact
+          path: |
+            ${{ runner.temp }}/rounds
+            ${{ runner.temp }}/history.json
+          if-no-files-found: warn
+
+  history:
+    name: History
+    needs: measure
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Check out the SDK
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the results
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: app-impact
+          path: ${{ runner.temp }}/app-impact
+
+      - name: Prepare the gh-pages branch
+        run: |
+          if ! git fetch --depth=1 origin gh-pages:gh-pages; then
+            empty_tree=$(git hash-object -t tree /dev/null)
+            git branch gh-pages "$(git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit-tree "$empty_tree" -m 'Benchmark history')"
+          fi
+
+      - name: Store the history
+        uses: benchmark-action/github-action-benchmark@4322e5726e6334590d251fc4f92bec0efafc45dc # v1.22.2
+        with:
+          name: Countly Android SDK app impact (real phone)
+          tool: customSmallerIsBetter
+          output-file-path: ${{ runner.temp }}/app-impact/history.json
+          github-token: ${{ github.token }}
+          auto-push: true
+          skip-fetch-gh-pages: true
+          fail-on-alert: false
+          comment-on-alert: false
