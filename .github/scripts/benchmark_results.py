@@ -2,8 +2,9 @@
 """
 Turns the androidx.benchmark JSON of each round into the result format perf_report.py reads.
 
-Each benchmark gives two entries: its median time per call and its median allocations per call, one value per round in
-round order, so perf_report.py can pair round i of the base with round i of the head.
+Each metric of each benchmark gives one entry, one median per round in round order, so perf_report.py can pair round i
+of the base with round i of the head. A micro benchmark gives its time and allocations per call; a macro benchmark its
+startup time and memory. The unit comes from the metric's suffix (timeNs, timeToInitialDisplayMs, memoryHeapSizeLastKb).
 
 usage: benchmark_results.py ROUND_DIR OUT_FILE
 """
@@ -12,6 +13,20 @@ import json
 import os
 import re
 import sys
+
+
+KNOWN = {"timeNs": ("time", "ns"), "allocationCount": ("allocations", "")}
+UNITS = {"Ns": "ns", "Ms": "ms", "Kb": "KB", "Count": ""}
+
+
+def metric_name(key):
+    """The entry name and unit of a benchmark metric: the known micro benchmark names, else the key minus its unit."""
+    if key in KNOWN:
+        return KNOWN[key]
+    for suffix, unit in UNITS.items():
+        if key.endswith(suffix) and len(key) > len(suffix):
+            return key[:-len(suffix)], unit
+    return key, ""
 
 
 def main():
@@ -29,9 +44,9 @@ def main():
         for bench in data["benchmarks"]:
             # the library prefixes names with the errors it was told to suppress, such as EMULATOR_
             name = re.sub(r"^(?:[A-Z][A-Z-]*_)+", "", bench["name"])
-            for metric, unit, key in (("time", "ns", "timeNs"), ("allocations", "", "allocationCount")):
-                if key in bench["metrics"]:
-                    series.setdefault(f"{name}.{metric}", (unit, []))[1].append(bench["metrics"][key]["median"])
+            for key, values in bench["metrics"].items():
+                metric, unit = metric_name(key)
+                series.setdefault(f"{name}.{metric}", (unit, []))[1].append(values["median"])
     entries = [{"metric": name, "unit": unit, "better": "lower", "values": values} for name, (unit, values) in sorted(series.items())]
     with open(out_file, "w", encoding="utf-8") as fh:
         json.dump(entries, fh, indent=2)
