@@ -1,6 +1,7 @@
 # What the SDK costs the apps it ships in, measured on every pull request against its base branch.
 #
-# Size: the release AAR and the dex it becomes, exact counts. Growth past SIZE_ALLOWANCE percent fails the job unless
+# Size: the release AARs of the SDK and of its native crash module, the dex they become and the native libraries per
+# ABI, exact counts. Growth past SIZE_ALLOWANCE percent fails the job unless
 # the pull request carries the performance-approved label, read when the job runs, so re-running it after adding the
 # label is enough.
 # Call cost: the sdk-benchmark module's benchmarks, run for the base SDK and the head SDK interleaved on one emulator
@@ -75,20 +76,22 @@ jobs:
         with:
           packages: platform-tools
 
-      - name: Build the head AAR
-        run: ./gradlew :sdk:assembleRelease
+      - name: Build the head AARs
+        run: ./gradlew :sdk:assembleRelease :sdk-native:assembleRelease
 
       # The first parent of the pull request's merge commit is the base branch it merges into.
-      - name: Build the base AAR
+      - name: Build the base AARs
         run: |
           git worktree add "$RUNNER_TEMP/base" HEAD^1
           cd "$RUNNER_TEMP/base"
-          ./gradlew :sdk:assembleRelease
+          ./gradlew :sdk:assembleRelease :sdk-native:assembleRelease
 
       - name: Measure both
         run: |
-          python3 .github/scripts/size_results.py --out "$RUNNER_TEMP/size-head.json" sdk=sdk/build/outputs/aar/sdk-release.aar
-          python3 .github/scripts/size_results.py --out "$RUNNER_TEMP/size-base.json" sdk="$RUNNER_TEMP/base/sdk/build/outputs/aar/sdk-release.aar"
+          python3 .github/scripts/size_results.py --out "$RUNNER_TEMP/size-head.json" \
+            sdk=sdk/build/outputs/aar/sdk-release.aar native=sdk-native/build/outputs/aar/sdk-native-release.aar
+          python3 .github/scripts/size_results.py --out "$RUNNER_TEMP/size-base.json" \
+            sdk="$RUNNER_TEMP/base/sdk/build/outputs/aar/sdk-release.aar" native="$RUNNER_TEMP/base/sdk-native/build/outputs/aar/sdk-native-release.aar"
 
       - name: Report
         id: report
@@ -99,7 +102,7 @@ jobs:
         run: |
           status=0
           python3 .github/scripts/perf_report.py --base "$RUNNER_TEMP/size-base.json" --head "$RUNNER_TEMP/size-head.json" \
-            --title "Size of the release AAR" --allowance "$SIZE_ALLOWANCE" --gate > "$RUNNER_TEMP/size.md" || status=$?
+            --title "Size of the release AARs" --allowance "$SIZE_ALLOWANCE" --gate > "$RUNNER_TEMP/size.md" || status=$?
           cat "$RUNNER_TEMP/size.md" >> "$GITHUB_STEP_SUMMARY"
           delimiter="EOF_$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
           { echo "report<<$delimiter"; cat "$RUNNER_TEMP/size.md"; echo "$delimiter"; } >> "$GITHUB_OUTPUT"
@@ -352,8 +355,8 @@ jobs:
         with:
           packages: platform-tools
 
-      - name: Build the AAR and the benchmarks
-        run: ./gradlew :sdk:assembleRelease :sdk-benchmark:assembleAndroidTest
+      - name: Build the AARs and the benchmarks
+        run: ./gradlew :sdk:assembleRelease :sdk-native:assembleRelease :sdk-benchmark:assembleAndroidTest
 
       - name: Enable KVM
         run: |
@@ -372,7 +375,8 @@ jobs:
 
       - name: Collect the results
         run: |
-          python3 .github/scripts/size_results.py --out "$RUNNER_TEMP/size.json" sdk=sdk/build/outputs/aar/sdk-release.aar
+          python3 .github/scripts/size_results.py --out "$RUNNER_TEMP/size.json" \
+            sdk=sdk/build/outputs/aar/sdk-release.aar native=sdk-native/build/outputs/aar/sdk-native-release.aar
           python3 .github/scripts/benchmark_results.py "$RUNNER_TEMP/rounds/head" "$RUNNER_TEMP/timing.json"
           python3 -c 'import json, sys; json.dump(json.load(open(sys.argv[1])) + json.load(open(sys.argv[2])), open(sys.argv[3], "w"))' \
             "$RUNNER_TEMP/size.json" "$RUNNER_TEMP/timing.json" "$RUNNER_TEMP/all.json"

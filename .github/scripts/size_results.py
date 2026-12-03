@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Measures what a release AAR adds to an app and writes it in the result format perf_report.py reads."""
-# For each AAR: its size, and its classes.jar converted with d8 (release, the SDK's minimum API) into dex, whose size,
+# For each AAR: its size, the size of its native libraries per ABI, and its classes.jar converted with d8 (release, the SDK's minimum API) into dex, whose size,
 # class count and method reference count come from the dex header. Every value is exact, so a re-run gives the same
 # numbers.
 #
@@ -40,8 +40,17 @@ def measure(name, aar, build_tools, android_jar, min_api):
                                     capture_output=True, text=True).stdout
             classes += int(re.search(r"^class_defs_size\s*:\s*(\d+)", header, re.M).group(1))
             methods += int(re.search(r"^method_ids_size\s*:\s*(\d+)", header, re.M).group(1))
+    native = {}
+    with zipfile.ZipFile(aar) as z:
+        for info in z.infolist():
+            parts = info.filename.split("/")
+            if len(parts) == 3 and parts[0] == "jni" and parts[2].endswith(".so"):
+                native[parts[1]] = native.get(parts[1], 0) + info.file_size
     return [
         {"metric": f"{name}.aar_bytes", "unit": "bytes", "better": "lower", "value": os.path.getsize(aar)},
+    ] + [
+        {"metric": f"{name}.{abi}.so_bytes", "unit": "bytes", "better": "lower", "value": size} for abi, size in sorted(native.items())
+    ] + [
         {"metric": f"{name}.dex_bytes", "unit": "bytes", "better": "lower", "value": dex_bytes},
         {"metric": f"{name}.classes", "unit": "", "better": "lower", "value": classes},
         {"metric": f"{name}.method_refs", "unit": "", "better": "lower", "value": methods},
