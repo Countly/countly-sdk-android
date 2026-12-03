@@ -17,12 +17,13 @@ rounds=$5
 package=ly.count.android.sdk.macrobenchmark
 media=/sdcard/Android/media/$package
 
-# A host signed with another key cannot be updated in place, so each is installed fresh.
+# Every CI run signs with a new debug key, and a phone refuses an update signed with another one, so each app is
+# removed and installed fresh.
+for installed in ly.count.android.benchmarkhost ly.count.android.benchmarkhost.nosdk "$package"; do
+  adb uninstall "$installed" > /dev/null 2>&1 || true
+done
 for apk in "$with_sdk" "$without_sdk" "$test_apk"; do
-  adb install -r -t "$apk" > /dev/null 2>&1 || {
-    adb uninstall "$(aapt2 dump packagename "$apk" 2>/dev/null || true)" > /dev/null 2>&1 || true
-    adb install -r -t "$apk" > /dev/null
-  }
+  adb install -t "$apk" > /dev/null
 done
 
 # Runs the benchmark against one host flavor and keeps its JSON.
