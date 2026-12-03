@@ -85,7 +85,9 @@ def compare_exact(name, base, head, allowance):
     elif over:
         verdict = f"over the {allowance:g}% allowance"
     elif worse > 0:
-        verdict = "larger, within allowance" if head.get("better", "lower") == "lower" else "smaller, within allowance"
+        verdict = "larger" if head.get("better", "lower") == "lower" else "smaller"
+        if allowance is not None:
+            verdict += ", within allowance"
     else:
         verdict = "better"
     delta = h - b
@@ -144,6 +146,8 @@ def main():
     parser.add_argument("--threshold", type=float, default=5.0, help="percent a timed value must move to count as a change")
     parser.add_argument("--gate", action="store_true", help="exit 1 on a count over its allowance or a clear slowdown")
     parser.add_argument("--history", help="also write the head's results for github-action-benchmark to this file")
+    parser.add_argument("--base-label", default="Base", help="column name for the base results")
+    parser.add_argument("--head-label", default="Head", help="column name for the head results")
     args = parser.parse_args()
 
     head = load(args.head)
@@ -162,7 +166,7 @@ def main():
             lines.append(f"| {n} | {number(value, entry.get('unit', ''))} |")
     else:
         if exact:
-            lines += ["| Exact count | Base | Head | Change | Verdict |", "| --- | --- | --- | --- | --- |"]
+            lines += [f"| Exact count | {args.base_label} | {args.head_label} | Change | Verdict |", "| --- | --- | --- | --- | --- |"]
             for n in exact:
                 if n not in base:
                     lines.append(f"| {n} | none | {number(head[n]['value'], head[n].get('unit', ''))} | | new metric |")
@@ -172,7 +176,7 @@ def main():
                 failed |= over
             lines.append("")
         if timed:
-            lines += [f"| Timed | Base median | Head median | Head vs base, 95% interval | Verdict (±{args.threshold:g}%) |",
+            lines += [f"| Timed | {args.base_label}, median | {args.head_label}, median | Change, 95% interval | Verdict (±{args.threshold:g}%) |",
                       "| --- | --- | --- | --- | --- |"]
             for n in timed:
                 if n not in base:
