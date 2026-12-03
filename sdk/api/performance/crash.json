@@ -9,7 +9,7 @@
     "better": "lower",
     "metric": "storage_bytes",
     "unit": "bytes, digit runs as one",
-    "value": 5852
+    "value": 2729
   },
   {
     "better": "lower",
@@ -21,6 +21,6 @@
     "better": "lower",
     "metric": "request_bytes",
     "unit": "bytes, digit runs as one",
-    "value": 3994
+    "value": 871
   }
 ]

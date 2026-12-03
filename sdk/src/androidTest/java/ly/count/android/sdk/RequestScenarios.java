@@ -105,7 +105,10 @@ final class RequestScenarios {
         countly.crashes().addCrashBreadcrumb("breadcrumb one");
         Map<String, Object> segmentation = new HashMap<>();
         segmentation.put("tier", "gold");
-        countly.crashes().recordHandledException(new Exception("parity crash"), segmentation);
+        Exception exception = new Exception("parity crash");
+        // a fixed trace, so a test runner, JUnit or D8 update cannot change the size of what the SDK stores
+        exception.setStackTrace(new StackTraceElement[] { new StackTraceElement("ly.count.android.sdk.RequestScenarios", "crash", "RequestScenarios.java", 1) });
+        countly.crashes().recordHandledException(exception, segmentation);
     });
 
     static final Scenario CONSENT = new Scenario("consent", true, countly -> {
