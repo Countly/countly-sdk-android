@@ -19,6 +19,7 @@ import statistics
 import sys
 
 BOOTSTRAP_ROUNDS = 2000
+TIME_UNITS = ("ns", "us", "ms", "s")
 
 
 def unreadable(message):
@@ -94,7 +95,7 @@ def compare_exact(name, base, head, allowance):
 
 
 def compare_timed(name, base, head, threshold):
-    """One report row for a timed value, and whether it is clearly slower past the threshold."""
+    """One report row for a timed value, and whether it is clearly worse past the threshold."""
     unit = head.get("unit", "")
     bv, hv = base["values"], head["values"]
     pairs = list(zip(bv, hv))
@@ -104,15 +105,21 @@ def compare_timed(name, base, head, threshold):
     median_ratio = statistics.median(ratios)
     low, high = bootstrap_interval(ratios, name)
     worse_low, worse_high = sorted((worse_ratio(head, low), worse_ratio(head, high)))
+    if unit in TIME_UNITS:
+        worse, better = "slower", "faster"
+    elif head.get("better", "lower") == "lower":
+        worse, better = "higher", "lower"
+    else:
+        worse, better = "lower", "higher"
     if worse_low > threshold:
-        verdict = "slower"
+        verdict = worse
     elif worse_high < -threshold:
-        verdict = "faster"
+        verdict = better
     else:
         verdict = "no clear change"
     row = (f"| {name} | {number(statistics.median(bv), unit)} | {number(statistics.median(hv), unit)} | "
            f"{percent(median_ratio - 1)} ({percent(low - 1)} to {percent(high - 1)}) | {verdict} |")
-    return row, verdict == "slower"
+    return row, verdict == worse
 
 
 def history(head):
