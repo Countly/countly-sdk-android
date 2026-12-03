@@ -93,32 +93,60 @@ def compare_exact(name, base, head, allowance):
     return row, over
 
 
-def compare_timed(name, base, head, threshold):
-    """One report row for a timed value, and whether it is clearly worse past the threshold."""
+def timed_change(name, base, head, threshold):
+    """How the head differs from the base for a timed value: the median change, its 95% interval, and the verdict.
+
+    Values compared round by round as ratios, unless the base has a zero or negative value (frame overrun is negative
+    when a frame finishes early), where a ratio means nothing: then as differences, a change only when the interval
+    leaves zero. Returns (relative, median, low, high, verdict, worse word), relative telling ratios from differences.
+    """
     unit = head.get("unit", "")
-    bv, hv = base["values"], head["values"]
-    pairs = list(zip(bv, hv))
-    ratios = [h / b for b, h in pairs if b]
-    if not ratios:
-        return f"| {name} | no rounds | | | not measured |", False
-    median_ratio = statistics.median(ratios)
-    low, high = bootstrap_interval(ratios, name)
-    worse_low, worse_high = sorted((worse_ratio(head, low), worse_ratio(head, high)))
+    pairs = list(zip(base["values"], head["values"]))
     if unit in TIME_UNITS:
         worse, better = "slower", "faster"
     elif head.get("better", "lower") == "lower":
         worse, better = "higher", "lower"
     else:
         worse, better = "lower", "higher"
-    if worse_low > threshold:
-        verdict = worse
-    elif worse_high < -threshold:
-        verdict = better
+    lower_is_better = head.get("better", "lower") == "lower"
+    if all(b > 0 for b, _ in pairs):
+        ratios = [h / b for b, h in pairs]
+        median = statistics.median(ratios)
+        low, high = bootstrap_interval(ratios, name)
+        worse_low, worse_high = sorted((worse_ratio(head, low), worse_ratio(head, high)))
+        verdict = worse if worse_low > threshold else better if worse_high < -threshold else "no clear change"
+        return True, median, low, high, verdict, worse
+    differences = [h - b for b, h in pairs]
+    median = statistics.median(differences)
+    low, high = bootstrap_interval(differences, name)
+    if low > 0:
+        verdict = worse if lower_is_better else better
+    elif high < 0:
+        verdict = better if lower_is_better else worse
     else:
         verdict = "no clear change"
-    row = (f"| {name} | {number(statistics.median(bv), unit)} | {number(statistics.median(hv), unit)} | "
-           f"{percent(median_ratio - 1)} ({percent(low - 1)} to {percent(high - 1)}) | {verdict} |")
+    return False, median, low, high, verdict, worse
+
+
+def compare_timed(name, base, head, threshold):
+    """One report row for a timed value, and whether it is clearly worse past the threshold."""
+    unit = head.get("unit", "")
+    if not base["values"] or not head["values"]:
+        return f"| {name} | no rounds | | | not measured |", False
+    relative, median, low, high, verdict, worse = timed_change(name, base, head, threshold)
+    if relative:
+        change = f"{percent(median - 1)} ({percent(low - 1)} to {percent(high - 1)})"
+    else:
+        change = f"{signed(median, unit)} ({signed(low, unit)} to {signed(high, unit)})"
+    row = (f"| {name} | {number(statistics.median(base['values']), unit)} | {number(statistics.median(head['values']), unit)} | "
+           f"{change} | {verdict} |")
     return row, verdict == worse
+
+
+def signed(value, unit):
+    """A difference with its sign and unit."""
+    sign = "+" if value >= 0 else "\u2212"
+    return sign + number(abs(value), unit)
 
 
 def human(value, unit):
@@ -152,17 +180,15 @@ def inferences(base, head, args):
                 word = "more" if delta > 0 else "less"
                 changed.append(f"{name}: {human(abs(delta), unit)} {word} {versus}")
             continue
-        ratios = [h / b for b, h in zip(base[name]["values"], entry["values"]) if b]
-        if not ratios:
+        if not base[name]["values"] or not entry["values"]:
             continue
-        low, high = bootstrap_interval(ratios, name)
-        worse_low, worse_high = sorted((worse_ratio(entry, low), worse_ratio(entry, high)))
-        if worse_low <= args.threshold / 100 and worse_high >= -args.threshold / 100:
+        relative, median, _, _, verdict, _ = timed_change(name, base[name], entry, args.threshold / 100)
+        if verdict == "no clear change":
             unchanged.append(name)
             continue
         delta = statistics.median(entry["values"]) - statistics.median(base[name]["values"])
-        word = "slower" if unit in TIME_UNITS and delta > 0 else "faster" if unit in TIME_UNITS else "higher" if delta > 0 else "lower"
-        changed.append(f"{name}: about {human(abs(delta), unit)} {word}, {percent(statistics.median(ratios) - 1)} {versus}")
+        share = f", {percent(median - 1)}" if relative else ""
+        changed.append(f"{name}: {verdict} by about {human(abs(delta), unit)}{share} {versus}")
     lines = ["**What this means**", ""]
     lines += [f"- {line}" for line in changed]
     if only_head:
