@@ -12,6 +12,10 @@ import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.util.Arrays;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import javax.net.ServerSocketFactory;
 import ly.count.android.sdk.benchmark.BenchmarkConfig;
 import okhttp3.mockwebserver.Dispatcher;
@@ -35,7 +39,7 @@ import org.junit.runner.RunWith;
 public class QueueDrainBenchmark {
 
     static final int QUEUED = 100;
-    private static final long DRAIN_LIMIT_NS = 30_000_000_000L;
+    private static final long DRAIN_LIMIT_SECONDS = 30;
 
     @Rule
     public BenchmarkRule benchmarkRule = new BenchmarkRule();
@@ -76,13 +80,12 @@ public class QueueDrainBenchmark {
     }
 
     /**
-     * {@value #QUEUED} stored requests sent until the queue is empty. A queue that has not drained within 30 seconds
-     * fails the benchmark instead of holding the run.
+     * {@value #QUEUED} stored requests sent until the queue is empty.
      *
-     * @throws InterruptedException when waiting for the queue is interrupted
+     * @throws Exception when sending fails, stops early or takes longer than {@value #DRAIN_LIMIT_SECONDS} seconds
      */
     @Test
-    public void queueDrain() throws InterruptedException {
+    public void queueDrain() throws Exception {
         String[] queued = new String[QUEUED];
         Arrays.fill(queued, "app_key=benchmark-app-key&device_id=benchmark-device&benchmark=queued");
         CountlyStore store = Countly.sharedInstance().countlyStore;
@@ -92,13 +95,28 @@ public class QueueDrainBenchmark {
             store.replaceRequests(queued);
             state.resumeTiming();
             Countly.sharedInstance().requestQueue().attemptToSendStoredRequests();
-            long deadline = System.nanoTime() + DRAIN_LIMIT_NS;
-            while (store.getRequests().length > 0) {
-                if (System.nanoTime() > deadline) {
-                    throw new AssertionError("the request queue did not drain in 30 seconds");
-                }
-                Thread.sleep(1);
-            }
+            awaitSending(store);
+        }
+    }
+
+    /**
+     * Waits until the SDK's sending task has finished, not only until the queue is empty: a task still finishing when the
+     * next iteration refills the queue would make that iteration's send attempt a no-op, and the queue would wait for
+     * the SDK's timer.
+     *
+     * @param store the SDK's store
+     * @throws InterruptedException when waiting is interrupted
+     * @throws ExecutionException when the sending task threw
+     * @throws TimeoutException when sending takes longer than {@value #DRAIN_LIMIT_SECONDS} seconds
+     */
+    private static void awaitSending(CountlyStore store) throws InterruptedException, ExecutionException, TimeoutException {
+        Future<?> sending = Countly.sharedInstance().connectionQueue_.getConnectionProcessorFuture();
+        if (sending != null) {
+            sending.get(DRAIN_LIMIT_SECONDS, TimeUnit.SECONDS);
+        }
+        int left = store.getRequests().length;
+        if (left > 0) {
+            throw new AssertionError("sending stopped with " + left + " requests left in the queue");
         }
     }
 
