@@ -11,6 +11,7 @@ on:  # zizmor: ignore[dangerous-triggers] the job reads the pull request's artif
       - "CodeQL"
       - "Dependency Security Scan"
       - "Device tests (Android)"
+      - "Performance"
       - "Public API changelog"
       - "Public API changes"
       - "Release tools"
