@@ -9,6 +9,8 @@
 #   $5 number of rounds
 # MACRO_ARGS adds instrumentation arguments, such as "-e androidx.benchmark.suppressErrors EMULATOR" for a local run.
 set -euo pipefail
+# shellcheck source=instrument_run.sh
+source "$(dirname "$0")/instrument_run.sh"
 with_sdk=$1
 without_sdk=$2
 test_apk=$3
@@ -32,20 +34,15 @@ wake_screen() {
   adb shell wm dismiss-keyguard > /dev/null 2>&1 || true
 }
 
-# Runs the benchmark against one host flavor and keeps its JSON. The output is shown as it comes, and a run that takes
-# longer than RUN_TIMEOUT seconds is stopped, so a stuck phone fails the job instead of holding it for an hour.
+# Runs the benchmark against one host flavor and keeps its JSON and its output.
 #   $1 side name (base or head), $2 the target argument (withoutSdk or withSdk), $3 round number
 run_side() {
   adb shell rm -rf "$media" > /dev/null 2>&1 || true
   wake_screen
   mkdir -p "$out/$1"
-  local log="$out/$1/$3.log" limit=""
-  if command -v timeout > /dev/null; then
-    limit="timeout ${RUN_TIMEOUT:-600}"
-  fi
   # shellcheck disable=SC2086
-  $limit adb shell am instrument -w ${MACRO_ARGS:-} -e target "$2" "$package/androidx.test.runner.AndroidJUnitRunner" | tee "$log" || true
-  if ! grep -q '^OK (' "$log"; then
+  if ! RUN_TIMEOUT=${RUN_TIMEOUT:-600} run_instrumentation "$out/$1/$3.log" ${MACRO_ARGS:-} -e target "$2" \
+    "$package/androidx.test.runner.AndroidJUnitRunner"; then
     echo "::error::The $2 macro benchmark failed or timed out in round $3"
     exit 1
   fi
