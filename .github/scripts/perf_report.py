@@ -21,19 +21,25 @@ import sys
 BOOTSTRAP_ROUNDS = 2000
 
 
+def unreadable(message):
+    """Reports input that cannot be used and exits with 2, which callers tell apart from a failed gate."""
+    sys.stderr.write(f"perf_report: {message}\n")
+    sys.exit(2)
+
+
 def load(path):
     """Reads one result file into a dict keyed by metric name."""
     try:
         with open(path, encoding="utf-8") as f:
             entries = json.load(f)
     except (OSError, ValueError) as e:
-        sys.exit(f"perf_report: cannot read {path}: {e}")
+        unreadable(f"cannot read {path}: {e}")
     if not isinstance(entries, list):
-        sys.exit(f"perf_report: {path} is not a JSON array")
+        unreadable(f"{path} is not a JSON array")
     results = {}
     for entry in entries:
         if not isinstance(entry, dict) or "metric" not in entry or ("value" not in entry and "values" not in entry):
-            sys.exit(f"perf_report: {path} has an entry without metric and value or values: {entry!r}")
+            unreadable(f"{path} has an entry without metric and value or values: {entry!r}")
         results[entry["metric"]] = entry
     return results
 
