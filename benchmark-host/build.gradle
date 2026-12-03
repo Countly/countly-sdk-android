@@ -5,6 +5,8 @@ apply plugin: 'com.android.application'
 android {
   namespace 'ly.count.android.benchmarkhost'
   compileSdk 37
+  // A plain Java app: AGP 9's built-in Kotlin would add kotlin-stdlib to both flavors, which the SDK does not need
+  enableKotlin = false
 
   defaultConfig {
     applicationId 'ly.count.android.benchmarkhost'
