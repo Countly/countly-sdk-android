@@ -77,12 +77,8 @@ jobs:
 
       - name: Measure both
         run: |
-          build_tools="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)"
-          android_jar="$(ls -d "$ANDROID_HOME"/platforms/android-*/android.jar | sort -V | tail -1)"
-          python3 .github/scripts/size_results.py --build-tools "$build_tools" --android-jar "$android_jar" \
-            --out "$RUNNER_TEMP/size-head.json" sdk=sdk/build/outputs/aar/sdk-release.aar
-          python3 .github/scripts/size_results.py --build-tools "$build_tools" --android-jar "$android_jar" \
-            --out "$RUNNER_TEMP/size-base.json" sdk="$RUNNER_TEMP/base/sdk/build/outputs/aar/sdk-release.aar"
+          python3 .github/scripts/size_results.py --out "$RUNNER_TEMP/size-head.json" sdk=sdk/build/outputs/aar/sdk-release.aar
+          python3 .github/scripts/size_results.py --out "$RUNNER_TEMP/size-base.json" sdk="$RUNNER_TEMP/base/sdk/build/outputs/aar/sdk-release.aar"
 
       - name: Report
         id: report
@@ -339,10 +335,7 @@ jobs:
 
       - name: Collect the results
         run: |
-          build_tools="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)"
-          android_jar="$(ls -d "$ANDROID_HOME"/platforms/android-*/android.jar | sort -V | tail -1)"
-          python3 .github/scripts/size_results.py --build-tools "$build_tools" --android-jar "$android_jar" \
-            --out "$RUNNER_TEMP/size.json" sdk=sdk/build/outputs/aar/sdk-release.aar
+          python3 .github/scripts/size_results.py --out "$RUNNER_TEMP/size.json" sdk=sdk/build/outputs/aar/sdk-release.aar
           python3 .github/scripts/benchmark_results.py "$RUNNER_TEMP/rounds/head" "$RUNNER_TEMP/timing.json"
           python3 -c 'import json, sys; json.dump(json.load(open(sys.argv[1])) + json.load(open(sys.argv[2])), open(sys.argv[3], "w"))' \
             "$RUNNER_TEMP/size.json" "$RUNNER_TEMP/timing.json" "$RUNNER_TEMP/all.json"

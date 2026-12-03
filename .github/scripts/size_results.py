@@ -6,10 +6,12 @@ For each AAR: its size, and its classes.jar converted with d8 (release, the SDK'
 class count and method reference count come from the dex header. Every value is exact, so a re-run gives the same
 numbers.
 
-usage: size_results.py --build-tools DIR --android-jar FILE --out FILE NAME=AAR [NAME=AAR ...]
+usage: size_results.py [--build-tools DIR] [--android-jar FILE] --out FILE NAME=AAR [NAME=AAR ...]
+Both tools default to the newest ones under $ANDROID_HOME.
 """
 
 import argparse
+import glob
 import json
 import os
 import re
@@ -49,15 +51,28 @@ def measure(name, aar, build_tools, android_jar, min_api):
     ]
 
 
+def newest(pattern):
+    """The path matching the pattern whose version numbers sort last, or None when nothing matches."""
+    def version(path):
+        return [int(n) for n in re.findall(r"\d+", path)]
+    matches = sorted(glob.glob(pattern), key=version)
+    return matches[-1] if matches else None
+
+
 def main():
     """Parses the arguments and writes the entries of every AAR to the output file."""
     parser = argparse.ArgumentParser(description=__doc__.strip().splitlines()[0])
-    parser.add_argument("--build-tools", required=True, help="Android build-tools directory with d8 and dexdump")
-    parser.add_argument("--android-jar", required=True, help="android.jar to resolve platform classes against")
+    sdk = os.environ.get("ANDROID_HOME", "")
+    parser.add_argument("--build-tools", default=newest(os.path.join(sdk, "build-tools", "*")),
+                        help="Android build-tools directory with d8 and dexdump")
+    parser.add_argument("--android-jar", default=newest(os.path.join(sdk, "platforms", "android-*", "android.jar")),
+                        help="android.jar to resolve platform classes against")
     parser.add_argument("--min-api", type=int, default=21)
     parser.add_argument("--out", required=True)
     parser.add_argument("aars", nargs="+", help="NAME=path/to/release.aar")
     args = parser.parse_args()
+    if not args.build_tools or not args.android_jar:
+        sys.exit("size_results: no build-tools or android.jar found; set ANDROID_HOME or pass --build-tools and --android-jar")
     entries = []
     for spec in args.aars:
         name, _, aar = spec.partition("=")
