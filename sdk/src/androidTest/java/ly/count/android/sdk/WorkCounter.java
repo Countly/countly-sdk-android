@@ -12,7 +12,8 @@ import java.util.concurrent.atomic.AtomicLong;
 /**
  * Counts the storage work the SDK does through the SharedPreferences of a wrapped context: how many edits it saves and how
  * many bytes they hold. Byte counts read every run of digits as one character, so timestamps, hours and durations do not
- * change them from run to run while a new field or a rewritten queue does.
+ * change them from run to run while a new field or a rewritten queue does. It also counts the immediate requests the SDK
+ * sends outside its request queue, such as the behavior settings fetch and the health check.
  * <p>
  * Only storage reached through the config's context is counted, which is CountlyStore's. The preferences of a generated
  * device ID go through the application context, which has to stay the real Application for lifecycle callbacks, so
@@ -22,6 +23,7 @@ final class WorkCounter {
 
     final AtomicInteger writes = new AtomicInteger();
     final AtomicLong bytesWritten = new AtomicLong();
+    final AtomicInteger immediateRequests = new AtomicInteger();
 
     /**
      * A context whose SharedPreferences report to this counter. The application context it hands out stays the real one,
@@ -36,6 +38,41 @@ final class WorkCounter {
             public SharedPreferences getSharedPreferences(String name, int mode) {
                 return new CountingPreferences(super.getSharedPreferences(name, mode));
             }
+        };
+    }
+
+    /**
+     * An immediate request generator that counts every request sent with networking on and passes it to the SDK's own
+     * request makers, so the requests still go out as they would without the counter.
+     *
+     * @return the counting generator
+     */
+    ImmediateRequestGenerator immediateRequestGenerator() {
+        return new ImmediateRequestGenerator() {
+            @Override
+            public ImmediateRequestI CreateImmediateRequestMaker() {
+                return counted(new ImmediateRequestMaker());
+            }
+
+            @Override
+            public ImmediateRequestI CreatePreflightRequestMaker() {
+                return counted(new PreflightRequestMaker());
+            }
+        };
+    }
+
+    /**
+     * A request maker that counts each request sent with networking on before handing it to the real maker.
+     *
+     * @param maker the real maker
+     * @return the counting maker
+     */
+    private ImmediateRequestI counted(ImmediateRequestI maker) {
+        return (requestData, customEndpoint, cp, requestShouldBeDelayed, networkingIsEnabled, callback, log) -> {
+            if (networkingIsEnabled) {
+                immediateRequests.incrementAndGet();
+            }
+            maker.doWork(requestData, customEndpoint, cp, requestShouldBeDelayed, networkingIsEnabled, callback, log);
         };
     }
 

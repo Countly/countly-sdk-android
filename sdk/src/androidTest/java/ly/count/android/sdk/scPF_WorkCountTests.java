@@ -1,21 +1,39 @@
 package ly.count.android.sdk;
 
+import android.util.Log;
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.OutputStreamWriter;
+import java.io.Writer;
+import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicInteger;
+import okhttp3.mockwebserver.Dispatcher;
+import okhttp3.mockwebserver.MockResponse;
+import okhttp3.mockwebserver.MockWebServer;
+import okhttp3.mockwebserver.RecordedRequest;
 import org.junit.After;
+import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
 /**
- * The work each request scenario costs the host app, counted exactly: storage edits the SDK saves and their size, and the
- * requests it queues and their size. Sizes count every run of digits as one byte, so values that change from run to run
- * keep the counts fixed. Each scenario's counts must equal sdk/api/performance/[scenario].json; more work fails the test,
- * and so does less, so the record stays exact. A deliberate change: run the connected tests, then
- * ./gradlew :sdk:requestsUpdate, and check the difference.
+ * The work each scenario costs the host app, counted exactly: the storage edits the SDK saves and their size, the requests
+ * left in its queue and their size, and the requests it sends. Sizes count every run of digits as one byte, so values that
+ * change from run to run keep the counts fixed. Each test writes its counts to work-[scenario].json in the additional test
+ * output directory, in the result format every Countly SDK uses; CI runs these tests for the base and the head of a pull
+ * request and fails on any count that grew.
  */
 @RunWith(AndroidJUnit4.class)
 public class scPF_WorkCountTests {
+
+    private static final String TAG = "WorkCounts";
+    private static final int DRAINED_REQUESTS = 100;
 
     @Before
     public void setUp() {
@@ -31,79 +49,159 @@ public class scPF_WorkCountTests {
 
     @Test
     public void parity() throws Exception {
-        assertWork(RequestScenarios.PARITY);
+        countScenario(RequestScenarios.PARITY);
     }
 
     @Test
     public void views() throws Exception {
-        assertWork(RequestScenarios.VIEWS);
+        countScenario(RequestScenarios.VIEWS);
     }
 
     @Test
     public void crash() throws Exception {
-        assertWork(RequestScenarios.CRASH);
+        countScenario(RequestScenarios.CRASH);
     }
 
     @Test
     public void consent() throws Exception {
-        assertWork(RequestScenarios.CONSENT);
+        countScenario(RequestScenarios.CONSENT);
     }
 
     @Test
     public void deviceId() throws Exception {
-        assertWork(RequestScenarios.DEVICE_ID);
+        countScenario(RequestScenarios.DEVICE_ID);
     }
 
     /**
-     * Runs a scenario on a new SDK instance whose storage is counted and compares the counts with the scenario's record.
+     * A request queue filled while offline and sent once a server answers: each request sent rewrites the stored queue.
+     * Health checks and behavior setting updates are off, so only the queue talks to the server.
+     *
+     * @throws Exception when the server cannot start or the queue does not drain
+     */
+    @Test
+    public void queueDrain() throws Exception {
+        MockWebServer server = new MockWebServer();
+        server.setDispatcher(new Dispatcher() {
+            @NonNull @Override public MockResponse dispatch(@NonNull RecordedRequest request) {
+                return new MockResponse().setResponseCode(200).setHeader("Content-Type", "application/json").setBody("{\"result\":\"Success\"}");
+            }
+        });
+        server.start();
+        try {
+            String[] queued = new String[DRAINED_REQUESTS];
+            for (int i = 0; i < DRAINED_REQUESTS; i++) {
+                queued[i] = "app_key=parity-app-key&device_id=parity-device-001&scenario=queue_drain&index=" + i;
+            }
+            TestUtils.getCountlyStore().replaceRequests(queued);
+            String url = server.url("/").toString();
+            CountlyConfig config = RequestScenarios.config()
+                .setServerURL(url.substring(0, url.length() - 1))
+                .disableHealthCheck()
+                .disableSDKBehaviorSettingsUpdates();
+            count("queue_drain", config, countly -> {
+                countly.requestQueue().attemptToSendStoredRequests();
+                waitUntilQueueEmpty();
+            }, server);
+        } finally {
+            server.shutdown();
+        }
+    }
+
+    /**
+     * Counts one of the shared request scenarios.
      *
      * @param scenario the scenario
-     * @throws Exception when the scenario is interrupted or the record cannot be read
+     * @throws Exception when the scenario is interrupted or the counts cannot be written
      */
-    private void assertWork(RequestScenarios.Scenario scenario) throws Exception {
+    private void countScenario(RequestScenarios.Scenario scenario) throws Exception {
+        count(scenario.name.replace('-', '_'), scenario.config(), scenario.calls, null);
+    }
+
+    /**
+     * Runs calls on a new SDK instance whose storage and immediate requests are counted, then writes the counts.
+     *
+     * @param scenario scenario name, the first part of each metric name
+     * @param config the init config, which gets the counting context and fixed ID generators
+     * @param calls the calls to count
+     * @param server the server the queue is sent to, whose received requests count as sent, or null when there is none
+     * @throws Exception when the calls are interrupted or the counts cannot be written
+     */
+    private void count(String scenario, CountlyConfig config, RequestScenarios.Calls calls, @Nullable MockWebServer server) throws Exception {
         WorkCounter counter = new WorkCounter();
-        CountlyConfig config = scenario.config();
         config.setContext(counter.wrap(TestUtils.getApplication()));
+        config.immediateRequestGenerator = counter.immediateRequestGenerator();
         // the default IDs are random base64, whose length after JSON escaping changes from run to run
         AtomicInteger ids = new AtomicInteger();
         config.safeEventIDGenerator = () -> "work-event-" + ids.incrementAndGet();
         config.safeViewIDGenerator = () -> "work-view-" + ids.incrementAndGet();
         Countly countly = new Countly().init(config);
-        scenario.calls.run(countly);
+        calls.run(countly);
         RequestScenarios.settle(countly);
 
-        int writes = counter.writes.get();
-        long bytesWritten = counter.bytesWritten.get();
         String[] requests = TestUtils.getCountlyStore().getRequests();
         long requestBytes = 0;
         for (String request : requests) {
             requestBytes += WorkCounter.normalizedBytes(request);
         }
+        int sent = counter.immediateRequests.get() + (server == null ? 0 : server.getRequestCount());
         countly.halt();
 
-        String record = "[\n"
-            + metric("storage_writes", "count", writes) + ",\n"
-            + metric("storage_bytes", "bytes, digit runs as one", bytesWritten) + ",\n"
-            + metric("requests_queued", "count", requests.length) + ",\n"
-            + metric("request_bytes", "bytes, digit runs as one", requestBytes) + "\n"
-            + "]\n";
-        RequestScenarios.assertRecord("performance", scenario.name, record, "the work counts of the " + scenario.name + " scenario", "explain the change in the pull request");
+        write(scenario, "[\n"
+            + metric(scenario + ".storage_writes", "", counter.writes.get()) + ",\n"
+            + metric(scenario + ".storage_bytes", "bytes", counter.bytesWritten.get()) + ",\n"
+            + metric(scenario + ".requests_queued", "", requests.length) + ",\n"
+            + metric(scenario + ".request_bytes", "bytes", requestBytes) + ",\n"
+            + metric(scenario + ".requests_sent", "", sent) + "\n"
+            + "]\n");
     }
 
     /**
-     * One entry of a work count record, in the result format every SDK uses: metric, unit, which direction is better, value.
+     * Waits until the stored request queue is empty.
+     *
+     * @throws InterruptedException when waiting is interrupted
+     */
+    private static void waitUntilQueueEmpty() throws InterruptedException {
+        long started = System.currentTimeMillis();
+        while (TestUtils.getCountlyStore().getRequests().length > 0) {
+            if (System.currentTimeMillis() - started > 30_000) {
+                Assert.fail("the request queue did not drain in 30 seconds");
+            }
+            Thread.sleep(50);
+        }
+    }
+
+    /**
+     * Logs the counts and writes them to work-[scenario].json in the additional test output directory, when the runner
+     * was given one.
+     *
+     * @param scenario scenario name
+     * @param counts the counts as a JSON array
+     * @throws IOException when the file cannot be written
+     */
+    private static void write(String scenario, String counts) throws IOException {
+        Log.i(TAG, scenario + " " + counts);
+        String directory = InstrumentationRegistry.getArguments().getString("additionalTestOutputDir");
+        if (directory == null) {
+            return;
+        }
+        File folder = new File(directory);
+        if (!folder.isDirectory() && !folder.mkdirs()) {
+            throw new IOException("could not create " + folder);
+        }
+        try (Writer out = new OutputStreamWriter(new FileOutputStream(new File(folder, "work-" + scenario + ".json")), StandardCharsets.UTF_8)) {
+            out.write(counts);
+        }
+    }
+
+    /**
+     * One entry in the result format every SDK uses: metric, unit, which direction is better, value.
      *
      * @param name metric name
-     * @param unit unit of the value
+     * @param unit unit of the value, empty for a count
      * @param value measured value
      * @return the entry as indented JSON
      */
-    private String metric(String name, String unit, long value) {
-        return "  {\n"
-            + "    \"better\": \"lower\",\n"
-            + "    \"metric\": \"" + name + "\",\n"
-            + "    \"unit\": \"" + unit + "\",\n"
-            + "    \"value\": " + value + "\n"
-            + "  }";
+    private static String metric(String name, String unit, long value) {
+        return "  {\"metric\": \"" + name + "\", \"unit\": \"" + unit + "\", \"better\": \"lower\", \"value\": " + value + "}";
     }
 }

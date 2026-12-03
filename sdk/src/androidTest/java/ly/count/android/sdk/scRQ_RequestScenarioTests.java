@@ -1,6 +1,11 @@
 package ly.count.android.sdk;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -11,6 +16,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 import org.json.JSONTokener;
 import org.junit.After;
+import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -79,7 +85,40 @@ public class scRQ_RequestScenarioTests {
         Countly countly = new Countly().init(scenario.config());
         scenario.calls.run(countly);
         RequestScenarios.settle(countly);
-        RequestScenarios.assertRecord("requests", name, report(TestUtils.getCurrentRQ()), "the requests of the " + name + " scenario", "add a line to CHANGELOG.md");
+        String current = report(TestUtils.getCurrentRQ());
+        String committed = committed(name);
+        if (!committed.equals(current)) {
+            // test reports drop the leading spaces of each line, so the JSON is printed behind a prefix requestsUpdate removes
+            StringBuilder printed = new StringBuilder();
+            for (String line : current.split("\n")) {
+                printed.append("| ").append(line).append("\n");
+            }
+            Assert.fail("the requests of the " + name + " scenario differ from sdk/api/requests/" + name + ".json. If that is deliberate, run ./gradlew :sdk:requestsUpdate, check the difference and add a line to CHANGELOG.md.\n"
+                + "----- " + name + ".json -----\n" + printed + "----- end -----");
+        }
+    }
+
+    /**
+     * The committed record of a scenario, from the androidTest assets that sdk/api/ provides.
+     *
+     * @param name scenario name
+     * @return file content, or a note that it is missing
+     * @throws IOException when the asset cannot be read
+     */
+    private String committed(String name) throws IOException {
+        String path = "requests/" + name + ".json";
+        if (!Arrays.asList(InstrumentationRegistry.getInstrumentation().getContext().getAssets().list("requests")).contains(name + ".json")) {
+            return "(no sdk/api/" + path + ")\n";
+        }
+        try (InputStream in = InstrumentationRegistry.getInstrumentation().getContext().getAssets().open(path)) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buffer = new byte[8192];
+            int read;
+            while ((read = in.read(buffer)) != -1) {
+                out.write(buffer, 0, read);
+            }
+            return new String(out.toByteArray(), StandardCharsets.UTF_8).replace("\r\n", "\n");
+        }
     }
 
     /**

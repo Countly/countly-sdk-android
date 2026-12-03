@@ -1,10 +1,5 @@
 package ly.count.android.sdk;
 
-import androidx.test.platform.app.InstrumentationRegistry;
-import java.io.ByteArrayOutputStream;
-import java.io.IOException;
-import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -169,57 +164,6 @@ final class RequestScenarios {
             }
         }
         Assert.fail("the request queue kept changing for 10 seconds");
-    }
-
-    /**
-     * Compares a record with the one committed under sdk/api/[folder]/[name].json and fails with the current record when they
-     * differ. The failure prints the record in a block ./gradlew :sdk:requestsUpdate writes back to sdk/api/.
-     *
-     * @param folder folder under sdk/api/
-     * @param name record name, the file name without .json
-     * @param current the record this run produced
-     * @param what what the record describes, for the failure message
-     * @param also what else a deliberate change needs, for the failure message
-     * @throws IOException when the committed record cannot be read
-     */
-    static void assertRecord(String folder, String name, String current, String what, String also) throws IOException {
-        String path = folder + "/" + name + ".json";
-        String committed = committedRecord(folder, name);
-        if (committed.equals(current)) {
-            return;
-        }
-        // test reports drop the leading spaces of each line, so the JSON is printed behind a prefix requestsUpdate removes
-        StringBuilder printed = new StringBuilder();
-        for (String line : current.split("\n")) {
-            printed.append("| ").append(line).append("\n");
-        }
-        Assert.fail(what + " differ from sdk/api/" + path + ". If that is deliberate, run ./gradlew :sdk:requestsUpdate, check the difference and " + also + ".\n"
-            + "----- " + path + " -----\n" + printed + "----- end -----");
-    }
-
-    /**
-     * A committed record, from the androidTest assets that sdk/api/ provides.
-     *
-     * @param folder folder under sdk/api/
-     * @param name record name
-     * @return file content, or a note that it is missing
-     * @throws IOException when the asset cannot be read
-     */
-    private static String committedRecord(String folder, String name) throws IOException {
-        String path = folder + "/" + name + ".json";
-        String[] listed = InstrumentationRegistry.getInstrumentation().getContext().getAssets().list(folder);
-        if (listed == null || !Arrays.asList(listed).contains(name + ".json")) {
-            return "(no sdk/api/" + path + ")\n";
-        }
-        try (InputStream in = InstrumentationRegistry.getInstrumentation().getContext().getAssets().open(path)) {
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            byte[] buffer = new byte[8192];
-            int read;
-            while ((read = in.read(buffer)) != -1) {
-                out.write(buffer, 0, read);
-            }
-            return new String(out.toByteArray(), StandardCharsets.UTF_8).replace("\r\n", "\n");
-        }
     }
 
     /**
