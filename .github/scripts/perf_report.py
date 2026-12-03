@@ -121,6 +121,59 @@ def compare_timed(name, base, head, threshold):
     return row, verdict == worse
 
 
+def human(value, unit):
+    """A value in the unit a reader thinks in: kB above ten thousand bytes, MB above a thousand kB, ms and us for ns."""
+    if unit == "bytes" and abs(value) >= 10000:
+        return f"{value / 1000:,.1f} kB"
+    if unit == "KB" and abs(value) >= 1000:
+        return f"{value / 1000:,.1f} MB"
+    if unit == "ns" and abs(value) >= 1000000:
+        return f"{value / 1000000:,.2f} ms"
+    if unit == "ns" and abs(value) >= 1000:
+        return f"{value / 1000:,.0f} \u00b5s"
+    return number(value, unit)
+
+
+def inferences(base, head, args):
+    """Plain sentences for the top of the report: what changed beyond noise, by how much, and what did not."""
+    versus = f"({args.head_label} vs {args.base_label})"
+    changed, unchanged, only_head = [], [], []
+    for name, entry in head.items():
+        unit = entry.get("unit", "")
+        if name not in base:
+            value = entry["value"] if "value" in entry else statistics.median(entry["values"])
+            only_head.append(f"{name} {human(value, unit)}")
+            continue
+        if "value" in entry:
+            delta = entry["value"] - base[name]["value"]
+            if delta == 0:
+                unchanged.append(name)
+            else:
+                word = "more" if delta > 0 else "less"
+                changed.append(f"{name}: {human(abs(delta), unit)} {word} {versus}")
+            continue
+        ratios = [h / b for b, h in zip(base[name]["values"], entry["values"]) if b]
+        if not ratios:
+            continue
+        low, high = bootstrap_interval(ratios, name)
+        worse_low, worse_high = sorted((worse_ratio(entry, low), worse_ratio(entry, high)))
+        if worse_low <= args.threshold / 100 and worse_high >= -args.threshold / 100:
+            unchanged.append(name)
+            continue
+        delta = statistics.median(entry["values"]) - statistics.median(base[name]["values"])
+        word = "slower" if unit in TIME_UNITS and delta > 0 else "faster" if unit in TIME_UNITS else "higher" if delta > 0 else "lower"
+        changed.append(f"{name}: about {human(abs(delta), unit)} {word}, {percent(statistics.median(ratios) - 1)} {versus}")
+    lines = ["**What this means**", ""]
+    lines += [f"- {line}" for line in changed]
+    if only_head:
+        lines.append(f"- Only measured in {args.head_label}: " + ", ".join(only_head) + ".")
+    if unchanged:
+        lines.append("- No change beyond noise in: " + ", ".join(unchanged) + ".")
+    if len(lines) == 2:
+        lines.append("- Nothing to compare.")
+    return lines + [""]
+
+
 def history(head):
     """The head's results in github-action-benchmark's customSmallerIsBetter form, lower-is-better metrics only."""
     out = []
@@ -162,6 +215,7 @@ def main():
             value = entry["value"] if n in exact else statistics.median(entry["values"])
             lines.append(f"| {n} | {number(value, entry.get('unit', ''))} |")
     else:
+        lines += inferences(base, head, args)
         if exact:
             lines += [f"| Exact count | {args.base_label} | {args.head_label} | Change | Verdict |", "| --- | --- | --- | --- | --- |"]
             for n in exact:
