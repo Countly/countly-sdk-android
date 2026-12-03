@@ -1,14 +1,8 @@
 package ly.count.android.sdk;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
-import androidx.test.platform.app.InstrumentationRegistry;
-import java.io.ByteArrayOutputStream;
-import java.io.IOException;
-import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeSet;
@@ -17,7 +11,6 @@ import org.json.JSONException;
 import org.json.JSONObject;
 import org.json.JSONTokener;
 import org.junit.After;
-import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -37,20 +30,6 @@ public class scRQ_RequestScenarioTests {
     private static final List<String> JSON_PARAMS = Arrays.asList("events", "metrics", "user_details", "crash", "consent", "hc");
     private static final List<String> MASKED_EVENT_FIELDS = Arrays.asList("timestamp", "hour", "dow", "id", "pvid", "cvid", "peid");
     private static final List<String> MASKED_CRASH_FIELDS = Arrays.asList("_error", "_run", "_os", "_os_version", "_resolution", "_density", "_locale", "_device", "_device_type", "_manufacturer", "_cpu", "_opengl", "_ram_current", "_ram_total", "_disk_current", "_disk_total", "_bat", "_orientation", "_root", "_online", "_muted", "_background");
-    private static final int MAX_INT = 2147483647;
-
-    /**
-     * The calls of a scenario.
-     */
-    private interface Scenario {
-        /**
-         * Makes the calls of the scenario.
-         *
-         * @param countly the initialized SDK
-         * @throws InterruptedException when waiting for the SDK is interrupted
-         */
-        void run(Countly countly) throws InterruptedException;
-    }
 
     @Before
     public void setUp() {
@@ -66,197 +45,41 @@ public class scRQ_RequestScenarioTests {
 
     @Test
     public void parity() throws Exception {
-        assertRequests("parity", config(), countly -> {
-            countly.sessions().beginSession();
-            countly.events().recordEvent("purchase", paritySegmentation(), 2, 9.99, 5);
-            Map<String, Object> properties = new HashMap<>();
-            properties.put("name", "John Doe");
-            properties.put("username", "john_d");
-            properties.put("email", "john@example.com");
-            properties.put("organization", "Countly");
-            properties.put("phone", "1234567890");
-            properties.put("picture", "https://example.com/picture.jpg");
-            properties.put("gender", "M");
-            properties.put("byear", 1980);
-            properties.put("tier", "gold");
-            properties.put("age", 30);
-            countly.userProfile().setProperties(properties);
-            countly.userProfile().save();
-            // a session update reports elapsed seconds, so at least one has to pass for it to be sent
-            Thread.sleep(1100);
-            countly.sessions().updateSession();
-            countly.sessions().endSession();
-        });
+        assertRequests(RequestScenarios.PARITY);
     }
 
     @Test
     public void views() throws Exception {
-        assertRequests("views", config(), countly -> {
-            countly.sessions().beginSession();
-            Map<String, Object> segmentation = new HashMap<>();
-            segmentation.put("source", "scenario");
-            countly.views().startView("Home", segmentation);
-            countly.views().stopViewWithName("Home");
-            countly.views().startView("Settings");
-            countly.sessions().endSession();
-        });
+        assertRequests(RequestScenarios.VIEWS);
     }
 
     @Test
     public void crash() throws Exception {
-        assertRequests("crash", config(), countly -> {
-            countly.crashes().addCrashBreadcrumb("breadcrumb one");
-            Map<String, Object> segmentation = new HashMap<>();
-            segmentation.put("tier", "gold");
-            countly.crashes().recordHandledException(new Exception("parity crash"), segmentation);
-        });
+        assertRequests(RequestScenarios.CRASH);
     }
 
     @Test
     public void consent() throws Exception {
-        assertRequests("consent", config().setRequiresConsent(true), countly -> {
-            countly.consent().giveConsent(new String[] { "sessions", "events" });
-            countly.sessions().beginSession();
-            countly.events().recordEvent("consented");
-            settle(countly);
-            countly.consent().removeConsent(new String[] { "events" });
-            countly.events().recordEvent("not_consented");
-            countly.sessions().endSession();
-        });
+        assertRequests(RequestScenarios.CONSENT);
     }
 
     @Test
     public void deviceId() throws Exception {
-        assertRequests("device-id", config(), countly -> {
-            countly.sessions().beginSession();
-            countly.deviceId().changeWithMerge("parity-device-002");
-            countly.events().recordEvent("after_merge");
-            settle(countly);
-            countly.deviceId().changeWithoutMerge("parity-device-003");
-            countly.events().recordEvent("after_new_id");
-            countly.sessions().endSession();
-        });
-    }
-
-    /**
-     * The init config every scenario starts from: manual sessions, the parity device ID and fixed device metrics.
-     *
-     * @return config
-     */
-    private CountlyConfig config() {
-        CountlyConfig config = new CountlyConfig(TestUtils.getApplication(), "parity-app-key", "https://parity.example")
-            .setDeviceId("parity-device-001")
-            .enableManualSessionControl()
-            .setTrackOrientationChanges(false)
-            .setLoggingEnabled(true);
-        config.metricProviderOverride = new MockedMetricProvider();
-        return config;
-    }
-
-    /**
-     * The event segmentation of the parity scenario, with one value of every type.
-     *
-     * @return segmentation
-     */
-    private Map<String, Object> paritySegmentation() {
-        Map<String, Object> segmentation = new HashMap<>();
-        segmentation.put("nar", "uto");
-        segmentation.put("sasuke", MAX_INT);
-        segmentation.put("sakura", false);
-        segmentation.put("itachi", Double.MAX_VALUE);
-        segmentation.put("kakaski", Double.MIN_VALUE);
-        segmentation.put("hashirama", -MAX_INT);
-        Map<String, Object> tobi = new HashMap<>();
-        tobi.put("obito", "uchiha");
-        tobi.put("zetsu", "white");
-        segmentation.put("tobi", tobi);
-        segmentation.put("stringList", Arrays.asList("value1", "value2", "value3"));
-        segmentation.put("intList", Arrays.asList(1, 2, 3));
-        segmentation.put("doubleList", Arrays.asList(1.1, 2.2, 3.3));
-        segmentation.put("boolList", Arrays.asList(true, false, true));
-        segmentation.put("mixedList", Arrays.asList("value1", 2, 3.3, true));
-        List<Map<String, Object>> mapList = new ArrayList<>();
-        for (int i = 1; i <= 3; i++) {
-            Map<String, Object> entry = new HashMap<>();
-            entry.put("key1", "value" + i);
-            entry.put("key2", i + 1);
-            mapList.add(entry);
-        }
-        segmentation.put("mapList", mapList);
-        return segmentation;
-    }
-
-    /**
-     * Moves the recorded events into the request queue and waits until the queue stops growing, so that what the calls
-     * before queued stays apart from what follows.
-     *
-     * @param countly the SDK
-     * @throws InterruptedException when waiting is interrupted
-     */
-    private void settle(Countly countly) throws InterruptedException {
-        countly.moduleRequestQueue.sendEventsIfNeeded(true);
-        int count = -1;
-        long quietSince = System.currentTimeMillis();
-        long started = quietSince;
-        while (System.currentTimeMillis() - started < 10_000) {
-            Thread.sleep(50);
-            int queued = TestUtils.getCountlyStore().getRequests().length;
-            if (queued != count) {
-                count = queued;
-                quietSince = System.currentTimeMillis();
-            } else if (System.currentTimeMillis() - quietSince > 500) {
-                return;
-            }
-        }
-        Assert.fail("the request queue kept changing for 10 seconds");
+        assertRequests(RequestScenarios.DEVICE_ID);
     }
 
     /**
      * Runs a scenario on a new SDK instance and compares the requests it queued with the record of the scenario.
      *
-     * @param name scenario name, the record file name without .json
-     * @param config init config
-     * @param scenario the calls
+     * @param scenario the scenario
      * @throws Exception when the record cannot be read or the requests cannot be parsed
      */
-    private void assertRequests(String name, CountlyConfig config, Scenario scenario) throws Exception {
-        Countly countly = new Countly().init(config);
-        scenario.run(countly);
-        settle(countly);
-        String current = report(TestUtils.getCurrentRQ());
-        String committed = committed(name);
-        if (!committed.equals(current)) {
-            // test reports drop the leading spaces of each line, so the JSON is printed behind a prefix requestsUpdate removes
-            StringBuilder printed = new StringBuilder();
-            for (String line : current.split("\n")) {
-                printed.append("| ").append(line).append("\n");
-            }
-            Assert.fail("the requests of the " + name + " scenario differ from sdk/api/requests/" + name + ".json. If that is deliberate, run ./gradlew :sdk:requestsUpdate, check the difference and add a line to CHANGELOG.md.\n"
-                + "----- " + name + ".json -----\n" + printed + "----- end -----");
-        }
-    }
-
-    /**
-     * The committed record of a scenario, from the androidTest assets that sdk/api/ provides.
-     *
-     * @param name scenario name
-     * @return file content, or a note that it is missing
-     * @throws IOException when the asset cannot be read
-     */
-    private String committed(String name) throws IOException {
-        String path = "requests/" + name + ".json";
-        if (!Arrays.asList(InstrumentationRegistry.getInstrumentation().getContext().getAssets().list("requests")).contains(name + ".json")) {
-            return "(no sdk/api/" + path + ")\n";
-        }
-        try (InputStream in = InstrumentationRegistry.getInstrumentation().getContext().getAssets().open(path)) {
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            byte[] buffer = new byte[8192];
-            int read;
-            while ((read = in.read(buffer)) != -1) {
-                out.write(buffer, 0, read);
-            }
-            return new String(out.toByteArray(), StandardCharsets.UTF_8).replace("\r\n", "\n");
-        }
+    private void assertRequests(RequestScenarios.Scenario scenario) throws Exception {
+        String name = scenario.name;
+        Countly countly = new Countly().init(scenario.config());
+        scenario.calls.run(countly);
+        RequestScenarios.settle(countly);
+        RequestScenarios.assertRecord("requests", name, report(TestUtils.getCurrentRQ()), "the requests of the " + name + " scenario", "add a line to CHANGELOG.md");
     }
 
     /**
