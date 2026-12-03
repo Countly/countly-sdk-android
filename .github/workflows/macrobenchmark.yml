@@ -1,9 +1,10 @@
 # What the SDK costs an app, measured from outside (macro benchmarking).
 #
 # The benchmark-host app is built twice, with the SDK started in Application.onCreate and without the SDK at all. The
-# sdk-macrobenchmark test cold starts each, interleaved round by round (without, with, then with, without), and records
-# the time to the first frame and the memory once started. The report gives the difference as the SDK's cost, beside
-# the size the SDK adds to the minified app.
+# sdk-macrobenchmark tests run against each, interleaved round by round (without, with, then with, without): cold starts
+# (time to the first frame, the time Countly.init holds the main thread, memory once started), cold starts after a long
+# time offline with a full request queue, and frame times while moving between two screens with view tracking on. The
+# report gives the difference as the SDK's cost, beside the size the SDK adds to the minified app.
 #
 # It runs on the GitHub emulator nightly, on demand, and on pull requests that change the macro benchmark itself.
 # A real phone of the Countly Device Farm runs it on demand only (device: phone): the farm's phone blocks cold starts
@@ -51,7 +52,11 @@ jobs:
     name: App impact on the emulator
     if: github.event_name != 'workflow_dispatch' || inputs.device == 'emulator'
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
+    env:
+      # three macro tests per run, each recompiling the host, so fewer rounds and a longer limit per run than the phone
+      ROUNDS: 3
+      RUN_TIMEOUT: 900
     outputs:
       chart: Countly Android SDK app impact (emulator)
     steps:
