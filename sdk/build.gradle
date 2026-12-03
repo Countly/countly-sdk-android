@@ -89,6 +89,8 @@ dependencies {
 
   androidTestImplementation "org.mockito:mockito-android:${mockitoVersion}"
   androidTestImplementation "com.squareup.okhttp3:mockwebserver:5.5.1"
+  // LeakAuditListener, the leak audit in .github/workflows/performance.yml
+  androidTestImplementation 'com.squareup.leakcanary:leakcanary-android-instrumentation:2.14'
 }
 
 // After a deliberate change to the requests the SDK queues or the work it does: run the connected tests, then this task,
