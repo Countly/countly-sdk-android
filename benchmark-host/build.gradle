@@ -44,4 +44,6 @@ android {
 
 dependencies {
   withSdkImplementation project(':sdk')
+  // Macrobenchmark drops the shader cache through it before each cold start on a real phone
+  implementation 'androidx.profileinstaller:profileinstaller:1.4.1'
 }
