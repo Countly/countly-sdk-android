@@ -2,7 +2,9 @@
 """Turns the androidx.benchmark JSON of each round into the result format perf_report.py reads."""
 # Each metric of each benchmark gives one entry, one median per round in round order, so perf_report.py can pair round i
 # of the base with round i of the head. A micro benchmark gives its time and allocations per call; a macro benchmark its
-# startup time and memory. The unit comes from the metric's suffix (timeNs, timeToInitialDisplayMs, memoryHeapSizeLastKb).
+# startup time, traced sections and memory, and frame times as their 50th and 90th percentiles. The unit comes from the
+# metric's suffix (timeNs, timeToInitialDisplayMs, memoryHeapSizeLastKb); a trace section's mode word (First, Sum) is
+# dropped. A frame count says how much was drawn, not how well, so it is left out.
 #
 # usage: benchmark_results.py ROUND_DIR OUT_FILE
 
@@ -14,6 +16,7 @@ import sys
 
 KNOWN = {"timeNs": ("time", "ns"), "allocationCount": ("allocations", "")}
 UNITS = {"Ns": "ns", "Ms": "ms", "Kb": "KB", "Count": ""}
+SKIPPED = {"frameCount"}
 
 
 def metric_name(key):
@@ -22,7 +25,7 @@ def metric_name(key):
         return KNOWN[key]
     for suffix, unit in UNITS.items():
         if key.endswith(suffix) and len(key) > len(suffix):
-            return key[:-len(suffix)], unit
+            return re.sub(r"(First|Sum|Min|Max|Average)$", "", key[:-len(suffix)]), unit
     return key, ""
 
 
@@ -42,8 +45,15 @@ def main():
             # the library prefixes names with the errors it was told to suppress, such as EMULATOR_
             name = re.sub(r"^(?:[A-Z][A-Z-]*_)+", "", bench["name"])
             for key, values in bench["metrics"].items():
+                if key in SKIPPED:
+                    continue
                 metric, unit = metric_name(key)
                 series.setdefault(f"{name}.{metric}", (unit, []))[1].append(values["median"])
+            for key, values in bench.get("sampledMetrics", {}).items():
+                metric, unit = metric_name(key)
+                for percentile in ("P50", "P90"):
+                    if percentile in values:
+                        series.setdefault(f"{name}.{metric}.{percentile.lower()}", (unit, []))[1].append(values[percentile])
     entries = [{"metric": name, "unit": unit, "better": "lower", "values": values} for name, (unit, values) in sorted(series.items())]
     with open(out_file, "w", encoding="utf-8") as fh:
         json.dump(entries, fh, indent=2)
