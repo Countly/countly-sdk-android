@@ -2,6 +2,9 @@ name: Static analysis
 
 on:
   pull_request:
+    paths-ignore:
+      - '**.md'
+      - LICENSE
   push:
     branches:
       - master

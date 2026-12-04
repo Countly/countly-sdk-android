@@ -28,6 +28,9 @@ on:
       - master
       - staging
       - staging-nw
+    paths-ignore:
+      - '**.md'
+      - LICENSE
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
