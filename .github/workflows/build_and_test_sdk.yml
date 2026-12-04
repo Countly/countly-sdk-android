@@ -8,6 +8,8 @@ env:
   # StrictMode's incorrect context use and unsafe intent launch detection need API 31+, and Mockito 4
   # can not mock on API 34+, so 33 is the highest level the whole suite runs on.
   API_LEVEL: 33
+  EMULATOR_TARGET: google_apis
+  EMULATOR_ARCH: x86_64
   # The connected tests are split over this many emulators; the connected job's matrix lists one index per shard.
   SHARDS: 3
 
@@ -135,14 +137,38 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
+      - name: Cache the emulator
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: avd-cache
+        with:
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+          key: avd-${{ env.API_LEVEL }}-${{ env.EMULATOR_TARGET }}-${{ env.EMULATOR_ARCH }}
+
+      - name: Create the emulator and its boot snapshot
+        if: steps.avd-cache.outputs.cache-hit != 'true'
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: ${{ env.API_LEVEL }}
+          target: ${{ env.EMULATOR_TARGET }}
+          arch: ${{ env.EMULATOR_ARCH }}
+          force-avd-creation: false
+          emulator-options: -no-window -gpu swiftshader_indirect -no-audio -no-boot-anim -camera-back none
+          disable-animations: false
+          script: echo "Generated AVD snapshot for caching."
+
       - name: Run the Android Unit Tests
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         env:
           SHARD_INDEX: ${{ matrix.shard }}
         with:
           api-level: ${{ env.API_LEVEL }}
-          target: google_apis
-          arch: x86_64
+          target: ${{ env.EMULATOR_TARGET }}
+          arch: ${{ env.EMULATOR_ARCH }}
+          force-avd-creation: false
+          # boots from the cached snapshot and leaves it unchanged
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -no-audio -no-boot-anim -camera-back none
           disable-animations: true
           script: ./gradlew sdk:connectedAndroidTest -Pandroid.testInstrumentationRunnerArguments.numShards=$SHARDS -Pandroid.testInstrumentationRunnerArguments.shardIndex=$SHARD_INDEX -Pandroid.testInstrumentationRunnerArguments.listener=ly.count.android.sdk.StrictModeAuditListener
 
