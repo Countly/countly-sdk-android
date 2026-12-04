@@ -1,0 +1,593 @@
+# What the SDK costs the apps it ships in, measured on every pull request against its base branch.
+#
+# Size: the release AARs of the SDK and of its native crash module, the dex they become and the native libraries per
+# ABI, exact counts. Growth past SIZE_ALLOWANCE percent fails the job unless
+# the pull request carries the performance-approved label, read when the job runs, so re-running it after adding the
+# label is enough.
+# Work: exact counts of what each scenario costs (storage writes and bytes, requests queued, their bytes and requests
+# sent), from scPF_WorkCountTests, run for the base SDK and the head SDK interleaved on one emulator. The base build is
+# the base branch with the head's work count tests copied in. Any count above the base's fails the job unless the pull
+# request carries the performance-approved label.
+# Call cost: the sdk-benchmark module's benchmarks, run for the base SDK and the head SDK interleaved on one emulator
+# (base, head, then head, base, for ROUNDS rounds), so both see the same emulator and the same minute. The base build
+# takes the head's benchmarks and the base's sdk/ folder; when those do not build (a new benchmark for an API the base
+# lacks), the head runs alone. Emulator timings are noisy, so this part only reports.
+# Hygiene: the whole instrumented suite with LeakCanary checking after each test; a leak through an SDK class that
+# .github/leak-allowlist.txt does not list fails the job.
+# History: every push to staging measures the head alone and adds it to the chart on the gh-pages branch. Pull requests
+# run the same step without pushing, so a broken history step shows before the merge.
+# The reports go to the job summaries and to one comment on the pull request, in the order Size, Work, Call cost, Hygiene. .github/scripts/perf_report.py, which
+# compares the results, is the same in every SDK repository.
+name: Performance
+
+on:
+  pull_request:
+    branches:
+      - master
+      - staging
+      - staging-nw
+  push:
+    branches:
+      - staging
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # a newer push to a pull request replaces its run; staging runs queue, so every merge reaches the history
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  JAVA_V: 17
+  JAVA_DIST: corretto
+  SIZE_ALLOWANCE: 2
+  WORK_ROUNDS: 2
+  ROUNDS: 8
+  HISTORY_ROUNDS: 3
+  # the StrictMode audit's emulator: x86_64 with KVM on the standard Linux runner
+  API_LEVEL: 33
+
+jobs:
+  size:
+    name: Size
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      report: ${{ steps.report.outputs.report }}
+    steps:
+      - name: Check out the SDK
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Use the Maven Central mirror
+        run: mkdir -p ~/.gradle/init.d && cp .github/scripts/maven-mirror.init.gradle ~/.gradle/init.d/
+
+      - name: Set up Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: ${{ env.JAVA_V }}
+          distribution: ${{ env.JAVA_DIST }}
+          cache: gradle
+
+      - name: Set up the Android SDK
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: platform-tools
+
+      - name: Build the head AARs
+        run: ./gradlew :sdk:assembleRelease :sdk-native:assembleRelease
+
+      # The first parent of the pull request's merge commit is the base branch it merges into.
+      - name: Build the base AARs
+        run: |
+          git worktree add "$RUNNER_TEMP/base" HEAD^1
+          cd "$RUNNER_TEMP/base"
+          ./gradlew :sdk:assembleRelease :sdk-native:assembleRelease
+
+      - name: Measure both
+        run: |
+          python3 .github/scripts/size_results.py --out "$RUNNER_TEMP/size-head.json" \
+            sdk=sdk/build/outputs/aar/sdk-release.aar native=sdk-native/build/outputs/aar/sdk-native-release.aar
+          python3 .github/scripts/size_results.py --out "$RUNNER_TEMP/size-base.json" \
+            sdk="$RUNNER_TEMP/base/sdk/build/outputs/aar/sdk-release.aar" native="$RUNNER_TEMP/base/sdk-native/build/outputs/aar/sdk-native-release.aar"
+
+      - name: Report
+        id: report
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          status=0
+          python3 .github/scripts/perf_report.py --base "$RUNNER_TEMP/size-base.json" --head "$RUNNER_TEMP/size-head.json" \
+            --title "Size of the release AARs" --allowance "$SIZE_ALLOWANCE" --gate > "$RUNNER_TEMP/size.md" || status=$?
+          cat "$RUNNER_TEMP/size.md" >> "$GITHUB_STEP_SUMMARY"
+          delimiter="EOF_$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
+          { echo "report<<$delimiter"; cat "$RUNNER_TEMP/size.md"; echo "$delimiter"; } >> "$GITHUB_OUTPUT"
+          verdict="Within the ${SIZE_ALLOWANCE}% allowance"
+          if [ "$status" -eq 1 ]; then
+            verdict="$(grep -c 'over the' "$RUNNER_TEMP/size.md") failed: grew past the ${SIZE_ALLOWANCE}% allowance"
+          fi
+          mkdir -p "$RUNNER_TEMP/ci-report-size"
+          { printf 'Size\n%s\n' "$verdict"; tail -n +3 "$RUNNER_TEMP/size.md"; } > "$RUNNER_TEMP/ci-report-size/report.md"
+          approved=false
+          if [ "$status" -eq 1 ]; then
+            approved=$(gh api "repos/$REPO/issues/$PR/labels" --jq 'any(.[]; .name == "performance-approved")')
+          fi
+          if [ "$status" -eq 1 ] && [ "$approved" = "true" ]; then
+            echo "::warning title=Size::The AAR grew past the ${SIZE_ALLOWANCE}% allowance; the performance-approved label accepts it."
+          elif [ "$status" -eq 1 ]; then
+            echo "::error title=Size::The AAR grew past the ${SIZE_ALLOWANCE}% allowance. If that is deliberate, add the performance-approved label and re-run this job."
+            echo "failed=true" >> "$GITHUB_OUTPUT"
+          elif [ "$status" -ne 0 ]; then
+            exit "$status"
+          fi
+
+      - name: Upload the CI report fragment
+        if: ${{ !cancelled() && steps.report.outcome != 'skipped' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-report-size
+          path: ${{ runner.temp }}/ci-report-size
+          if-no-files-found: ignore
+
+      - name: Fail on growth past the allowance
+        if: steps.report.outputs.failed == 'true'
+        run: exit 1
+
+  work:
+    name: Work
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      report: ${{ steps.report.outputs.report }}
+    steps:
+      - name: Check out the SDK
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Use the Maven Central mirror
+        run: mkdir -p ~/.gradle/init.d && cp .github/scripts/maven-mirror.init.gradle ~/.gradle/init.d/
+
+      - name: Set up Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: ${{ env.JAVA_V }}
+          distribution: ${{ env.JAVA_DIST }}
+          cache: gradle
+
+      - name: Set up the Android SDK
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: platform-tools
+
+      - name: Build the head tests
+        run: |
+          ./gradlew :sdk:assembleDebugAndroidTest
+          cp sdk/build/outputs/apk/androidTest/debug/sdk-debug-androidTest.apk "$RUNNER_TEMP/head.apk"
+
+      # The base branch with the head's work count tests, so both sides count the same calls the same way.
+      - name: Build the base tests
+        id: base
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/base" HEAD^1
+          tests=sdk/src/androidTest/java/ly/count/android/sdk
+          cp "$tests/scPF_WorkCountTests.java" "$tests/WorkCounter.java" "$tests/RequestScenarios.java" "$RUNNER_TEMP/base/$tests/"
+          cd "$RUNNER_TEMP/base"
+          if ./gradlew :sdk:assembleDebugAndroidTest; then
+            cp sdk/build/outputs/apk/androidTest/debug/sdk-debug-androidTest.apk "$RUNNER_TEMP/base.apk"
+            echo "apk=$RUNNER_TEMP/base.apk" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning title=Work::The head's work count tests do not build against the base SDK, so the head runs alone."
+            echo "apk=-" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Count base and head interleaved
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: ${{ env.API_LEVEL }}
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: bash .github/scripts/work_rounds.sh "${{ steps.base.outputs.apk }}" "${{ runner.temp }}/head.apk" "${{ runner.temp }}/work" "${{ env.WORK_ROUNDS }}"
+
+      - name: Report
+        id: report
+        env:
+          BASE_APK: ${{ steps.base.outputs.apk }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          tmp=$RUNNER_TEMP
+          python3 .github/scripts/work_results.py "$tmp/work/head" "$tmp/work-head.json" "$tmp/unstable-head.txt"
+          status=0
+          if [ "$BASE_APK" = "-" ]; then
+            python3 .github/scripts/perf_report.py --head "$tmp/work-head.json" --title "Work per scenario (head alone)" > "$tmp/work.md"
+            : > "$tmp/unstable-base.txt"
+          else
+            python3 .github/scripts/work_results.py "$tmp/work/base" "$tmp/work-base.json" "$tmp/unstable-base.txt"
+            python3 .github/scripts/perf_report.py --base "$tmp/work-base.json" --head "$tmp/work-head.json" \
+              --title "Work per scenario (exact, any increase fails)" --allowance 0 --gate > "$tmp/work.md" || status=$?
+          fi
+          if [ "$status" -gt 1 ]; then exit "$status"; fi
+          unstable=$(cat "$tmp/unstable-head.txt" "$tmp/unstable-base.txt")
+          changed=$(grep -E '^\| ' "$tmp/work.md" | tail -n +3 | grep -vc '| same |$' || true)
+          fold=false
+          if [ "$BASE_APK" != "-" ] && [ "$changed" -eq 0 ]; then fold=true; fi
+          {
+            sed -n '/^| /q;p' "$tmp/work.md"
+            printf 'Bytes are those of the stored and queued text, each run of digits counted as one byte, so timestamps and durations do not move them.\n\n'
+            if [ "$fold" = true ]; then printf '<details><summary>Every count</summary>\n\n'; fi
+            sed -n '/^| /,$p' "$tmp/work.md"
+            if [ "$fold" = true ]; then printf '\n</details>\n'; fi
+            if [ -n "$unstable" ]; then
+              printf '\nThese counts varied between rounds, so they are left out:\n\n%s\n' "$(sed 's/^/- /' <<< "$unstable")"
+            fi
+          } > "$tmp/work-section.md"
+          cat "$tmp/work-section.md" >> "$GITHUB_STEP_SUMMARY"
+          delimiter="EOF_$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
+          { echo "report<<$delimiter"; cat "$tmp/work-section.md"; echo "$delimiter"; } >> "$GITHUB_OUTPUT"
+          verdict="Every count the same as the base's"
+          if [ "$status" -eq 1 ]; then
+            verdict="$(grep -c 'over the' "$tmp/work.md") failed: counts above the base's"
+          elif [ "$changed" -gt 0 ]; then
+            verdict="$changed counts changed, none above the base's"
+          fi
+          mkdir -p "$tmp/ci-report-work"
+          { printf 'Work\n%s\n' "$verdict"; tail -n +3 "$tmp/work-section.md"; } > "$tmp/ci-report-work/report.md"
+          approved=false
+          if [ "$status" -eq 1 ]; then
+            approved=$(gh api "repos/$REPO/issues/$PR/labels" --jq 'any(.[]; .name == "performance-approved")')
+          fi
+          if [ "$status" -eq 1 ] && [ "$approved" = "true" ]; then
+            echo "::warning title=Work::Some work counts are above the base's; the performance-approved label accepts them."
+          elif [ "$status" -eq 1 ]; then
+            echo "::error title=Work::Some work counts are above the base's. If that is deliberate, add the performance-approved label and re-run this job."
+            echo "failed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload the CI report fragment
+        if: ${{ !cancelled() && steps.report.outcome != 'skipped' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-report-work
+          path: ${{ runner.temp }}/ci-report-work
+          if-no-files-found: ignore
+
+      - name: Upload the work counts
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: work-counts
+          path: ${{ runner.temp }}/work
+          if-no-files-found: warn
+
+      - name: Fail on counts above the base's
+        if: steps.report.outputs.failed == 'true'
+        run: exit 1
+
+  timing:
+    name: Call cost
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    outputs:
+      report: ${{ steps.report.outputs.report }}
+    steps:
+      - name: Check out the SDK
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Use the Maven Central mirror
+        run: mkdir -p ~/.gradle/init.d && cp .github/scripts/maven-mirror.init.gradle ~/.gradle/init.d/
+
+      - name: Set up Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: ${{ env.JAVA_V }}
+          distribution: ${{ env.JAVA_DIST }}
+          cache: gradle
+
+      - name: Set up the Android SDK
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: platform-tools
+
+      - name: Build the head benchmarks
+        run: |
+          ./gradlew :sdk-benchmark:assembleAndroidTest
+          cp sdk-benchmark/build/outputs/apk/androidTest/release/sdk-benchmark-release-androidTest.apk "$RUNNER_TEMP/head.apk"
+
+      # The head's benchmarks and build files with the base branch's sdk/ folder, so only the SDK differs.
+      - name: Build the base benchmarks
+        id: base
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/base" HEAD
+          cd "$RUNNER_TEMP/base"
+          rm -rf sdk
+          git checkout HEAD^1 -- sdk
+          if ./gradlew :sdk-benchmark:assembleAndroidTest; then
+            cp sdk-benchmark/build/outputs/apk/androidTest/release/sdk-benchmark-release-androidTest.apk "$RUNNER_TEMP/base.apk"
+            echo "apk=$RUNNER_TEMP/base.apk" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning title=Call cost::The head's benchmarks do not build against the base SDK, so the head runs alone."
+            echo "apk=-" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run base and head interleaved
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: ${{ env.API_LEVEL }}
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: bash .github/scripts/benchmark_rounds.sh "${{ steps.base.outputs.apk }}" "${{ runner.temp }}/head.apk" "${{ runner.temp }}/rounds" "${{ env.ROUNDS }}"
+
+      - name: Report
+        id: report
+        env:
+          BASE_APK: ${{ steps.base.outputs.apk }}
+        run: |
+          python3 .github/scripts/benchmark_results.py "$RUNNER_TEMP/rounds/head" "$RUNNER_TEMP/timing-head.json"
+          if [ "$BASE_APK" = "-" ]; then
+            python3 .github/scripts/perf_report.py --head "$RUNNER_TEMP/timing-head.json" --history "$RUNNER_TEMP/history.json" \
+              --title "Call cost on the emulator (head alone: its benchmarks do not build against the base SDK)" > "$RUNNER_TEMP/timing.md"
+          else
+            python3 .github/scripts/benchmark_results.py "$RUNNER_TEMP/rounds/base" "$RUNNER_TEMP/timing-base.json"
+            python3 .github/scripts/perf_report.py --base "$RUNNER_TEMP/timing-base.json" --head "$RUNNER_TEMP/timing-head.json" \
+              --title "Call cost on the emulator (report only, $ROUNDS rounds)" --history "$RUNNER_TEMP/history.json" > "$RUNNER_TEMP/timing.md"
+          fi
+          cat "$RUNNER_TEMP/timing.md" >> "$GITHUB_STEP_SUMMARY"
+          delimiter="EOF_$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
+          { echo "report<<$delimiter"; cat "$RUNNER_TEMP/timing.md"; echo "$delimiter"; } >> "$GITHUB_OUTPUT"
+          slower=$(grep -c '| slower |$' "$RUNNER_TEMP/timing.md" || true)
+          mkdir -p "$RUNNER_TEMP/ci-report-timing"
+          { printf 'Call cost\n%s clearly slower, report only\n' "$slower"; tail -n +3 "$RUNNER_TEMP/timing.md"; } > "$RUNNER_TEMP/ci-report-timing/report.md"
+
+      - name: Upload the CI report fragment
+        if: ${{ !cancelled() && steps.report.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-report-timing
+          path: ${{ runner.temp }}/ci-report-timing
+          if-no-files-found: ignore
+
+      - name: Upload the benchmark rounds
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: benchmark-rounds
+          path: ${{ runner.temp }}/rounds
+          if-no-files-found: warn
+
+      # The history step without the push: proves on the pull request that the staging push can store its results.
+      - name: Prepare the gh-pages branch
+        run: |
+          if ! git fetch --depth=1 origin gh-pages:gh-pages; then
+            empty_tree=$(git hash-object -t tree /dev/null)
+            git branch gh-pages "$(git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit-tree "$empty_tree" -m 'Benchmark history')"
+          fi
+
+      - name: Store the history (dry run)
+        uses: benchmark-action/github-action-benchmark@4322e5726e6334590d251fc4f92bec0efafc45dc # v1.22.2
+        with:
+          name: Countly Android SDK
+          tool: customSmallerIsBetter
+          output-file-path: ${{ runner.temp }}/history.json
+          auto-push: false
+          skip-fetch-gh-pages: true
+          fail-on-alert: false
+          comment-on-alert: false
+
+  hygiene:
+    name: Hygiene
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    outputs:
+      report: ${{ steps.check.outputs.report }}
+    steps:
+      - name: Check out the SDK
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Use the Maven Central mirror
+        run: mkdir -p ~/.gradle/init.d && cp .github/scripts/maven-mirror.init.gradle ~/.gradle/init.d/
+
+      - name: Set up Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: ${{ env.JAVA_V }}
+          distribution: ${{ env.JAVA_DIST }}
+          cache: gradle
+
+      - name: Set up the Android SDK
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: platform-tools
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      # Test results are the unit test workflow's job. Here a failing test must not stop the run, the next step judges the leaks.
+      - name: Run the SDK tests with LeakCanary
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: ${{ env.API_LEVEL }}
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: ./gradlew sdk:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.listener=ly.count.android.sdk.LeakAuditListener || true
+
+      - name: Check the leaks
+        id: check
+        run: |
+          status=0
+          python3 .github/scripts/leak_audit.py --sources sdk/src/main/java --allowlist .github/leak-allowlist.txt \
+            --verdict "$RUNNER_TEMP/leaks-verdict.txt" sdk/build/outputs/connected_android_test_additional_output > "$RUNNER_TEMP/leaks.md" || status=$?
+          { printf '### Hygiene\n\n'; cat "$RUNNER_TEMP/leaks.md"; } > "$RUNNER_TEMP/hygiene.md"
+          cat "$RUNNER_TEMP/hygiene.md" >> "$GITHUB_STEP_SUMMARY"
+          delimiter="EOF_$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
+          { echo "report<<$delimiter"; cat "$RUNNER_TEMP/hygiene.md"; echo "$delimiter"; } >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/ci-report-hygiene"
+          { printf 'Hygiene\n'; cat "$RUNNER_TEMP/leaks-verdict.txt"; tail -n +3 "$RUNNER_TEMP/hygiene.md"; } > "$RUNNER_TEMP/ci-report-hygiene/report.md"
+          exit "$status"
+
+      - name: Upload the CI report fragment
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-report-hygiene
+          path: ${{ runner.temp }}/ci-report-hygiene
+          if-no-files-found: ignore
+
+      - name: Upload the leak records
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: leak-records
+          path: sdk/build/outputs/connected_android_test_additional_output/
+          if-no-files-found: warn
+
+  history:
+    name: History
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - name: Check out the SDK
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Use the Maven Central mirror
+        run: mkdir -p ~/.gradle/init.d && cp .github/scripts/maven-mirror.init.gradle ~/.gradle/init.d/
+
+      - name: Set up Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: ${{ env.JAVA_V }}
+          distribution: ${{ env.JAVA_DIST }}
+          cache: gradle
+
+      - name: Set up the Android SDK
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: platform-tools
+
+      - name: Build the AARs and the benchmarks
+        run: ./gradlew :sdk:assembleRelease :sdk-native:assembleRelease :sdk-benchmark:assembleAndroidTest
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run the benchmarks
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: ${{ env.API_LEVEL }}
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: bash .github/scripts/benchmark_rounds.sh - sdk-benchmark/build/outputs/apk/androidTest/release/sdk-benchmark-release-androidTest.apk "${{ runner.temp }}/rounds" "${{ env.HISTORY_ROUNDS }}"
+
+      - name: Collect the results
+        run: |
+          python3 .github/scripts/size_results.py --out "$RUNNER_TEMP/size.json" \
+            sdk=sdk/build/outputs/aar/sdk-release.aar native=sdk-native/build/outputs/aar/sdk-native-release.aar
+          python3 .github/scripts/benchmark_results.py "$RUNNER_TEMP/rounds/head" "$RUNNER_TEMP/timing.json"
+          python3 -c 'import json, sys; json.dump(json.load(open(sys.argv[1])) + json.load(open(sys.argv[2])), open(sys.argv[3], "w"))' \
+            "$RUNNER_TEMP/size.json" "$RUNNER_TEMP/timing.json" "$RUNNER_TEMP/all.json"
+          python3 .github/scripts/perf_report.py --head "$RUNNER_TEMP/all.json" --title "Performance of staging" \
+            --history "$RUNNER_TEMP/history.json" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Prepare the gh-pages branch
+        run: |
+          if ! git fetch --depth=1 origin gh-pages:gh-pages; then
+            empty_tree=$(git hash-object -t tree /dev/null)
+            git branch gh-pages "$(git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit-tree "$empty_tree" -m 'Benchmark history')"
+          fi
+
+      - name: Store the history
+        uses: benchmark-action/github-action-benchmark@4322e5726e6334590d251fc4f92bec0efafc45dc # v1.22.2
+        with:
+          name: Countly Android SDK
+          tool: customSmallerIsBetter
+          output-file-path: ${{ runner.temp }}/history.json
+          github-token: ${{ github.token }}
+          auto-push: true
+          skip-fetch-gh-pages: true
+          fail-on-alert: false
+          comment-on-alert: false
+
+  comment:
+    name: Comment the performance report
+    needs: [size, work, timing, hygiene]
+    # A fork's or Dependabot's pull request only gets a read-only token, so its report stays in the job summaries.
+    if: >-
+      always() && github.event_name == 'pull_request' &&
+      (needs.size.outputs.report != '' || needs.work.outputs.report != '' ||
+       needs.timing.outputs.report != '' || needs.hygiene.outputs.report != '') &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login != 'dependabot[bot]'
+    runs-on: ubuntu-24.04
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Post or update the comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          SIZE: ${{ needs.size.outputs.report }}
+          WORK: ${{ needs.work.outputs.report }}
+          TIMING: ${{ needs.timing.outputs.report }}
+          HYGIENE: ${{ needs.hygiene.outputs.report }}
+          APP_IMPACT: 'App impact: measured by the App impact workflow on staging pushes and on pull requests that change the benchmark app.'
+        run: |
+          body=$(printf '<!-- countly-performance -->\n%s\n\n%s\n\n%s\n\n%s\n\n%s\n' \
+            "${SIZE:-Size: not measured in this run.}" "${WORK:-Work: not counted in this run.}" \
+            "${TIMING:-Call cost: not measured in this run.}" "$APP_IMPACT" "${HYGIENE:-Hygiene: not checked in this run.}")
+          id=$(gh api --paginate "repos/$REPO/issues/$PR/comments" --jq \
+            '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- countly-performance -->"))) | .id' | tail -n 1)
+          if [ -n "$id" ]; then
+            gh api --method PATCH "repos/$REPO/issues/comments/$id" -f "body=$body" > /dev/null
+          else
+            gh api --method POST "repos/$REPO/issues/$PR/comments" -f "body=$body" > /dev/null
+          fi

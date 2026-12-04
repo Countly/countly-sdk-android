@@ -1,0 +1,237 @@
+# What the SDK costs an app, measured from outside (macro benchmarking).
+#
+# The benchmark-host app is built twice, with the SDK started in Application.onCreate and without the SDK at all. The
+# sdk-macrobenchmark tests run against each, interleaved round by round (without, with, then with, without): cold starts
+# (time to the first frame, the time Countly.init holds the main thread, memory once started), cold starts after a long
+# time offline with a full request queue, and frame times while moving between two screens with view tracking on. The
+# report gives the difference as the SDK's cost, beside the size the SDK adds to the minified app.
+#
+# It runs on the GitHub emulator for every push to staging, on demand, and on pull requests that change the macro
+# benchmark or the scripts that report it. A real phone of the Countly Device Farm runs it on demand only (device:
+# phone): the farm's phone blocks cold starts that the shell launches, so it is not dependable yet. Pushes to staging
+# add the results to the gh-pages chart.
+name: App impact
+
+on:
+  push:
+    branches:
+      - staging
+  workflow_dispatch:
+    inputs:
+      device:
+        description: Where to run the macro benchmark
+        type: choice
+        options:
+          - emulator
+          - phone
+        default: emulator
+  pull_request:
+    branches:
+      - master
+      - staging
+    paths:
+      - 'benchmark-host/**'
+      - 'sdk-macrobenchmark/**'
+      - '.github/scripts/macrobenchmark_rounds.sh'
+      - '.github/scripts/instrument_run.sh'
+      - '.github/scripts/app_impact_report.sh'
+      - '.github/scripts/benchmark_results.py'
+      - '.github/scripts/perf_report.py'
+      - '.github/workflows/macrobenchmark.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  JAVA_V: 17
+  JAVA_DIST: corretto
+  ROUNDS: 5
+  API_LEVEL: 33
+
+jobs:
+  emulator:
+    name: App impact on the emulator
+    if: github.event_name != 'workflow_dispatch' || inputs.device == 'emulator'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      # three macro tests per run, each recompiling the host, so fewer rounds and a longer limit per run than the phone
+      ROUNDS: 3
+      RUN_TIMEOUT: 900
+    outputs:
+      chart: Countly Android SDK app impact (emulator)
+    steps:
+      - name: Check out the SDK
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Use the Maven Central mirror
+        run: mkdir -p ~/.gradle/init.d && cp .github/scripts/maven-mirror.init.gradle ~/.gradle/init.d/
+
+      - name: Set up Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: ${{ env.JAVA_V }}
+          distribution: ${{ env.JAVA_DIST }}
+          cache: gradle
+
+      - name: Set up the Android SDK
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: platform-tools
+
+      - name: Build both hosts and the benchmark
+        run: ./gradlew :benchmark-host:assembleWithSdkRelease :benchmark-host:assembleWithoutSdkRelease :sdk-macrobenchmark:assembleRelease
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run without and with the SDK interleaved
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        env:
+          # the library refuses to measure on an emulator unless told to; the two flavors are compared, not read as phone numbers
+          MACRO_ARGS: -e androidx.benchmark.suppressErrors EMULATOR
+        with:
+          api-level: ${{ env.API_LEVEL }}
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: bash .github/scripts/macrobenchmark_rounds.sh benchmark-host/build/outputs/apk/withSdk/release/benchmark-host-withSdk-release.apk benchmark-host/build/outputs/apk/withoutSdk/release/benchmark-host-withoutSdk-release.apk sdk-macrobenchmark/build/outputs/apk/release/sdk-macrobenchmark-release.apk "${{ runner.temp }}/rounds" "${{ env.ROUNDS }}"
+
+      - name: Report
+        id: report
+        run: bash .github/scripts/app_impact_report.sh "the emulator" "$ROUNDS"
+
+      - name: Upload the CI report fragment
+        if: ${{ !cancelled() && steps.report.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-report-app-impact
+          path: ${{ runner.temp }}/ci-report-app-impact
+          if-no-files-found: ignore
+
+      - name: Upload the results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app-impact
+          path: |
+            ${{ runner.temp }}/rounds
+            ${{ runner.temp }}/history.json
+          if-no-files-found: warn
+
+  phone:
+    name: App impact on a real phone
+    if: github.event_name == 'workflow_dispatch' && inputs.device == 'phone'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      FARM_URL: https://test-deniz.count.ly/command-center/farm
+    steps:
+      - name: Check out the SDK
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Use the Maven Central mirror
+        run: mkdir -p ~/.gradle/init.d && cp .github/scripts/maven-mirror.init.gradle ~/.gradle/init.d/
+
+      - name: Set up Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: ${{ env.JAVA_V }}
+          distribution: ${{ env.JAVA_DIST }}
+          cache: gradle
+
+      - name: Set up the Android SDK
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: platform-tools
+
+      - name: Build both hosts and the benchmark
+        run: ./gradlew :benchmark-host:assembleWithSdkRelease :benchmark-host:assembleWithoutSdkRelease :sdk-macrobenchmark:assembleRelease
+
+      - name: Join the device farm queue
+        run: node .github/farm/client.mjs oidc countly-sdk-android
+
+      - name: Take the phone and tunnel adb
+        run: node .github/farm/client.mjs open
+
+      # The farm's phone blocks the broadcast that asks a stopped app to drop its shader cache before a cold start, so a
+      # failed drop only warns. It hits both flavors alike, so their difference still holds.
+      - name: Run without and with the SDK interleaved
+        env:
+          MACRO_ARGS: -e androidx.benchmark.dropShaders.throwOnFailure false
+        run: |
+          bash .github/scripts/macrobenchmark_rounds.sh \
+            benchmark-host/build/outputs/apk/withSdk/release/benchmark-host-withSdk-release.apk \
+            benchmark-host/build/outputs/apk/withoutSdk/release/benchmark-host-withoutSdk-release.apk \
+            sdk-macrobenchmark/build/outputs/apk/release/sdk-macrobenchmark-release.apk \
+            "$RUNNER_TEMP/rounds" "$ROUNDS"
+
+      - name: Give the phone back
+        if: always() && env.FARM_TOKEN != ''
+        run: node .github/farm/client.mjs release "${{ job.status }}"
+
+      - name: Report
+        id: report
+        run: bash .github/scripts/app_impact_report.sh "a real phone" "$ROUNDS"
+
+      - name: Upload the results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app-impact
+          path: |
+            ${{ runner.temp }}/rounds
+            ${{ runner.temp }}/history.json
+          if-no-files-found: warn
+
+  history:
+    name: History
+    needs: emulator
+    if: always() && github.event_name == 'push' && needs.emulator.result == 'success'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Check out the SDK
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the results
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: app-impact
+          path: ${{ runner.temp }}/app-impact
+
+      - name: Prepare the gh-pages branch
+        run: |
+          if ! git fetch --depth=1 origin gh-pages:gh-pages; then
+            empty_tree=$(git hash-object -t tree /dev/null)
+            git branch gh-pages "$(git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit-tree "$empty_tree" -m 'Benchmark history')"
+          fi
+
+      - name: Store the history
+        uses: benchmark-action/github-action-benchmark@4322e5726e6334590d251fc4f92bec0efafc45dc # v1.22.2
+        with:
+          name: ${{ needs.emulator.outputs.chart }}
+          tool: customSmallerIsBetter
+          output-file-path: ${{ runner.temp }}/app-impact/history.json
+          github-token: ${{ github.token }}
+          auto-push: true
+          skip-fetch-gh-pages: true
+          fail-on-alert: false
+          comment-on-alert: false
