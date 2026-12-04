@@ -22,6 +22,10 @@ on:
       - staging
       - staging-nw
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   strictmode:
     runs-on: ubuntu-latest

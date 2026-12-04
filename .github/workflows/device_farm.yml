@@ -25,6 +25,10 @@ env:
   JAVA_V: 17
   JAVA_DIST: corretto
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   android:
     name: Android real phone test

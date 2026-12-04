@@ -32,6 +32,10 @@ env:
   # step rather than being silently downgraded.
   PUBLISHED_MODULES: ":sdk,:sdk-native,:upload-plugin"
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   osv-scan:
     name: OSV scan (all modules)
