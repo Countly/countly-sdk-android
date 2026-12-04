@@ -23,7 +23,12 @@ for side, flavor in (("without", "withoutSdk"), ("with", "withSdk")):
 PY
 python3 .github/scripts/perf_report.py --base "$tmp/without.json" --head "$tmp/with.json" \
   --base-label "Without the SDK" --head-label "With the SDK" --history "$tmp/history.json" \
-  --title "What the SDK costs an app on $device ($rounds rounds)" > "$tmp/impact.md"
+  --title "What the SDK costs an app on $device ($rounds rounds)" > "$tmp/impact-tables.md"
+{
+  sed -n '/^| /q;p' "$tmp/impact-tables.md"
+  printf 'The app starts the SDK as most apps do: automatic sessions, crash reporting, automatic view tracking, remote config and app start time. It is a release build shrunk by R8, as an app store build is.\n\n'
+  sed -n '/^| /,$p' "$tmp/impact-tables.md"
+} > "$tmp/impact.md"
 cat "$tmp/impact.md" >> "$GITHUB_STEP_SUMMARY"
 mkdir -p "$tmp/ci-report-app-impact"
 { printf 'App impact\nMeasured on %s, report only\n' "$device"; tail -n +3 "$tmp/impact.md"; } > "$tmp/ci-report-app-impact/report.md"

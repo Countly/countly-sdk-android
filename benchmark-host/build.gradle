@@ -1,6 +1,6 @@
 apply plugin: 'com.android.application'
 
-// The app the macro benchmarks start. The withSdk flavor starts the SDK in Application.onCreate as an integrator does;
+// The app the macro benchmarks start. The withSdk flavor starts the SDK in Application.onCreate as most apps do;
 // withoutSdk is the same app without the SDK at all. The difference between the two is what the SDK costs an app.
 android {
   namespace 'ly.count.android.benchmarkhost'

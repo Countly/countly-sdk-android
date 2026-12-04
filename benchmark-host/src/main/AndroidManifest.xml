@@ -1,9 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <application
         android:name=".HostApplication"
         android:allowBackup="false"
+        android:usesCleartextTraffic="true"
         android:label="Countly benchmark host">
         <!-- lets the macro benchmarks trace a release build of this app -->
         <profileable android:shell="true" />
