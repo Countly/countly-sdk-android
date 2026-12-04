@@ -13,6 +13,9 @@ on:
       - master
       - staging
       - staging-nw
+    paths-ignore:
+      - '**.md'
+      - LICENSE
   schedule:
     # Mondays 06:00 UTC
     - cron: '0 6 * * 1'
@@ -31,6 +34,10 @@ env:
   # A module that applies the publish plugin without being listed here fails the report
   # step rather than being silently downgraded.
   PUBLISHED_MODULES: ":sdk,:sdk-native,:upload-plugin"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   osv-scan:

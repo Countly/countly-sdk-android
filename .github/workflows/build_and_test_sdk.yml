@@ -1,11 +1,17 @@
 name: The Countly Android SDK Unit Test
 
 env:
-  EMULATOR_REPO: us-docker.pkg.dev/android-emulator-268719/images/28-playstore-x64:30.1.2
   JAVA_V: 17
   JAVA_DIST: corretto
   # Every Gradle call gets -Pcoverage, so the connected tests run against the jacoco-instrumented debug SDK.
   ORG_GRADLE_PROJECT_coverage: true
+  # StrictMode's incorrect context use and unsafe intent launch detection need API 31+, and Mockito 4
+  # can not mock on API 34+, so 33 is the highest level the whole suite runs on.
+  API_LEVEL: 33
+  EMULATOR_TARGET: google_apis
+  EMULATOR_ARCH: x86_64
+  # The connected tests are split over this many emulators; the connected job's matrix lists one index per shard.
+  SHARDS: 3
 
 permissions:
   checks: write
@@ -22,18 +28,20 @@ on:
       - master
       - staging
       - staging-nw
+    paths-ignore:
+      - '**.md'
+      - LICENSE
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  setup:
+  modules:
     runs-on: ubuntu-latest
-    name: Build and Test the SDK
+    name: Build the SDK modules
 
     steps:
-      - name: Install Docker to the Runner
-        run: sudo apt-get install containerd.io
-
-      - name: Pull Emulator from the Repo
-        run: docker pull ${{ env.EMULATOR_REPO }}
-    
       - name: Checkout SDK code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -55,49 +63,194 @@ jobs:
           # obsolete "tools" package from the SDK repository, so the default now fails.
           packages: platform-tools
 
-      - name: Start ADB Server
-        run: adb start-server
-
-      - name: Run Android Emulator Container
-        run: docker run -d -e "ADBKEY=$(cat ~/.android/adbkey)" --device /dev/kvm --publish 5555:5555/tcp ${{ env.EMULATOR_REPO }}
-      
-      - name: Connect to the Emulator
-        run: adb connect localhost:5555
-
       - name: Set AAPT2 for android 35
         run: echo "android.aapt2FromMavenOverride=/usr/local/lib/android/sdk/build-tools/35.0.0/aapt2"  | tee -a ${{ github.workspace }}/gradle.properties
-  
+
       - name: Build the SDK
-        if: always()
         run: ./gradlew sdk:build
 
       # The native module ships prebuilt .so files that no Gradle task recompiles. Its unit tests
       # read those committed binaries, so this is the only thing standing between a bad manual
       # rebuild and a release. Runs on the JVM, no emulator needed.
       - name: Build and Test the Native SDK
-        if: always()
+        if: ${{ !cancelled() }}
         run: ./gradlew sdk-native:build
 
       - name: Build and Test the Symbol Upload Plugin
-        if: always()
+        if: ${{ !cancelled() }}
         run: ./gradlew upload-plugin:build
 
+      - name: Generate the Symbol Upload Plugin coverage report
+        if: ${{ !cancelled() && hashFiles('upload-plugin/build/jacoco/test.exec') != '' }}
+        run: ./gradlew upload-plugin:jacocoTestReport -x upload-plugin:test
+
+      - name: Upload the JVM test results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unit-test-results-modules
+          path: |
+            sdk-native/build/test-results/
+            upload-plugin/build/test-results/
+          if-no-files-found: ignore
+
+      - name: Upload the Symbol Upload Plugin coverage report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-upload-plugin
+          path: upload-plugin/build/reports/jacoco/test/jacocoTestReport.xml
+          if-no-files-found: ignore
+
+  connected:
+    runs-on: ubuntu-latest
+    name: Android Unit Tests (shard ${{ matrix.shard }})
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2]
+
+    steps:
+      - name: Checkout SDK code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Use the Maven Central mirror
+        run: mkdir -p ~/.gradle/init.d && cp .github/scripts/maven-mirror.init.gradle ~/.gradle/init.d/
+
+      - name: Setup Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: ${{ env.JAVA_V }}
+          distribution: ${{ env.JAVA_DIST }}
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: platform-tools
+
+      - name: Set AAPT2 for android 35
+        run: echo "android.aapt2FromMavenOverride=/usr/local/lib/android/sdk/build-tools/35.0.0/aapt2"  | tee -a ${{ github.workspace }}/gradle.properties
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Cache the emulator
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: avd-cache
+        with:
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+          key: avd-${{ env.API_LEVEL }}-${{ env.EMULATOR_TARGET }}-${{ env.EMULATOR_ARCH }}
+
+      - name: Create the emulator and its boot snapshot
+        if: steps.avd-cache.outputs.cache-hit != 'true'
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: ${{ env.API_LEVEL }}
+          target: ${{ env.EMULATOR_TARGET }}
+          arch: ${{ env.EMULATOR_ARCH }}
+          force-avd-creation: false
+          emulator-options: -no-window -gpu swiftshader_indirect -no-audio -no-boot-anim -camera-back none
+          disable-animations: false
+          script: echo "Generated AVD snapshot for caching."
+
       - name: Run the Android Unit Tests
-        if: always()
-        run: ./gradlew sdk:connectedAndroidTest
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        env:
+          SHARD_INDEX: ${{ matrix.shard }}
+        with:
+          api-level: ${{ env.API_LEVEL }}
+          target: ${{ env.EMULATOR_TARGET }}
+          arch: ${{ env.EMULATOR_ARCH }}
+          force-avd-creation: false
+          # boots from the cached snapshot and leaves it unchanged
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -no-audio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: ./gradlew sdk:connectedAndroidTest -Pandroid.testInstrumentationRunnerArguments.numShards=$SHARDS -Pandroid.testInstrumentationRunnerArguments.shardIndex=$SHARD_INDEX -Pandroid.testInstrumentationRunnerArguments.listener=ly.count.android.sdk.StrictModeAuditListener
+
+      - name: Upload the test results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unit-test-results-shard-${{ matrix.shard }}
+          path: sdk/build/outputs/androidTest-results/
+          if-no-files-found: ignore
+
+      - name: Upload the coverage data
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-shard-${{ matrix.shard }}
+          path: sdk/build/outputs/code_coverage/debugAndroidTest/connected/
+          if-no-files-found: ignore
+
+      - name: Upload the StrictMode records
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: strictmode-violations-shard-${{ matrix.shard }}
+          path: sdk/build/outputs/connected_android_test_additional_output/
+          if-no-files-found: warn
+
+  # Judges the violations StrictModeAuditListener recorded on every shard, whether or not their tests passed.
+  strictmode:
+    runs-on: ubuntu-latest
+    name: StrictMode Audit
+    needs: connected
+    if: ${{ !cancelled() }}
+
+    steps:
+      - name: Checkout SDK code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the StrictMode records
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: strictmode-violations-shard-*
+          path: strictmode-violations
+
+      - name: Check the StrictMode violations
+        run: python3 .github/scripts/strictmode_audit.py --sources sdk/src/main/java --allowlist .github/strictmode-allowlist.txt strictmode-violations
+
+  # Keeps the check name the release workflow requires, and fails when any build or test job did.
+  results:
+    runs-on: ubuntu-latest
+    name: Build and Test the SDK
+    needs: [modules, connected]
+    if: ${{ !cancelled() }}
+
+    steps:
+      - name: Checkout SDK code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # one directory per artifact, as every shard writes result files of the same name
+      - name: Download the test results
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: unit-test-results-*
+          path: test-results
 
       - name: Publish Test Results to PR
         id: test-results
         # the composite linux variant runs from the pinned source; the root action pulls a mutable Docker tag
         uses: EnricoMi/publish-unit-test-result-action/linux@da5b7be67623cd59bbbd1a0ce4f022050a55605f # v2.26.0
-        if: always()
+        if: ${{ !cancelled() }}
         with:
           check_name: "Unit Test Results :rocket:"
           comment_title: "Unit Test Results :rocket:"
           files: |
-            sdk/build/outputs/androidTest-results/**/*.xml
-            sdk-native/build/test-results/**/*.xml
-            upload-plugin/build/test-results/**/*.xml
+            test-results/**/*.xml
 
       - name: Write the CI report fragment
         if: ${{ !cancelled() && steps.test-results.outputs.json != '' }}
@@ -119,12 +272,60 @@ jobs:
           path: ${{ runner.temp }}/ci-report-unit-tests
           if-no-files-found: ignore
 
-      # Runs after failed tests too: the coverage the emulator wrote is still valid. The test tasks are
-      # excluded so a failure is not re-run. No .ec file means the instrumentation process died before
-      # writing one, and a report built from nothing would reach Codacy as 0%.
+      - name: Fail when a build or test job failed
+        if: ${{ !cancelled() }}
+        env:
+          MODULES: ${{ needs.modules.result }}
+          CONNECTED: ${{ needs.connected.result }}
+        run: |
+          if [ "$MODULES" != success ] || [ "$CONNECTED" != success ]; then
+            echo "::error::Building the SDK modules: $MODULES. Android unit tests: $CONNECTED."
+            exit 1
+          fi
+
+      - name: Use the Maven Central mirror
+        if: ${{ !cancelled() }}
+        run: mkdir -p ~/.gradle/init.d && cp .github/scripts/maven-mirror.init.gradle ~/.gradle/init.d/
+
+      - name: Setup Java
+        if: ${{ !cancelled() }}
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: ${{ env.JAVA_V }}
+          distribution: ${{ env.JAVA_DIST }}
+
+      - name: Setup Android SDK
+        if: ${{ !cancelled() }}
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: platform-tools
+
+      - name: Set AAPT2 for android 35
+        if: ${{ !cancelled() }}
+        run: echo "android.aapt2FromMavenOverride=/usr/local/lib/android/sdk/build-tools/35.0.0/aapt2"  | tee -a ${{ github.workspace }}/gradle.properties
+
+      # The report task reads every file below this directory, so the shards' .ec files merge into one report.
+      - name: Download the coverage data
+        if: ${{ !cancelled() }}
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: coverage-shard-*
+          path: sdk/build/outputs/code_coverage/debugAndroidTest/connected
+
+      - name: Download the Symbol Upload Plugin coverage report
+        if: ${{ !cancelled() }}
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: coverage-upload-plugin
+          path: upload-plugin/build/reports/jacoco/test
+          merge-multiple: true
+
+      # Runs after failed tests too: the coverage the emulators wrote is still valid. The test tasks are
+      # excluded so a failure is not re-run. A shard without an .ec file means its instrumentation process
+      # died before writing one, and a report missing a shard would reach Codacy as a coverage drop.
       - name: Generate Coverage Reports
         id: coverage
-        if: always()
+        if: ${{ !cancelled() }}
         env:
           CODACY_PROJECT_TOKEN: ${{ secrets.CODACY_PROJECT_TOKEN }}
         run: |
@@ -132,19 +333,19 @@ jobs:
             echo "No CODACY_PROJECT_TOKEN on this run (fork or Dependabot), skipping coverage."
             exit 0
           fi
-          if ! ls sdk/build/outputs/code_coverage/debugAndroidTest/connected/*/*.ec > /dev/null 2>&1; then
-            echo "::warning::The emulator produced no coverage data, so nothing is uploaded to Codacy."
+          covered=$(find sdk/build/outputs/code_coverage/debugAndroidTest/connected -name '*.ec' -printf '%h\n' 2> /dev/null | sort -u | wc -l)
+          if [ "$covered" -ne "$SHARDS" ]; then
+            echo "::warning::$covered of $SHARDS emulators produced coverage data, so nothing is uploaded to Codacy."
             exit 0
           fi
-          ./gradlew sdk:createDebugAndroidTestCoverageReport -x sdk:connectedDebugAndroidTest \
-            upload-plugin:jacocoTestReport -x upload-plugin:test
+          ./gradlew sdk:createDebugAndroidTestCoverageReport -x sdk:connectedDebugAndroidTest
           reports=$(ls sdk/build/reports/coverage/androidTest/debug/connected/report.xml \
             upload-plugin/build/reports/jacoco/test/jacocoTestReport.xml 2> /dev/null | paste -sd, -)
           echo "reports=$reports" >> "$GITHUB_OUTPUT"
 
       # a pinned, checksum-verified reporter binary, and best effort, so a Codacy outage does not fail this build
       - name: Upload Coverage to Codacy
-        if: always() && steps.coverage.outputs.reports != ''
+        if: ${{ !cancelled() && steps.coverage.outputs.reports != '' }}
         continue-on-error: true
         env:
           CODACY_PROJECT_TOKEN: ${{ secrets.CODACY_PROJECT_TOKEN }}
