@@ -8,4 +8,7 @@ exclude_paths:
   - "app-kotlin/**"
   - "app-native/**"
   - "app-benchmark/**"
+  - "benchmark-host/**"
+  - "sdk-benchmark/**"
+  - "sdk-macrobenchmark/**"
   - ".github/**"

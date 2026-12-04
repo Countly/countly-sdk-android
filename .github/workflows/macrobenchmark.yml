@@ -33,6 +33,7 @@ on:
       - 'benchmark-host/**'
       - 'sdk-macrobenchmark/**'
       - '.github/scripts/macrobenchmark_rounds.sh'
+      - '.github/scripts/benchmark_server.py'
       - '.github/scripts/instrument_run.sh'
       - '.github/scripts/app_impact_report.sh'
       - '.github/scripts/benchmark_results.py'
@@ -99,6 +100,7 @@ jobs:
         env:
           # the library refuses to measure on an emulator unless told to; the two flavors are compared, not read as phone numbers
           MACRO_ARGS: -e androidx.benchmark.suppressErrors EMULATOR
+          ANSWER_SERVER: 1
         with:
           api-level: ${{ env.API_LEVEL }}
           target: google_apis
