@@ -356,7 +356,9 @@ public class SdkCallBenchmarks {
 
     /**
      * A push token handed to the SDK, as CountlyPush does when Firebase gives it one, alternating between two tokens so
-     * each call is a new registration. CountlyPush itself needs Firebase, which this test app does not have.
+     * each call is a new registration. CountlyPush itself needs Firebase, which this test app does not have. Each
+     * registration schedules the token request for 10 seconds later, so the SDK is restarted every {@value #CYCLE}
+     * calls, untimed, which drops the scheduled requests before they pile up.
      */
     @Test
     public void pushToken() {
@@ -364,7 +366,12 @@ public class SdkCallBenchmarks {
         int calls = 0;
         while (state.keepRunning()) {
             Countly.sharedInstance().onRegistrationId(calls % 2 == 0 ? "benchmark-token-a" : "benchmark-token-b", Countly.CountlyMessagingProvider.FCM);
-            calls = clearEveryCycle(state, calls);
+            calls++;
+            if (calls % CYCLE == 0) {
+                state.pauseTiming();
+                start();
+                state.resumeTiming();
+            }
         }
     }
 
