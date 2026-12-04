@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796380434537,
+  "lastUpdate": 1796380555562,
   "repoUrl": "https://github.com/Countly/countly-sdk-android",
   "entries": {
     "Countly Android SDK": [
@@ -438,6 +438,105 @@ window.BENCHMARK_DATA = {
           {
             "name": "app.apk_bytes",
             "value": 135077,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "57103426+arifBurakDemiray@users.noreply.github.com",
+            "name": "Arif Burak Demiray",
+            "username": "arifBurakDemiray"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e98485a2b7e18230c0352255b0e6668cbd16927a",
+          "message": "Merge pull request #680 from Countly/perf-app-impact\n\nci(performance): app impact as most apps start the SDK",
+          "timestamp": "2026-12-04T13:24:09+03:00",
+          "tree_id": "6d50d9aaa40c5b5d2c2b545d633da24f747c94d3",
+          "url": "https://github.com/Countly/countly-sdk-android/commit/e98485a2b7e18230c0352255b0e6668cbd16927a"
+        },
+        "date": 1796380555462,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "coldStart.memoryHeapSizeLast",
+            "value": 3630,
+            "unit": "KB"
+          },
+          {
+            "name": "coldStart.memoryRssAnonLast",
+            "value": 32272,
+            "unit": "KB"
+          },
+          {
+            "name": "coldStart.memoryRssFileLast",
+            "value": 64272,
+            "unit": "KB"
+          },
+          {
+            "name": "coldStart.sdkInit",
+            "value": 8.258966,
+            "unit": "ms"
+          },
+          {
+            "name": "coldStart.timeToInitialDisplay",
+            "value": 353.17917,
+            "unit": "ms"
+          },
+          {
+            "name": "coldStartWithFullQueue.memoryHeapSizeLast",
+            "value": 10366,
+            "unit": "KB"
+          },
+          {
+            "name": "coldStartWithFullQueue.memoryRssAnonLast",
+            "value": 40416,
+            "unit": "KB"
+          },
+          {
+            "name": "coldStartWithFullQueue.memoryRssFileLast",
+            "value": 64576,
+            "unit": "KB"
+          },
+          {
+            "name": "coldStartWithFullQueue.sdkInit",
+            "value": 13.668827,
+            "unit": "ms"
+          },
+          {
+            "name": "coldStartWithFullQueue.timeToInitialDisplay",
+            "value": 367.941845,
+            "unit": "ms"
+          },
+          {
+            "name": "screenSwitch.frameDurationCpu.p50",
+            "value": 6.2525635,
+            "unit": "ms"
+          },
+          {
+            "name": "screenSwitch.frameDurationCpu.p90",
+            "value": 10.920413400000005,
+            "unit": "ms"
+          },
+          {
+            "name": "screenSwitch.frameOverrun.p50",
+            "value": -8.918155500000001,
+            "unit": "ms"
+          },
+          {
+            "name": "screenSwitch.frameOverrun.p90",
+            "value": -4.876369299999997,
+            "unit": "ms"
+          },
+          {
+            "name": "app.apk_bytes",
+            "value": 137357,
             "unit": "bytes"
           }
         ]
