@@ -1,4 +1,5 @@
-# What the SDK costs the apps it ships in, measured on every pull request against its base branch.
+# What the SDK costs the apps it ships in, measured on every pull request into master against its base branch. The jobs
+# take about an hour, so pull requests into staging do not run them.
 #
 # Size: the release AARs of the SDK and of its native crash module, the dex they become and the native libraries per
 # ABI, exact counts. Growth past SIZE_ALLOWANCE percent fails the job unless
@@ -14,7 +15,7 @@
 # lacks), the head runs alone. Emulator timings are noisy, so this part only reports.
 # Hygiene: the whole instrumented suite with LeakCanary checking after each test; a leak through an SDK class that
 # .github/leak-allowlist.txt does not list fails the job.
-# History: every push to staging measures the head alone and adds it to the chart on the gh-pages branch. Pull requests
+# History: every push to master measures the head alone and adds it to the chart on the gh-pages branch. Pull requests
 # run the same step without pushing, so a broken history step shows before the merge.
 # The reports go to the job summaries and to one comment on the pull request, in the order Size, Work, Call cost, Hygiene. .github/scripts/perf_report.py, which
 # compares the results, is the same in every SDK repository.
@@ -24,18 +25,16 @@ on:
   pull_request:
     branches:
       - master
-      - staging
-      - staging-nw
   push:
     branches:
-      - staging
+      - master
 
 permissions:
   contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  # a newer push to a pull request replaces its run; staging runs queue, so every merge reaches the history
+  # a newer push to a pull request replaces its run; master runs queue, so every merge reaches the history
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -423,7 +422,7 @@ jobs:
           path: ${{ runner.temp }}/ci-report-timing
           if-no-files-found: ignore
 
-      # The history step without the push: proves on the pull request that the staging push can store its results.
+      # The history step without the push: proves on the pull request that the master push can store its results.
       - name: Prepare the gh-pages branch
         run: |
           if ! git fetch --depth=1 origin gh-pages:gh-pages; then
@@ -577,7 +576,7 @@ jobs:
           python3 .github/scripts/benchmark_results.py "$RUNNER_TEMP/rounds/head" "$RUNNER_TEMP/timing.json"
           python3 -c 'import json, sys; json.dump(json.load(open(sys.argv[1])) + json.load(open(sys.argv[2])), open(sys.argv[3], "w"))' \
             "$RUNNER_TEMP/size.json" "$RUNNER_TEMP/timing.json" "$RUNNER_TEMP/all.json"
-          python3 .github/scripts/perf_report.py --head "$RUNNER_TEMP/all.json" --title "Performance of staging" \
+          python3 .github/scripts/perf_report.py --head "$RUNNER_TEMP/all.json" --title "Performance of master" \
             --history "$RUNNER_TEMP/history.json" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Prepare the gh-pages branch
@@ -622,7 +621,7 @@ jobs:
           WORK: ${{ needs.work.outputs.report }}
           TIMING: ${{ needs.timing.outputs.report }}
           HYGIENE: ${{ needs.hygiene.outputs.report }}
-          APP_IMPACT: 'App impact: measured by the App impact workflow on staging pushes and on pull requests that change the benchmark app.'
+          APP_IMPACT: 'App impact: measured by the App impact workflow on this pull request and on master pushes.'
         run: |
           body=$(printf '<!-- countly-performance -->\n%s\n\n%s\n\n%s\n\n%s\n\n%s\n' \
             "${SIZE:-Size: not measured in this run.}" "${WORK:-Work: not counted in this run.}" \
