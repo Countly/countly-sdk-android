@@ -78,7 +78,8 @@ class ReleaseCliTest(unittest.TestCase):
 
     def test_notes_are_one_multiline_output_with_the_latest_changelog_section(self):
         changelog = (RELEASE.parents[2] / "CHANGELOG.md").read_text(encoding="utf-8")
-        tag = next(line[3:].strip() for line in changelog.splitlines() if line.startswith("## "))
+        # The newest released section: an unreleased "## XX.XX.XX" section above it matters only when a release is made.
+        tag = next(line[3:].strip() for line in changelog.splitlines() if line.startswith("## ") and line[3:4].isdigit())
         plan = self.folder / "plan.json"
         self.assertEqual(run_cli("plan", "--tag", tag, "--target", "test", "--out", str(plan)).returncode, 0)
         output = self.folder / "output"

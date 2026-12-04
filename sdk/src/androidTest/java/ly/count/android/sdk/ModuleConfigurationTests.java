@@ -2975,6 +2975,30 @@ public class ModuleConfigurationTests {
     }
 
     /**
+     * 15 seconds is the smallest valid content zone interval. It is used from the init config and from the server,
+     * and 14 seconds is ignored in both places.
+     */
+    @Test
+    public void contentZoneInterval_fifteenSecondsIsTheSmallestValidValue() throws JSONException {
+        ConfigContent content = new ConfigContent();
+        content.setZoneTimerInterval(15);
+        Assert.assertEquals(15, content.zoneTimerInterval);
+        content.setZoneTimerInterval(14);
+        Assert.assertEquals(15, content.zoneTimerInterval);
+
+        CountlyConfig config = TestUtils.createBaseConfig();
+        config.content.setZoneTimerInterval(20);
+        config.immediateRequestGenerator = createIRGForSpecificResponse(new ServerConfigBuilder().contentZoneInterval(15).build());
+        Countly countly = new Countly().init(config);
+        Assert.assertEquals(15, countly.moduleConfiguration.currentVZoneTimerInterval);
+
+        countly.moduleConfiguration.immediateRequestGenerator = createIRGForSpecificResponse(new ServerConfigBuilder().contentZoneInterval(14).build());
+        countly.moduleConfiguration.fetchConfigFromServer(config);
+        Assert.assertEquals(20, countly.moduleConfiguration.currentVZoneTimerInterval);
+        countly.halt();
+    }
+
+    /**
      * Settings given with setSDKBehaviorSettings stand in for the server's until its first answer arrives. That answer
      * replaces them, so a setting it does not carry goes back to the CountlyConfig value or the SDK default.
      */
