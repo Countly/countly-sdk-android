@@ -6,16 +6,16 @@
 # time offline with a full request queue, and frame times while moving between two screens with view tracking on. The
 # report gives the difference as the SDK's cost, beside the size the SDK adds to the minified app.
 #
-# It runs on the GitHub emulator for every push to staging, on demand, and on pull requests that change the macro
-# benchmark or the scripts that report it. A real phone of the Countly Device Farm runs it on demand only (device:
-# phone): the farm's phone blocks cold starts that the shell launches, so it is not dependable yet. Pushes to staging
-# add the results to the gh-pages chart.
+# It runs on the GitHub emulator for every pull request into master, every push to master and on demand; pull requests
+# into staging do not run it, as the performance jobs take about an hour. A real phone of the Countly Device Farm runs
+# it on demand only (device: phone): the farm's phone blocks cold starts that the shell launches, so it is not
+# dependable yet. Pushes to master add the results to the gh-pages chart.
 name: App impact
 
 on:
   push:
     branches:
-      - staging
+      - master
   workflow_dispatch:
     inputs:
       device:
@@ -28,17 +28,6 @@ on:
   pull_request:
     branches:
       - master
-      - staging
-    paths:
-      - 'benchmark-host/**'
-      - 'sdk-macrobenchmark/**'
-      - '.github/scripts/macrobenchmark_rounds.sh'
-      - '.github/scripts/benchmark_server.py'
-      - '.github/scripts/instrument_run.sh'
-      - '.github/scripts/app_impact_report.sh'
-      - '.github/scripts/benchmark_results.py'
-      - '.github/scripts/perf_report.py'
-      - '.github/workflows/macrobenchmark.yml'
 
 permissions:
   contents: read

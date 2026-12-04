@@ -8,8 +8,9 @@ import java.util.Map;
 import org.junit.Assert;
 
 /**
- * The five fixed scenarios every Countly SDK runs in its request tests: parity, views, crash, consent and device-id.
- * The request records (scRQ_RequestScenarioTests) and the work counts (scPF_WorkCountTests) run the same calls.
+ * The fixed scenarios every Countly SDK runs. The first five (parity, views, crash, consent and device-id) are the
+ * request tests' scenarios: the request records (scRQ_RequestScenarioTests) and the work counts (scPF_WorkCountTests)
+ * run the same calls. The rest cover each remaining feature once, for the work counts only.
  */
 final class RequestScenarios {
 
@@ -124,6 +125,60 @@ final class RequestScenarios {
         countly.deviceId().changeWithoutMerge("parity-device-003");
         countly.events().recordEvent("after_new_id");
         countly.sessions().endSession();
+    });
+
+    static final Scenario EVENTS = new Scenario("events", false, countly -> {
+        Map<String, Object> segmentation = new HashMap<>();
+        segmentation.put("tier", "gold");
+        countly.events().recordEvent("opened");
+        countly.events().recordEvent("purchase", segmentation, 2, 9.99, 5);
+        countly.events().startEvent("checkout");
+        // a duration under a millisecond is left out of the event, which would change its size from run to run
+        Thread.sleep(50);
+        countly.events().endEvent("checkout", segmentation, 1, 19.99);
+    });
+
+    static final Scenario USER_PROFILE = new Scenario("user-profile", false, countly -> {
+        countly.userProfile().setProperty("tier", "gold");
+        countly.userProfile().increment("visits");
+        countly.userProfile().push("tags", "benchmark");
+        countly.userProfile().pull("tags", "old");
+        countly.userProfile().saveMax("score", 42);
+        countly.userProfile().save();
+    });
+
+    static final Scenario LOCATION = new Scenario("location", false, countly -> {
+        countly.location().setLocation("TR", "Istanbul", "41.0082,28.9784", null);
+        countly.location().disableLocation();
+    });
+
+    static final Scenario APM = new Scenario("apm", false, countly -> {
+        Map<String, Integer> metrics = new HashMap<>();
+        metrics.put("items", 3);
+        countly.apm().startTrace("checkout");
+        countly.apm().endTrace("checkout", metrics);
+        countly.apm().recordNetworkTrace("/api/checkout", 200, 120, 340, 1_700_000_000_000L, 1_700_000_000_250L);
+    });
+
+    static final Scenario ATTRIBUTION = new Scenario("attribution", false, countly -> {
+        countly.attribution().recordDirectAttribution("countly", "{\"cid\":\"parity-campaign\",\"cuid\":\"parity-user\"}");
+        Map<String, String> attribution = new HashMap<>();
+        attribution.put("adid", "parity-advertising-id");
+        countly.attribution().recordIndirectAttribution(attribution);
+    });
+
+    // The push token handed over as CountlyPush does once Firebase gives it one (CountlyPush itself needs Firebase). The
+    // SDK queues the token request 10 seconds later, after the session start. A push action always records through the
+    // shared instance, which this scenario's counted instance is not, so it is timed in the call cost benchmarks only.
+    static final Scenario PUSH = new Scenario("push", false, countly -> {
+        countly.onRegistrationId("parity-push-token", Countly.CountlyMessagingProvider.FCM);
+        Thread.sleep(ConnectionQueue.tokenRequestDelayMs + 500);
+    });
+
+    static final Scenario DIRECT_REQUEST = new Scenario("direct-request", false, countly -> {
+        Map<String, String> request = new HashMap<>();
+        request.put("scenario", "direct_request");
+        countly.requestQueue().addDirectRequest(request);
     });
 
     /**

@@ -11,6 +11,9 @@ import java.io.IOException;
 import java.io.OutputStreamWriter;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import okhttp3.mockwebserver.Dispatcher;
 import okhttp3.mockwebserver.MockResponse;
@@ -25,9 +28,10 @@ import org.junit.runner.RunWith;
 /**
  * The work each scenario costs the host app, counted exactly: the storage edits the SDK saves and their size, the requests
  * the calls add to its queue and their size, and the requests a server answers. Sizes count every run of digits as one
- * byte, so values that change from run to run keep the counts fixed. The five shared scenarios run offline, so the queue
- * keeps every request they add; queue_drain is the one scenario a server answers, and its queue is stored before the
- * counted calls. Each test writes its counts to work-[scenario].json in the additional test
+ * byte, so values that change from run to run keep the counts fixed. Most scenarios run offline, so the queue keeps every
+ * request they add. remote-config, feedback, content and queue_drain need a server: a local one answers them as every
+ * SDK's benchmarks do, and queue_drain's queue is stored before the counted calls. Each test writes its counts to
+ * work-[scenario].json in the additional test
  * output directory, in the result format every Countly SDK uses; CI runs these tests for the base and the head of a pull
  * request and fails on any count that grew.
  */
@@ -74,6 +78,88 @@ public class scPF_WorkCountTests {
         countScenario(RequestScenarios.DEVICE_ID);
     }
 
+    @Test
+    public void events() throws Exception {
+        countScenario(RequestScenarios.EVENTS);
+    }
+
+    @Test
+    public void userProfile() throws Exception {
+        countScenario(RequestScenarios.USER_PROFILE);
+    }
+
+    @Test
+    public void location() throws Exception {
+        countScenario(RequestScenarios.LOCATION);
+    }
+
+    @Test
+    public void apm() throws Exception {
+        countScenario(RequestScenarios.APM);
+    }
+
+    @Test
+    public void attribution() throws Exception {
+        countScenario(RequestScenarios.ATTRIBUTION);
+    }
+
+    @Test
+    public void push() throws Exception {
+        countScenario(RequestScenarios.PUSH);
+    }
+
+    @Test
+    public void directRequest() throws Exception {
+        countScenario(RequestScenarios.DIRECT_REQUEST);
+    }
+
+    /**
+     * Every remote config value downloaded, then read back.
+     *
+     * @throws Exception when the server cannot start or does not answer
+     */
+    @Test
+    public void remoteConfig() throws Exception {
+        countOnline("remote-config", (countly, server) -> {
+            CountDownLatch answered = new CountDownLatch(1);
+            countly.remoteConfig().downloadAllKeys((result, error, fullValueUpdate, values) -> answered.countDown());
+            Assert.assertTrue("the remote config download got no answer", answered.await(30, TimeUnit.SECONDS));
+            countly.remoteConfig().getValues();
+        });
+    }
+
+    /**
+     * The feedback widget list fetched.
+     *
+     * @throws Exception when the server cannot start or does not answer
+     */
+    @Test
+    public void feedback() throws Exception {
+        countOnline("feedback", (countly, server) -> {
+            CountDownLatch answered = new CountDownLatch(1);
+            countly.feedback().getAvailableFeedbackWidgets((widgets, error) -> answered.countDown());
+            Assert.assertTrue("the feedback widget list got no answer", answered.await(30, TimeUnit.SECONDS));
+        });
+    }
+
+    /**
+     * The content zone entered until its first fetch is answered, then left. The content has nothing to show.
+     *
+     * @throws Exception when the server cannot start or no content is fetched
+     */
+    @Test
+    public void content() throws Exception {
+        countOnline("content", (countly, server) -> {
+            countly.contents().enterContentZone();
+            long started = System.currentTimeMillis();
+            while (!server.answeredContent) {
+                Assert.assertTrue("the content zone fetched nothing in 15 seconds", System.currentTimeMillis() - started < 15_000);
+                Thread.sleep(50);
+            }
+            countly.contents().exitContentZone();
+        });
+    }
+
     /**
      * A request queue filled while offline and sent once a server answers: each request sent rewrites the stored queue.
      * Health checks and behavior setting updates are off, so only the queue talks to the server.
@@ -82,30 +168,36 @@ public class scPF_WorkCountTests {
      */
     @Test
     public void queueDrain() throws Exception {
-        MockWebServer server = new MockWebServer();
-        server.setDispatcher(new Dispatcher() {
-            @NonNull @Override public MockResponse dispatch(@NonNull RecordedRequest request) {
-                return new MockResponse().setResponseCode(200).setHeader("Content-Type", "application/json").setBody("{\"result\":\"Success\"}");
-            }
+        String[] queued = new String[DRAINED_REQUESTS];
+        for (int i = 0; i < DRAINED_REQUESTS; i++) {
+            queued[i] = "app_key=parity-app-key&device_id=parity-device-001&scenario=queue_drain&index=" + i;
+        }
+        TestUtils.getCountlyStore().replaceRequests(queued);
+        countOnline("queue_drain", (countly, server) -> {
+            countly.requestQueue().attemptToSendStoredRequests();
+            waitUntilQueueEmpty();
         });
+    }
+
+    /**
+     * Counts calls made against a local server that answers as every SDK's benchmarks do. Health checks and behavior
+     * setting updates are off, so only the calls talk to the server.
+     *
+     * @param scenario scenario name
+     * @param calls the calls, given the server
+     * @throws Exception when the server cannot start or the calls fail
+     */
+    private void countOnline(String scenario, OnlineCalls calls) throws Exception {
+        AnsweringServer server = new AnsweringServer();
         server.start();
         try {
-            String[] queued = new String[DRAINED_REQUESTS];
-            for (int i = 0; i < DRAINED_REQUESTS; i++) {
-                queued[i] = "app_key=parity-app-key&device_id=parity-device-001&scenario=queue_drain&index=" + i;
-            }
-            TestUtils.getCountlyStore().replaceRequests(queued);
-            String url = server.url("/").toString();
             CountlyConfig config = RequestScenarios.config()
-                .setServerURL(url.substring(0, url.length() - 1))
+                .setServerURL(server.url())
                 .disableHealthCheck()
                 .disableSDKBehaviorSettingsUpdates();
-            count("queue_drain", config, countly -> {
-                countly.requestQueue().attemptToSendStoredRequests();
-                waitUntilQueueEmpty();
-            }, server);
+            count(scenario, config, countly -> calls.run(countly, server), server.server);
         } finally {
-            server.shutdown();
+            server.server.shutdown();
         }
     }
 
@@ -125,7 +217,7 @@ public class scPF_WorkCountTests {
      * @param scenario scenario name, the first part of each metric name
      * @param config the init config, which gets the counting context and fixed ID generators
      * @param calls the calls to count
-     * @param server the server the queue is sent to, which answers every request, or null when the scenario is offline
+     * @param server the local server the scenario talks to, or null when the scenario is offline
      * @throws Exception when the calls are interrupted or the counts cannot be written
      */
     private void count(String scenario, CountlyConfig config, RequestScenarios.Calls calls, @Nullable MockWebServer server) throws Exception {
@@ -145,8 +237,9 @@ public class scPF_WorkCountTests {
         for (String request : requests) {
             requestBytes += WorkCounter.normalizedBytes(request);
         }
-        int sent = counter.answeredImmediateRequests.get() + (server == null ? 0 : server.getRequestCount());
-        countly.halt();
+        // a scenario with a server counts every answer there, its immediate requests included
+        int sent = server == null ? counter.answeredImmediateRequests.get() : server.getRequestCount();
+        stop(countly);
 
         write(scenario, "[\n"
             + metric(scenario + ".storage_writes", "", counter.writes.get()) + ",\n"
@@ -155,6 +248,21 @@ public class scPF_WorkCountTests {
             + metric(scenario + ".request_bytes", "bytes", requestBytes) + ",\n"
             + metric(scenario + ".requests_sent", "", sent) + "\n"
             + "]\n");
+    }
+
+    /**
+     * Halts the instance and waits for its send task to finish, so the task cannot rewrite the stored queue while the
+     * next test runs.
+     *
+     * @param countly the instance
+     * @throws Exception when the send task fails or does not finish in 30 seconds
+     */
+    private static void stop(Countly countly) throws Exception {
+        Future<?> sending = countly.connectionQueue_.getConnectionProcessorFuture();
+        countly.halt();
+        if (sending != null) {
+            sending.get(30, TimeUnit.SECONDS);
+        }
     }
 
     /**
@@ -205,5 +313,67 @@ public class scPF_WorkCountTests {
      */
     private static String metric(String name, String unit, long value) {
         return "  {\"metric\": \"" + name + "\", \"unit\": \"" + unit + "\", \"better\": \"lower\", \"value\": " + value + "}";
+    }
+
+    /**
+     * Calls that talk to the local server.
+     */
+    private interface OnlineCalls {
+        /**
+         * Makes the calls.
+         *
+         * @param countly the initialized SDK
+         * @param server the server answering it
+         * @throws InterruptedException when waiting for an answer is interrupted
+         */
+        void run(Countly countly, AnsweringServer server) throws InterruptedException;
+    }
+
+    /**
+     * A local server answering as every SDK's benchmarks do: behavior settings with no overrides, remote config with two
+     * values, the feedback widget list with one widget of each type, content with nothing to show, and every other request
+     * with success.
+     */
+    private static final class AnsweringServer {
+        final MockWebServer server = new MockWebServer();
+        volatile boolean answeredContent;
+
+        /**
+         * Starts the server on a free local port.
+         *
+         * @throws IOException when the server cannot start
+         */
+        void start() throws IOException {
+            server.setDispatcher(new Dispatcher() {
+                @NonNull @Override public MockResponse dispatch(@NonNull RecordedRequest request) {
+                    String parameters = request.getPath() + "&" + request.getBody().readUtf8();
+                    String body = "{\"result\":\"Success\"}";
+                    if (parameters.contains("method=sc")) {
+                        body = "{}";
+                    } else if (parameters.contains("method=rc")) {
+                        body = "{\"benchmark_key\":\"value\",\"benchmark_flag\":true}";
+                    } else if (parameters.contains("method=feedback")) {
+                        body = "{\"result\":[{\"_id\":\"benchmark-nps\",\"type\":\"nps\",\"name\":\"NPS\",\"tg\":[]},"
+                            + "{\"_id\":\"benchmark-survey\",\"type\":\"survey\",\"name\":\"Survey\",\"tg\":[]},"
+                            + "{\"_id\":\"benchmark-rating\",\"type\":\"rating\",\"name\":\"Rating\",\"tg\":[]}]}";
+                    } else if (parameters.contains("method=queue")) {
+                        body = "{\"html\":\"\",\"geo\":{}}";
+                        answeredContent = true;
+                    }
+                    return new MockResponse().setResponseCode(200).setHeader("Content-Type", "application/json").setBody(body);
+                }
+            });
+            server.start();
+        }
+
+        /**
+         * The address to give the SDK as its server URL.
+         *
+         * @return the server's URL, without a trailing slash
+         */
+        String url() {
+            String url = server.url("/").toString();
+            return url.substring(0, url.length() - 1);
+        }
     }
 }
