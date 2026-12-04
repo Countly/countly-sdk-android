@@ -5,7 +5,8 @@ env:
   JAVA_DIST: corretto
   # Every Gradle call gets -Pcoverage, so the connected tests run against the jacoco-instrumented debug SDK.
   ORG_GRADLE_PROJECT_coverage: true
-  # Mockito 4 can not mock on API 34+, so 33 is the highest level the whole suite runs on.
+  # StrictMode's incorrect context use and unsafe intent launch detection need API 31+, and Mockito 4
+  # can not mock on API 34+, so 33 is the highest level the whole suite runs on.
   API_LEVEL: 33
   # The connected tests are split over this many emulators; the connected job's matrix lists one index per shard.
   SHARDS: 3
@@ -143,7 +144,7 @@ jobs:
           target: google_apis
           arch: x86_64
           disable-animations: true
-          script: ./gradlew sdk:connectedAndroidTest -Pandroid.testInstrumentationRunnerArguments.numShards=$SHARDS -Pandroid.testInstrumentationRunnerArguments.shardIndex=$SHARD_INDEX
+          script: ./gradlew sdk:connectedAndroidTest -Pandroid.testInstrumentationRunnerArguments.numShards=$SHARDS -Pandroid.testInstrumentationRunnerArguments.shardIndex=$SHARD_INDEX -Pandroid.testInstrumentationRunnerArguments.listener=ly.count.android.sdk.StrictModeAuditListener
 
       - name: Upload the test results
         if: ${{ !cancelled() }}
@@ -160,6 +161,36 @@ jobs:
           name: coverage-shard-${{ matrix.shard }}
           path: sdk/build/outputs/code_coverage/debugAndroidTest/connected/
           if-no-files-found: ignore
+
+      - name: Upload the StrictMode records
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: strictmode-violations-shard-${{ matrix.shard }}
+          path: sdk/build/outputs/connected_android_test_additional_output/
+          if-no-files-found: warn
+
+  # Judges the violations StrictModeAuditListener recorded on every shard, whether or not their tests passed.
+  strictmode:
+    runs-on: ubuntu-latest
+    name: StrictMode Audit
+    needs: connected
+    if: ${{ !cancelled() }}
+
+    steps:
+      - name: Checkout SDK code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the StrictMode records
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: strictmode-violations-shard-*
+          path: strictmode-violations
+
+      - name: Check the StrictMode violations
+        run: python3 .github/scripts/strictmode_audit.py --sources sdk/src/main/java --allowlist .github/strictmode-allowlist.txt strictmode-violations
 
   # Keeps the check name the release workflow requires, and fails when any build or test job did.
   results:
