@@ -26,7 +26,7 @@ python3 .github/scripts/perf_report.py --base "$tmp/without.json" --head "$tmp/w
   --title "What the SDK costs an app on $device ($rounds rounds)" > "$tmp/impact-tables.md"
 {
   sed -n '/^| /q;p' "$tmp/impact-tables.md"
-  printf 'The app starts the SDK as most apps do: automatic sessions, crash reporting, automatic view tracking, remote config and app start time. It is a release build shrunk by R8, as an app store build is.\n\n'
+  printf 'The app starts the SDK with every feature that runs without showing anything: automatic sessions, crash reporting, push registration, automatic view tracking, remote config, the content zone, the feedback widget list, location, attribution, app start time and foreground/background time. It is a release build shrunk by R8, as an app store build is.\n\n'
   sed -n '/^| /,$p' "$tmp/impact-tables.md"
 } > "$tmp/impact.md"
 cat "$tmp/impact.md" >> "$GITHUB_STEP_SUMMARY"
