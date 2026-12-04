@@ -44,6 +44,7 @@ env:
   SIZE_ALLOWANCE: 2
   WORK_ROUNDS: 2
   ROUNDS: 8
+  CALL_COST_SHARDS: 3
   HISTORY_ROUNDS: 3
   # the StrictMode audit's emulator: x86_64 with KVM on the standard Linux runner
   API_LEVEL: 33
@@ -286,13 +287,17 @@ jobs:
         if: steps.report.outputs.failed == 'true'
         run: exit 1
 
-  timing:
-    name: Call cost
+  # Call cost runs in shards: each runs its share of the benchmarks for every round, on its own emulator, and the
+  # timing job merges them into one report, so adding benchmarks costs runners rather than wall time.
+  timing-shard:
+    name: Call cost shard ${{ matrix.shard }}
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
-    outputs:
-      report: ${{ steps.report.outputs.report }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2]
     steps:
       - name: Check out the SDK
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -349,12 +354,50 @@ jobs:
           target: google_apis
           arch: x86_64
           disable-animations: true
-          script: bash .github/scripts/benchmark_rounds.sh "${{ steps.base.outputs.apk }}" "${{ runner.temp }}/head.apk" "${{ runner.temp }}/rounds" "${{ env.ROUNDS }}"
+          script: SHARD=${{ matrix.shard }}/${{ env.CALL_COST_SHARDS }} bash .github/scripts/benchmark_rounds.sh "${{ steps.base.outputs.apk }}" "${{ runner.temp }}/head.apk" "${{ runner.temp }}/rounds" "${{ env.ROUNDS }}"
+
+      - name: Upload the shard's rounds
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: benchmark-rounds-${{ matrix.shard }}
+          path: ${{ runner.temp }}/rounds
+          if-no-files-found: warn
+
+  timing:
+    name: Call cost
+    needs: timing-shard
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      report: ${{ steps.report.outputs.report }}
+    steps:
+      - name: Check out the SDK
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the shards' rounds
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: benchmark-rounds-*
+          path: ${{ runner.temp }}/shards
+
+      - name: Merge the shards
+        id: merge
+        run: |
+          python3 .github/scripts/benchmark_shards.py "$RUNNER_TEMP/rounds" $(for i in $(seq 0 $((CALL_COST_SHARDS - 1))); do echo "$RUNNER_TEMP/shards/benchmark-rounds-$i"; done)
+          if [ -d "$RUNNER_TEMP/rounds/base" ]; then
+            echo "apk=base" >> "$GITHUB_OUTPUT"
+          else
+            echo "apk=-" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Report
         id: report
         env:
-          BASE_APK: ${{ steps.base.outputs.apk }}
+          BASE_APK: ${{ steps.merge.outputs.apk }}
         run: |
           python3 .github/scripts/benchmark_results.py "$RUNNER_TEMP/rounds/head" "$RUNNER_TEMP/timing-head.json"
           if [ "$BASE_APK" = "-" ]; then
@@ -380,14 +423,6 @@ jobs:
           path: ${{ runner.temp }}/ci-report-timing
           if-no-files-found: ignore
 
-      - name: Upload the benchmark rounds
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: benchmark-rounds
-          path: ${{ runner.temp }}/rounds
-          if-no-files-found: warn
-
       # The history step without the push: proves on the pull request that the staging push can store its results.
       - name: Prepare the gh-pages branch
         run: |
@@ -406,6 +441,14 @@ jobs:
           skip-fetch-gh-pages: true
           fail-on-alert: false
           comment-on-alert: false
+
+      - name: Upload the merged rounds
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: benchmark-rounds
+          path: ${{ runner.temp }}/rounds
+          if-no-files-found: warn
 
   hygiene:
     name: Hygiene

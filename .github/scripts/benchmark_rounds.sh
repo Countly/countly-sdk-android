@@ -6,6 +6,7 @@
 #   $2 head test APK
 #   $3 output directory
 #   $4 number of rounds
+# SHARD=<index>/<count> runs only that share of the benchmarks, split by the test runner.
 set -euo pipefail
 # shellcheck source=instrument_run.sh
 source "$(dirname "$0")/instrument_run.sh"
@@ -16,6 +17,10 @@ rounds=$4
 package=ly.count.android.sdk.benchmark.test
 runner=androidx.benchmark.junit4.AndroidBenchmarkRunner
 media=/sdcard/Android/media/$package
+shard_args=()
+if [ -n "${SHARD:-}" ]; then
+  shard_args=(-e shardIndex "${SHARD%/*}" -e numShards "${SHARD#*/}")
+fi
 
 # Installs one APK, compiles it ahead of time as the benchmark library requires, runs it from empty app data and keeps
 # its JSON.
@@ -27,7 +32,7 @@ run_side() {
   adb shell rm -rf "$media" > /dev/null 2>&1 || true
   mkdir -p "$out/$1"
   if ! run_instrumentation "$out/$1/$3.log" -e androidx.benchmark.suppressErrors EMULATOR \
-    -e androidx.benchmark.profiling.mode none "$package/$runner"; then
+    -e androidx.benchmark.profiling.mode none ${shard_args[@]+"${shard_args[@]}"} "$package/$runner"; then
     echo "::error::The $1 benchmarks failed or timed out in round $3"
     exit 1
   fi
