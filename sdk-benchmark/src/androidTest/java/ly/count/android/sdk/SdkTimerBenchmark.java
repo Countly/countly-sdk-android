@@ -56,7 +56,8 @@ public class SdkTimerBenchmark {
         while (state.keepRunning()) {
             state.pauseTiming();
             Countly.sharedInstance().events().recordEvent("waiting");
-            if (++ticks % CYCLE == 0) {
+            ticks++;
+            if (ticks % CYCLE == 0) {
                 Countly.sharedInstance().requestQueue().flushQueues();
             }
             state.resumeTiming();

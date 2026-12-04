@@ -36,9 +36,10 @@ final class HostApp {
         try (FileInputStream in = new ParcelFileDescriptor.AutoCloseInputStream(output)) {
             byte[] buffer = new byte[256];
             // reading to the end waits for the command to finish
-            while (in.read(buffer) != -1) {
-                continue;
-            }
+            int read;
+            do {
+                read = in.read(buffer);
+            } while (read != -1);
         } catch (IOException e) {
             throw new IllegalStateException("could not clear the data of " + packageName(), e);
         }
