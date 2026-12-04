@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796375753393,
+  "lastUpdate": 1796380434537,
   "repoUrl": "https://github.com/Countly/countly-sdk-android",
   "entries": {
     "Countly Android SDK": [
@@ -168,6 +168,175 @@ window.BENCHMARK_DATA = {
           {
             "name": "userProfileSave.time",
             "value": 221904.33544303797,
+            "unit": "ns"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "57103426+arifBurakDemiray@users.noreply.github.com",
+            "name": "Arif Burak Demiray",
+            "username": "arifBurakDemiray"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e98485a2b7e18230c0352255b0e6668cbd16927a",
+          "message": "Merge pull request #680 from Countly/perf-app-impact\n\nci(performance): app impact as most apps start the SDK",
+          "timestamp": "2026-12-04T13:24:09+03:00",
+          "tree_id": "6d50d9aaa40c5b5d2c2b545d633da24f747c94d3",
+          "url": "https://github.com/Countly/countly-sdk-android/commit/e98485a2b7e18230c0352255b0e6668cbd16927a"
+        },
+        "date": 1796380434430,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "sdk.aar_bytes",
+            "value": 497293,
+            "unit": "bytes"
+          },
+          {
+            "name": "sdk.dex_bytes",
+            "value": 540216,
+            "unit": "bytes"
+          },
+          {
+            "name": "sdk.classes",
+            "value": 276,
+            "unit": ""
+          },
+          {
+            "name": "sdk.method_refs",
+            "value": 2874,
+            "unit": ""
+          },
+          {
+            "name": "native.aar_bytes",
+            "value": 1816895,
+            "unit": "bytes"
+          },
+          {
+            "name": "native.arm64-v8a.so_bytes",
+            "value": 1350248,
+            "unit": "bytes"
+          },
+          {
+            "name": "native.armeabi.so_bytes",
+            "value": 128456,
+            "unit": "bytes"
+          },
+          {
+            "name": "native.armeabi-v7a.so_bytes",
+            "value": 940892,
+            "unit": "bytes"
+          },
+          {
+            "name": "native.x86.so_bytes",
+            "value": 1243504,
+            "unit": "bytes"
+          },
+          {
+            "name": "native.x86_64.so_bytes",
+            "value": 1332424,
+            "unit": "bytes"
+          },
+          {
+            "name": "native.dex_bytes",
+            "value": 2144,
+            "unit": "bytes"
+          },
+          {
+            "name": "native.classes",
+            "value": 1,
+            "unit": ""
+          },
+          {
+            "name": "native.method_refs",
+            "value": 22,
+            "unit": ""
+          },
+          {
+            "name": "addRequestToFullQueue.allocations",
+            "value": 1176,
+            "unit": ""
+          },
+          {
+            "name": "addRequestToFullQueue.time",
+            "value": 1795792.2923076923,
+            "unit": "ns"
+          },
+          {
+            "name": "init.allocations",
+            "value": 1213.0444444444445,
+            "unit": ""
+          },
+          {
+            "name": "init.time",
+            "value": 529623.0222222223,
+            "unit": "ns"
+          },
+          {
+            "name": "initWithFullQueue.allocations",
+            "value": 23483,
+            "unit": ""
+          },
+          {
+            "name": "initWithFullQueue.time",
+            "value": 3068366.671875,
+            "unit": "ns"
+          },
+          {
+            "name": "queueDrain.allocations",
+            "value": 792.03,
+            "unit": ""
+          },
+          {
+            "name": "queueDrain.time",
+            "value": 453201.805,
+            "unit": "ns"
+          },
+          {
+            "name": "recordEvent.allocations",
+            "value": 8369.012195121952,
+            "unit": ""
+          },
+          {
+            "name": "recordEvent.time",
+            "value": 1028320.5426829269,
+            "unit": "ns"
+          },
+          {
+            "name": "startAndStopView.allocations",
+            "value": 13261.822580645161,
+            "unit": ""
+          },
+          {
+            "name": "startAndStopView.time",
+            "value": 1529721.2016129033,
+            "unit": "ns"
+          },
+          {
+            "name": "timerTick.allocations",
+            "value": 561.1794871794872,
+            "unit": ""
+          },
+          {
+            "name": "timerTick.time",
+            "value": 311880.0585501859,
+            "unit": "ns"
+          },
+          {
+            "name": "userProfileSave.allocations",
+            "value": 290.03977900552485,
+            "unit": ""
+          },
+          {
+            "name": "userProfileSave.time",
+            "value": 200627.65193370165,
             "unit": "ns"
           }
         ]
