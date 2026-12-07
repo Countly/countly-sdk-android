@@ -1538,14 +1538,26 @@ public class ContentOverlayViewTests {
     }
 
     /**
+     * A full screen window the server sizes to the whole reported area, which the SDK reports in whole dp
+     * rounded down, still covers the whole area and leaves no strip of the screen uncovered.
+     */
+    @Test
+    public void fullScreen_landscape_windowServerSizedToTheReportedAreaCoversIt() throws Exception {
+        assertPlacedInReportedArea(true, 0, 0, AREA_IN_DP, AREA_IN_DP);
+    }
+
+    /** Stands for the reported area's length in whole dp, turned back into pixels as the SDK does with the server's size. */
+    private static final int AREA_IN_DP = -1;
+
+    /**
      * Shows a full screen overlay over a host turned one way, on a display with a cutout, and checks the
      * overlay window's place and size on the screen against the area the SDK reports to the server: the
      * window bounds without the display cutout.
      * @param landscape true to turn the host sideways
      * @param x the server's x in pixels
      * @param y the server's y in pixels
-     * @param width the server's width in pixels, or 0 for the SDK to size the window
-     * @param height the server's height in pixels, or 0 for the SDK to size the window
+     * @param width the server's width in pixels, 0 for the SDK to size the window, or AREA_IN_DP
+     * @param height the server's height in pixels, 0 for the SDK to size the window, or AREA_IN_DP
      */
     private void assertPlacedInReportedArea(boolean landscape, int x, int y, int width, int height) throws Exception {
         Assume.assumeTrue("the reported area is read from window metrics from API 30", Build.VERSION.SDK_INT >= Build.VERSION_CODES.R);
@@ -1557,6 +1569,7 @@ public class ContentOverlayViewTests {
             AtomicReference<Insets> cutout = new AtomicReference<>();
             AtomicReference<Rect> area = new AtomicReference<>();
             AtomicReference<String> reported = new AtomicReference<>();
+            AtomicReference<Float> density = new AtomicReference<>();
             InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
                 WindowMetrics metrics = host.getWindowManager().getCurrentWindowMetrics();
                 Insets insets = metrics.getWindowInsets().getInsets(WindowInsets.Type.displayCutout());
@@ -1564,12 +1577,15 @@ public class ContentOverlayViewTests {
                 area.set(new Rect(insets.left, insets.top, metrics.getBounds().width() - insets.right, metrics.getBounds().height() - insets.bottom));
                 DisplayMetrics sent = UtilsDevice.getDisplayMetrics(host.getApplicationContext());
                 reported.set(sent.widthPixels + "x" + sent.heightPixels);
+                density.set(sent.density);
             });
             Assert.assertEquals("the area the SDK reports", area.get().width() + "x" + area.get().height(), reported.get());
             Assert.assertTrue("the display cutout is not on the side under test: " + cutout.get(), landscape ? cutout.get().left > 0 : cutout.get().top > 0);
 
+            int serverWidth = width == AREA_IN_DP ? Math.round((int) Math.floor(area.get().width() / density.get()) * density.get()) : width;
+            int serverHeight = height == AREA_IN_DP ? Math.round((int) Math.floor(area.get().height() / density.get()) * density.get()) : height;
             InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
-                TransparentActivityConfig config = new TransparentActivityConfig(x, y, width, height);
+                TransparentActivityConfig config = new TransparentActivityConfig(x, y, serverWidth, serverHeight);
                 config.url = "about:blank";
                 overlay = new ContentOverlayView(Countly.sharedInstance(), host, config, config.copy(),
                     host.getResources().getConfiguration().orientation, null, () -> {
@@ -1583,7 +1599,8 @@ public class ContentOverlayViewTests {
             boolean placed = waitOnMain(5_000, () -> expected.equals(overlayOnScreen()));
             AtomicReference<String> actual = new AtomicReference<>();
             InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> actual.set(overlayOnScreen()));
-            Assert.assertTrue("the overlay window is " + actual.get() + ", expected " + expected + " in the reported area " + reported.get(), placed);
+            Assert.assertTrue("the overlay window is " + actual.get() + ", expected " + expected + " (server size " + serverWidth + "x" + serverHeight
+                + ") in the reported area " + reported.get(), placed);
         } finally {
             if (emulated) {
                 shell("cmd overlay disable " + EMULATED_CUTOUT);

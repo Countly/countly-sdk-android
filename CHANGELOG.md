@@ -1,5 +1,6 @@
 ## XX.XX.XX
 * Mitigated an issue where full screen content and feedback widgets were shifted toward the display cutout, or pushed against it, on devices with a cutout on the left or top of the screen.
+* Mitigated an issue where full screen content and feedback widgets could leave a thin strip at the right or bottom edge of the screen uncovered.
 
 ## 26.8.1
 * Added content triggers. While the content zone is entered, an event, view, session, user property, handled exception or consent change that starts a journey or campaign with content now requests that content immediately. Turn them off with "disableAutoContentTriggers()" on the content config.

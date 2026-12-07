@@ -707,6 +707,8 @@ class ContentOverlayView extends FrameLayout {
             if (result.height < 1) {
                 result.height = metrics.heightPixels;
             }
+            result.width = reachAreaEnd(Math.max(result.x, 0), result.width, metrics.widthPixels, metrics.density);
+            result.height = reachAreaEnd(Math.max(result.y, 0), result.height, metrics.heightPixels, metrics.density);
         } else {
             // Clamp dimensions on the copy so content doesn't exceed the safe area.
             // This must be done here (not on the original configs) because SafeAreaCalculator
@@ -732,6 +734,21 @@ class ContentOverlayView extends FrameLayout {
         }
 
         return result;
+    }
+
+    /**
+     * Stretches a window that ends within one dp, rounded up, of the end of the reported area to that end. The
+     * SDK reports the area in whole dp, rounded down, so a window the server sizes to the area's end
+     * falls up to a dp short of it and would leave a strip of the screen uncovered.
+     * @param start where the window starts in the area, in pixels
+     * @param length the window's length, in pixels
+     * @param areaLength the area's length, in pixels
+     * @param density the display density
+     * @return the length to use, in pixels
+     */
+    private static int reachAreaEnd(int start, int length, int areaLength, float density) {
+        int gap = areaLength - (start + length);
+        return gap > 0 && gap <= Math.ceil(density) ? areaLength - start : length;
     }
 
     /**
