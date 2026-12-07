@@ -3,7 +3,8 @@
 
 StrictModeAuditListener writes one strictmode-violations.tsv per device. Each violation is
 attributed to its deepest frame that belongs to the SDK's main sources. Violations whose SDK frames
-all belong to test code are ignored. A violation fails the check unless an allowlist entry matches
+all belong to test code are ignored, and so are those whose deepest SDK frame is jacoco's coverage
+setup ($jacocoInit). A violation fails the check unless an allowlist entry matches
 its policy, type and attributed method ('Class.*' matches every method of the class), and, when
 the entry names test classes, the test that raised it.
 
@@ -20,6 +21,8 @@ import sys
 
 RECORD_FILE = "strictmode-violations.tsv"
 ANONYMOUS_CLASS = re.compile(r"\$\d+")
+# coverage builds add this to every SDK class; its first call starts jacoco, which looks up the host name
+JACOCO_INIT = "$jacocoInit"
 
 
 def main_classes(source_root):
@@ -64,11 +67,14 @@ def record_files(directories):
 
 
 def attribute(frames, mains):
-    """Returns ('Class.method', 'Class.method:line') for the deepest frame of an SDK main class."""
+    """Returns ('Class.method', 'Class.method:line') for the deepest frame of an SDK main class, or
+    (None, None) when that frame is jacoco's $jacocoInit, where the coverage runtime starts up."""
     for frame in frames.split(";"):
         qualified, _, line = frame.rpartition(":")
         class_name, _, method = qualified.rpartition(".")
         if class_name.split("$")[0] in mains:
+            if method == JACOCO_INIT:
+                return None, None
             simple = ANONYMOUS_CLASS.sub("", class_name.rsplit(".", 1)[-1])
             return "%s.%s" % (simple, method), "%s.%s:%s" % (simple, method, line)
     return None, None
