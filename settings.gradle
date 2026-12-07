@@ -9,3 +9,6 @@ pluginManagement {
 include ':app', ':sdk', ':sdk-native', ':app-native', ':upload-plugin'
 include ':app-kotlin'
 include ':app-benchmark'
+include ':sdk-benchmark'
+include ':benchmark-host'
+include ':sdk-macrobenchmark'

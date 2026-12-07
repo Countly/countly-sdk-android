@@ -1,0 +1,4 @@
+# Leaks LeakAuditListener may report that are known and accepted. leak_audit.py fails on any other leak whose trace
+# passes through an SDK class.
+# Format: <text the leak's signature, short description or trace contains>   # reason
+# Keep entries narrow: a broad text hides real leaks behind the same class.

@@ -28,6 +28,8 @@ public class CountlyTimerTests {
     public void tearDown() {
         countlyTimer.stopTimer(mockLog);
         Assert.assertNull(countlyTimer.timerService);
+        // every SDK timer reads this, so a value left here makes later test classes tick every few hundred ms
+        CountlyTimer.TIMER_DELAY_MS = 0;
     }
 
     /**
