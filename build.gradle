@@ -21,6 +21,7 @@ buildscript {
     classpath 'com.huawei.agconnect:agcp:1.9.6.300'
     classpath "androidx.navigation:navigation-safe-args-gradle-plugin:2.9.8"
     classpath 'org.cyclonedx:cyclonedx-gradle-plugin:3.6.1'
+    classpath 'androidx.benchmark:benchmark-gradle-plugin:1.5.0'
   }
 }
 
@@ -40,6 +41,10 @@ allprojects {
 // and an explicitly declared compile floor; verifyConsumerContract fails `check` when any of it drifts.
 subprojects {
   plugins.withId('com.android.library') {
+    // :sdk-benchmark only holds benchmarks of the SDK and is never published, so it makes no promise to integrators
+    if (project.path == ':sdk-benchmark') {
+      return
+    }
     android {
       // No library module has Kotlin sources; AGP 9's built-in Kotlin would still add kotlin-stdlib to
       // the POM at the build's Kotlin version and force that version onto every integrator.
