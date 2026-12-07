@@ -6,6 +6,18 @@ import android.content.Context;
 import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
 import android.os.Bundle;
+import android.graphics.Insets;
+import android.graphics.Rect;
+import android.hardware.display.DisplayManager;
+import android.os.Build;
+import android.os.ParcelFileDescriptor;
+import android.util.DisplayMetrics;
+import android.view.Display;
+import android.view.DisplayCutout;
+import android.view.WindowInsets;
+import android.view.WindowMetrics;
+import java.io.FileInputStream;
+import org.junit.Assume;
 import android.os.SystemClock;
 import android.view.Gravity;
 import android.graphics.PixelFormat;
@@ -1166,10 +1178,10 @@ public class ContentOverlayViewTests {
     }
 
     /**
-     * When useSafeArea is false, offsets are NOT applied even if set.
+     * In full screen too, x and y are adjusted by the offsets, where the reported area starts.
      */
     @Test
-    public void createWindowParams_noOffset_whenNotSafeArea() {
+    public void createWindowParams_offsetsApplied_whenNotSafeArea() {
         withActivity(activity -> {
             overlay = createOverlay(activity);
 
@@ -1180,8 +1192,8 @@ public class ContentOverlayViewTests {
 
             try {
                 WindowManager.LayoutParams params = invokeCreateWindowParams(activity, config);
-                Assert.assertEquals("X should NOT include leftOffset", 10, params.x);
-                Assert.assertEquals("Y should NOT include topOffset", 20, params.y);
+                Assert.assertEquals("X should include leftOffset", 10 + 30, params.x);
+                Assert.assertEquals("Y should include topOffset", 20 + 50, params.y);
             } catch (Exception e) {
                 Assert.fail("createWindowParams failed: " + e);
             }
@@ -1493,6 +1505,142 @@ public class ContentOverlayViewTests {
                 Assert.fail("Failed to verify: " + e);
             }
         });
+    }
+
+    // ===================== Placement in full screen =====================
+
+    /** A cutout overlay every emulator image has, which puts a tall notch on the upright top side. */
+    private static final String EMULATED_CUTOUT = "com.android.internal.display.cutout.emulation.tall";
+
+    /**
+     * Held sideways with the display cutout on the left, a full screen window starts as far from the
+     * cutout's edge as the server put it from the left edge of the area the SDK reported, which leaves the
+     * cutout out, and not from the screen's corner.
+     */
+    @Test
+    public void fullScreen_landscape_windowStartsWhereTheReportedAreaStarts() throws Exception {
+        assertPlacedInReportedArea(true, 40, 30, 500, 300);
+    }
+
+    /**
+     * Upright, with the display cutout on top, a full screen window starts as far below the cutout as the
+     * server put it from the top edge of the area the SDK reported.
+     */
+    @Test
+    public void fullScreen_portrait_windowStartsWhereTheReportedAreaStarts() throws Exception {
+        assertPlacedInReportedArea(false, 40, 30, 300, 500);
+    }
+
+    /** A full screen window the SDK sizes itself covers exactly the area the SDK reported. */
+    @Test
+    public void fullScreen_landscape_windowSizedBySdkCoversTheReportedArea() throws Exception {
+        assertPlacedInReportedArea(true, 0, 0, 0, 0);
+    }
+
+    /**
+     * Shows a full screen overlay over a host turned one way, on a display with a cutout, and checks the
+     * overlay window's place and size on the screen against the area the SDK reports to the server: the
+     * window bounds without the display cutout.
+     * @param landscape true to turn the host sideways
+     * @param x the server's x in pixels
+     * @param y the server's y in pixels
+     * @param width the server's width in pixels, or 0 for the SDK to size the window
+     * @param height the server's height in pixels, or 0 for the SDK to size the window
+     */
+    private void assertPlacedInReportedArea(boolean landscape, int x, int y, int width, int height) throws Exception {
+        Assume.assumeTrue("the reported area is read from window metrics from API 30", Build.VERSION.SDK_INT >= Build.VERSION_CODES.R);
+        boolean emulated = ensureDisplayCutout();
+        try (ActivityScenario<RotatingTestActivity> rotating = ActivityScenario.launch(RotatingTestActivity.class)) {
+            Activity host = hostOf(rotating);
+            turnHost(host, landscape);
+
+            AtomicReference<Insets> cutout = new AtomicReference<>();
+            AtomicReference<Rect> area = new AtomicReference<>();
+            AtomicReference<String> reported = new AtomicReference<>();
+            InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+                WindowMetrics metrics = host.getWindowManager().getCurrentWindowMetrics();
+                Insets insets = metrics.getWindowInsets().getInsets(WindowInsets.Type.displayCutout());
+                cutout.set(insets);
+                area.set(new Rect(insets.left, insets.top, metrics.getBounds().width() - insets.right, metrics.getBounds().height() - insets.bottom));
+                DisplayMetrics sent = UtilsDevice.getDisplayMetrics(host.getApplicationContext());
+                reported.set(sent.widthPixels + "x" + sent.heightPixels);
+            });
+            Assert.assertEquals("the area the SDK reports", area.get().width() + "x" + area.get().height(), reported.get());
+            Assert.assertTrue("the display cutout is not on the side under test: " + cutout.get(), landscape ? cutout.get().left > 0 : cutout.get().top > 0);
+
+            InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+                TransparentActivityConfig config = new TransparentActivityConfig(x, y, width, height);
+                config.url = "about:blank";
+                overlay = new ContentOverlayView(Countly.sharedInstance(), host, config, config.copy(),
+                    host.getResources().getConfiguration().orientation, null, () -> {
+                }, null, NO_EXTERNAL_BROWSER);
+                createdOverlays.add(overlay);
+                overlay.attachToActivity(host);
+            });
+
+            String expected = "at " + (area.get().left + x) + "," + (area.get().top + y) + " size "
+                + (width < 1 ? area.get().width() : width) + "x" + (height < 1 ? area.get().height() : height);
+            boolean placed = waitOnMain(5_000, () -> expected.equals(overlayOnScreen()));
+            AtomicReference<String> actual = new AtomicReference<>();
+            InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> actual.set(overlayOnScreen()));
+            Assert.assertTrue("the overlay window is " + actual.get() + ", expected " + expected + " in the reported area " + reported.get(), placed);
+        } finally {
+            if (emulated) {
+                shell("cmd overlay disable " + EMULATED_CUTOUT);
+            }
+        }
+    }
+
+    /**
+     * The overlay's place and size on the screen.
+     * @return "at X,Y size WxH" in pixels
+     */
+    private String overlayOnScreen() {
+        int[] at = new int[2];
+        overlay.getLocationOnScreen(at);
+        return "at " + at[0] + "," + at[1] + " size " + overlay.getWidth() + "x" + overlay.getHeight();
+    }
+
+    /**
+     * Gives the display the emulator's tall cutout when it has no cutout of its own, and waits until the
+     * display has it.
+     * @return true when the emulated cutout was turned on, so the caller turns it off again
+     */
+    private static boolean ensureDisplayCutout() throws Exception {
+        if (displayCutout() != null) {
+            return false;
+        }
+        shell("cmd overlay enable " + EMULATED_CUTOUT);
+        long end = SystemClock.uptimeMillis() + 10_000;
+        while (displayCutout() == null && SystemClock.uptimeMillis() < end) {
+            SystemClock.sleep(100);
+        }
+        Assert.assertNotNull("the display got no cutout from " + EMULATED_CUTOUT, displayCutout());
+        return true;
+    }
+
+    /**
+     * The default display's cutout.
+     * @return the cutout, or null when the display has none
+     */
+    @Nullable
+    private static DisplayCutout displayCutout() {
+        DisplayManager displays = (DisplayManager) InstrumentationRegistry.getInstrumentation().getTargetContext().getSystemService(Context.DISPLAY_SERVICE);
+        return displays.getDisplay(Display.DEFAULT_DISPLAY).getCutout();
+    }
+
+    /**
+     * Runs a shell command as the shell user and waits until it ends.
+     * @param command the command
+     */
+    private static void shell(String command) throws Exception {
+        try (ParcelFileDescriptor out = InstrumentationRegistry.getInstrumentation().getUiAutomation().executeShellCommand(command);
+             FileInputStream in = new FileInputStream(out.getFileDescriptor())) {
+            byte[] buffer = new byte[1024];
+            while (in.read(buffer) != -1) {
+                // drained, so the command has ended when the stream closes
+            }
+        }
     }
 
     // ===================== Rotation =====================

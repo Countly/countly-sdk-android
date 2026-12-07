@@ -9,6 +9,7 @@ import android.content.Intent;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
+import android.graphics.Point;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
@@ -438,18 +439,17 @@ class ContentOverlayView extends FrameLayout {
 
     @SuppressWarnings("deprecation")
     private WindowManager.LayoutParams createWindowParams(@NonNull Activity activity, @NonNull TransparentActivityConfig config) {
+        // The server places content within the area the SDK reported, which starts at these offsets.
         int adjustedX = config.x;
         int adjustedY = config.y;
 
-        if (config.useSafeArea) {
-            if (config.leftOffset > 0) {
-                adjustedX += config.leftOffset;
-                Log.d(Countly.TAG, "[ContentOverlayView] createWindowParams, adjusting x from [" + config.x + "] to [" + adjustedX + "] (leftOffset: " + config.leftOffset + ")");
-            }
-            if (config.topOffset > 0) {
-                adjustedY += config.topOffset;
-                Log.d(Countly.TAG, "[ContentOverlayView] createWindowParams, adjusting y from [" + config.y + "] to [" + adjustedY + "] (topOffset: " + config.topOffset + ")");
-            }
+        if (config.leftOffset > 0) {
+            adjustedX += config.leftOffset;
+            Log.d(Countly.TAG, "[ContentOverlayView] createWindowParams, adjusting x from [" + config.x + "] to [" + adjustedX + "] (leftOffset: " + config.leftOffset + ")");
+        }
+        if (config.topOffset > 0) {
+            adjustedY += config.topOffset;
+            Log.d(Countly.TAG, "[ContentOverlayView] createWindowParams, adjusting y from [" + config.y + "] to [" + adjustedY + "] (topOffset: " + config.topOffset + ")");
         }
 
         // FLAG_NOT_FOCUSABLE: overlay does NOT grab IME focus by default, so the
@@ -696,7 +696,11 @@ class ContentOverlayView extends FrameLayout {
         TransparentActivityConfig result = config.copy();
 
         if (!result.useSafeArea) {
-            final DisplayMetrics metrics = UtilsDevice.getDisplayMetrics(context);
+            // full screen content is laid out for the area the SDK reports, which leaves out the display cutout
+            final Point origin = new Point();
+            final DisplayMetrics metrics = UtilsDevice.getDisplayMetrics(context, origin);
+            result.leftOffset = origin.x;
+            result.topOffset = origin.y;
             if (result.width < 1) {
                 result.width = metrics.widthPixels;
             }

@@ -5,12 +5,14 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.res.Configuration;
 import android.graphics.Insets;
+import android.graphics.Point;
 import android.graphics.Rect;
 import android.hardware.display.DisplayManager;
 import android.os.Build;
 import android.util.DisplayMetrics;
 import android.view.Display;
 import android.view.DisplayCutout;
+import android.view.Surface;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowInsets;
@@ -84,15 +86,30 @@ class UtilsDevice {
      */
     @NonNull
     static DisplayMetrics getDisplayMetrics(@NonNull final Context context) {
+        return getDisplayMetrics(context, new Point());
+    }
+
+    /**
+     * Returns the screen metrics that {@link #getDisplayMetrics(Context)} returns, and where the
+     * measured area starts on the screen. The measured size leaves out the display cutout, so on a
+     * screen whose cutout is on its left or top side the area does not start at the screen's corner.
+     *
+     * @param context context the metrics are requested with, usually the Application context
+     * @param outOrigin receives the left and top edge of the measured area, in pixels from the screen's corner
+     * @return the resolved metrics
+     */
+    @NonNull
+    static DisplayMetrics getDisplayMetrics(@NonNull final Context context, @NonNull final Point outOrigin) {
         final WindowManager wm = obtainWindowManager(context);
         final DisplayMetrics metrics = new DisplayMetrics();
+        outOrigin.set(0, 0);
 
         if (wm == null) {
-            applyDisplayMetrics(context, metrics);
+            applyDisplayMetrics(context, metrics, outOrigin);
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            applyWindowMetrics(context, wm, metrics);
+            applyWindowMetrics(context, wm, metrics, outOrigin);
         } else {
-            applyLegacyMetrics(context, wm, metrics);
+            applyLegacyMetrics(context, wm, metrics, outOrigin);
         }
         return metrics;
     }
@@ -130,8 +147,20 @@ class UtilsDevice {
      * @param context context to resolve DisplayManager and resources from
      * @param outMetrics metrics to fill
      */
-    @SuppressWarnings("deprecation")
     static void applyDisplayMetrics(@NonNull Context context, @NonNull DisplayMetrics outMetrics) {
+        applyDisplayMetrics(context, outMetrics, new Point());
+    }
+
+    /**
+     * Fills the metrics as {@link #applyDisplayMetrics(Context, DisplayMetrics)} does, and gives
+     * where the measured area starts: past the display cutout's safe insets on the left and top.
+     *
+     * @param context context to resolve DisplayManager and resources from
+     * @param outMetrics metrics to fill
+     * @param outOrigin receives the left and top edge of the measured area, in pixels
+     */
+    @SuppressWarnings("deprecation")
+    private static void applyDisplayMetrics(@NonNull Context context, @NonNull DisplayMetrics outMetrics, @NonNull Point outOrigin) {
         final DisplayManager dm = (DisplayManager) context.getSystemService(Context.DISPLAY_SERVICE);
         final Display display = dm != null ? dm.getDisplay(Display.DEFAULT_DISPLAY) : null;
         if (display == null) {
@@ -145,6 +174,7 @@ class UtilsDevice {
             if (displayCutout != null) {
                 outMetrics.widthPixels -= displayCutout.getSafeInsetLeft() + displayCutout.getSafeInsetRight();
                 outMetrics.heightPixels -= displayCutout.getSafeInsetTop() + displayCutout.getSafeInsetBottom();
+                outOrigin.set(displayCutout.getSafeInsetLeft(), displayCutout.getSafeInsetTop());
             }
         }
     }
@@ -152,7 +182,8 @@ class UtilsDevice {
     @TargetApi(Build.VERSION_CODES.R)
     private static void applyWindowMetrics(@NonNull Context context,
         @NonNull WindowManager wm,
-        @NonNull DisplayMetrics outMetrics) {
+        @NonNull DisplayMetrics outMetrics,
+        @NonNull Point outOrigin) {
         final WindowMetrics windowMetrics = wm.getCurrentWindowMetrics();
         final WindowInsets windowInsets = windowMetrics.getWindowInsets();
 
@@ -186,6 +217,7 @@ class UtilsDevice {
 
         outMetrics.widthPixels = width;
         outMetrics.heightPixels = height;
+        outOrigin.set(insets.left, insets.top);
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             outMetrics.density = windowMetrics.getDensity();
@@ -228,10 +260,21 @@ class UtilsDevice {
         }
     }
 
+    /**
+     * Fills the metrics with the display's real size minus the cached display cutout, which is taken
+     * to have been read upright: held sideways its top and bottom insets narrow the width. Gives where
+     * the measured area starts, which depends on which way the display is turned.
+     *
+     * @param context context the metrics are requested with
+     * @param wm WindowManager to read the display from
+     * @param outMetrics metrics to fill
+     * @param outOrigin receives the left and top edge of the measured area, in pixels
+     */
     @SuppressWarnings("deprecation")
     private static void applyLegacyMetrics(@NonNull Context context,
         @NonNull WindowManager wm,
-        @NonNull DisplayMetrics outMetrics) {
+        @NonNull DisplayMetrics outMetrics,
+        @NonNull Point outOrigin) {
         final Display display = wm.getDefaultDisplay();
         display.getRealMetrics(outMetrics);
 
@@ -247,10 +290,17 @@ class UtilsDevice {
                 // In landscape, top/bottom insets become width, left/right become height
                 outMetrics.widthPixels -= (cutout.getSafeInsetTop() + cutout.getSafeInsetBottom());
                 outMetrics.heightPixels -= (cutout.getSafeInsetLeft() + cutout.getSafeInsetRight());
+                // turned clockwise the upright top side is on the right, turned counterclockwise on the left
+                if (display.getRotation() == Surface.ROTATION_270) {
+                    outOrigin.set(cutout.getSafeInsetBottom(), cutout.getSafeInsetLeft());
+                } else {
+                    outOrigin.set(cutout.getSafeInsetTop(), cutout.getSafeInsetRight());
+                }
             } else {
                 // Portrait
                 outMetrics.heightPixels -= (cutout.getSafeInsetTop() + cutout.getSafeInsetBottom());
                 outMetrics.widthPixels -= (cutout.getSafeInsetLeft() + cutout.getSafeInsetRight());
+                outOrigin.set(cutout.getSafeInsetLeft(), cutout.getSafeInsetTop());
             }
         }
     }
