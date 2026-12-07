@@ -13,6 +13,9 @@ on:
       - master
       - staging
       - staging-nw
+    paths-ignore:
+      - '**.md'
+      - LICENSE
   schedule:
     # Mondays 06:00 UTC
     - cron: '0 6 * * 1'
@@ -32,6 +35,10 @@ env:
   # step rather than being silently downgraded.
   PUBLISHED_MODULES: ":sdk,:sdk-native,:upload-plugin"
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   osv-scan:
     name: OSV scan (all modules)
@@ -45,6 +52,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Use the Maven Central mirror
+        run: mkdir -p ~/.gradle/init.d && cp .github/scripts/maven-mirror.init.gradle ~/.gradle/init.d/
 
       - name: Set up JDK 17
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -189,6 +199,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Use the Maven Central mirror
+        run: mkdir -p ~/.gradle/init.d && cp .github/scripts/maven-mirror.init.gradle ~/.gradle/init.d/
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: '17'
@@ -230,6 +243,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Use the Maven Central mirror
+        run: mkdir -p ~/.gradle/init.d && cp .github/scripts/maven-mirror.init.gradle ~/.gradle/init.d/
       - name: Fail the PR on newly introduced vulnerable dependencies
         uses: actions/dependency-review-action@2031cfc080254a8a887f58cffee85186f0e49e48 # v4.9.0
         with:

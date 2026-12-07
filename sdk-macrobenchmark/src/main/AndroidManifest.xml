@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- the self-instrumenting test starts the host app's packages by name -->
+    <queries>
+        <package android:name="ly.count.android.benchmarkhost" />
+        <package android:name="ly.count.android.benchmarkhost.nosdk" />
+    </queries>
+</manifest>

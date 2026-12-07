@@ -1,0 +1,23 @@
+// Puts Google's mirror of Maven Central ahead of every repository the build declares (plugins, buildscripts and
+// projects), so CI downloads from the mirror and only falls back to the declared repositories for what it lacks.
+// Maven Central answers GitHub runners with HTTP 429 when many jobs start at once. Workflows copy this file into
+// ~/.gradle/init.d, so every Gradle call of the job uses it, a base branch worktree's too. Developer builds never see it.
+def mirrorUrl = 'https://maven-central.storage-download.googleapis.com/maven2/'
+
+def putMirrorFirst = { RepositoryHandler repositories ->
+  def mirror = repositories.maven {
+    name = 'MavenCentralMirror'
+    url = mirrorUrl
+  }
+  repositories.remove(mirror)
+  repositories.addFirst(mirror)
+}
+
+beforeSettings { settings ->
+  putMirrorFirst(settings.pluginManagement.repositories)
+}
+
+allprojects { project ->
+  putMirrorFirst(project.buildscript.repositories)
+  putMirrorFirst(project.repositories)
+}

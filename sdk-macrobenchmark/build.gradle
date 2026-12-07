@@ -1,0 +1,50 @@
+apply plugin: 'com.android.test'
+
+// Macro benchmarks: the benchmark host app started from outside, cold, with and without the SDK, measuring the time
+// to its first frame and its memory. Self-instrumenting, so one test APK starts either flavor of the host by package.
+android {
+  namespace 'ly.count.android.sdk.macrobenchmark'
+  compileSdk 37
+
+  defaultConfig {
+    minSdk 24
+    targetSdk 37
+    testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+    // Gradle builds and installs the withSdk host with this APK; CI installs the withoutSdk host itself
+    missingDimensionStrategy 'sdk', 'withSdk'
+  }
+
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_1_8
+    targetCompatibility JavaVersion.VERSION_1_8
+  }
+
+  targetProjectPath ':benchmark-host'
+  experimentalProperties['android.experimental.self-instrumenting'] = true
+
+  buildTypes {
+    release {
+      debuggable true
+      signingConfig signingConfigs.debug
+      matchingFallbacks = ['release']
+    }
+  }
+}
+
+androidComponents {
+  beforeVariants(selector().all()) { variant ->
+    variant.enable = variant.buildType == 'release'
+  }
+}
+
+dependencies {
+  implementation 'androidx.benchmark:benchmark-macro-junit4:1.5.0'
+  implementation 'androidx.test:runner:1.7.0'
+  implementation 'androidx.test.ext:junit:1.3.0'
+  implementation 'junit:junit:4.13.2'
+
+  constraints {
+    // benchmark-traceprocessor 1.5.0 brings wire-runtime 6.4.0 (GHSA-9rm7-3qhh-h2mc); 6.4.5 is the fixed release of 6.x
+    implementation('com.squareup.wire:wire-runtime:6.4.5')
+  }
+}

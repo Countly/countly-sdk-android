@@ -10,12 +10,13 @@ on:  # zizmor: ignore[dangerous-triggers] the job reads the pull request's artif
     workflows:
       - "CodeQL"
       - "Dependency Security Scan"
+      - "App impact"
       - "Device tests (Android)"
+      - "Performance"
       - "Public API changelog"
       - "Public API changes"
       - "Release tools"
       - "Static analysis"
-      - "The Countly Android SDK StrictMode Audit"
       - "The Countly Android SDK Unit Test"
       - "Validate Gradle Wrapper Checksum"
     types: [completed]
