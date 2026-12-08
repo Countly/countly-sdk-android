@@ -490,17 +490,22 @@ public class ModuleRatings extends ModuleBase {
      * and, from Android 11, as its window insets see them.
      *
      * @param hostWindow the host activity's window
-     * @return the hidden bars, or null when there is no window to read
+     * @return the hidden bars, or null when there is no window, or no decor view yet, to read
      */
     @SuppressWarnings("deprecation")
     @Nullable
     static HiddenBars readHiddenBars(@Nullable Window hostWindow) {
-        if (hostWindow == null) {
+        // peekDecorView leaves the decor view unbuilt: building it early makes a later requestWindowFeature of the host throw on older Android versions
+        View hostDecor = hostWindow == null ? null : hostWindow.peekDecorView();
+        if (hostDecor == null) {
             return null;
         }
-        View hostDecor = hostWindow.getDecorView();
         HiddenBars hidden = new HiddenBars();
         int hostFlags = hostDecor.getSystemUiVisibility();
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            // the window's flags also hold those set on other views of the host, such as its content view
+            hostFlags |= hostDecor.getWindowSystemUiVisibility();
+        }
         if ((hostFlags & (View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION)) != 0) {
             hidden.flags = hostFlags;
         }

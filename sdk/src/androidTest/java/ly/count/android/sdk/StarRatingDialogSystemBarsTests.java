@@ -2,11 +2,13 @@ package ly.count.android.sdk;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.Dialog;
 import android.content.Intent;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.view.View;
+import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import androidx.test.core.app.ActivityScenario;
@@ -85,6 +87,33 @@ public class StarRatingDialogSystemBarsTests {
     public void flagsFullScreenHost_dialogKeepsBothBarsHidden() {
         String hostBars = showDialogOver(HostActivity.FLAGS_ALL, true);
         Assert.assertEquals(hostBars, settledBars(dialog.getWindow().getDecorView()));
+    }
+
+    /**
+     * Over an activity that hides both system bars with system UI flags set on its content view
+     * rather than on its decor view, the dialog keeps the bars as the activity keeps them.
+     */
+    @Test
+    public void contentViewFlagsFullScreenHost_dialogKeepsBothBarsHidden() {
+        String hostBars = showDialogOver(HostActivity.CONTENT_FLAGS_ALL, true);
+        Assert.assertEquals(hostBars, settledBars(dialog.getWindow().getDecorView()));
+    }
+
+    /**
+     * A window whose decor view is not built yet has no bars to read, and reading them leaves the
+     * decor view unbuilt, as building it early would refuse the window features its activity asks
+     * for later.
+     */
+    @Test
+    public void windowWithoutDecor_readsNoBarsAndBuildsNoDecor() {
+        AtomicReference<Window> window = new AtomicReference<>();
+        AtomicReference<ModuleRatings.HiddenBars> hidden = new AtomicReference<>();
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+            window.set(new Dialog(TestUtils.getContext()).getWindow());
+            hidden.set(ModuleRatings.readHiddenBars(window.get()));
+        });
+        Assert.assertNull(hidden.get());
+        Assert.assertNull(window.get().peekDecorView());
     }
 
     /**
@@ -217,6 +246,7 @@ public class StarRatingDialogSystemBarsTests {
         static final String CONTROLLER_STATUS = "controller_status";
         static final String FLAGS_ALL = "flags_all";
         static final String FLAGS_STATUS = "flags_status";
+        static final String CONTENT_FLAGS_ALL = "content_flags_all";
         static final String NONE = "none";
 
         /**
@@ -239,6 +269,10 @@ public class StarRatingDialogSystemBarsTests {
                     | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
                     | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
                     | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    | View.SYSTEM_UI_FLAG_FULLSCREEN);
+            } else if (CONTENT_FLAGS_ALL.equals(mode)) {
+                findViewById(android.R.id.content).setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
                     | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                     | View.SYSTEM_UI_FLAG_FULLSCREEN);
             } else if (FLAGS_STATUS.equals(mode)) {
