@@ -1519,7 +1519,7 @@ public class ContentOverlayViewTests {
      */
     @Test
     public void fullScreen_landscape_windowStartsWhereTheReportedAreaStarts() throws Exception {
-        assertPlacedInReportedArea(true, 40, 30, 500, 300);
+        assertPlacedInReportedArea(true, 0.05f, 0.1f, 0.8f, 0.6f);
     }
 
     /**
@@ -1528,7 +1528,7 @@ public class ContentOverlayViewTests {
      */
     @Test
     public void fullScreen_portrait_windowStartsWhereTheReportedAreaStarts() throws Exception {
-        assertPlacedInReportedArea(false, 40, 30, 300, 500);
+        assertPlacedInReportedArea(false, 0.1f, 0.05f, 0.6f, 0.8f);
     }
 
     /** A full screen window the SDK sizes itself covers exactly the area the SDK reported. */
@@ -1547,19 +1547,20 @@ public class ContentOverlayViewTests {
     }
 
     /** Stands for the reported area's length in whole dp, turned back into pixels as the SDK does with the server's size. */
-    private static final int AREA_IN_DP = -1;
+    private static final float AREA_IN_DP = -1f;
 
     /**
      * Shows a full screen overlay over a host turned one way, on a display with a cutout, and checks the
      * overlay window's place and size on the screen against the area the SDK reports to the server: the
-     * window bounds without the display cutout.
+     * window bounds without the display cutout. The server's place and size are given as shares of the
+     * reported area, so the window fits on any screen and Android never moves it back inside.
      * @param landscape true to turn the host sideways
-     * @param x the server's x in pixels
-     * @param y the server's y in pixels
-     * @param width the server's width in pixels, 0 for the SDK to size the window, or AREA_IN_DP
-     * @param height the server's height in pixels, 0 for the SDK to size the window, or AREA_IN_DP
+     * @param x the server's x as a share of the area's width
+     * @param y the server's y as a share of the area's height
+     * @param width the server's width as a share of the area's width, 0 for the SDK to size the window, or AREA_IN_DP
+     * @param height the server's height as a share of the area's height, 0 for the SDK to size the window, or AREA_IN_DP
      */
-    private void assertPlacedInReportedArea(boolean landscape, int x, int y, int width, int height) throws Exception {
+    private void assertPlacedInReportedArea(boolean landscape, float x, float y, float width, float height) throws Exception {
         Assume.assumeTrue("the reported area is read from window metrics from API 30", Build.VERSION.SDK_INT >= Build.VERSION_CODES.R);
         boolean emulated = ensureDisplayCutout();
         try (ActivityScenario<RotatingTestActivity> rotating = ActivityScenario.launch(RotatingTestActivity.class)) {
@@ -1582,10 +1583,12 @@ public class ContentOverlayViewTests {
             Assert.assertEquals("the area the SDK reports", area.get().width() + "x" + area.get().height(), reported.get());
             Assert.assertTrue("the display cutout is not on the side under test: " + cutout.get(), landscape ? cutout.get().left > 0 : cutout.get().top > 0);
 
-            int serverWidth = width == AREA_IN_DP ? Math.round((int) Math.floor(area.get().width() / density.get()) * density.get()) : width;
-            int serverHeight = height == AREA_IN_DP ? Math.round((int) Math.floor(area.get().height() / density.get()) * density.get()) : height;
+            int serverX = Math.round(x * area.get().width());
+            int serverY = Math.round(y * area.get().height());
+            int serverWidth = serverLength(width, area.get().width(), density.get());
+            int serverHeight = serverLength(height, area.get().height(), density.get());
             InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
-                TransparentActivityConfig config = new TransparentActivityConfig(x, y, serverWidth, serverHeight);
+                TransparentActivityConfig config = new TransparentActivityConfig(serverX, serverY, serverWidth, serverHeight);
                 config.url = "about:blank";
                 overlay = new ContentOverlayView(Countly.sharedInstance(), host, config, config.copy(),
                     host.getResources().getConfiguration().orientation, null, () -> {
@@ -1594,8 +1597,8 @@ public class ContentOverlayViewTests {
                 overlay.attachToActivity(host);
             });
 
-            String expected = "at " + (area.get().left + x) + "," + (area.get().top + y) + " size "
-                + (width < 1 ? area.get().width() : width) + "x" + (height < 1 ? area.get().height() : height);
+            String expected = "at " + (area.get().left + serverX) + "," + (area.get().top + serverY) + " size "
+                + (serverWidth < 1 || width == AREA_IN_DP ? area.get().width() : serverWidth) + "x" + (serverHeight < 1 || height == AREA_IN_DP ? area.get().height() : serverHeight);
             boolean placed = waitOnMain(5_000, () -> expected.equals(overlayOnScreen()));
             AtomicReference<String> actual = new AtomicReference<>();
             InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> actual.set(overlayOnScreen()));
@@ -1603,9 +1606,36 @@ public class ContentOverlayViewTests {
                 + ") in the reported area " + reported.get(), placed);
         } finally {
             if (emulated) {
-                shell("cmd overlay disable " + EMULATED_CUTOUT);
+                removeEmulatedCutout();
             }
         }
+    }
+
+    /**
+     * The length the server gives a window, in pixels.
+     * @param share the share of the area's length, 0 for the SDK to size the window, or AREA_IN_DP
+     * @param areaLength the reported area's length in pixels
+     * @param density the display density
+     * @return the length in pixels, 0 when the SDK sizes the window
+     */
+    private static int serverLength(float share, int areaLength, float density) {
+        if (share == AREA_IN_DP) {
+            return Math.round((int) Math.floor(areaLength / density) * density);
+        }
+        return Math.round(share * areaLength);
+    }
+
+    /**
+     * Turns the emulated display cutout off again and waits until the display has none, so a failing
+     * test never leaves the cutout on the emulator for the tests after it.
+     */
+    private static void removeEmulatedCutout() throws Exception {
+        shell("cmd overlay disable " + EMULATED_CUTOUT);
+        long end = SystemClock.uptimeMillis() + 10_000;
+        while (displayCutout() != null && SystemClock.uptimeMillis() < end) {
+            SystemClock.sleep(100);
+        }
+        Assert.assertNull("the display kept the cutout of " + EMULATED_CUTOUT, displayCutout());
     }
 
     /**
