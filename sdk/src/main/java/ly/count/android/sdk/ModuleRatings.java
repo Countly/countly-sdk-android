@@ -452,53 +452,112 @@ public class ModuleRatings extends ModuleBase {
      * @param host the activity the dialog is shown over
      * @param dialog the dialog, not shown yet
      */
-    @SuppressWarnings("deprecation")
     static void keepHostSystemBarsHidden(@NonNull Activity host, @NonNull Dialog dialog) {
-        Window hostWindow = host.getWindow();
         Window dialogWindow = dialog.getWindow();
-        if (hostWindow == null || dialogWindow == null) {
+        HiddenBars hidden = readHiddenBars(host.getWindow());
+        if (dialogWindow == null || hidden == null || !hidden.any()) {
             return;
         }
+        applyHiddenBars(dialog, dialogWindow, hidden);
+    }
 
+    /**
+     * The system bars a host activity hides, as {@link #readHiddenBars} reads them before a dialog
+     * is shown over it.
+     */
+    static final class HiddenBars {
+        /** The host's system UI flags when they hide a bar, to copy as they are; 0 otherwise. */
+        int flags;
+        /** Whether the host hides its status bar, by a system UI flag or by a full screen window. */
+        boolean statusBar;
+        /** From Android 11, the WindowInsets types of the bars the host's window sees hidden. */
+        int insetTypes;
+        /** From Android 11, how the host lets its hidden bars come back. */
+        int behavior;
+
+        /**
+         * Whether the host hides any bar.
+         *
+         * @return true when there is something to keep hidden on the dialog
+         */
+        boolean any() {
+            return flags != 0 || statusBar || insetTypes != 0;
+        }
+    }
+
+    /**
+     * Reads which system bars a host window hides: by its system UI flags, by a full screen window
+     * and, from Android 11, as its window insets see them.
+     *
+     * @param hostWindow the host activity's window
+     * @return the hidden bars, or null when there is no window to read
+     */
+    @SuppressWarnings("deprecation")
+    @Nullable
+    static HiddenBars readHiddenBars(@Nullable Window hostWindow) {
+        if (hostWindow == null) {
+            return null;
+        }
         View hostDecor = hostWindow.getDecorView();
+        HiddenBars hidden = new HiddenBars();
         int hostFlags = hostDecor.getSystemUiVisibility();
-        boolean hiddenByFlags = (hostFlags & (View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION)) != 0;
-        boolean statusBarHidden = (hostFlags & View.SYSTEM_UI_FLAG_FULLSCREEN) != 0 || (hostWindow.getAttributes().flags & WindowManager.LayoutParams.FLAG_FULLSCREEN) != 0;
-        int hiddenBars = 0;
-        int barsBehavior = 0;
-        // From Android 11 an app can also hide the bars through its WindowInsetsController, which leaves no flags to copy
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            WindowInsets hostInsets = hostDecor.getRootWindowInsets();
-            WindowInsetsController hostController = hostDecor.getWindowInsetsController();
-            if (hostInsets != null && hostController != null) {
-                if (!hostInsets.isVisible(WindowInsets.Type.statusBars())) {
-                    hiddenBars |= WindowInsets.Type.statusBars();
-                }
-                if (!hostInsets.isVisible(WindowInsets.Type.navigationBars())) {
-                    hiddenBars |= WindowInsets.Type.navigationBars();
-                }
-                barsBehavior = hostController.getSystemBarsBehavior();
-            }
+        if ((hostFlags & (View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION)) != 0) {
+            hidden.flags = hostFlags;
         }
-        if (!hiddenByFlags && !statusBarHidden && hiddenBars == 0) {
+        hidden.statusBar = (hostFlags & View.SYSTEM_UI_FLAG_FULLSCREEN) != 0 || (hostWindow.getAttributes().flags & WindowManager.LayoutParams.FLAG_FULLSCREEN) != 0;
+        readHiddenInsets(hostDecor, hidden);
+        return hidden;
+    }
+
+    /**
+     * From Android 11, adds the bars a host's window insets see hidden, as an app can hide them
+     * through its WindowInsetsController, which leaves no flags to copy.
+     *
+     * @param hostDecor the host window's decor view
+     * @param hidden the hidden bars read so far, which this adds to
+     */
+    private static void readHiddenInsets(@NonNull View hostDecor, @NonNull HiddenBars hidden) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             return;
         }
+        WindowInsets hostInsets = hostDecor.getRootWindowInsets();
+        WindowInsetsController hostController = hostDecor.getWindowInsetsController();
+        if (hostInsets == null || hostController == null) {
+            return;
+        }
+        if (!hostInsets.isVisible(WindowInsets.Type.statusBars())) {
+            hidden.insetTypes |= WindowInsets.Type.statusBars();
+        }
+        if (!hostInsets.isVisible(WindowInsets.Type.navigationBars())) {
+            hidden.insetTypes |= WindowInsets.Type.navigationBars();
+        }
+        hidden.behavior = hostController.getSystemBarsBehavior();
+    }
 
+    /**
+     * Hides the given bars on a dialog's window before it is shown.
+     *
+     * @param dialog the dialog, not shown yet
+     * @param dialogWindow the dialog's window
+     * @param hidden the bars its host hides
+     */
+    @SuppressWarnings("deprecation")
+    private static void applyHiddenBars(@NonNull Dialog dialog, @NonNull Window dialogWindow, @NonNull HiddenBars hidden) {
         // Older Android versions refuse the dialog's window features once its decor view exists, so the dialog builds its content first
         dialog.create();
         View dialogDecor = dialogWindow.getDecorView();
-        if (hiddenByFlags) {
-            dialogDecor.setSystemUiVisibility(hostFlags);
+        if (hidden.flags != 0) {
+            dialogDecor.setSystemUiVisibility(hidden.flags);
         }
         // On older Android versions the status bar flag alone does not keep the status bar hidden while a dialog has the focus
-        if (statusBarHidden) {
+        if (hidden.statusBar) {
             dialogWindow.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
         }
-        if (hiddenBars != 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        if (hidden.insetTypes != 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             WindowInsetsController dialogController = dialogDecor.getWindowInsetsController();
             if (dialogController != null) {
-                dialogController.setSystemBarsBehavior(barsBehavior);
-                dialogController.hide(hiddenBars);
+                dialogController.setSystemBarsBehavior(hidden.behavior);
+                dialogController.hide(hidden.insetTypes);
             }
         }
     }
