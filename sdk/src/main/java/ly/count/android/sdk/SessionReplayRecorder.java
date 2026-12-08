@@ -1,5 +1,6 @@
 package ly.count.android.sdk;
 
+import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Point;
@@ -962,7 +963,8 @@ final class SessionReplayRecorder {
         return "system-ui";
     }
 
-    @NonNull private static String alignment(@NonNull TextView view) {
+    // The gravity is made absolute inside, so left and right are intended
+    @SuppressLint("RtlHardcoded") @NonNull private static String alignment(@NonNull TextView view) {
         switch (view.getTextAlignment()) {
             case View.TEXT_ALIGNMENT_CENTER:
                 return "center";
