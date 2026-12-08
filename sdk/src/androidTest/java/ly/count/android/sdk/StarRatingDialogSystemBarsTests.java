@@ -26,9 +26,6 @@ import org.junit.runner.RunWith;
  */
 @RunWith(AndroidJUnit4.class)
 public class StarRatingDialogSystemBarsTests {
-    private static final String BOTH_HIDDEN = "status bar hidden, navigation bar hidden";
-    private static final String STATUS_HIDDEN = "status bar hidden, navigation bar shown";
-    private static final String BOTH_SHOWN = "status bar shown, navigation bar shown";
     private static final long SETTLE_TIMEOUT_MS = 10_000;
     private static final long STEADY_MS = 1_000;
 
@@ -60,79 +57,85 @@ public class StarRatingDialogSystemBarsTests {
 
     /**
      * Over an activity that hides both system bars through its WindowInsetsController, the
-     * dialog keeps both hidden. Android 11 and later.
+     * dialog keeps the bars as the activity keeps them. Android 11 and later.
      */
     @Test
     public void controllerFullScreenHost_dialogKeepsBothBarsHidden() {
         Assume.assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.R);
-        showDialogOver(HostActivity.CONTROLLER_ALL, BOTH_HIDDEN);
-        Assert.assertEquals(BOTH_HIDDEN, settledBars(dialog.getWindow().getDecorView()));
+        String hostBars = showDialogOver(HostActivity.CONTROLLER_ALL, true);
+        Assert.assertEquals(hostBars, settledBars(dialog.getWindow().getDecorView()));
     }
 
     /**
      * Over an activity that hides only the status bar through its WindowInsetsController, the
-     * dialog keeps the status bar hidden and the navigation bar shown. Android 11 and later.
+     * dialog keeps the bars as the activity keeps them. Android 11 and later.
      */
     @Test
     public void controllerStatusBarHiddenHost_dialogKeepsOnlyStatusBarHidden() {
         Assume.assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.R);
-        showDialogOver(HostActivity.CONTROLLER_STATUS, STATUS_HIDDEN);
-        Assert.assertEquals(STATUS_HIDDEN, settledBars(dialog.getWindow().getDecorView()));
+        String hostBars = showDialogOver(HostActivity.CONTROLLER_STATUS, true);
+        Assert.assertEquals(hostBars, settledBars(dialog.getWindow().getDecorView()));
     }
 
     /**
      * Over an activity that hides both system bars with the system UI flags of immersive
-     * sticky mode, the dialog keeps both hidden.
+     * sticky mode, the dialog keeps the bars as the activity keeps them.
      */
     @Test
     public void flagsFullScreenHost_dialogKeepsBothBarsHidden() {
-        showDialogOver(HostActivity.FLAGS_ALL, BOTH_HIDDEN);
-        Assert.assertEquals(BOTH_HIDDEN, settledBars(dialog.getWindow().getDecorView()));
+        String hostBars = showDialogOver(HostActivity.FLAGS_ALL, true);
+        Assert.assertEquals(hostBars, settledBars(dialog.getWindow().getDecorView()));
     }
 
     /**
      * Over an activity that hides only the status bar with the system UI flags, the dialog
-     * keeps the status bar hidden and the navigation bar shown.
+     * keeps the bars as the activity keeps them.
      */
     @Test
     public void flagsStatusBarHiddenHost_dialogKeepsOnlyStatusBarHidden() {
-        showDialogOver(HostActivity.FLAGS_STATUS, STATUS_HIDDEN);
-        Assert.assertEquals(STATUS_HIDDEN, settledBars(dialog.getWindow().getDecorView()));
+        String hostBars = showDialogOver(HostActivity.FLAGS_STATUS, true);
+        Assert.assertEquals(hostBars, settledBars(dialog.getWindow().getDecorView()));
     }
 
     /**
-     * Over an activity that shows both system bars, the dialog leaves them shown.
+     * Over an activity that shows its system bars, the dialog keeps the bars as the activity
+     * keeps them.
      */
     @Test
     public void regularHost_dialogKeepsBothBarsShown() {
-        showDialogOver(HostActivity.NONE, BOTH_SHOWN);
-        Assert.assertEquals(BOTH_SHOWN, settledBars(dialog.getWindow().getDecorView()));
+        String hostBars = showDialogOver(HostActivity.NONE, false);
+        Assert.assertEquals(hostBars, settledBars(dialog.getWindow().getDecorView()));
     }
 
     /**
-     * Starts the host activity, waits until it holds the system bars as asked, then shows the
-     * star rating dialog over it and waits until the dialog has the window focus.
+     * Starts the host activity, waits until its system bars hold still and its status bar is as
+     * asked, then shows the star rating dialog over it and waits until the dialog has the window
+     * focus. Only the status bar is checked on the host: a device with hardware keys has no
+     * navigation bar, which then reads as hidden.
      *
      * @param mode how the host hides its bars, one of the HostActivity modes
-     * @param hostBars the bars the host is expected to hold before the dialog shows
+     * @param statusBarHidden whether the host hides its status bar
+     * @return the bars the host holds before the dialog shows, as {@link #barsOf} names them
      */
-    private void showDialogOver(String mode, String hostBars) {
+    private String showDialogOver(String mode, boolean statusBarHidden) {
         scenario = ActivityScenario.launch(new Intent(TestUtils.getContext(), HostActivity.class).putExtra(HostActivity.EXTRA_MODE, mode));
         AtomicReference<Activity> host = new AtomicReference<>();
         scenario.onActivity(host::set);
-        Assert.assertEquals("the host did not set up its bars", hostBars, settledBars(host.get().getWindow().getDecorView()));
+        String hostBars = settledBars(host.get().getWindow().getDecorView());
+        Assert.assertTrue("the host did not set up its status bar: " + hostBars, hostBars.startsWith(statusBarHidden ? "status bar hidden" : "status bar shown"));
 
         scenario.onActivity(activity -> dialog = countly.moduleRatings.showStarRatingCustom(activity, "title", "message", "dismiss", true, null));
         Assert.assertNotNull("the star rating dialog was not created", dialog);
         View dialogDecor = dialog.getWindow().getDecorView();
         Assert.assertTrue("the star rating dialog never took the window focus", waitOnMain(SETTLE_TIMEOUT_MS, dialogDecor::hasWindowFocus));
+        return hostBars;
     }
 
     /**
      * Waits until the system bars a window sees have stayed the same for a while, and returns them.
      *
      * @param decor the window's decor view
-     * @return which bars are hidden and which are shown, as one of the constants of this class
+     * @return which bars are hidden and which are shown, as {@link #barsOf} names them
      */
     private static String settledBars(View decor) {
         AtomicReference<String> last = new AtomicReference<>("");
