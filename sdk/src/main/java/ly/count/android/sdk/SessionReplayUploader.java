@@ -47,6 +47,9 @@ final class SessionReplayUploader {
     private boolean isSending;
     private int generation;
     private boolean isStopped;
+    // the connection of the chunk that is being sent, and how many times sending was cancelled, read by the thread that cancels
+    private volatile HttpURLConnection sending;
+    private volatile int cancelCount;
 
     /** A chunk that waits to be sent; the chunk itself stays in its file */
     private static final class Job {
@@ -149,8 +152,12 @@ final class SessionReplayUploader {
         });
     }
 
-    /** Drops every chunk that waits to be sent, also from disk. The uploader goes on with chunks that come later. */
+    /**
+     * Drops every chunk that waits to be sent, also from disk, and cancels the one that is being sent. The uploader goes
+     * on with chunks that come later.
+     */
     void removeAll() {
+        cancelSending();
         execute(new Runnable() {
             @Override public void run() {
                 generation++;
@@ -169,6 +176,9 @@ final class SessionReplayUploader {
      * uploader of the next start
      */
     void stop(final boolean removeChunks) {
+        if (removeChunks) {
+            cancelSending();
+        }
         execute(new Runnable() {
             @Override public void run() {
                 isStopped = true;
@@ -187,6 +197,15 @@ final class SessionReplayUploader {
             executor.shutdown();
         } catch (RuntimeException ignored) {
             // already shut down
+        }
+    }
+
+    /** Ends the connection of the chunk that is being sent, whose answer is then not waited for. Can be called from any thread. */
+    private void cancelSending() {
+        cancelCount++;
+        HttpURLConnection connection = sending;
+        if (connection != null) {
+            connection.disconnect();
         }
     }
 
@@ -403,10 +422,15 @@ final class SessionReplayUploader {
         int status = 0;
         JSONObject reply = null;
         HttpURLConnection connection = null;
+        final int cancelCountAtStart = cancelCount;
         try {
             String query = "app_key=" + encode(appKey) + "&device_id=" + encode(deviceId) + "&rid=" + encode(job.recordingId) + "&stream=" + encode(job.stream)
                 + "&seq=" + job.sequence + "&final=" + (job.isFinal ? 1 : 0) + "&ct0=" + job.chunkStart + "&ct1=" + job.chunkEnd + "&t=" + System.currentTimeMillis();
             connection = host.openConnection(new URL(serverUrl + ENDPOINT_CHUNK + "?" + query));
+            sending = connection;
+            if (cancelCountAtStart != cancelCount) {
+                throw new IOException("sending was cancelled");
+            }
 
             String boundary = "cly" + UUID.randomUUID().toString().replace("-", "");
             ByteArrayOutputStream body = new ByteArrayOutputStream(chunk.length + job.meta.length() + 512);
@@ -430,6 +454,7 @@ final class SessionReplayUploader {
         } catch (Exception e) {
             status = 0;
         } finally {
+            sending = null;
             if (connection != null) {
                 connection.disconnect();
             }

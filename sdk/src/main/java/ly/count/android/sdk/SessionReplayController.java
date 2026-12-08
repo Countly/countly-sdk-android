@@ -34,11 +34,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TimeZone;
-import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.FutureTask;
-import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 import java.util.zip.GZIPOutputStream;
 import org.json.JSONArray;
@@ -216,12 +213,13 @@ final class SessionReplayController {
 
     private boolean isStopped;
     private boolean isForeground;
-    private boolean isCapturing;
-    private boolean isBufferWanted;
+    // read also off the main thread, by sendRecording
+    private volatile boolean isCapturing;
+    private volatile boolean isBufferWanted;
     private boolean isEnding;
     private boolean studyEndedIdle;
     private boolean isShutDown;
-    @NonNull private Settings settings = new Settings();
+    @NonNull private volatile Settings settings = new Settings();
     @Nullable private SessionReplayRecorder recorder;
     @Nullable private OpenChunk currentChunk;
     private final List<Chunk> buffer = new ArrayList<>();
@@ -422,9 +420,18 @@ final class SessionReplayController {
                     applyCaptureState();
                     return;
                 }
-                // what was not sent before the consent was withdrawn is dropped
+                // nothing recorded before the consent was withdrawn is sent: neither what is kept in memory nor the chunks
+                // that wait to be sent, also the ones still being packed, which reach the uploader first
                 stopCapture();
-                uploader.removeAll();
+                try {
+                    packExecutor.execute(new Runnable() {
+                        @Override public void run() {
+                            uploader.removeAll();
+                        }
+                    });
+                } catch (RuntimeException ignored) {
+                    // recording was shut down
+                }
             }
         });
     }
@@ -830,12 +837,16 @@ final class SessionReplayController {
         recordStartOfRecording(recording);
     }
 
-    /** Counts a recording against the limit of a day, and says whether one more may be made today */
-    private boolean takeDailyRecording() {
+    /** Today as the limit of a day counts days, in UTC */
+    @NonNull private static String today() {
         SimpleDateFormat format = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
         format.setTimeZone(TimeZone.getTimeZone("UTC"));
-        String today = format.format(new Date());
+        return format.format(new Date());
+    }
 
+    /** How many recordings triggered today were made. Can be called on any thread. */
+    private int recordingsMadeToday() {
+        String today = today();
         int count = 0;
         File file = new File(directory, DAY_FILE_NAME);
         try {
@@ -852,11 +863,18 @@ final class SessionReplayController {
         } catch (Exception ignored) {
             // a day that can not be read counts as a day without recordings
         }
+        return count;
+    }
 
+    /** Counts a recording against the limit of a day, and says whether one more may be made today */
+    private boolean takeDailyRecording() {
+        int count = recordingsMadeToday();
         if (count >= settings.maxPerDay) {
             return false;
         }
 
+        String today = today();
+        File file = new File(directory, DAY_FILE_NAME);
         try {
             if (directory.isDirectory() || directory.mkdirs()) {
                 FileOutputStream output = new FileOutputStream(file);
@@ -874,27 +892,30 @@ final class SessionReplayController {
      *
      * @return the ID of the recording, or null when nothing is recorded now or the limit of the day is reached
      */
-    @Nullable String sendRecording(@Nullable final String reason) {
-        Callable<String> work = new Callable<String>() {
-            @Override public String call() {
-                return trigger(TRIGGER_API, reason != null && !reason.isEmpty() ? reason : TRIGGER_API);
-            }
-        };
+    @Nullable String sendRecording(@Nullable String reason) {
+        final String key = reason != null && !reason.isEmpty() ? reason : TRIGGER_API;
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            return trigger(TRIGGER_API, key, null);
+        }
 
-        try {
-            if (Looper.myLooper() == Looper.getMainLooper()) {
-                return work.call();
-            }
-            FutureTask<String> task = new FutureTask<>(work);
-            handler.post(task);
-            return task.get(2, TimeUnit.SECONDS);
-        } catch (Exception e) {
+        // The recording is made on the main thread, so its ID is chosen here to hand it to the caller at once. The checks
+        // are made again there, and a recording stopped meanwhile leaves the ID unused.
+        if (!isCapturing || !isBufferWanted || recordingsMadeToday() >= settings.maxPerDay) {
+            host.logDebug("[SessionReplayController] no recording is made, the screen is not being kept or the daily limit is reached");
             return null;
         }
+
+        final String recordingId = randomId("r");
+        handler.post(new Runnable() {
+            @Override public void run() {
+                trigger(TRIGGER_API, key, recordingId);
+            }
+        });
+        return recordingId;
     }
 
-    /** Makes a recording of the last seconds, which goes on for a while and is then sent. Main thread only. */
-    @Nullable private String trigger(@NonNull String type, @Nullable String key) {
+    /** Makes a recording of the last seconds, which goes on for a while and is then sent, under the given ID or a new one. Main thread only. */
+    @Nullable private String trigger(@NonNull String type, @Nullable String key, @Nullable String recordingId) {
         if (!isCapturing || !isBufferWanted) {
             host.logDebug("[SessionReplayController] no recording is made, the screen is not being kept, trigger: [" + type + "]");
             return null;
@@ -908,7 +929,7 @@ final class SessionReplayController {
 
         long now = System.currentTimeMillis();
         final Recording recording = new Recording();
-        recording.id = randomId("r");
+        recording.id = recordingId != null ? recordingId : randomId("r");
         recording.kind = KIND_TRIGGERED;
         try {
             recording.trigger = new JSONObject();
@@ -1055,7 +1076,7 @@ final class SessionReplayController {
                 }
                 for (int index = 0; index < settings.events.length(); index++) {
                     if (eventMatchesRule(key, values, settings.events.opt(index))) {
-                        trigger(TRIGGER_EVENT, key);
+                        trigger(TRIGGER_EVENT, key, null);
                         return;
                     }
                 }
@@ -1075,7 +1096,7 @@ final class SessionReplayController {
                     applyCaptureState();
                 }
                 if (contains(settings.views, viewName)) {
-                    trigger(TRIGGER_VIEW, viewName);
+                    trigger(TRIGGER_VIEW, viewName, null);
                 }
             }
         });
@@ -1086,7 +1107,7 @@ final class SessionReplayController {
         handler.post(new Runnable() {
             @Override public void run() {
                 if (isFatal ? settings.crashFatal : settings.crashNonfatal) {
-                    trigger(TRIGGER_CRASH, isFatal ? "fatal" : "nonfatal");
+                    trigger(TRIGGER_CRASH, isFatal ? "fatal" : "nonfatal", null);
                 }
             }
         });

@@ -226,6 +226,10 @@ public class SessionReplayTests {
         volatile String deviceId = "device-now";
         volatile boolean networking = true;
         CountDownLatch sent = new CountDownLatch(1);
+        // when set, a send waits for it, until the connection is disconnected, and then fails as a cancelled one does
+        volatile CountDownLatch hold;
+        final CountDownLatch started = new CountDownLatch(1);
+        volatile boolean cancelled;
 
         @Override public boolean isRecordingAllowed() {
             return true;
@@ -274,6 +278,10 @@ public class SessionReplayTests {
                 private final ByteArrayOutputStream output = new ByteArrayOutputStream();
 
                 @Override public void disconnect() {
+                    if (hold != null) {
+                        cancelled = true;
+                        hold.countDown();
+                    }
                 }
 
                 @Override public boolean usingProxy() {
@@ -288,6 +296,18 @@ public class SessionReplayTests {
                 }
 
                 @Override public int getResponseCode() throws IOException {
+                    CountDownLatch waiting = hold;
+                    if (waiting != null) {
+                        started.countDown();
+                        try {
+                            waiting.await(5, TimeUnit.SECONDS);
+                        } catch (InterruptedException ignored) {
+                            // the send ends
+                        }
+                        if (cancelled) {
+                            throw new IOException("cancelled");
+                        }
+                    }
                     synchronized (sentUrls) {
                         sentUrls.add(url.toString());
                         sentBodies.add(output.toString("UTF-8"));
@@ -636,6 +656,35 @@ public class SessionReplayTests {
     }
 
     @Test
+    public void uploader_removeAllCancelsTheChunkBeingSentAndDeletesTheWaitingOnes() throws Exception {
+        FakeHost host = new FakeHost();
+        host.hold = new CountDownLatch(1);
+        SessionReplayUploader uploader = new SessionReplayUploader(new File(directory, "queue"), host);
+        uploader.addChunk(new byte[] { 1 }, "device-1", "rec1", "stream1", 0, false, 10L, 20L, "{}");
+        uploader.addChunk(new byte[] { 2 }, "device-1", "rec1", "stream1", 1, true, 20L, 30L, "{}");
+        Assert.assertTrue(host.started.await(5, TimeUnit.SECONDS));
+
+        // the first chunk is on its way when the consent is withdrawn
+        uploader.removeAll();
+        awaitIdle(uploader);
+        Assert.assertTrue(host.cancelled);
+        Assert.assertEquals(0, srjobCount(directory));
+        synchronized (host.sentUrls) {
+            Assert.assertEquals(0, host.sentUrls.size());
+        }
+
+        // chunks that come later are sent
+        host.hold = null;
+        host.cancelled = false;
+        uploader.addChunk(new byte[] { 3 }, "device-1", "rec2", "stream1", 0, true, 30L, 40L, "{}");
+        Assert.assertTrue(host.sent.await(5, TimeUnit.SECONDS));
+        synchronized (host.sentUrls) {
+            Assert.assertTrue(host.sentUrls.get(0), host.sentUrls.get(0).contains("rid=rec2"));
+        }
+        uploader.stop(true);
+    }
+
+    @Test
     public void uploader_dropsTheWaitingChunksOfARecordingTheServerRefused() throws Exception {
         // two chunks of one recording wait on disk from an earlier run
         FakeHost offline = new FakeHost();
@@ -660,6 +709,69 @@ public class SessionReplayTests {
             Assert.assertEquals(1, host.sentUrls.size());
         }
         uploader.stop(true);
+    }
+
+    // The recording ID
+
+    @Test
+    public void sendRecording_offTheMainThreadHandsOverTheIdAtOnceAndRecordsUnderIt() throws Exception {
+        final SessionReplayController controller = new SessionReplayController(context, new FakeHost(), directory, false);
+        try {
+            Assert.assertNull(controller.sendRecording("reason"));
+
+            setField(controller, "isCapturing", true);
+            setField(controller, "isBufferWanted", true);
+            long start = System.currentTimeMillis();
+            String id = controller.sendRecording("reason");
+            Assert.assertTrue(System.currentTimeMillis() - start < 1000);
+            Assert.assertNotNull(id);
+            Assert.assertTrue(id, id.startsWith("r"));
+
+            // the recording is made on the main thread under that ID
+            InstrumentationRegistry.getInstrumentation().runOnMainSync(new Runnable() {
+                @Override public void run() {
+                }
+            });
+            List<?> recordings = (List<?>) getField(controller, "triggeredRecordings");
+            Assert.assertEquals(1, recordings.size());
+            Assert.assertEquals(id, getField(recordings.get(0), "id"));
+        } finally {
+            controller.shutdown(true);
+        }
+    }
+
+    private static void setField(Object target, String name, Object value) throws Exception {
+        java.lang.reflect.Field field = target.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        field.set(target, value);
+    }
+
+    private static Object getField(Object target, String name) throws Exception {
+        java.lang.reflect.Field field = target.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(target);
+    }
+
+    // The settings of the server
+
+    @Test
+    public void serverSettings_numbersOutOfTheirRangeAreDropped() throws Exception {
+        Countly countly = new Countly();
+        try {
+            countly.init(new CountlyConfig(context, "appkey", "http://test.count.ly").setDeviceId("1234").setLoggingEnabled(true));
+            JSONObject settings = new JSONObject("{\"rec_sr\":1.5,\"rec_w\":1000000,\"rec_a\":601,\"rec_md\":9,\"rec_mb\":99999,\"rec_pd\":0}");
+            JSONObject atTheEdges = new JSONObject("{\"rec_sr\":0,\"rec_w\":5,\"rec_a\":0,\"rec_md\":3600,\"rec_mb\":50000000,\"rec_pd\":1000}");
+
+            JSONObject outside = new JSONObject().put("v", 1).put("t", 1).put("c", settings);
+            Assert.assertTrue(countly.moduleConfiguration.validateServerConfig(outside));
+            Assert.assertEquals(0, outside.getJSONObject("c").length());
+
+            JSONObject inside = new JSONObject().put("v", 1).put("t", 1).put("c", atTheEdges);
+            Assert.assertTrue(countly.moduleConfiguration.validateServerConfig(inside));
+            Assert.assertEquals(6, inside.getJSONObject("c").length());
+        } finally {
+            countly.halt();
+        }
     }
 
     // The interface of the SDK

@@ -776,6 +776,15 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
         return true;
     }
 
+    /** Whether the value is a number in the range the dashboard lets a Session Replay setting have */
+    private static boolean isNumberInRange(@Nullable Object value, double min, double max) {
+        if (!(value instanceof Number)) {
+            return false;
+        }
+        double number = ((Number) value).doubleValue();
+        return !Double.isNaN(number) && number >= min && number <= max;
+    }
+
     private void removeUnsupportedKeys(@NonNull JSONObject newInner) {
         Iterator<String> keys = newInner.keys();
         while (keys.hasNext()) {
@@ -860,12 +869,22 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
                     isValid = value instanceof Boolean || value instanceof Number;
                     break;
                 case keyRRecordingSampleRate:
+                    isValid = isNumberInRange(value, 0, 1);
+                    break;
                 case keyRRecordingWindow:
+                    isValid = isNumberInRange(value, 5, 600);
+                    break;
                 case keyRRecordingAfter:
+                    isValid = isNumberInRange(value, 0, 600);
+                    break;
                 case keyRRecordingMaxDuration:
+                    isValid = isNumberInRange(value, 10, 3600);
+                    break;
                 case keyRRecordingMaxBytes:
+                    isValid = isNumberInRange(value, 100_000, 50_000_000);
+                    break;
                 case keyRRecordingMaxPerDay:
-                    isValid = value instanceof Number && ((Number) value).doubleValue() >= 0;
+                    isValid = isNumberInRange(value, 1, 1000);
                     break;
                 case keyRRecordingEvents:
                 case keyRRecordingViews:
