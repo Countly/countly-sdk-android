@@ -1,6 +1,6 @@
 ## XX.XX.XX
 * Mitigated an issue where full screen content and feedback widgets were shifted toward the display cutout, or pushed against it, on devices with a cutout on the left or top of the screen.
-* Mitigated an issue where full screen content and feedback widgets could leave a thin strip at the right or bottom edge of the screen uncovered.
+* Mitigated an issue where content and feedback widgets could leave a thin strip uncovered at the right or bottom edge of the screen, or of the safe area when they are shown in the safe area.
 * Mitigated an issue where the star rating dialog brought back the status and navigation bars when shown over a full screen activity. The dialog now keeps hidden the bars the activity hides.
 
 ## 26.8.1

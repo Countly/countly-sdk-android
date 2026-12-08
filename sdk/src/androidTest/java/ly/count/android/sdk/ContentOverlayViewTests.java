@@ -1507,6 +1507,48 @@ public class ContentOverlayViewTests {
         });
     }
 
+    // ===================== Size in the safe area =====================
+
+    /**
+     * A safe area window the server sizes to the whole safe area, which the SDK reports in whole dp
+     * rounded down, still covers the whole safe area and leaves no strip of it uncovered.
+     */
+    @Test
+    public void safeArea_windowServerSizedToTheSafeAreaCoversIt() {
+        withActivity(activity -> {
+            overlay = createOverlay(activity);
+            SafeAreaDimensions safeArea = SafeAreaCalculator.calculateSafeAreaDimensions(activity, new ModuleLog());
+            boolean landscape = activity.getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+            int safeWidth = landscape ? safeArea.landscapeWidth : safeArea.portraitWidth;
+            int safeHeight = landscape ? safeArea.landscapeHeight : safeArea.portraitHeight;
+            float density = activity.getResources().getDisplayMetrics().density;
+            int serverWidth = serverLength(AREA_IN_DP, safeWidth, density);
+            int serverHeight = serverLength(AREA_IN_DP, safeHeight, density);
+            Assume.assumeTrue("the safe area is a whole number of dp on this screen, so no strip can show", serverWidth < safeWidth || serverHeight < safeHeight);
+
+            TransparentActivityConfig config = new TransparentActivityConfig(0, 0, serverWidth, serverHeight);
+            config.useSafeArea = true;
+            try {
+                TransparentActivityConfig placed = invokeSetupConfig(activity, config);
+                Assert.assertEquals("the window's size, server size " + serverWidth + "x" + serverHeight, safeWidth + "x" + safeHeight, placed.width + "x" + placed.height);
+            } catch (Exception e) {
+                Assert.fail("setupConfig failed: " + e);
+            }
+        });
+    }
+
+    /**
+     * Calls the overlay's setupConfig, which turns the server's config into the one the window is placed with.
+     * @param context the context the overlay measures the screen with
+     * @param config the server's config
+     * @return the config the window is placed with
+     */
+    private TransparentActivityConfig invokeSetupConfig(Context context, TransparentActivityConfig config) throws Exception {
+        Method method = ContentOverlayView.class.getDeclaredMethod("setupConfig", Context.class, TransparentActivityConfig.class);
+        method.setAccessible(true);
+        return (TransparentActivityConfig) method.invoke(overlay, context, config);
+    }
+
     // ===================== Placement in full screen =====================
 
     /** A cutout overlay every emulator image has, which puts a tall notch on the upright top side. */

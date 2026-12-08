@@ -724,6 +724,9 @@ class ContentOverlayView extends FrameLayout {
             if (result.height > safeHeight) {
                 result.height = safeHeight;
             }
+            float density = context.getResources().getDisplayMetrics().density;
+            result.width = reachAreaEnd(Math.max(result.x, 0), result.width, safeWidth, density);
+            result.height = reachAreaEnd(Math.max(result.y, 0), result.height, safeHeight, density);
         }
 
         if (result.x < 1) {
