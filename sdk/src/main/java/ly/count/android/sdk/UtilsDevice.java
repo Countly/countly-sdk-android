@@ -290,18 +290,41 @@ class UtilsDevice {
                 // In landscape, top/bottom insets become width, left/right become height
                 outMetrics.widthPixels -= (cutout.getSafeInsetTop() + cutout.getSafeInsetBottom());
                 outMetrics.heightPixels -= (cutout.getSafeInsetLeft() + cutout.getSafeInsetRight());
-                // turned clockwise the upright top side is on the right, turned counterclockwise on the left
-                if (display.getRotation() == Surface.ROTATION_270) {
-                    outOrigin.set(cutout.getSafeInsetBottom(), cutout.getSafeInsetLeft());
-                } else {
-                    outOrigin.set(cutout.getSafeInsetTop(), cutout.getSafeInsetRight());
-                }
             } else {
                 // Portrait
                 outMetrics.heightPixels -= (cutout.getSafeInsetTop() + cutout.getSafeInsetBottom());
                 outMetrics.widthPixels -= (cutout.getSafeInsetLeft() + cutout.getSafeInsetRight());
-                outOrigin.set(cutout.getSafeInsetLeft(), cutout.getSafeInsetTop());
             }
+            legacyOrigin(cutout.getSafeInsetLeft(), cutout.getSafeInsetTop(), cutout.getSafeInsetRight(), cutout.getSafeInsetBottom(),
+                display.getRotation(), isLandscape, outOrigin);
+        }
+    }
+
+    /**
+     * Gives where the measured area starts on a display turned some way, from the display cutout's
+     * insets read with the display upright: the area starts past the insets of the sides that are now
+     * on the left and on the top.
+     *
+     * @param left the upright left inset, in pixels
+     * @param top the upright top inset, in pixels
+     * @param right the upright right inset, in pixels
+     * @param bottom the upright bottom inset, in pixels
+     * @param rotation the display's rotation, one of the Surface ROTATION_ values
+     * @param landscape whether the display is laid out sideways
+     * @param outOrigin receives the left and top edge of the measured area, in pixels
+     */
+    static void legacyOrigin(int left, int top, int right, int bottom, int rotation, boolean landscape, @NonNull Point outOrigin) {
+        if (landscape) {
+            // turned clockwise the upright top side is on the right, turned counterclockwise on the left
+            if (rotation == Surface.ROTATION_270) {
+                outOrigin.set(bottom, left);
+            } else {
+                outOrigin.set(top, right);
+            }
+        } else if (rotation == Surface.ROTATION_180) {
+            outOrigin.set(right, bottom);
+        } else {
+            outOrigin.set(left, top);
         }
     }
 }
