@@ -1,0 +1,696 @@
+package ly.count.android.sdk;
+
+import android.content.Context;
+import android.graphics.Point;
+import android.text.InputType;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.IOException;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.junit.After;
+import org.junit.Assert;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+
+@RunWith(AndroidJUnit4.class)
+public class SessionReplayTests {
+    private Context context;
+    private File directory;
+
+    @Before
+    public void setUp() {
+        context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        directory = new File(context.getCacheDir(), "session_replay_tests_" + System.nanoTime());
+    }
+
+    @After
+    public void tearDown() {
+        deleteRecursively(directory);
+    }
+
+    private static void deleteRecursively(File file) {
+        File[] children = file.listFiles();
+        if (children != null) {
+            for (File child : children) {
+                deleteRecursively(child);
+            }
+        }
+        file.delete();
+    }
+
+    // Cutting text
+
+    @Test
+    public void cutTo_keepsShortTextWhole() {
+        Assert.assertEquals("abc", SessionReplayRecorder.cutTo("abc", 3));
+        Assert.assertEquals("", SessionReplayRecorder.cutTo("", 3));
+    }
+
+    @Test
+    public void cutTo_cutsLongTextAtTheLimit() {
+        Assert.assertEquals("abc", SessionReplayRecorder.cutTo("abcdef", 3));
+    }
+
+    @Test
+    public void cutTo_neverSplitsACharacterMadeOfTwoCodeUnits() {
+        // the emoji takes two code units, so a cut after the first one would leave half of it
+        String text = "ab😀cd";
+        Assert.assertEquals("ab", SessionReplayRecorder.cutTo(text, 3));
+        Assert.assertEquals("ab😀", SessionReplayRecorder.cutTo(text, 4));
+    }
+
+    @Test
+    public void maskedText_replacesEveryVisibleCharacterAndKeepsSpaces() {
+        Assert.assertEquals("*** **\n**", SessionReplayRecorder.maskedText("abc de\nfg"));
+        Assert.assertEquals("*", SessionReplayRecorder.maskedText("😀"));
+    }
+
+    @Test
+    public void color_isEmptyForNoColorAndRgbOrRgbaOtherwise() {
+        Assert.assertEquals("", SessionReplayRecorder.color(0x00FFFFFF, 1f));
+        Assert.assertEquals("rgb(18, 175, 81)", SessionReplayRecorder.color(0xFF12AF51, 1f));
+        Assert.assertEquals("rgba(0, 0, 0, 0.50)", SessionReplayRecorder.color(0x80000000, 1f));
+    }
+
+    // Settings of the server
+
+    @Test
+    public void resolve_usesDefaultsWithoutSettings() {
+        SessionReplayController.Settings settings = SessionReplayController.Settings.resolve(null, false, 0);
+        Assert.assertTrue(settings.enabled);
+        Assert.assertEquals(1.0, settings.sampleRate, 0);
+        Assert.assertEquals(40, settings.window);
+        Assert.assertEquals(10, settings.after);
+        Assert.assertEquals(300, settings.maxDuration);
+        Assert.assertEquals(2_000_000, settings.maxBytes);
+        Assert.assertEquals(10, settings.maxPerDay);
+        Assert.assertTrue(settings.crashFatal);
+        Assert.assertTrue(settings.crashNonfatal);
+        Assert.assertFalse(settings.maskAllText);
+        Assert.assertNull(settings.study);
+    }
+
+    @Test
+    public void resolve_readsTheKeysOfTheServer() throws Exception {
+        JSONObject server = new JSONObject("{\"rec\":false,\"rec_sr\":0.25,\"rec_w\":20,\"rec_a\":5,\"rec_md\":100,\"rec_mb\":1000,\"rec_pd\":3,\"rec_tcf\":false,\"rec_tcn\":0,"
+            + "\"rec_te\":[\"purchase\"],\"rec_tv\":[\"Checkout\"],\"rec_mask\":\"strict\"}");
+        SessionReplayController.Settings settings = SessionReplayController.Settings.resolve(server, false, 0);
+        Assert.assertFalse(settings.enabled);
+        Assert.assertEquals(0.25, settings.sampleRate, 0);
+        Assert.assertEquals(20, settings.window);
+        Assert.assertEquals(5, settings.after);
+        Assert.assertEquals(100, settings.maxDuration);
+        Assert.assertEquals(1000, settings.maxBytes);
+        Assert.assertEquals(3, settings.maxPerDay);
+        Assert.assertFalse(settings.crashFatal);
+        Assert.assertFalse(settings.crashNonfatal);
+        Assert.assertEquals("purchase", settings.events.getString(0));
+        Assert.assertEquals("Checkout", settings.views.getString(0));
+        Assert.assertTrue(settings.maskAllText);
+    }
+
+    @Test
+    public void resolve_ignoresValuesOfTheWrongType() throws Exception {
+        JSONObject server = new JSONObject("{\"rec_w\":\"many\",\"rec_te\":\"purchase\",\"rec_mask\":5,\"rec_st\":\"yes\"}");
+        SessionReplayController.Settings settings = SessionReplayController.Settings.resolve(server, false, 0);
+        Assert.assertEquals(40, settings.window);
+        Assert.assertEquals(0, settings.events.length());
+        Assert.assertFalse(settings.maskAllText);
+        Assert.assertNull(settings.study);
+    }
+
+    @Test
+    public void resolve_keepsTheDevelopersMaskingWhateverTheServerSays() throws Exception {
+        SessionReplayController.Settings settings = SessionReplayController.Settings.resolve(new JSONObject("{\"rec_mask\":\"standard\"}"), true, 0);
+        Assert.assertTrue(settings.maskAllText);
+    }
+
+    @Test
+    public void resolve_keepsAStudyOnlyWhileItLasts() throws Exception {
+        JSONObject server = new JSONObject("{\"rec_st\":{\"id\":\"s1\",\"until\":2000,\"md\":60,\"idle\":60}}");
+        Assert.assertNotNull(SessionReplayController.Settings.resolve(server, false, 1000).study);
+        Assert.assertNull(SessionReplayController.Settings.resolve(server, false, 2000).study);
+        Assert.assertNull(SessionReplayController.Settings.resolve(new JSONObject("{\"rec_st\":{\"until\":2000}}"), false, 1000).study);
+    }
+
+    // Matching
+
+    @Test
+    public void sampleUnit_isTheSameForADeviceAndBetweenZeroAndOne() {
+        double first = SessionReplayController.sampleUnit("device-1");
+        Assert.assertEquals(first, SessionReplayController.sampleUnit("device-1"), 0);
+        Assert.assertTrue(first >= 0 && first < 1);
+        Assert.assertNotEquals(first, SessionReplayController.sampleUnit("device-2"), 0);
+    }
+
+    @Test
+    public void matchesScopePattern_treatsAnAsteriskAsAnyText() {
+        Assert.assertTrue(SessionReplayController.matchesScopePattern("Checkout", "Checkout"));
+        Assert.assertTrue(SessionReplayController.matchesScopePattern("Checkout/Payment", "Checkout*"));
+        Assert.assertTrue(SessionReplayController.matchesScopePattern("A.B", "*.B"));
+        Assert.assertFalse(SessionReplayController.matchesScopePattern("CheckoutX", "Checkout"));
+        Assert.assertFalse(SessionReplayController.matchesScopePattern("AxB", "A.B"));
+    }
+
+    @Test
+    public void eventMatchesRule_matchesAKeyAndConditionsOnTheSegmentation() throws Exception {
+        Map<String, Object> segmentation = new HashMap<>();
+        segmentation.put("amount", 50);
+        segmentation.put("plan", "pro");
+
+        Assert.assertTrue(SessionReplayController.eventMatchesRule("buy", segmentation, "buy"));
+        Assert.assertFalse(SessionReplayController.eventMatchesRule("sell", segmentation, "buy"));
+        Assert.assertTrue(SessionReplayController.eventMatchesRule("buy", segmentation, new JSONObject("{\"key\":\"buy\"}")));
+        Assert.assertTrue(SessionReplayController.eventMatchesRule("buy", segmentation, new JSONObject("{\"key\":\"buy\",\"sg\":{\"plan\":\"pro\",\"amount\":{\"$gte\":50,\"$lt\":100}}}")));
+        Assert.assertFalse(SessionReplayController.eventMatchesRule("buy", segmentation, new JSONObject("{\"key\":\"buy\",\"sg\":{\"amount\":{\"$gt\":50}}}")));
+        Assert.assertFalse(SessionReplayController.eventMatchesRule("buy", segmentation, new JSONObject("{\"key\":\"buy\",\"sg\":{\"missing\":\"x\"}}")));
+        Assert.assertFalse(SessionReplayController.eventMatchesRule("buy", segmentation, new JSONObject("{\"key\":\"buy\",\"sg\":{\"plan\":{\"$regex\":\"p\"}}}")));
+        Assert.assertTrue(SessionReplayController.eventMatchesRule("buy", segmentation, new JSONObject("{\"key\":\"buy\",\"sg\":{\"plan\":{\"$ne\":\"free\"}}}")));
+    }
+
+    @Test
+    public void randomId_hasItsPrefixAnd24HexadecimalDigits() {
+        String id = SessionReplayController.randomId("r");
+        Assert.assertTrue(id, id.matches("r[0-9a-f]{24}"));
+        Assert.assertNotEquals(id, SessionReplayController.randomId("r"));
+    }
+
+    // Retrying
+
+    @Test
+    public void retryDelaySeconds_followsWhatTheServerAnswered() throws Exception {
+        Assert.assertEquals(0, SessionReplayUploader.retryDelaySeconds(200, null));
+        Assert.assertEquals(SessionReplayUploader.RETRY_NETWORK_ERROR_SECONDS, SessionReplayUploader.retryDelaySeconds(0, null));
+        Assert.assertEquals(SessionReplayUploader.RETRY_DEFAULT_SECONDS, SessionReplayUploader.retryDelaySeconds(503, null));
+        Assert.assertEquals(SessionReplayUploader.RETRY_DEFAULT_SECONDS, SessionReplayUploader.retryDelaySeconds(429, null));
+        Assert.assertEquals(120, SessionReplayUploader.retryDelaySeconds(409, new JSONObject("{\"retry_after\":120}")));
+        Assert.assertEquals(SessionReplayUploader.RETRY_MAX_SECONDS, SessionReplayUploader.retryDelaySeconds(503, new JSONObject("{\"retry_after\":999999}")));
+        // a refusal without a time to wait is final
+        Assert.assertEquals(-1, SessionReplayUploader.retryDelaySeconds(409, null));
+        Assert.assertEquals(-1, SessionReplayUploader.retryDelaySeconds(403, null));
+        Assert.assertEquals(-1, SessionReplayUploader.retryDelaySeconds(400, null));
+    }
+
+    // Reading the screen
+
+    /** A host that gives nothing and counts what the uploader asks for */
+    private static final class FakeHost implements SessionReplayHost {
+        final List<String> sentUrls = new ArrayList<>();
+        final List<String> sentBodies = new ArrayList<>();
+        volatile int status = 200;
+        volatile String serverUrl = "http://localhost";
+        volatile String deviceId = "device-now";
+        volatile boolean networking = true;
+        CountDownLatch sent = new CountDownLatch(1);
+
+        @Override public boolean isRecordingAllowed() {
+            return true;
+        }
+
+        @Nullable @Override public JSONObject behaviorSettings() {
+            return null;
+        }
+
+        @NonNull @Override public List<View> windowRoots() {
+            return Collections.emptyList();
+        }
+
+        @NonNull @Override public String currentViewName() {
+            return "";
+        }
+
+        @Override public void recordEvent(@NonNull String key, @NonNull Map<String, Object> segmentation, long timestampMs) {
+        }
+
+        @Override public void onStreamChanged(@Nullable String stream) {
+        }
+
+        @NonNull @Override public JSONObject recordingInfo() {
+            return new JSONObject();
+        }
+
+        @Nullable @Override public String serverUrl() {
+            return serverUrl;
+        }
+
+        @Nullable @Override public String appKey() {
+            return "key";
+        }
+
+        @Nullable @Override public String deviceId() {
+            return deviceId;
+        }
+
+        @Override public boolean isNetworkingAllowed() {
+            return networking;
+        }
+
+        @NonNull @Override public HttpURLConnection openConnection(@NonNull final URL url) {
+            return new HttpURLConnection(url) {
+                private final ByteArrayOutputStream output = new ByteArrayOutputStream();
+
+                @Override public void disconnect() {
+                }
+
+                @Override public boolean usingProxy() {
+                    return false;
+                }
+
+                @Override public void connect() {
+                }
+
+                @Override public java.io.OutputStream getOutputStream() {
+                    return output;
+                }
+
+                @Override public int getResponseCode() throws IOException {
+                    synchronized (sentUrls) {
+                        sentUrls.add(url.toString());
+                        sentBodies.add(output.toString("UTF-8"));
+                    }
+                    sent.countDown();
+                    return status;
+                }
+
+                @Override public java.io.InputStream getInputStream() {
+                    return new java.io.ByteArrayInputStream("{}".getBytes());
+                }
+            };
+        }
+
+        @Override public void logDebug(@NonNull String message) {
+        }
+
+        @Override public void logWarning(@NonNull String message) {
+        }
+    }
+
+    private List<List<Object>> read(@NonNull SessionReplayRecorder recorder, @NonNull View root) throws Exception {
+        @SuppressWarnings("unchecked")
+        List<Object> frame = callOnMain(() -> recorder.captureFrame(Collections.singletonList(root), true, 1000L));
+        Assert.assertNotNull(frame);
+        @SuppressWarnings("unchecked")
+        List<List<Object>> nodes = (List<List<Object>>) frame.get(4);
+        return nodes;
+    }
+
+    private <T> T callOnMain(final Callable<T> work) throws Exception {
+        final Object[] result = new Object[2];
+        final CountDownLatch done = new CountDownLatch(1);
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(new Runnable() {
+            @Override public void run() {
+                try {
+                    result[0] = work.call();
+                } catch (Exception e) {
+                    result[1] = e;
+                }
+                done.countDown();
+            }
+        });
+        Assert.assertTrue(done.await(5, TimeUnit.SECONDS));
+        if (result[1] != null) {
+            throw (Exception) result[1];
+        }
+        @SuppressWarnings("unchecked") T value = (T) result[0];
+        return value;
+    }
+
+    /** A screen with a label, a text field with typed text, a password field with typed text and an empty field with a hint, laid out at a fixed size */
+    private ViewGroup buildScreen() throws Exception {
+        return callOnMain(() -> {
+            LinearLayout column = new LinearLayout(context);
+            column.setOrientation(LinearLayout.VERTICAL);
+
+            TextView label = new TextView(context);
+            label.setText("Order total");
+            column.addView(label);
+
+            EditText name = new EditText(context);
+            name.setText("Pinar Genc");
+            column.addView(name);
+
+            EditText secret = new EditText(context);
+            secret.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+            secret.setText("hunter2hunter2");
+            column.addView(secret);
+
+            EditText empty = new EditText(context);
+            empty.setHint("Your email");
+            column.addView(empty);
+
+            Point screen = SessionReplayRecorder.screenSizePx(context);
+            column.measure(View.MeasureSpec.makeMeasureSpec(screen.x, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(screen.y, View.MeasureSpec.AT_MOST));
+            column.layout(0, 0, column.getMeasuredWidth(), column.getMeasuredHeight());
+            return column;
+        });
+    }
+
+    private static List<String> textsOf(List<List<Object>> nodes) {
+        List<String> texts = new ArrayList<>();
+        for (List<Object> node : nodes) {
+            if (node.get(8) != null) {
+                texts.add((String) node.get(8));
+            }
+        }
+        return texts;
+    }
+
+    @Test
+    public void captureFrame_recordsALabelAndNeverWhatWasTyped() throws Exception {
+        ViewGroup screen = buildScreen();
+        List<String> texts = textsOf(read(new SessionReplayRecorder(), screen));
+
+        Assert.assertTrue(texts.toString(), texts.contains("Order total"));
+        // what was typed is recorded as one placeholder for each character, a secret as eight
+        Assert.assertTrue(texts.toString(), texts.contains("**********"));
+        Assert.assertTrue(texts.toString(), texts.contains("********"));
+        Assert.assertTrue(texts.toString(), texts.contains("Your email"));
+        for (String text : texts) {
+            Assert.assertFalse(text, text.contains("Pinar"));
+            Assert.assertFalse(text, text.contains("hunter"));
+        }
+    }
+
+    @Test
+    public void captureFrame_masksEveryTextWhenAskedTo() throws Exception {
+        ViewGroup screen = buildScreen();
+        SessionReplayRecorder recorder = new SessionReplayRecorder();
+        recorder.maskAllText = true;
+        List<String> texts = textsOf(read(recorder, screen));
+
+        Assert.assertFalse(texts.toString(), texts.contains("Order total"));
+        Assert.assertFalse(texts.toString(), texts.contains("Your email"));
+        Assert.assertTrue(texts.toString(), texts.contains("***** *****"));
+    }
+
+    @Test
+    public void captureFrame_masksTheTextOfAMarkedViewAndBlocksABlockedOne() throws Exception {
+        final ViewGroup screen = buildScreen();
+        final TextView label = (TextView) screen.getChildAt(0);
+        final EditText hinted = (EditText) screen.getChildAt(3);
+        callOnMain(() -> {
+            SessionReplayRecorder.setMasked(label, true);
+            SessionReplayRecorder.setBlocked(hinted, true);
+            return null;
+        });
+
+        List<List<Object>> nodes = read(new SessionReplayRecorder(), screen);
+        List<String> texts = textsOf(nodes);
+        Assert.assertFalse(texts.toString(), texts.contains("Order total"));
+        Assert.assertTrue(texts.toString(), texts.contains("***** *****"));
+
+        boolean hasBlocked = false;
+        for (List<Object> node : nodes) {
+            hasBlocked |= (Integer) node.get(2) == SessionReplayRecorder.KIND_BLOCKED;
+        }
+        Assert.assertTrue(hasBlocked);
+        Assert.assertFalse(textsOf(nodes).contains("Your email"));
+    }
+
+    @Test
+    public void captureFrame_recordsAWindowKeptOutOfScreenshotsAsOneBlockedBox() throws Exception {
+        final ViewGroup screen = buildScreen();
+        callOnMain(() -> {
+            WindowManager.LayoutParams params = new WindowManager.LayoutParams();
+            params.flags = WindowManager.LayoutParams.FLAG_SECURE;
+            screen.setLayoutParams(params);
+            return null;
+        });
+        Assert.assertTrue(SessionReplayRecorder.isSecureWindow(screen));
+
+        List<List<Object>> nodes = read(new SessionReplayRecorder(), screen);
+        Assert.assertEquals(1, nodes.size());
+        Assert.assertEquals(SessionReplayRecorder.KIND_BLOCKED, nodes.get(0).get(2));
+        Assert.assertTrue(textsOf(nodes).isEmpty());
+    }
+
+    @Test
+    public void isSecureWindow_isFalseForAWindowWithoutTheFlag() throws Exception {
+        final ViewGroup screen = buildScreen();
+        Assert.assertFalse(SessionReplayRecorder.isSecureWindow(screen));
+        callOnMain(() -> {
+            screen.setLayoutParams(new WindowManager.LayoutParams());
+            return null;
+        });
+        Assert.assertFalse(SessionReplayRecorder.isSecureWindow(screen));
+    }
+
+    @Test
+    public void captureFrame_sendsOnlyWhatChangedAfterAKeyframe() throws Exception {
+        final ViewGroup screen = buildScreen();
+        final SessionReplayRecorder recorder = new SessionReplayRecorder();
+        final List<View> roots = Collections.singletonList((View) screen);
+
+        Assert.assertNotNull(callOnMain(() -> recorder.captureFrame(roots, true, 1000L)));
+        // nothing changed
+        Assert.assertNull(callOnMain(() -> recorder.captureFrame(roots, false, 1250L)));
+
+        callOnMain(() -> {
+            ((TextView) screen.getChildAt(0)).setText("Order total: 5");
+            return null;
+        });
+        List<Object> frame = callOnMain(() -> recorder.captureFrame(roots, false, 1500L));
+        Assert.assertNotNull(frame);
+        Assert.assertEquals(0, frame.get(1));
+        @SuppressWarnings("unchecked") List<List<Object>> changed = (List<List<Object>>) frame.get(4);
+        Assert.assertEquals(1, changed.size());
+        Assert.assertEquals("Order total: 5", changed.get(0).get(8));
+    }
+
+    @Test
+    public void packChunk_listsEveryStyleOnceAndPointsToItByIndex() throws Exception {
+        ViewGroup screen = buildScreen();
+        SessionReplayRecorder recorder = new SessionReplayRecorder();
+        @SuppressWarnings("unchecked")
+        List<Object> frame = callOnMain(() -> recorder.captureFrame(Collections.singletonList((View) screen), true, 1000L));
+        JSONObject data = recorder.packChunk(Collections.singletonList(frame));
+
+        JSONArray styles = data.getJSONArray("styles");
+        JSONArray nodes = data.getJSONArray("frames").getJSONArray(0).getJSONArray(4);
+        Assert.assertTrue(styles.length() > 0);
+        Assert.assertTrue(styles.length() <= nodes.length());
+        for (int index = 0; index < nodes.length(); index++) {
+            int style = nodes.getJSONArray(index).getInt(7);
+            Assert.assertTrue(style >= 0 && style < styles.length());
+        }
+    }
+
+    @Test
+    public void isSecretField_recognisesPasswordsAndPins() throws Exception {
+        final EditText[] fields = callOnMain(() -> {
+            EditText password = new EditText(context);
+            password.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+            EditText pin = new EditText(context);
+            pin.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+            EditText plain = new EditText(context);
+            return new EditText[] { password, pin, plain };
+        });
+        Assert.assertTrue(SessionReplayRecorder.isSecretField(fields[0]));
+        Assert.assertTrue(SessionReplayRecorder.isSecretField(fields[1]));
+        Assert.assertFalse(SessionReplayRecorder.isSecretField(fields[2]));
+    }
+
+    @Test
+    public void isViewMasked_isTrueForAViewInsideAMarkedOne() throws Exception {
+        final FrameLayout outer = callOnMain(() -> new FrameLayout(context));
+        final TextView inner = callOnMain(() -> {
+            TextView view = new TextView(context);
+            outer.addView(view);
+            return view;
+        });
+        Assert.assertFalse(SessionReplayRecorder.isViewMasked(inner));
+        callOnMain(() -> {
+            SessionReplayRecorder.setMasked(outer, true);
+            return null;
+        });
+        Assert.assertTrue(SessionReplayRecorder.isViewMasked(inner));
+        callOnMain(() -> {
+            SessionReplayRecorder.setMasked(outer, false);
+            return null;
+        });
+        Assert.assertFalse(SessionReplayRecorder.isViewMasked(inner));
+    }
+
+    // Sending
+
+    private static void awaitIdle(SessionReplayUploader uploader) throws Exception {
+        // the uploader works on its own thread; a removal queued behind its work returns when that work is done
+        Thread.sleep(300);
+    }
+
+    private static int srjobCount(File directory) {
+        File[] files = new File(directory, "queue").listFiles();
+        int count = 0;
+        if (files != null) {
+            for (File file : files) {
+                if (file.getName().endsWith(".srjob")) {
+                    count++;
+                }
+            }
+        }
+        return count;
+    }
+
+    @Test
+    public void uploader_sendsAChunkUnderTheDeviceItWasRecordedFor() throws Exception {
+        FakeHost host = new FakeHost();
+        host.deviceId = "device-now";
+        SessionReplayUploader uploader = new SessionReplayUploader(new File(directory, "queue"), host);
+        uploader.addChunk(new byte[] { 1, 2, 3 }, "device-recorded", "rec1", "stream1", 4, true, 10L, 20L, "{\"kind\":\"study\"}");
+
+        Assert.assertTrue(host.sent.await(5, TimeUnit.SECONDS));
+        synchronized (host.sentUrls) {
+            String url = host.sentUrls.get(0);
+            Assert.assertTrue(url, url.contains("device_id=device-recorded"));
+            Assert.assertTrue(url, url.contains("rid=rec1"));
+            Assert.assertTrue(url, url.contains("seq=4"));
+            Assert.assertTrue(url, url.contains("final=1"));
+            Assert.assertTrue(url, url.contains("/v2/session-replays/chunk"));
+            Assert.assertTrue(host.sentBodies.get(0).contains("{\"kind\":\"study\"}"));
+        }
+        awaitIdle(uploader);
+        Assert.assertEquals(0, srjobCount(directory));
+        uploader.stop(true);
+    }
+
+    @Test
+    public void uploader_sendsAChunkAfterTheDeviceIdChangedWithoutTheRecordedOneWhenNoneWasGiven() throws Exception {
+        FakeHost host = new FakeHost();
+        host.deviceId = "device-now";
+        SessionReplayUploader uploader = new SessionReplayUploader(new File(directory, "queue"), host);
+        uploader.addChunk(new byte[] { 1 }, null, "rec1", "stream1", 0, false, 10L, 20L, "{}");
+
+        Assert.assertTrue(host.sent.await(5, TimeUnit.SECONDS));
+        synchronized (host.sentUrls) {
+            Assert.assertTrue(host.sentUrls.get(0), host.sentUrls.get(0).contains("device_id=device-now"));
+        }
+        uploader.stop(true);
+    }
+
+    @Test
+    public void uploader_keepsAChunkOnDiskUntilItIsSentAndSendsItAfterARestart() throws Exception {
+        FakeHost offline = new FakeHost();
+        offline.networking = false;
+        SessionReplayUploader first = new SessionReplayUploader(new File(directory, "queue"), offline);
+        first.addChunk(new byte[] { 9, 9 }, "device-1", "rec1", "stream1", 0, true, 10L, 20L, "{}");
+        awaitIdle(first);
+        Assert.assertEquals(1, srjobCount(directory));
+        // the app closes: the chunk stays on disk for the next start
+        first.stop(false);
+        awaitIdle(first);
+        Assert.assertEquals(1, srjobCount(directory));
+
+        FakeHost online = new FakeHost();
+        SessionReplayUploader second = new SessionReplayUploader(new File(directory, "queue"), online);
+        Assert.assertTrue(online.sent.await(5, TimeUnit.SECONDS));
+        synchronized (online.sentUrls) {
+            Assert.assertTrue(online.sentUrls.get(0), online.sentUrls.get(0).contains("device_id=device-1"));
+        }
+        awaitIdle(second);
+        Assert.assertEquals(0, srjobCount(directory));
+        second.stop(true);
+    }
+
+    @Test
+    public void uploader_deletesWaitingChunksWhenStoppedWithRemoval() throws Exception {
+        FakeHost offline = new FakeHost();
+        offline.networking = false;
+        SessionReplayUploader uploader = new SessionReplayUploader(new File(directory, "queue"), offline);
+        uploader.addChunk(new byte[] { 1 }, "device-1", "rec1", "stream1", 0, false, 10L, 20L, "{}");
+        uploader.addChunk(new byte[] { 2 }, "device-1", "rec1", "stream1", 1, true, 20L, 30L, "{}");
+        awaitIdle(uploader);
+        Assert.assertEquals(2, srjobCount(directory));
+
+        uploader.stop(true);
+        awaitIdle(uploader);
+        Assert.assertEquals(0, srjobCount(directory));
+
+        // a chunk that comes after the stop is not taken
+        uploader.addChunk(new byte[] { 3 }, "device-1", "rec1", "stream1", 2, true, 30L, 40L, "{}");
+        awaitIdle(uploader);
+        Assert.assertEquals(0, srjobCount(directory));
+    }
+
+    @Test
+    public void uploader_dropsTheWaitingChunksOfARecordingTheServerRefused() throws Exception {
+        // two chunks of one recording wait on disk from an earlier run
+        FakeHost offline = new FakeHost();
+        offline.networking = false;
+        SessionReplayUploader first = new SessionReplayUploader(new File(directory, "queue"), offline);
+        first.addChunk(new byte[] { 1 }, "device-1", "rec1", "stream1", 0, false, 10L, 20L, "{}");
+        first.addChunk(new byte[] { 2 }, "device-1", "rec1", "stream1", 1, true, 20L, 30L, "{}");
+        awaitIdle(first);
+        first.stop(false);
+        awaitIdle(first);
+        Assert.assertEquals(2, srjobCount(directory));
+
+        // the server refuses the first one, so the second is not sent
+        FakeHost host = new FakeHost();
+        host.status = 403;
+        SessionReplayUploader uploader = new SessionReplayUploader(new File(directory, "queue"), host);
+        Assert.assertTrue(host.sent.await(5, TimeUnit.SECONDS));
+        awaitIdle(uploader);
+        awaitIdle(uploader);
+        Assert.assertEquals(0, srjobCount(directory));
+        synchronized (host.sentUrls) {
+            Assert.assertEquals(1, host.sentUrls.size());
+        }
+        uploader.stop(true);
+    }
+
+    // The interface of the SDK
+
+    @Test
+    public void sessionReplayInterface_ignoresCallsWhenReplayIsNotEnabled() {
+        Countly countly = new Countly();
+        try {
+            CountlyConfig config = new CountlyConfig(context, "appkey", "http://test.count.ly").setDeviceId("1234").setLoggingEnabled(true);
+            countly.init(config);
+
+            ModuleSessionReplay.SessionReplay replay = countly.sessionReplay();
+            Assert.assertNotNull(replay);
+            replay.start();
+            replay.stop();
+            replay.maskView(null);
+            Assert.assertNull(replay.sendRecording("reason"));
+            Assert.assertNull(countly.moduleSessionReplay.controller);
+        } finally {
+            countly.halt();
+        }
+    }
+
+    @Test
+    public void sessionReplayInterface_isNotAvailableBeforeInit() {
+        Assert.assertNull(new Countly().sessionReplay());
+    }
+
+    @Test
+    public void consent_sessionReplayIsAFeatureOfItsOwn() {
+        Assert.assertEquals("session_replay", Countly.CountlyFeatureNames.sessionReplay);
+        Assert.assertTrue(Arrays.asList(ModuleConsent.validFeatureNames).contains(Countly.CountlyFeatureNames.sessionReplay));
+    }
+}

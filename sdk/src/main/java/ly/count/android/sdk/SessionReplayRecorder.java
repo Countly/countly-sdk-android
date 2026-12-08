@@ -1,0 +1,1157 @@
+package ly.count.android.sdk;
+
+import android.content.Context;
+import android.content.res.ColorStateList;
+import android.graphics.Point;
+import android.graphics.Rect;
+import android.graphics.RectF;
+import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.DrawableContainer;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.InsetDrawable;
+import android.graphics.drawable.LayerDrawable;
+import android.os.Build;
+import android.os.SystemClock;
+import android.text.InputType;
+import android.text.Layout;
+import android.text.method.PasswordTransformationMethod;
+import android.view.Display;
+import android.view.Gravity;
+import android.view.SurfaceView;
+import android.view.TextureView;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.ViewParent;
+import android.view.WindowInsets;
+import android.view.WindowManager;
+import android.webkit.WebView;
+import android.widget.AbsListView;
+import android.widget.Button;
+import android.widget.CompoundButton;
+import android.widget.DatePicker;
+import android.widget.EditText;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
+import android.widget.NumberPicker;
+import android.widget.ScrollView;
+import android.widget.Spinner;
+import android.widget.TextView;
+import android.widget.TimePicker;
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.WeakHashMap;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+/**
+ * Reads what the screen shows as a list of boxes, colors and text ("cly-wire/2"), never as a picture of the screen.
+ * A full read is a keyframe, a later read holds only what changed since the read before it.
+ * <p>
+ * A node is [id, parent, kind, x, y, width, height, style, text, flags] with positions relative to its parent, and a
+ * scroll container adds [scrollX, scrollY]. A frame is [timestamp, isKeyframe, screenWidth, screenHeight, nodes,
+ * removedIds]. Lengths are in density independent pixels.
+ * <p>
+ * Uses the Android framework only and has to be called on the main thread.
+ */
+final class SessionReplayRecorder {
+    static final String FORMAT = "cly-wire/2";
+    static final String RECORDER_NAME = "countly-wire-android";
+    static final String RECORDER_VERSION = "0.1.0";
+
+    static final int KIND_SURFACE = 0;
+    static final int KIND_TEXT = 1;
+    static final int KIND_BUTTON = 2;
+    static final int KIND_FIELD = 3;
+    static final int KIND_IMAGE = 4;
+    static final int KIND_MEDIA = 5;
+    static final int KIND_BLOCKED = 6;
+    static final int KIND_FRAME = 7;
+    static final int KIND_SCROLL = 8;
+
+    static final int FLAG_MASKED = 2;
+    static final int FLAG_FIELD = 4;
+    static final int FLAG_CHECKED = 8;
+    static final int FLAG_CLIP = 16;
+
+    static final int MAX_NODES = 1500;
+    static final int MAX_TEXT = 300;
+    /** A field that holds a secret is recorded with this many placeholders whatever its length */
+    static final int SECRET_MASK_LENGTH = 8;
+    /** Views this far outside the visible area are still read, so a scroll does not uncover blanks between two reads */
+    private static final float CULL_BAND_DP = 100f;
+
+    private static final int NODE_ID = 0;
+    private static final int NODE_PARENT = 1;
+    private static final int NODE_STYLE = 7;
+
+    private static final int SLOT_TEXT = 0;
+    private static final int SLOT_TOGGLE = 1;
+
+    private static final int MARK_MASKED = 1;
+    private static final int MARK_BLOCKED = 2;
+
+    private static final List<String> NO_PAINT_STYLE = Collections.unmodifiableList(Arrays.asList("", "", "", "", "", "", "", "", "1", "", ""));
+    private static final String[] MEDIA_CLASS_NAMES = { "MapView", "PlayerView", "CameraView", "PreviewView" };
+    private static final String[] FOREIGN_TOOLKIT_CLASS_NAMES = { "ComposeView", "FlutterView", "FlutterSurfaceView", "FlutterTextureView" };
+    private static final String[] SCROLL_CLASS_NAMES = { "RecyclerView", "NestedScrollView", "ViewPager", "ViewPager2" };
+    private static final String[] CHIP_CLASS_NAMES = { "Chip" };
+    private static final String[] SWITCH_CLASS_NAMES = { "Switch" };
+    private static final String[] PAINT_COLOR_METHODS = { "getChipBackgroundColor", "getFillColor", "getColor" };
+    private static final String[] PAINT_RADIUS_METHODS = { "getChipCornerRadius", "getTopLeftCornerResolvedSize", "getRadius", "getCornerRadius" };
+    private static final String[] PAINT_STROKE_COLOR_METHODS = { "getChipStrokeColor", "getStrokeColor" };
+    private static final String[] PAINT_STROKE_WIDTH_METHODS = { "getChipStrokeWidth", "getStrokeWidth" };
+
+    private static final Map<View, Integer> marks = new WeakHashMap<>();
+
+    boolean maskAllText;
+
+    private final Map<Object, Integer> ids = new WeakHashMap<>();
+    private final Map<View, int[]> extraIds = new WeakHashMap<>();
+    private final Map<Class<?>, Integer> specialKinds = new HashMap<>();
+    private final Map<Class<?>, Boolean> scrollClasses = new HashMap<>();
+    private final Map<Class<?>, Method[]> paintMethods = new HashMap<>();
+    private final Object keyboardKey = new Object();
+    private final int[] location = new int[2];
+    private int nextId = 1;
+    private Map<Integer, List<Object>> lastScene;
+    private List<Integer> lastOrder;
+    private double captureMs;
+    private float density = 1f;
+
+    /** What a drawable paints behind a view, as far as it can be read */
+    private static final class Paint {
+        boolean hasColor;
+        int color;
+        float radius;
+        boolean hasBorder;
+        int borderColor;
+        float borderWidth;
+    }
+
+    // Marking views
+
+    static void setMasked(@NonNull View view, boolean masked) {
+        setMark(view, MARK_MASKED, masked);
+    }
+
+    static void setBlocked(@NonNull View view, boolean blocked) {
+        setMark(view, MARK_BLOCKED, blocked);
+    }
+
+    private static void setMark(@NonNull View view, int mark, boolean set) {
+        synchronized (marks) {
+            Integer current = marks.get(view);
+            int updated = set ? (current == null ? 0 : current) | mark : (current == null ? 0 : current) & ~mark;
+            if (updated == 0) {
+                marks.remove(view);
+            } else {
+                marks.put(view, updated);
+            }
+        }
+    }
+
+    private static int marksOf(@NonNull View view) {
+        synchronized (marks) {
+            if (marks.isEmpty()) {
+                return 0;
+            }
+            Integer current = marks.get(view);
+            return current == null ? 0 : current;
+        }
+    }
+
+    /** Whether a view or one above it is masked or blocked, so that nothing it says may be recorded */
+    static boolean isViewMasked(@Nullable View view) {
+        View current = view;
+        while (current != null) {
+            if (marksOf(current) != 0) {
+                return true;
+            }
+            ViewParent parent = current.getParent();
+            current = parent instanceof View ? (View) parent : null;
+        }
+        return false;
+    }
+
+    // Screen
+
+    /** The size of the screen in pixels */
+    @NonNull static Point screenSizePx(@NonNull Context context) {
+        Point size = new Point();
+        WindowManager windowManager = (WindowManager) context.getSystemService(Context.WINDOW_SERVICE);
+        if (windowManager == null) {
+            size.set(context.getResources().getDisplayMetrics().widthPixels, context.getResources().getDisplayMetrics().heightPixels);
+            return size;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Rect bounds = windowManager.getMaximumWindowMetrics().getBounds();
+            size.set(bounds.width(), bounds.height());
+            return size;
+        }
+        Display display = windowManager.getDefaultDisplay();
+        display.getRealSize(size);
+        return size;
+    }
+
+    /** The screen as a recording describes it: its size in density independent pixels and its density */
+    @NonNull static JSONObject screen(@NonNull Context context) throws JSONException {
+        float density = context.getResources().getDisplayMetrics().density;
+        Point size = screenSizePx(context);
+        JSONObject screen = new JSONObject();
+        screen.put("w", Math.round(size.x / density));
+        screen.put("h", Math.round(size.y / density));
+        screen.put("dpr", density);
+        return screen;
+    }
+
+    // Reading the screen
+
+    /**
+     * Reads the given windows, lowest first.
+     *
+     * @return the frame, or null when nothing changed since the read before
+     */
+    @Nullable List<Object> captureFrame(@NonNull List<View> roots, boolean keyframe, long timestamp) {
+        if (roots.isEmpty()) {
+            return null;
+        }
+
+        long started = SystemClock.elapsedRealtimeNanos();
+        Context context = roots.get(0).getContext();
+        density = context.getResources().getDisplayMetrics().density;
+        Point screenPx = screenSizePx(context);
+
+        List<List<Object>> scene = new ArrayList<>();
+        RectF screenRect = new RectF(0, 0, screenPx.x, screenPx.y);
+        for (View root : roots) {
+            root.getLocationOnScreen(location);
+            float rootLeft = root.getLeft() + root.getTranslationX();
+            float rootTop = root.getTop() + root.getTranslationY();
+            if (isSecureWindow(root)) {
+                addBlockedWindow(root, location[0], location[1], scene);
+                continue;
+            }
+            visit(root, 0, location[0] - rootLeft, location[1] - rootTop, offsetRect(screenRect, rootLeft - location[0], rootTop - location[1]), false, scene);
+        }
+        addKeyboard(roots.get(roots.size() - 1), screenPx, scene);
+
+        Map<Integer, List<Object>> current = new HashMap<>(scene.size() * 2);
+        List<Integer> order = new ArrayList<>(scene.size());
+        for (List<Object> node : scene) {
+            Integer id = (Integer) node.get(NODE_ID);
+            current.put(id, node);
+            order.add(id);
+        }
+
+        boolean full = keyframe || lastScene == null;
+        List<List<Object>> upserts = scene;
+        List<Integer> removes = new ArrayList<>();
+        if (!full) {
+            for (Integer id : lastOrder) {
+                if (current.containsKey(id)) {
+                    continue;
+                }
+                // a removal takes the nodes under it along, so only the topmost one is listed
+                Integer parent = (Integer) lastScene.get(id).get(NODE_PARENT);
+                if (lastScene.containsKey(parent) && !current.containsKey(parent)) {
+                    continue;
+                }
+                removes.add(id);
+            }
+
+            List<List<Object>> changed = new ArrayList<>();
+            for (List<Object> node : scene) {
+                List<Object> before = lastScene.get(node.get(NODE_ID));
+                if (before == null || !before.equals(node) || (!removes.isEmpty() && wasUnderRemovedNode(before, current))) {
+                    changed.add(node);
+                }
+            }
+            upserts = changed;
+        }
+
+        lastScene = current;
+        lastOrder = order;
+        captureMs += (SystemClock.elapsedRealtimeNanos() - started) / 1_000_000.0;
+
+        if (!full && upserts.isEmpty() && removes.isEmpty()) {
+            return null;
+        }
+
+        List<Object> frame = new ArrayList<>(6);
+        frame.add(timestamp);
+        frame.add(full ? 1 : 0);
+        frame.add(Math.round(screenPx.x / density));
+        frame.add(Math.round(screenPx.y / density));
+        frame.add(upserts);
+        frame.add(removes);
+        return frame;
+    }
+
+    /** Whether a node that is still there sat under one that is gone, and so has to be sent again */
+    private boolean wasUnderRemovedNode(@NonNull List<Object> node, @NonNull Map<Integer, List<Object>> current) {
+        Integer parent = (Integer) node.get(NODE_PARENT);
+        while (parent != 0) {
+            List<Object> ancestor = lastScene.get(parent);
+            if (ancestor == null) {
+                return false;
+            }
+            if (!current.containsKey(parent)) {
+                return true;
+            }
+            parent = (Integer) ancestor.get(NODE_PARENT);
+        }
+        return false;
+    }
+
+    /** Packs frames into the data of a chunk: every style is listed once and nodes refer to it by its index */
+    @SuppressWarnings("unchecked")
+    @NonNull JSONObject packChunk(@NonNull List<List<Object>> frames) throws JSONException {
+        JSONArray styles = new JSONArray();
+        Map<List<String>, Integer> styleIndexes = new HashMap<>();
+        JSONArray packedFrames = new JSONArray();
+
+        for (List<Object> frame : frames) {
+            JSONArray packedNodes = new JSONArray();
+            for (List<Object> node : (List<List<Object>>) frame.get(4)) {
+                List<String> style = (List<String>) node.get(NODE_STYLE);
+                Integer styleIndex = styleIndexes.get(style);
+                if (styleIndex == null) {
+                    styleIndex = styles.length();
+                    styleIndexes.put(style, styleIndex);
+                    styles.put(new JSONArray(style));
+                }
+
+                JSONArray packedNode = new JSONArray();
+                for (int index = 0; index < node.size(); index++) {
+                    Object value = node.get(index);
+                    if (index == NODE_STYLE) {
+                        packedNode.put(styleIndex.intValue());
+                    } else if (value == null) {
+                        packedNode.put(JSONObject.NULL);
+                    } else if (value instanceof ScrollOffset) {
+                        packedNode.put(new JSONArray().put(((ScrollOffset) value).x).put(((ScrollOffset) value).y));
+                    } else {
+                        packedNode.put(value);
+                    }
+                }
+                packedNodes.put(packedNode);
+            }
+
+            JSONArray packedFrame = new JSONArray();
+            packedFrame.put(frame.get(0)).put(frame.get(1)).put(frame.get(2)).put(frame.get(3));
+            packedFrame.put(packedNodes);
+            packedFrame.put(new JSONArray((List<Integer>) frame.get(5)));
+            packedFrames.put(packedFrame);
+        }
+
+        JSONObject data = new JSONObject();
+        data.put("styles", styles);
+        data.put("frames", packedFrames);
+        data.put("captureMs", Math.round(captureMs));
+        captureMs = 0;
+        return data;
+    }
+
+    /** The node a view was last recorded as, or the node of the nearest view above it that was recorded, or 0 */
+    int nodeIdForView(@Nullable View view) {
+        View current = view;
+        while (current != null) {
+            Integer id = ids.get(current);
+            if (id != null && lastScene != null && lastScene.containsKey(id)) {
+                return id;
+            }
+            ViewParent parent = current.getParent();
+            current = parent instanceof View ? (View) parent : null;
+        }
+        return 0;
+    }
+
+    private int nodeIdForObject(@NonNull Object object) {
+        Integer id = ids.get(object);
+        if (id == null) {
+            id = nextId++;
+            ids.put(object, id);
+        }
+        return id;
+    }
+
+    /** The id of a node a view is recorded as besides its own, as the text inside a box with a background */
+    private int extraNodeId(@NonNull View view, int slot) {
+        int[] slots = extraIds.get(view);
+        if (slots == null) {
+            slots = new int[2];
+            extraIds.put(view, slots);
+        }
+        if (slots[slot] == 0) {
+            slots[slot] = nextId++;
+        }
+        return slots[slot];
+    }
+
+    /** Whether the window of a root view is one the app keeps out of screenshots, as it does for what is private */
+    static boolean isSecureWindow(@NonNull View root) {
+        ViewGroup.LayoutParams params = root.getLayoutParams();
+        return params instanceof WindowManager.LayoutParams && (((WindowManager.LayoutParams) params).flags & WindowManager.LayoutParams.FLAG_SECURE) != 0;
+    }
+
+    /** A window the app keeps out of screenshots is recorded as one empty box, whatever is in it */
+    private void addBlockedWindow(@NonNull View root, int screenX, int screenY, @NonNull List<List<Object>> scene) {
+        if (scene.size() >= MAX_NODES || root.getWidth() <= 0 || root.getHeight() <= 0) {
+            return;
+        }
+
+        List<Object> node = new ArrayList<>(10);
+        node.add(nodeIdForObject(root));
+        node.add(0);
+        node.add(KIND_BLOCKED);
+        node.add(Math.round(screenX / density));
+        node.add(Math.round(screenY / density));
+        node.add(Math.round(root.getWidth() / density));
+        node.add(Math.round(root.getHeight() / density));
+        node.add(NO_PAINT_STYLE);
+        node.add(null);
+        node.add(0);
+        scene.add(node);
+    }
+
+    /** The on screen keyboard belongs to another app, so it is recorded as a box where it covers the screen */
+    private void addKeyboard(@NonNull View root, @NonNull Point screenPx, @NonNull List<List<Object>> scene) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || scene.size() >= MAX_NODES) {
+            return;
+        }
+        WindowInsets insets = root.getRootWindowInsets();
+        if (insets == null) {
+            return;
+        }
+
+        int height;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            height = insets.isVisible(WindowInsets.Type.ime()) ? insets.getInsets(WindowInsets.Type.ime()).bottom : 0;
+        } else {
+            height = insets.getSystemWindowInsetBottom() - insets.getStableInsetBottom();
+            if (height < 100 * density) {
+                height = 0;
+            }
+        }
+        if (height <= 0) {
+            return;
+        }
+
+        List<Object> node = new ArrayList<>(10);
+        node.add(nodeIdForObject(keyboardKey));
+        node.add(0);
+        node.add(KIND_BLOCKED);
+        node.add(0);
+        node.add(Math.round((screenPx.y - height) / density));
+        node.add(Math.round(screenPx.x / density));
+        node.add(Math.round(height / density));
+        node.add(NO_PAINT_STYLE);
+        node.add(null);
+        node.add(0);
+        scene.add(node);
+    }
+
+    private static boolean classNameContains(@NonNull Class<?> viewClass, @NonNull String[] names) {
+        for (Class<?> current = viewClass; current != null && current != View.class; current = current.getSuperclass()) {
+            String simpleName = current.getSimpleName();
+            for (String name : names) {
+                if (simpleName.contains(name)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** The kind of a view that is read as one box whatever is inside it, or surface for any other view */
+    private int specialKindForView(@NonNull View view) {
+        Class<?> viewClass = view.getClass();
+        Integer known = specialKinds.get(viewClass);
+        if (known != null) {
+            return known;
+        }
+
+        int kind = KIND_SURFACE;
+        if (view instanceof WebView) {
+            kind = KIND_FRAME;
+        } else if (classNameContains(viewClass, FOREIGN_TOOLKIT_CLASS_NAMES)) {
+            // drawn by another UI toolkit, there are no views inside to read
+            kind = KIND_BLOCKED;
+        } else if (view instanceof SurfaceView || view instanceof TextureView || classNameContains(viewClass, MEDIA_CLASS_NAMES)) {
+            kind = KIND_MEDIA;
+        }
+
+        specialKinds.put(viewClass, kind);
+        return kind;
+    }
+
+    private boolean isScrollContainer(@NonNull View view) {
+        if (view instanceof ScrollView || view instanceof HorizontalScrollView || view instanceof AbsListView) {
+            return true;
+        }
+        Class<?> viewClass = view.getClass();
+        Boolean known = scrollClasses.get(viewClass);
+        if (known == null) {
+            known = classNameContains(viewClass, SCROLL_CLASS_NAMES);
+            scrollClasses.put(viewClass, known);
+        }
+        return known;
+    }
+
+    /** Whether a text field holds a secret: a password or a PIN, also while its text is shown */
+    static boolean isSecretField(@NonNull TextView field) {
+        if (field.getTransformationMethod() instanceof PasswordTransformationMethod) {
+            return true;
+        }
+        int inputType = field.getInputType();
+        int inputClass = inputType & InputType.TYPE_MASK_CLASS;
+        int variation = inputType & InputType.TYPE_MASK_VARIATION;
+        if (inputClass == InputType.TYPE_CLASS_TEXT) {
+            return variation == InputType.TYPE_TEXT_VARIATION_PASSWORD || variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD || variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD;
+        }
+        return inputClass == InputType.TYPE_CLASS_NUMBER && variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD;
+    }
+
+    @NonNull static String maskedText(@NonNull String text) {
+        return text.replaceAll("\\S", "*");
+    }
+
+    @NonNull static String cutText(@NonNull CharSequence text) {
+        return cutTo(text, MAX_TEXT);
+    }
+
+    /** The text cut to at most the given length, never inside a character made of two code units, such as an emoji */
+    @NonNull static String cutTo(@NonNull CharSequence text, int limit) {
+        if (text.length() <= limit) {
+            return text.toString();
+        }
+        int end = limit;
+        if (end > 0 && Character.isHighSurrogate(text.charAt(end - 1)) && Character.isLowSurrogate(text.charAt(end))) {
+            end--;
+        }
+        return text.subSequence(0, end).toString();
+    }
+
+    @NonNull private static String placeholders(int count) {
+        char[] stars = new char[count];
+        Arrays.fill(stars, '*');
+        return new String(stars);
+    }
+
+    /** A color as the player reads it, or an empty string for no color */
+    @NonNull static String color(int color, float alphaScale) {
+        float alpha = (color >>> 24) / 255f * alphaScale;
+        if (alpha <= 0.001f) {
+            return "";
+        }
+        int red = (color >> 16) & 0xFF;
+        int green = (color >> 8) & 0xFF;
+        int blue = color & 0xFF;
+        if (alpha >= 0.999f) {
+            return "rgb(" + red + ", " + green + ", " + blue + ")";
+        }
+        return String.format(Locale.US, "rgba(%d, %d, %d, %.2f)", red, green, blue, alpha);
+    }
+
+    @NonNull private String pixels(float valuePx) {
+        float value = Math.round(valuePx / density * 100) / 100f;
+        if (value == Math.round(value)) {
+            return Math.round(value) + "px";
+        }
+        return String.format(Locale.US, "%spx", value);
+    }
+
+    @NonNull private static RectF offsetRect(@NonNull RectF rect, float dx, float dy) {
+        RectF moved = new RectF(rect);
+        moved.offset(dx, dy);
+        return moved;
+    }
+
+    private void visit(@NonNull View view, int parentId, float offsetX, float offsetY, @NonNull RectF clip, boolean maskedAbove, @NonNull List<List<Object>> scene) {
+        if (scene.size() >= MAX_NODES || view.getVisibility() != View.VISIBLE || view.getAlpha() < 0.01f) {
+            return;
+        }
+
+        float width = view.getWidth();
+        float height = view.getHeight();
+        if (width <= 0 || height <= 0) {
+            return;
+        }
+
+        // a view is read where it is drawn now: its place in the layout moved by its translation
+        float left = view.getLeft() + view.getTranslationX();
+        float top = view.getTop() + view.getTranslationY();
+        float band = CULL_BAND_DP * density;
+        if (left > clip.right + band || left + width < clip.left - band || top > clip.bottom + band || top + height < clip.top - band) {
+            return;
+        }
+
+        int viewMarks = marksOf(view);
+        boolean masked = maskedAbove || maskAllText || (viewMarks & MARK_MASKED) != 0;
+
+        int kind = KIND_SURFACE;
+        int flags = 0;
+        String text = null;
+        TextView textSource = null;
+        int textColor = 0;
+        boolean leaf = false;
+        boolean splitText = false;
+        boolean toggle = false;
+        Paint paint = new Paint();
+        readPaint(view.getBackground(), view, paint, 0);
+        applyBackgroundTint(view, paint);
+
+        int special;
+        if ((viewMarks & MARK_BLOCKED) != 0) {
+            kind = KIND_BLOCKED;
+            leaf = true;
+        } else if ((special = specialKindForView(view)) != KIND_SURFACE) {
+            kind = special;
+            leaf = true;
+        } else if (view instanceof EditText) {
+            EditText field = (EditText) view;
+            kind = KIND_FIELD;
+            flags |= FLAG_FIELD | FLAG_CLIP;
+            leaf = true;
+            textSource = field;
+            textColor = field.getCurrentTextColor();
+            int length = field.length();
+            CharSequence hint = field.getHint();
+            if (length > 0) {
+                // what was typed is never read, only how long it is, and not even that for a secret
+                text = placeholders(isSecretField(field) ? SECRET_MASK_LENGTH : Math.min(length, MAX_TEXT));
+                flags |= FLAG_MASKED;
+            } else if (hint != null && hint.length() > 0) {
+                text = masked ? maskedText(cutText(hint)) : cutText(hint);
+                textColor = field.getCurrentHintTextColor();
+                if (masked) {
+                    flags |= FLAG_MASKED;
+                }
+            }
+        } else if (view instanceof Spinner || view instanceof DatePicker || view instanceof TimePicker || view instanceof NumberPicker) {
+            // the chosen value can be personal, so the picker is a field without its content
+            kind = KIND_FIELD;
+            flags |= FLAG_FIELD;
+            leaf = true;
+        } else if (view instanceof TextView) {
+            TextView label = (TextView) view;
+            leaf = true;
+            CharSequence shown = shownText(label);
+            boolean hasText = shown != null && shown.length() > 0;
+            if (hasText) {
+                textSource = label;
+                textColor = label.getCurrentTextColor();
+                text = cutText(shown);
+                if (masked) {
+                    text = maskedText(text);
+                    flags |= FLAG_MASKED;
+                }
+            }
+
+            if (view instanceof CompoundButton && classNameContains(view.getClass(), CHIP_CLASS_NAMES)) {
+                // a chip is a checkable button that is drawn as a pill with its label
+                kind = KIND_BUTTON;
+                if (((CompoundButton) view).isChecked()) {
+                    flags |= FLAG_CHECKED;
+                }
+            } else if (view instanceof CompoundButton) {
+                toggle = true;
+                splitText = hasText;
+                if (!hasText) {
+                    kind = KIND_FIELD;
+                    flags |= FLAG_FIELD;
+                    if (((CompoundButton) view).isChecked()) {
+                        flags |= FLAG_CHECKED;
+                    }
+                    paint.radius = Math.max(paint.radius, height / 2);
+                }
+            } else if (view instanceof Button) {
+                kind = KIND_BUTTON;
+            } else if (hasText) {
+                // a text with a background is a box with the text inside it, placed where the text is drawn
+                boolean isBox = paint.hasColor || paint.hasBorder || label.getTotalPaddingLeft() > 0 || label.getTotalPaddingTop() > 0 || label.getTotalPaddingRight() > 0
+                    || label.getTotalPaddingBottom() > 0;
+                if (isBox && label.getLayout() != null) {
+                    splitText = true;
+                } else {
+                    kind = KIND_TEXT;
+                    if (!isSingleLine(label)) {
+                        flags |= FLAG_CLIP;
+                    }
+                }
+            }
+        } else if (view instanceof ImageView && ((ImageView) view).getDrawable() != null) {
+            ImageView image = (ImageView) view;
+            kind = KIND_IMAGE;
+            leaf = true;
+            // an icon is a light box in its tint color, any other picture is a box
+            if (isIcon(image, width, height)) {
+                ColorStateList tint = image.getImageTintList();
+                int tintColor = tint != null ? tint.getColorForState(image.getDrawableState(), tint.getDefaultColor()) : 0xFF808080;
+                paint.hasColor = true;
+                paint.color = (tintColor & 0x00FFFFFF) | (Math.round((tintColor >>> 24) * 0.35f) << 24);
+                paint.radius = Math.min(width, height) / 4;
+            }
+        } else if (isScrollContainer(view)) {
+            kind = KIND_SCROLL;
+            flags |= FLAG_CLIP;
+        }
+
+        if (view.getClipToOutline()) {
+            flags |= FLAG_CLIP;
+        }
+        boolean clips = (flags & FLAG_CLIP) != 0;
+
+        float alpha = view.getAlpha();
+        boolean hasPaint = paint.hasColor || paint.hasBorder;
+        boolean emitted = kind != KIND_SURFACE || hasPaint || parentId == 0 || clips || alpha < 0.999f || splitText;
+
+        int nodeId = parentId;
+        float scrollX = view.getScrollX();
+        float scrollY = view.getScrollY();
+        float childOffsetX = offsetX + left - scrollX;
+        float childOffsetY = offsetY + top - scrollY;
+        if (emitted) {
+            boolean inlineText = text != null && !splitText;
+            List<String> style = style(paint, inlineText ? textSource : null, textColor, alpha, hasPaint ? view.getElevation() : 0);
+
+            nodeId = nodeIdForObject(view);
+            List<Object> node = new ArrayList<>(11);
+            node.add(nodeId);
+            node.add(parentId);
+            node.add(kind);
+            float nodeX = offsetX + left;
+            float nodeWidth = width;
+            if (kind == KIND_TEXT && textSource != null && isSingleLine(textSource)) {
+                float room = singleLineRoom(width);
+                nodeX -= roomBefore(textSource, room);
+                nodeWidth += room;
+            }
+            node.add(Math.round(nodeX / density));
+            node.add(Math.round((offsetY + top) / density));
+            node.add(Math.round(nodeWidth / density));
+            node.add(Math.round(height / density));
+            node.add(style);
+            node.add(inlineText ? text : null);
+            node.add(flags);
+
+            if (kind == KIND_SCROLL) {
+                // children are placed in the content, and the node carries how far the content is scrolled
+                node.add(new ScrollOffset(Math.round(scrollX / density), Math.round(scrollY / density)));
+                childOffsetX = 0;
+                childOffsetY = 0;
+            } else {
+                childOffsetX = -scrollX;
+                childOffsetY = -scrollY;
+            }
+            scene.add(node);
+
+            if (toggle && splitText) {
+                addToggle((CompoundButton) view, nodeId, width, height, scene);
+            }
+            if (splitText) {
+                addTextInside(textSource, text, textColor, flags & FLAG_MASKED, nodeId, width, scene);
+            }
+        }
+
+        if (leaf || !(view instanceof ViewGroup)) {
+            return;
+        }
+
+        RectF childClip = offsetRect(clip, scrollX - left, scrollY - top);
+        if (clips) {
+            if (!childClip.intersect(scrollX, scrollY, scrollX + width, scrollY + height)) {
+                return;
+            }
+        }
+
+        ViewGroup group = (ViewGroup) view;
+        int count = group.getChildCount();
+        for (int index = 0; index < count; index++) {
+            View child = group.getChildAt(index);
+            if (child != null) {
+                visit(child, nodeId, childOffsetX, childOffsetY, childClip, masked, scene);
+            }
+        }
+    }
+
+    /** How far a scroll container is scrolled; a value type so that two reads of the same place are equal */
+    private static final class ScrollOffset {
+        final int x;
+        final int y;
+
+        ScrollOffset(int x, int y) {
+            this.x = x;
+            this.y = y;
+        }
+
+        @Override public boolean equals(Object other) {
+            return other instanceof ScrollOffset && ((ScrollOffset) other).x == x && ((ScrollOffset) other).y == y;
+        }
+
+        @Override public int hashCode() {
+            return 31 * x + y;
+        }
+    }
+
+    /** The text of a view that is recorded as a box, as a node of its own where the text is drawn */
+    private void addTextInside(@NonNull TextView source, @NonNull String text, int textColor, int maskedFlag, int parentId, float width, @NonNull List<List<Object>> scene) {
+        if (scene.size() >= MAX_NODES) {
+            return;
+        }
+        Layout layout = source.getLayout();
+        float paddingLeft = source.getTotalPaddingLeft();
+        float paddingTop = source.getTotalPaddingTop();
+        float textWidth = Math.max(1, width - paddingLeft - source.getTotalPaddingRight());
+        float textHeight = layout != null ? layout.getHeight() : source.getLineHeight();
+        boolean singleLine = isSingleLine(source);
+        if (singleLine) {
+            float room = singleLineRoom(textWidth);
+            paddingLeft -= roomBefore(source, room);
+            textWidth += room;
+        }
+
+        List<Object> node = new ArrayList<>(10);
+        node.add(extraNodeId(source, SLOT_TEXT));
+        node.add(parentId);
+        node.add(KIND_TEXT);
+        node.add(Math.round(paddingLeft / density));
+        node.add(Math.round(paddingTop / density));
+        node.add(Math.round(textWidth / density));
+        node.add(Math.round(textHeight / density));
+        node.add(style(new Paint(), source, textColor, 1f, 0));
+        node.add(text);
+        node.add((singleLine ? 0 : FLAG_CLIP) | maskedFlag);
+        scene.add(node);
+    }
+
+    /** The text a view shows, which is its text after what the view does to it, as turning it to capital letters */
+    @Nullable private static CharSequence shownText(@NonNull TextView view) {
+        CharSequence text = view.getText();
+        if (text == null || view.getTransformationMethod() == null) {
+            return text;
+        }
+        try {
+            CharSequence shown = view.getTransformationMethod().getTransformation(text, view);
+            return shown != null ? shown : text;
+        } catch (RuntimeException e) {
+            return text;
+        }
+    }
+
+    private static boolean isSingleLine(@NonNull TextView view) {
+        Layout layout = view.getLayout();
+        return layout != null && layout.getLineCount() <= 1;
+    }
+
+    /**
+     * The room a text on one line gets besides its measured width. The player draws it in another font, in which the
+     * same text can be wider, and would otherwise break it into two lines.
+     */
+    private float singleLineRoom(float width) {
+        return width * 0.15f + 4 * density;
+    }
+
+    /** How much of the room of a text on one line goes before it, so that it stays where its alignment puts it */
+    private static float roomBefore(@NonNull TextView view, float room) {
+        String alignment = alignment(view);
+        if ("center".equals(alignment)) {
+            return room / 2;
+        }
+        return "right".equals(alignment) || "end".equals(alignment) ? room : 0;
+    }
+
+    /** The box or the switch of a checkbox, a radio button or a switch that has a label next to it */
+    private void addToggle(@NonNull CompoundButton button, int parentId, float width, float height, @NonNull List<List<Object>> scene) {
+        if (scene.size() >= MAX_NODES) {
+            return;
+        }
+        float size = Math.min(height, 24 * density);
+        boolean isSwitch = classNameContains(button.getClass(), SWITCH_CLASS_NAMES);
+        float toggleWidth = isSwitch ? size * 1.8f : size;
+        boolean atEnd = isSwitch != (button.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL);
+        float x = atEnd ? width - toggleWidth - button.getPaddingRight() : button.getPaddingLeft();
+
+        Paint paint = new Paint();
+        paint.radius = isSwitch ? size / 2 : 3 * density;
+        List<Object> node = new ArrayList<>(10);
+        node.add(extraNodeId(button, SLOT_TOGGLE));
+        node.add(parentId);
+        node.add(KIND_FIELD);
+        node.add(Math.round(x / density));
+        node.add(Math.round((height - size) / 2 / density));
+        node.add(Math.round(toggleWidth / density));
+        node.add(Math.round(size / density));
+        node.add(style(paint, null, 0, 1f, 0));
+        node.add(null);
+        node.add(FLAG_FIELD | (button.isChecked() ? FLAG_CHECKED : 0));
+        scene.add(node);
+    }
+
+    private boolean isIcon(@NonNull ImageView image, float width, float height) {
+        if (image.getImageTintList() != null) {
+            return true;
+        }
+        if (image.getDrawable().getClass().getSimpleName().contains("Vector")) {
+            return true;
+        }
+        float small = 48 * density;
+        return width <= small && height <= small;
+    }
+
+    /** [background, color, border, radius, fontSize, fontWeight, fontFamily, textAlign, opacity, shadow, lineHeight] */
+    @NonNull private List<String> style(@NonNull Paint paint, @Nullable TextView textSource, int textColor, float alpha, float elevation) {
+        String border = "";
+        if (paint.hasBorder) {
+            String borderColor = color(paint.borderColor, 1f);
+            if (!borderColor.isEmpty()) {
+                border = pixels(paint.borderWidth) + " solid " + borderColor;
+            }
+        }
+
+        String shadow = "";
+        if (elevation > 0) {
+            shadow = "0px " + pixels(elevation / 2) + " " + pixels(elevation) + " rgba(0, 0, 0, 0.2)";
+        }
+
+        List<String> style = new ArrayList<>(11);
+        style.add(paint.hasColor ? color(paint.color, 1f) : "");
+        style.add(textSource != null ? color(textColor, 1f) : "");
+        style.add(border);
+        style.add(paint.radius > 0 ? pixels(paint.radius) : "");
+        style.add(textSource != null ? pixels(textSource.getTextSize()) : "");
+        style.add(textSource != null ? fontWeight(textSource.getTypeface()) : "");
+        style.add(textSource != null ? fontFamily(textSource.getTypeface()) : "");
+        style.add(textSource != null ? alignment(textSource) : "");
+        style.add(alpha >= 0.999f ? "1" : String.format(Locale.US, "%.2f", alpha));
+        style.add(shadow);
+        style.add(textSource != null ? pixels(textSource.getLineHeight()) : "");
+        return style;
+    }
+
+    @NonNull private static String fontWeight(@Nullable Typeface typeface) {
+        if (typeface == null) {
+            return "400";
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            int weight = Math.max(100, Math.min(900, Math.round(typeface.getWeight() / 100f) * 100));
+            return String.valueOf(weight);
+        }
+        return typeface.isBold() ? "700" : "400";
+    }
+
+    /** A generic family, never the name of a font the app ships */
+    @NonNull private static String fontFamily(@Nullable Typeface typeface) {
+        if (Typeface.MONOSPACE.equals(typeface)) {
+            return "monospace";
+        }
+        if (Typeface.SERIF.equals(typeface)) {
+            return "serif";
+        }
+        return "system-ui";
+    }
+
+    @NonNull private static String alignment(@NonNull TextView view) {
+        switch (view.getTextAlignment()) {
+            case View.TEXT_ALIGNMENT_CENTER:
+                return "center";
+            case View.TEXT_ALIGNMENT_TEXT_END:
+            case View.TEXT_ALIGNMENT_VIEW_END:
+                return "end";
+            case View.TEXT_ALIGNMENT_TEXT_START:
+            case View.TEXT_ALIGNMENT_VIEW_START:
+                return "start";
+            default:
+                break;
+        }
+
+        int gravity = Gravity.getAbsoluteGravity(view.getGravity(), view.getLayoutDirection()) & Gravity.HORIZONTAL_GRAVITY_MASK;
+        if (gravity == Gravity.CENTER_HORIZONTAL) {
+            return "center";
+        }
+        if (gravity == Gravity.RIGHT) {
+            return "right";
+        }
+        if (gravity == Gravity.LEFT) {
+            return "left";
+        }
+        return "start";
+    }
+
+    // Backgrounds
+
+    private void applyBackgroundTint(@NonNull View view, @NonNull Paint paint) {
+        if (!paint.hasColor) {
+            return;
+        }
+        ColorStateList tint = view.getBackgroundTintList();
+        if (tint != null) {
+            paint.color = tint.getColorForState(view.getDrawableState(), tint.getDefaultColor());
+        }
+    }
+
+    /** Reads the color, the corner radius and the border a drawable paints, through the drawables that wrap it */
+    private void readPaint(@Nullable Drawable drawable, @NonNull View view, @NonNull Paint paint, int depth) {
+        if (drawable == null || depth > 6 || !drawable.isVisible()) {
+            return;
+        }
+
+        if (drawable instanceof ColorDrawable) {
+            int color = ((ColorDrawable) drawable).getColor();
+            if ((color >>> 24) != 0) {
+                paint.hasColor = true;
+                paint.color = color;
+            }
+            return;
+        }
+
+        if (drawable instanceof GradientDrawable) {
+            readGradient((GradientDrawable) drawable, view, paint);
+            return;
+        }
+
+        if (drawable instanceof LayerDrawable) {
+            // a ripple and a layer list hold what is painted in their layers; the mask of a ripple paints nothing
+            LayerDrawable layers = (LayerDrawable) drawable;
+            for (int index = 0; index < layers.getNumberOfLayers() && !paint.hasColor; index++) {
+                if (layers.getId(index) != android.R.id.mask) {
+                    readPaint(layers.getDrawable(index), view, paint, depth + 1);
+                }
+            }
+            return;
+        }
+
+        if (drawable instanceof InsetDrawable) {
+            readPaint(((InsetDrawable) drawable).getDrawable(), view, paint, depth + 1);
+            return;
+        }
+
+        if (drawable instanceof DrawableContainer) {
+            readPaint(drawable.getCurrent(), view, paint, depth + 1);
+            return;
+        }
+
+        readPaintByName(drawable, view, paint);
+    }
+
+    private void readGradient(@NonNull GradientDrawable drawable, @NonNull View view, @NonNull Paint paint) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+            return;
+        }
+
+        ColorStateList fill = drawable.getColor();
+        int[] colors = drawable.getColors();
+        if (fill != null) {
+            setColor(paint, fill.getColorForState(view.getDrawableState(), fill.getDefaultColor()));
+        } else if (colors != null && colors.length > 0) {
+            setColor(paint, colors[0]);
+        }
+
+        try {
+            float[] radii = drawable.getCornerRadii();
+            if (radii != null && radii.length > 0) {
+                paint.radius = radii[0];
+            }
+        } catch (RuntimeException ignored) {
+            // thrown when the corners were not set one by one
+            paint.radius = drawable.getCornerRadius();
+        }
+        if (drawable.getShape() == GradientDrawable.OVAL) {
+            paint.radius = Math.min(view.getWidth(), view.getHeight()) / 2f;
+        }
+    }
+
+    private static void setColor(@NonNull Paint paint, int color) {
+        if ((color >>> 24) != 0) {
+            paint.hasColor = true;
+            paint.color = color;
+        }
+    }
+
+    /**
+     * Reads a drawable that is not part of the framework by the public methods drawables of UI libraries have for
+     * their fill color, corner radius and stroke. A drawable without them paints nothing that can be read.
+     */
+    private void readPaintByName(@NonNull Drawable drawable, @NonNull View view, @NonNull Paint paint) {
+        Class<?> drawableClass = drawable.getClass();
+        Method[] methods = paintMethods.get(drawableClass);
+        if (methods == null) {
+            methods = new Method[] {
+                findMethod(drawableClass, PAINT_COLOR_METHODS),
+                findMethod(drawableClass, PAINT_RADIUS_METHODS),
+                findMethod(drawableClass, PAINT_STROKE_COLOR_METHODS),
+                findMethod(drawableClass, PAINT_STROKE_WIDTH_METHODS),
+                findMethod(drawableClass, new String[] { "getTintList" }),
+            };
+            paintMethods.put(drawableClass, methods);
+        }
+
+        int[] state = view.getDrawableState();
+        try {
+            if (methods[0] != null) {
+                Integer color = colorOf(methods[0].invoke(drawable), state);
+                if (color != null) {
+                    setColor(paint, color);
+                }
+            }
+            if (methods[4] != null) {
+                // a tint replaces the fill color, as it does for a filled button
+                Object tint = methods[4].invoke(drawable);
+                if (tint instanceof ColorStateList) {
+                    int tintColor = ((ColorStateList) tint).getColorForState(state, ((ColorStateList) tint).getDefaultColor());
+                    paint.hasColor = (tintColor >>> 24) != 0;
+                    paint.color = tintColor;
+                }
+            }
+            if (methods[1] != null) {
+                Object radius = methods[1].invoke(drawable);
+                if (radius instanceof Float) {
+                    paint.radius = (Float) radius;
+                }
+            }
+            if (methods[2] != null && methods[3] != null) {
+                Integer strokeColor = colorOf(methods[2].invoke(drawable), state);
+                Object strokeWidth = methods[3].invoke(drawable);
+                if (strokeColor != null && (strokeColor >>> 24) != 0 && strokeWidth instanceof Float && (Float) strokeWidth > 0) {
+                    paint.hasBorder = true;
+                    paint.borderColor = strokeColor;
+                    paint.borderWidth = (Float) strokeWidth;
+                }
+            }
+        } catch (Exception ignored) {
+            // a drawable that can not be read paints nothing in the recording
+        }
+    }
+
+    @Nullable private static Integer colorOf(@Nullable Object value, @NonNull int[] state) {
+        if (value instanceof ColorStateList) {
+            ColorStateList colors = (ColorStateList) value;
+            return colors.getColorForState(state, colors.getDefaultColor());
+        }
+        return value instanceof Integer ? (Integer) value : null;
+    }
+
+    @Nullable private static Method findMethod(@NonNull Class<?> target, @NonNull String[] names) {
+        for (String name : names) {
+            try {
+                Method method = target.getMethod(name);
+                method.setAccessible(true);
+                return method;
+            } catch (Exception ignored) {
+                // the next name is tried
+            }
+        }
+        return null;
+    }
+}

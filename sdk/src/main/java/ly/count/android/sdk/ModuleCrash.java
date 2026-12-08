@@ -420,6 +420,11 @@ public class ModuleCrash extends ModuleBase {
             if (contentModule != null) {
                 contentModule.onContentTrigger(ContentTriggers.Trigger.of(ContentTriggers.KEY_CRASH));
             }
+            // only an error the running app records can be followed by a recording
+            ModuleSessionReplay sessionReplayModule = _cly.moduleSessionReplay;
+            if (sessionReplayModule != null) {
+                sessionReplayModule.onErrorRecorded(!itIsHandled);
+            }
         }
         return _cly;
     }

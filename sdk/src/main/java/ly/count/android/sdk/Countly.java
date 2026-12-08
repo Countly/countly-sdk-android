@@ -269,6 +269,7 @@ public class Countly {
     ModuleHealthCheck moduleHealthCheck = null;
     ModuleContent moduleContent = null;
     ModuleConnectionTest moduleConnectionTest = null;
+    ModuleSessionReplay moduleSessionReplay = null;
 
     //reference to countly store
     CountlyStore countlyStore;
@@ -359,6 +360,7 @@ public class Countly {
         public static final String remoteConfig = "remote-config";
         public static final String content = "content";
         public static final String metrics = "metrics";
+        public static final String sessionReplay = "session_replay";
         //public static final String accessoryDevices = "accessory-devices";
     }
 
@@ -1049,6 +1051,7 @@ public class Countly {
             moduleAttribution = new ModuleAttribution(this, config);
             moduleContent = new ModuleContent(this, config);
             moduleConnectionTest = new ModuleConnectionTest(this, config);
+            moduleSessionReplay = new ModuleSessionReplay(this, config);
 
             modules.clear();
             modules.add(moduleConfiguration);
@@ -1068,6 +1071,7 @@ public class Countly {
             modules.add(moduleAttribution);
             modules.add(moduleContent);
             modules.add(moduleConnectionTest);
+            modules.add(moduleSessionReplay);
 
             modules.add(moduleHealthCheck);//set this at the end to detect any health issues with other modules before sending the report
 
@@ -1638,6 +1642,12 @@ public class Countly {
             }
         }
 
+        //Session Replay keeps its waiting chunks outside the store, so it has to know whether they go with it
+        ModuleSessionReplay sessionReplayToHalt = moduleSessionReplay;
+        if (sessionReplayToHalt != null) {
+            sessionReplayToHalt.setClearStoredDataOnHalt(clearStoredData);
+        }
+
         for (ModuleBase module : modules) {
             //one module failing must not leave the instance half torn down, unable to start again
             try {
@@ -1679,6 +1689,7 @@ public class Countly {
         moduleHealthCheck = null;
         moduleContent = null;
         moduleConnectionTest = null;
+        moduleSessionReplay = null;
 
         // Reset configuration values that may have been changed during runtime
         loggingForcedOffForProduction = false;
@@ -2325,6 +2336,21 @@ public class Countly {
         }
 
         return moduleContent.contentInterface;
+    }
+
+    /**
+     * Session Replay feature interface
+     *
+     * @return session replay module
+     * @apiNote This is an EXPERIMENTAL feature, and it can have breaking changes
+     */
+    public ModuleSessionReplay.SessionReplay sessionReplay() {
+        if (!isInitialized()) {
+            L.w("Countly.sharedInstance().init must be called before accessing session replay");
+            return null;
+        }
+
+        return moduleSessionReplay.sessionReplayInterface;
     }
 
     public static void applicationOnCreate() {

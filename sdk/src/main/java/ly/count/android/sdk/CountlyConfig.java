@@ -1104,6 +1104,13 @@ public class CountlyConfig {
     public final ConfigContent content = new ConfigContent();
 
     /**
+     * Session Replay configuration interface to be used with CountlyConfig
+     *
+     * @apiNote This is an EXPERIMENTAL feature, and it can have breaking changes
+     */
+    public final ConfigSessionReplay sessionReplay = new ConfigSessionReplay();
+
+    /**
      * Experimental configuration interface to be used with CountlyConfig
      *
      * @apiNote This is an EXPERIMENTAL feature, and it can have breaking changes

@@ -30,7 +30,8 @@ public class ModuleConsent extends ModuleBase implements ConsentProvider {
         Countly.CountlyFeatureNames.clicks,
         Countly.CountlyFeatureNames.scrolls,
         Countly.CountlyFeatureNames.content,
-        Countly.CountlyFeatureNames.metrics
+        Countly.CountlyFeatureNames.metrics,
+        Countly.CountlyFeatureNames.sessionReplay
     };
 
     public enum ConsentChangeSource {ChangeConsentCall, DeviceIDChangedNotMerged}

@@ -23,6 +23,8 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
 
     JSONObject latestRetrievedConfigurationFull = null;
     JSONObject latestRetrievedConfiguration = null;
+    /** The Session Replay settings of the behavior settings in use, null when they have none */
+    @Nullable volatile JSONObject sessionReplaySettings = null;
 
     //config keys
     final static String keyRTracking = "tracking";
@@ -72,6 +74,22 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
     final static String keyREventSegmentationWhitelist = "esw"; // json
     final static String keyRJourneyTriggerEvents = "jte";
     final static String keyRJourneyTriggerViews = "jtv";
+    // SESSION REPLAY
+    final static String keyRRecording = "rec";
+    final static String RECORDING_KEY_PREFIX = "rec_";
+    final static String keyRRecordingRecorder = "rec_r";
+    final static String keyRRecordingSampleRate = "rec_sr";
+    final static String keyRRecordingWindow = "rec_w";
+    final static String keyRRecordingAfter = "rec_a";
+    final static String keyRRecordingMaxDuration = "rec_md";
+    final static String keyRRecordingMaxBytes = "rec_mb";
+    final static String keyRRecordingMaxPerDay = "rec_pd";
+    final static String keyRRecordingCrashFatal = "rec_tcf";
+    final static String keyRRecordingCrashNonfatal = "rec_tcn";
+    final static String keyRRecordingEvents = "rec_te";
+    final static String keyRRecordingViews = "rec_tv";
+    final static String keyRRecordingMask = "rec_mask";
+    final static String keyRRecordingStudy = "rec_st";
     final static String keyRLogGathering = "lg"; //top level key, a sibling of 'c', not a member of it
     final static String keyRConnectionTest = "ct"; //top level key, a sibling of 'c', read from a live response and never stored
     final static String keyRGzip = "gzip"; //top level key, a sibling of 'c', read from a live response and never stored
@@ -375,11 +393,19 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
 
         currentVContentTriggers.set(autoContentTriggersDisabled || latestRetrievedConfigurationFull == null ? null : ContentTriggers.parse(latestRetrievedConfigurationFull.opt(keyRContentTriggers), L));
 
+        boolean sessionReplaySettingsChanged = updateSessionReplaySettings();
+
         if (latestRetrievedConfiguration == null) {
+            if (sessionReplaySettingsChanged) {
+                _cly.onSdkConfigurationChanged(clyConfig);
+            }
             return;
         }
 
         StringBuilder sb = new StringBuilder();
+        if (sessionReplaySettingsChanged) {
+            sb.append(keyRRecording).append(",");
+        }
 
         //A setting the configuration does not carry goes back to the developer's value in clyConfig, which the SDK
         //never writes resolved values onto, or to the SDK default when no CountlyConfig option sets it
@@ -429,6 +455,38 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
         updateListingFilters();
 
         notifyIfConfigurationChanged(sb, clyConfig);
+    }
+
+    /**
+     * Keeps the Session Replay settings ("rec" and the keys that start with "rec_") of the behavior settings in use
+     *
+     * @return true when they are not what they were before
+     */
+    private boolean updateSessionReplaySettings() {
+        JSONObject settings = null;
+        JSONObject configuration = latestRetrievedConfiguration;
+        if (configuration != null) {
+            Iterator<String> keys = configuration.keys();
+            while (keys.hasNext()) {
+                String key = keys.next();
+                if (key.equals(keyRRecording) || key.startsWith(RECORDING_KEY_PREFIX)) {
+                    if (settings == null) {
+                        settings = new JSONObject();
+                    }
+                    try {
+                        settings.put(key, configuration.opt(key));
+                    } catch (JSONException ignored) {
+                        // a key that can not be copied is left out
+                    }
+                }
+            }
+        }
+
+        JSONObject before = sessionReplaySettings;
+        String beforeText = before == null ? "" : before.toString();
+        String afterText = settings == null ? "" : settings.toString();
+        sessionReplaySettings = settings;
+        return !beforeText.equals(afterText);
     }
 
     /**
@@ -793,6 +851,32 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
                 case keyREventSegmentationBlacklist:
                 case keyREventSegmentationWhitelist:
                     isValid = value instanceof JSONObject;
+                    break;
+
+                // --- Session Replay keys ---
+                case keyRRecording:
+                case keyRRecordingCrashFatal:
+                case keyRRecordingCrashNonfatal:
+                    isValid = value instanceof Boolean || value instanceof Number;
+                    break;
+                case keyRRecordingSampleRate:
+                case keyRRecordingWindow:
+                case keyRRecordingAfter:
+                case keyRRecordingMaxDuration:
+                case keyRRecordingMaxBytes:
+                case keyRRecordingMaxPerDay:
+                    isValid = value instanceof Number && ((Number) value).doubleValue() >= 0;
+                    break;
+                case keyRRecordingEvents:
+                case keyRRecordingViews:
+                    isValid = value instanceof JSONArray;
+                    break;
+                case keyRRecordingRecorder:
+                case keyRRecordingStudy:
+                    isValid = value instanceof JSONObject;
+                    break;
+                case keyRRecordingMask:
+                    isValid = value instanceof String;
                     break;
                 // --- Unknown keys ---
                 default:

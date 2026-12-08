@@ -60,6 +60,8 @@ class ConnectionQueue implements RequestQueueProvider {
     private Future<?> connectionProcessorFuture_;
     private DeviceIdProvider deviceIdProvider_;
     private SSLSocketFactory sslSocketFactory_;
+    /** The stream Session Replay records now, null while nothing is recorded */
+    @Nullable volatile String recordingStreamId;
     private final ScheduledExecutorService backoffScheduler_ = Executors.newSingleThreadScheduledExecutor();
     private final AtomicBoolean backoff_ = new AtomicBoolean(false);
     /** Set once the owning instance tore this queue down; no processor starts on it after that. */
@@ -847,7 +849,14 @@ class ConnectionQueue implements RequestQueueProvider {
             + "&timestamp=" + instant.timestampMs
             + "&sdk_version=" + cly.COUNTLY_SDK_VERSION_STRING
             + "&sdk_name=" + cly.COUNTLY_SDK_NAME
-            + "&av=" + UtilsNetworking.urlEncodeString(deviceInfo.getAppVersionWithOverride(context_, metricOverride));
+            + "&av=" + UtilsNetworking.urlEncodeString(deviceInfo.getAppVersionWithOverride(context_, metricOverride))
+            + recordingStreamParameter();
+    }
+
+    /** Requests created while the screen is recorded carry the stream that is recorded */
+    @NonNull private String recordingStreamParameter() {
+        String stream = recordingStreamId;
+        return stream == null || stream.isEmpty() ? "" : "&rsid=" + UtilsNetworking.urlEncodeString(stream);
     }
 
     private String prepareLocationData(boolean locationDisabled, String locationCountryCode, String locationCity, String locationGpsCoordinates, String locationIpAddress) {
