@@ -1,5 +1,6 @@
 package ly.count.android.sdk.sessionreplay;
 
+import android.net.TrafficStats;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import java.io.ByteArrayOutputStream;
@@ -489,6 +490,8 @@ final class SessionReplayUploader {
         JSONObject reply = null;
         HttpURLConnection connection = null;
         final int cancelCountAtStart = cancelCount;
+        int previousSocketTag = TrafficStats.getThreadStatsTag();
+        TrafficStats.setThreadStatsTag(host.socketTag());
         try {
             String query = "app_key=" + encode(appKey) + "&device_id=" + encode(deviceId) + "&rid=" + encode(job.recordingId) + "&stream=" + encode(job.stream)
                 + "&seq=" + job.sequence + "&final=" + (job.isFinal ? 1 : 0) + "&ct0=" + job.chunkStart + "&ct1=" + job.chunkEnd + "&t=" + System.currentTimeMillis();
@@ -520,6 +523,7 @@ final class SessionReplayUploader {
         } catch (Exception e) {
             status = 0;
         } finally {
+            TrafficStats.setThreadStatsTag(previousSocketTag);
             sending = null;
             if (connection != null) {
                 connection.disconnect();

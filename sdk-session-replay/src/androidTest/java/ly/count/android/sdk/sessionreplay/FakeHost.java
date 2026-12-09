@@ -174,6 +174,10 @@ class FakeHost implements SessionReplayHost {
         return networking;
     }
 
+    @Override public int socketTag() {
+        return 0x434C59;
+    }
+
     @NonNull @Override public HttpURLConnection openConnection(@NonNull final URL url) throws IOException {
         if (realConnections) {
             return (HttpURLConnection) url.openConnection();

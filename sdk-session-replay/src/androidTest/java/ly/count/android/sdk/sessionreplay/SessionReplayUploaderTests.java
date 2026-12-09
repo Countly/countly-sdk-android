@@ -1,12 +1,22 @@
 package ly.count.android.sdk.sessionreplay;
 
+import android.os.Build;
+import android.os.StrictMode;
+import android.os.strictmode.UntaggedSocketViolation;
+import android.os.strictmode.Violation;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import java.io.File;
+import java.net.Socket;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import okhttp3.mockwebserver.MockResponse;
+import okhttp3.mockwebserver.MockWebServer;
 import org.junit.After;
 import org.junit.Assert;
+import org.junit.Assume;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -127,6 +137,70 @@ public class SessionReplayUploaderTests {
             Assert.assertTrue("sent after the wait", host.sent.await(5, TimeUnit.SECONDS));
         } finally {
             uploader.stop(true);
+        }
+    }
+
+    /** Untagged socket violations StrictMode reported from the uploader's code */
+    private static List<Violation> untaggedSocketsOfTheLibrary(List<Violation> violations) {
+        List<Violation> found = new ArrayList<>();
+        synchronized (violations) {
+            for (Violation violation : violations) {
+                if (!(violation instanceof UntaggedSocketViolation)) {
+                    continue;
+                }
+                for (StackTraceElement frame : violation.getStackTrace()) {
+                    String className = frame.getClassName();
+                    if (className.equals(SessionReplayUploader.class.getName()) || className.startsWith(SessionReplayUploader.class.getName() + "$")) {
+                        found.add(violation);
+                        break;
+                    }
+                }
+            }
+        }
+        return found;
+    }
+
+    /** A chunk is sent on a socket tagged as the SDK tags its own, so StrictMode's untagged socket check stays quiet */
+    @Test
+    public void send_tagsItsSocket() throws Exception {
+        Assume.assumeTrue("StrictMode reports to a listener from Android 9", Build.VERSION.SDK_INT >= Build.VERSION_CODES.P);
+        final List<Violation> violations = new ArrayList<>();
+        StrictMode.VmPolicy before = StrictMode.getVmPolicy();
+        MockWebServer server = new MockWebServer();
+        // a pooled socket would be reused without a new connect, which hides an untagged one
+        server.enqueue(new MockResponse().setResponseCode(200).addHeader("Connection", "close").setBody("{}"));
+        server.enqueue(new MockResponse().setResponseCode(200).addHeader("Connection", "close").setBody("{}"));
+        server.start();
+        try {
+            StrictMode.setVmPolicy(new StrictMode.VmPolicy.Builder().detectUntaggedSockets().penaltyListener(Runnable::run, violation -> {
+                synchronized (violations) {
+                    violations.add(violation);
+                }
+            }).build());
+
+            // control: a socket opened without a tag is reported
+            try (Socket socket = new Socket(server.getHostName(), server.getPort())) {
+                Assert.assertTrue(socket.isConnected());
+            }
+            long deadline = System.currentTimeMillis() + 5000;
+            while (violations.isEmpty() && System.currentTimeMillis() < deadline) {
+                Thread.yield();
+            }
+            Assert.assertFalse("the control socket is reported", violations.isEmpty());
+
+            host.realConnections = true;
+            host.serverUrl = server.url("/").toString().replaceAll("/$", "");
+            ScheduledExecutorService executor = SessionReplayUploader.newExecutor();
+            SessionReplayUploader uploader = new SessionReplayUploader(queue, host, executor, 0);
+            addChunk(uploader, 0);
+            Assert.assertNotNull("the chunk reached the server", server.takeRequest(5, TimeUnit.SECONDS));
+            uploader.stop(false);
+            Assert.assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
+
+            Assert.assertEquals("no untagged socket of the uploader", 0, untaggedSocketsOfTheLibrary(violations).size());
+        } finally {
+            StrictMode.setVmPolicy(before);
+            server.shutdown();
         }
     }
 }

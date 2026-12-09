@@ -108,6 +108,14 @@ public interface SessionReplayHost {
     boolean isNetworkingAllowed();
 
     /**
+     * The tag the SDK puts on the sockets of its own requests, so that the traffic counts as the SDK's and StrictMode
+     * reports no untagged socket.
+     *
+     * @return the tag for TrafficStats
+     */
+    int socketTag();
+
+    /**
      * Opens a connection to the server as the SDK does for its own requests: with its TLS settings, its timeouts and
      * its custom headers. Nothing is sent yet.
      *

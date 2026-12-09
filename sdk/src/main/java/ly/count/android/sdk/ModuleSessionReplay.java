@@ -241,6 +241,10 @@ final class ModuleSessionReplay extends ModuleBase {
             return configProvider.getNetworkingEnabled();
         }
 
+        @Override public int socketTag() {
+            return UtilsNetworking.SOCKET_TAG;
+        }
+
         @Override @NonNull public HttpURLConnection openConnection(@NonNull URL url) throws IOException {
             return requestQueueProvider.createConnectionProcessor().openConnection(url);
         }
