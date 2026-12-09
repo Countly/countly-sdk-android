@@ -207,6 +207,10 @@ final class SessionReplayController {
     private final ExecutorService packExecutor;
     private final boolean maskAllTextByDeveloper;
     private final String stream;
+    private final Object dayLock = new Object();
+    // the count of the day lives here; its file only carries it to the next start, read and written on the pack thread
+    @Nullable private String countedDay;
+    private int countOfDay;
 
     private boolean isStopped;
     private boolean isForeground;
@@ -276,6 +280,11 @@ final class SessionReplayController {
         this.packExecutor = Executors.newSingleThreadExecutor();
         this.stream = randomId("s");
         this.uploader = new SessionReplayUploader(new File(directory, QUEUE_DIRECTORY_NAME), host);
+        packExecutor.execute(new Runnable() {
+            @Override public void run() {
+                readStoredDayCount();
+            }
+        });
     }
 
     // Helpers without state
@@ -465,13 +474,30 @@ final class SessionReplayController {
                 stopCapture();
                 unwatchTouches();
                 handler.removeCallbacksAndMessages(null);
+                if (removeChunks) {
+                    forgetDayCount();
+                }
                 packExecutor.shutdown();
                 uploader.stop(removeChunks);
-                if (removeChunks) {
-                    deleteDayCount();
-                }
             }
         });
+    }
+
+    /** Forgets the count of the day, and deletes the stored one on the pack thread */
+    private void forgetDayCount() {
+        synchronized (dayLock) {
+            countedDay = null;
+            countOfDay = 0;
+        }
+        try {
+            packExecutor.execute(new Runnable() {
+                @Override public void run() {
+                    deleteDayCount();
+                }
+            });
+        } catch (RuntimeException ignored) {
+            // recording was shut down before, and the stored count stays
+        }
     }
 
     private void deleteDayCount() {
@@ -864,7 +890,41 @@ final class SessionReplayController {
     /** How many recordings triggered today were made. Can be called on any thread. */
     private int recordingsMadeToday() {
         String today = today();
-        int count = 0;
+        synchronized (dayLock) {
+            return today.equals(countedDay) ? countOfDay : 0;
+        }
+    }
+
+    /** Counts a recording against the limit of a day, and says whether one more may be made today */
+    private boolean takeDailyRecording() {
+        String today = today();
+        synchronized (dayLock) {
+            if (!today.equals(countedDay)) {
+                countedDay = today;
+                countOfDay = 0;
+            }
+            if (countOfDay >= settings.maxPerDay) {
+                return false;
+            }
+            countOfDay++;
+        }
+
+        try {
+            packExecutor.execute(new Runnable() {
+                @Override public void run() {
+                    storeDayCount();
+                }
+            });
+        } catch (RuntimeException ignored) {
+            // recording was shut down, only the count of the day is not kept
+        }
+        return true;
+    }
+
+    /** Adds the count the last start stored for today to the recordings counted since. Runs on the pack thread. */
+    private void readStoredDayCount() {
+        String today = today();
+        int stored = 0;
         File file = new File(directory, DAY_FILE_NAME);
         try {
             if (file.isFile()) {
@@ -872,36 +932,46 @@ final class SessionReplayController {
                 byte[] content = new byte[64];
                 int read = input.read(content);
                 input.close();
-                String[] stored = read > 0 ? new String(content, 0, read, "UTF-8").split(":") : new String[0];
-                if (stored.length == 2 && today.equals(stored[0])) {
-                    count = Integer.parseInt(stored[1]);
+                String[] parts = read > 0 ? new String(content, 0, read, "UTF-8").split(":") : new String[0];
+                if (parts.length == 2 && today.equals(parts[0])) {
+                    stored = Integer.parseInt(parts[1]);
                 }
             }
         } catch (Exception ignored) {
             // a day that can not be read counts as a day without recordings
         }
-        return count;
+
+        synchronized (dayLock) {
+            if (!today.equals(countedDay)) {
+                countedDay = today;
+                countOfDay = 0;
+            }
+            countOfDay += stored;
+        }
     }
 
-    /** Counts a recording against the limit of a day, and says whether one more may be made today */
-    private boolean takeDailyRecording() {
-        int count = recordingsMadeToday();
-        if (count >= settings.maxPerDay) {
-            return false;
+    /** Stores the count of the day for the next start. Runs on the pack thread. */
+    private void storeDayCount() {
+        String day;
+        int count;
+        synchronized (dayLock) {
+            day = countedDay;
+            count = countOfDay;
+        }
+        if (day == null) {
+            return;
         }
 
-        String today = today();
         File file = new File(directory, DAY_FILE_NAME);
         try {
             if (directory.isDirectory() || directory.mkdirs()) {
                 FileOutputStream output = new FileOutputStream(file);
-                output.write((today + ":" + (count + 1)).getBytes("UTF-8"));
+                output.write((day + ":" + count).getBytes("UTF-8"));
                 output.close();
             }
         } catch (Exception ignored) {
             // the recording is made, only the count of the day is not kept
         }
-        return true;
     }
 
     /**

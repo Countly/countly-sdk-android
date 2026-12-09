@@ -18,6 +18,7 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 import java.io.File;
@@ -29,6 +30,7 @@ import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -681,6 +683,76 @@ public class SessionReplayTests {
         }
     }
 
+    // The limit of a day
+
+    /** A recording past the daily limit is not made */
+    @Test
+    public void dailyLimit_refusesARecordingPastIt() throws Exception {
+        final SessionReplayController controller = capturingController(2);
+        try {
+            Assert.assertNotNull(sendOnMain(controller, "one"));
+            Assert.assertNotNull(sendOnMain(controller, "two"));
+            Assert.assertNull(sendOnMain(controller, "three"));
+        } finally {
+            controller.shutdown(true);
+        }
+    }
+
+    /** The recordings of the day count also after a restart */
+    @Test
+    public void dailyLimit_holdsForTheNextStart() throws Exception {
+        final SessionReplayController first = capturingController(1);
+        Assert.assertNotNull(sendOnMain(first, "one"));
+        shutdownOnMain(first, false);
+
+        final SessionReplayController second = capturingController(1);
+        try {
+            Assert.assertNull(sendOnMain(second, "two"));
+        } finally {
+            second.shutdown(true);
+        }
+    }
+
+    /** A halt deletes the count of the day with the waiting chunks */
+    @Test
+    public void halt_forgetsTheCountOfTheDay() throws Exception {
+        final SessionReplayController first = capturingController(1);
+        Assert.assertNotNull(sendOnMain(first, "one"));
+        shutdownOnMain(first, true);
+
+        final SessionReplayController second = capturingController(1);
+        try {
+            Assert.assertNotNull(sendOnMain(second, "two"));
+        } finally {
+            second.shutdown(true);
+        }
+    }
+
+    /** Triggers and a halt on the main thread leave the file of the daily count to the pack thread */
+    @Test
+    public void countOfTheDay_isReadAndWrittenOffTheMainThread() throws Exception {
+        Assume.assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.P);
+        final SessionReplayController controller = capturingController(5);
+        final List<String> violations = new CopyOnWriteArrayList<>();
+        final StrictMode.ThreadPolicy[] before = new StrictMode.ThreadPolicy[1];
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+            before[0] = StrictMode.getThreadPolicy();
+            StrictMode.setThreadPolicy(new StrictMode.ThreadPolicy.Builder().detectDiskReads().detectDiskWrites()
+                .penaltyListener(Runnable::run, violation -> {
+                    String trace = Log.getStackTraceString(violation);
+                    if (trace.contains(SessionReplayController.class.getName())) {
+                        violations.add(trace);
+                    }
+                }).build());
+            controller.sendRecording("one");
+            controller.sendRecording("two");
+            controller.shutdown(true);
+        });
+        // a violation on a thread with a looper reaches the listener of the policy in place at the next message
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> StrictMode.setThreadPolicy(before[0]));
+        Assert.assertEquals(Collections.emptyList(), violations);
+    }
+
     // The screen
 
     /** The screen size comes from the application context without a window manager, at the size a window gets */
@@ -706,6 +778,31 @@ public class SessionReplayTests {
         float density = context.getResources().getDisplayMetrics().density;
         Assert.assertEquals(Math.round(bounds.width() / density), screen.getInt("w"));
         Assert.assertEquals(Math.round(bounds.height() / density), screen.getInt("h"));
+    }
+
+    /**
+     * A controller that keeps the screen with the given daily limit, as some time after its start: its consent and settings
+     * are there, and its pack thread has read what the last start stored.
+     */
+    @NonNull private SessionReplayController capturingController(long maxPerDay) throws Exception {
+        SessionReplayController controller = new SessionReplayController(context, new FakeHost(), new FakeScreens(), directory, false);
+        setField(controller, "isCapturing", true);
+        setField(controller, "isBufferWanted", true);
+        setField(getField(controller, "settings"), "maxPerDay", maxPerDay);
+        ((ExecutorService) getField(controller, "packExecutor")).submit(() -> { }).get(5, TimeUnit.SECONDS);
+        return controller;
+    }
+
+    /** Asks for a recording on the main thread, where it is made at once */
+    @Nullable private String sendOnMain(@NonNull SessionReplayController controller, @NonNull String reason) throws Exception {
+        return callOnMain(() -> controller.sendRecording(reason));
+    }
+
+    /** Shuts a controller down on the main thread and waits until its background work is done */
+    private static void shutdownOnMain(@NonNull SessionReplayController controller, boolean removeChunks) throws Exception {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> controller.shutdown(removeChunks));
+        ExecutorService packExecutor = (ExecutorService) getField(controller, "packExecutor");
+        Assert.assertTrue(packExecutor.awaitTermination(5, TimeUnit.SECONDS));
     }
 
     private static void setField(Object target, String name, Object value) throws Exception {
