@@ -3,6 +3,10 @@
 * Added the "session_replay" consent. Session Replay records only after it is given, also when consents are not required, and then giving or removing it sends its own consent state. The consent state sent to the server now includes "session_replay".
 * Added the "rsid" parameter to the requests created while Session Replay records the screen.
 
+* Mitigated an issue where full screen content and feedback widgets were shifted toward the display cutout, or pushed against it, on devices with a cutout on the left or top of the screen.
+* Mitigated an issue where content and feedback widgets could leave a thin strip uncovered at the right or bottom edge of the screen, or of the safe area when they are shown in the safe area.
+* Mitigated an issue where the star rating dialog brought back the status and navigation bars when shown over a full screen activity. The dialog now keeps hidden the bars the activity hides.
+
 ## 26.8.1
 * Added content triggers. While the content zone is entered, an event, view, session, user property, handled exception or consent change that starts a journey or campaign with content now requests that content immediately. Turn them off with "disableAutoContentTriggers()" on the content config.
 * Added "enableRequestCompression()" to the init config for sending requests gzip-compressed to servers that support it.
