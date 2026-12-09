@@ -104,6 +104,7 @@ public interface ContentScene {
      * @param parent the parent node
      * @param bounds where it is
      * @param checked whether it is on
+     * @param round whether it is drawn round, as a switch or a radio button, or square, as a checkbox
      */
-    void addToggle(int key, int parent, @NonNull RectF bounds, boolean checked);
+    void addToggle(int key, int parent, @NonNull RectF bounds, boolean checked, boolean round);
 }

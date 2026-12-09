@@ -55,6 +55,11 @@ public class SessionReplayContentReaderTests {
             scene.addText(5, field, dp(14, 124, 60, 140), "Email", false, null);
             scene.addField(6, ContentScene.VIEW, dp(10, 170, 210, 210), 3, true, null);
             scene.addBlocked(7, ContentScene.VIEW, dp(220, 10, 300, 90));
+            scene.addButton(8, ContentScene.VIEW, dp(10, 215, 110, 255));
+            scene.addImage(9, ContentScene.VIEW, dp(120, 215, 144, 239));
+            scene.addImage(10, ContentScene.VIEW, dp(150, 215, 300, 300));
+            scene.addToggle(11, ContentScene.VIEW, dp(10, 262, 34, 286), true, false);
+            scene.addToggle(12, ContentScene.VIEW, dp(40, 262, 92, 294), false, true);
             if (addsAKeyTwice) {
                 scene.addText(2, card, dp(20, 80, 120, 100), "Jane Smith again", false, null);
             }
@@ -326,5 +331,39 @@ public class SessionReplayContentReaderTests {
         List<String> texts = textsOf(read(recorder));
         Assert.assertTrue(texts.toString(), texts.contains("**** *****"));
         Assert.assertFalse(texts.toString(), texts.contains("Jane Smith"));
+    }
+
+    private static List<Object> nodeAt(@NonNull List<List<Object>> nodes, int kind, int x, int y) {
+        for (List<Object> node : nodes) {
+            if (node.get(2).equals(kind) && node.get(3).equals(x) && node.get(4).equals(y)) {
+                return node;
+            }
+        }
+        throw new AssertionError("no node of kind " + kind + " at " + x + "," + y);
+    }
+
+    /** Controls a reader adds are drawn so that they can be seen, as their own colors can not be read */
+    @Test
+    public void readerControls_areDrawnWithoutTheirColors() {
+        List<List<Object>> nodes = read(new SessionReplayRecorder());
+        List<?> button = (List<?>) nodeAt(nodes, SessionReplayRecorder.KIND_BUTTON, 10, 215).get(7);
+        Assert.assertEquals("1px solid rgba(128, 128, 128, 0.40)", button.get(2));
+        Assert.assertEquals("8px", button.get(3));
+
+        List<?> icon = (List<?>) nodeAt(nodes, SessionReplayRecorder.KIND_IMAGE, 120, 215).get(7);
+        Assert.assertEquals("rgba(128, 128, 128, 0.35)", icon.get(0));
+        Assert.assertEquals("6px", icon.get(3));
+        Assert.assertEquals("", ((List<?>) nodeAt(nodes, SessionReplayRecorder.KIND_IMAGE, 150, 215).get(7)).get(0));
+
+        List<Object> checkbox = nodeAt(nodes, SessionReplayRecorder.KIND_FIELD, 10, 262);
+        Assert.assertEquals("3px", ((List<?>) checkbox.get(7)).get(3));
+        Assert.assertEquals(SessionReplayRecorder.FLAG_CHECKED, (Integer) checkbox.get(9) & SessionReplayRecorder.FLAG_CHECKED);
+        List<Object> toggle = nodeAt(nodes, SessionReplayRecorder.KIND_FIELD, 40, 262);
+        Assert.assertEquals("16px", ((List<?>) toggle.get(7)).get(3));
+        Assert.assertEquals(0, (Integer) toggle.get(9) & SessionReplayRecorder.FLAG_CHECKED);
+
+        Assert.assertEquals("4px", ((List<?>) nodeWithText(nodes, "*****").get(7)).get(3));
+        Assert.assertEquals("rgb(32, 33, 36)", ((List<?>) nodeWithText(nodes, "Jane Smith").get(7)).get(1));
+        Assert.assertEquals("rgb(32, 33, 36)", ((List<?>) nodeWithText(nodes, "Email").get(7)).get(1));
     }
 }

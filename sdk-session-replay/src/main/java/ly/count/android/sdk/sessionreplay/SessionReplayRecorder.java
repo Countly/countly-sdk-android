@@ -116,6 +116,13 @@ final class SessionReplayRecorder {
     /** A read of a view another toolkit draws that takes longer than this is done less often, and twice as long still less */
     private static final float SLOW_READ_MS = 8f;
     private static final long SLOW_READ_PAUSE_MS = 500;
+    /** The outline of a control a reader adds, whose own colors can not be read */
+    static final int READER_OUTLINE_COLOR = 0x66808080;
+    /** An icon a reader adds is a light box, as the icons of views are */
+    static final int READER_ICON_COLOR = 0x59808080;
+    static final float READER_ICON_MAX_DP = 48f;
+    /** The color of a text a reader adds, whose own color can not be read */
+    static final String READER_TEXT_COLOR = "rgb(32, 33, 36)";
 
     static final List<String> NO_PAINT_STYLE = Collections.unmodifiableList(Arrays.asList("", "", "", "", "", "", "", "", "1", "", ""));
     private static final String[] MEDIA_CLASS_NAMES = { "MapView", "PlayerView", "CameraView", "PreviewView" };
@@ -1039,7 +1046,8 @@ final class SessionReplayRecorder {
         }
 
         @Override public int addButton(int key, int parent, @NonNull RectF bounds) {
-            return idOrParent(add(key, parent, KIND_BUTTON, bounds, NO_PAINT_STYLE, null, 0), parent);
+            String outline = pixels(density) + " solid " + color(READER_OUTLINE_COLOR, 1f);
+            return idOrParent(add(key, parent, KIND_BUTTON, bounds, boxStyle("", outline, Math.min(bounds.height() / 2, 8 * density)), null, 0), parent);
         }
 
         @Override public int addScroll(int key, int parent, @NonNull RectF bounds) {
@@ -1047,7 +1055,10 @@ final class SessionReplayRecorder {
         }
 
         @Override public void addImage(int key, int parent, @NonNull RectF bounds) {
-            add(key, parent, KIND_IMAGE, bounds, NO_PAINT_STYLE, null, 0);
+            float iconMax = READER_ICON_MAX_DP * density;
+            boolean icon = bounds.width() <= iconMax && bounds.height() <= iconMax;
+            List<String> style = icon ? boxStyle(color(READER_ICON_COLOR, 1f), "", Math.min(bounds.width(), bounds.height()) / 4) : NO_PAINT_STYLE;
+            add(key, parent, KIND_IMAGE, bounds, style, null, 0);
         }
 
         @Override public void addBlocked(int key, int parent, @NonNull RectF bounds) {
@@ -1068,7 +1079,7 @@ final class SessionReplayRecorder {
                 placed.left -= roomBefore(look.getAlignment(), room);
                 placed.right = placed.left + bounds.width() + room;
             }
-            add(key, parent, KIND_TEXT, placed, lookStyle(look), shown, (singleLine ? 0 : FLAG_CLIP) | (hidden ? FLAG_MASKED : 0));
+            add(key, parent, KIND_TEXT, placed, textStyle(look, 0, bounds), shown, (singleLine ? 0 : FLAG_CLIP) | (hidden ? FLAG_MASKED : 0));
         }
 
         @Override public int addField(int key, int parent, @NonNull RectF bounds, int typedLength, boolean secret, @Nullable TextLook look) {
@@ -1078,30 +1089,41 @@ final class SessionReplayRecorder {
                 typed = placeholders(secret ? SECRET_MASK_LENGTH : Math.min(typedLength, MAX_TEXT));
                 flags |= FLAG_MASKED;
             }
-            return idOrParent(add(key, parent, KIND_FIELD, bounds, lookStyle(look), typed, flags), parent);
+            return idOrParent(add(key, parent, KIND_FIELD, bounds, textStyle(look, 4 * density, bounds), typed, flags), parent);
         }
 
-        @Override public void addToggle(int key, int parent, @NonNull RectF bounds, boolean checked) {
-            add(key, parent, KIND_FIELD, bounds, NO_PAINT_STYLE, null, FLAG_FIELD | (checked ? FLAG_CHECKED : 0));
+        @Override public void addToggle(int key, int parent, @NonNull RectF bounds, boolean checked, boolean round) {
+            List<String> style = boxStyle("", "", round ? bounds.height() / 2 : 3 * density);
+            add(key, parent, KIND_FIELD, bounds, style, null, FLAG_FIELD | (checked ? FLAG_CHECKED : 0));
         }
 
-        /** The style of a node with a text a reader read, with no colors, which a reader can not read */
-        @NonNull private List<String> lookStyle(@Nullable TextLook look) {
-            if (look == null) {
-                return NO_PAINT_STYLE;
-            }
-            List<String> style = new ArrayList<>(11);
-            style.add("");
-            style.add("");
-            style.add("");
-            style.add("");
-            style.add(pixels(look.getSizePx()));
-            style.add(String.valueOf(look.getWeight()));
-            style.add(look.getFamily());
-            style.add(look.getAlignment());
-            style.add("1");
-            style.add("");
-            style.add(pixels(look.getLineHeightPx()));
+        /**
+         * The style of a box a reader adds, which shows no text.
+         *
+         * @param background its color as the player reads it, or an empty string for none
+         * @param border its border as the player reads it, or an empty string for none
+         * @param radiusPx the radius of its corners in pixels, 0 for none
+         */
+        @NonNull private List<String> boxStyle(@NonNull String background, @NonNull String border, float radiusPx) {
+            List<String> style = new ArrayList<>(NO_PAINT_STYLE);
+            style.set(0, background);
+            style.set(2, border);
+            style.set(3, radiusPx > 0 ? pixels(radiusPx) : "");
+            return style;
+        }
+
+        /**
+         * The style of a text or a field a reader adds. Its color can not be read, so it is a dark gray; without a look the
+         * font size is taken from the height of the text's box.
+         */
+        @NonNull private List<String> textStyle(@Nullable TextLook look, float radiusPx, @NonNull RectF bounds) {
+            List<String> style = boxStyle("", "", radiusPx);
+            style.set(1, READER_TEXT_COLOR);
+            style.set(4, pixels(look != null ? look.getSizePx() : Math.min(bounds.height() * 0.75f, 16 * density)));
+            style.set(5, look != null ? String.valueOf(look.getWeight()) : "400");
+            style.set(6, look != null ? look.getFamily() : "system-ui");
+            style.set(7, look != null ? look.getAlignment() : "");
+            style.set(10, look != null ? pixels(look.getLineHeightPx()) : "");
             return style;
         }
     }

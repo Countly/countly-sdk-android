@@ -28,6 +28,8 @@ import ly.count.android.sdk.sessionreplay.internal.ContentScene;
 final class ComposeContentReader implements ContentReader {
     /** How deep the tree is read, so that a screen nested without end can not exhaust the stack */
     private static final int MAX_DEPTH = 150;
+    /** How much wider than high a toggle is for it to be a switch */
+    private static final float SWITCH_SHAPE = 1.3f;
 
     private final int[] location = new int[2];
     private final ComposeTextLooks looks = new ComposeTextLooks();
@@ -129,7 +131,9 @@ final class ComposeContentReader implements ContentReader {
         Boolean selected = valueOf(config, properties.getSelected());
         if (leaf && (toggle != null || selected != null)) {
             boolean on = toggle != null ? ToggleableState.On.equals(toggle) : selected;
-            scene.addToggle(key, parent, bounds, on);
+            // a radio button is selected, a switch is wider than high, a checkbox is neither
+            boolean round = toggle == null || bounds.width() > bounds.height() * SWITCH_SHAPE;
+            scene.addToggle(key, parent, bounds, on, round);
             return parent;
         }
         if (toggle != null || config.contains(SemanticsActions.INSTANCE.getOnClick())) {
