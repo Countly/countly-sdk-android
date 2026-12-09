@@ -113,7 +113,7 @@ public class CountlyPush {
      * Largest share of the screen's height the picture of a message's dialog takes, so the title, the text and the
      * buttons stay in view beside it on a screen held sideways.
      */
-    static final float DIALOG_MEDIA_MAX_SCREEN_SHARE = 0.45f;
+    static final float DIALOG_MEDIA_MAX_SCREEN_SHARE = 0.5f;
 
     //the token the app handed over last, kept so that giving push consent later can send it without asking the provider
     private static volatile String lastToken = null;
