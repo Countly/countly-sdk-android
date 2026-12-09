@@ -48,6 +48,9 @@ final class SessionReplayUploader {
     private final SessionReplayHost host;
     private final ScheduledExecutorService executor;
     private final List<Job> jobs = new ArrayList<>();
+    private final long notReadyDelayMs;
+    // nothing is sent before this time, so that the consent of this run reaches the server before a chunk does
+    private final long notBeforeMs;
     private boolean isSending;
     private int generation;
     // set at once by stop(), from any thread, so that the work already queued sends nothing more
@@ -78,9 +81,20 @@ final class SessionReplayUploader {
     }
 
     SessionReplayUploader(@NonNull File directory, @NonNull SessionReplayHost host, @NonNull ScheduledExecutorService executor) {
+        this(directory, host, executor, RETRY_NOT_READY_SECONDS * 1000);
+    }
+
+    /**
+     * An uploader that waits the given time before its first send and between the tries of a send that can not go yet.
+     *
+     * @param notReadyDelayMs how long to wait, in milliseconds
+     */
+    SessionReplayUploader(@NonNull File directory, @NonNull SessionReplayHost host, @NonNull ScheduledExecutorService executor, long notReadyDelayMs) {
         this.directory = directory;
         this.host = host;
         this.executor = executor;
+        this.notReadyDelayMs = notReadyDelayMs;
+        this.notBeforeMs = System.currentTimeMillis() + notReadyDelayMs;
         execute(new Runnable() {
             @Override public void run() {
                 restoreJobs();
@@ -412,6 +426,15 @@ final class SessionReplayUploader {
     }
 
     private void retryAfter(long seconds) {
+        retryAfterMs(seconds * 1000);
+    }
+
+    /**
+     * Tries the first waiting chunk again after the given time.
+     *
+     * @param delayMs how long to wait, in milliseconds
+     */
+    private void retryAfterMs(long delayMs) {
         final int scheduledGeneration = generation;
         try {
             ScheduledFuture<?> retry = executor.schedule(new Runnable() {
@@ -422,7 +445,7 @@ final class SessionReplayUploader {
                     isSending = false;
                     sendNext();
                 }
-            }, seconds, TimeUnit.SECONDS);
+            }, delayMs, TimeUnit.MILLISECONDS);
             pendingRetry.set(retry);
             // a stop that came in between did not see this retry, so it is cancelled here
             if (isStopped.get()) {
@@ -439,12 +462,18 @@ final class SessionReplayUploader {
         }
         isSending = true;
 
+        long untilReady = notBeforeMs - System.currentTimeMillis();
+        if (untilReady > 0) {
+            retryAfterMs(untilReady);
+            return;
+        }
+
         Job job = jobs.get(0);
         String serverUrl = host.serverUrl();
         String appKey = host.appKey();
         String deviceId = job.deviceId != null ? job.deviceId : host.deviceId();
-        if (isEmpty(serverUrl) || isEmpty(appKey) || isEmpty(deviceId) || !host.isNetworkingAllowed()) {
-            retryAfter(RETRY_NOT_READY_SECONDS);
+        if (isEmpty(serverUrl) || isEmpty(appKey) || isEmpty(deviceId) || !host.isNetworkingAllowed() || !host.isConsentGiven()) {
+            retryAfterMs(notReadyDelayMs);
             return;
         }
 

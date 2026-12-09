@@ -12,16 +12,10 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import androidx.annotation.NonNull;
-import androidx.annotation.Nullable;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
-import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.io.IOException;
-import java.net.HttpURLConnection;
-import java.net.URL;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -29,8 +23,6 @@ import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
-import ly.count.android.sdk.ModuleLog;
-import ly.count.android.sdk.internal.SessionReplayHost;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.After;
@@ -219,120 +211,6 @@ public class SessionReplayTests {
     }
 
     // Reading the screen
-
-    /** A host that gives nothing and counts what the uploader asks for */
-    private static final class FakeHost implements SessionReplayHost {
-        final List<String> sentUrls = new ArrayList<>();
-        final List<String> sentBodies = new ArrayList<>();
-        volatile int status = 200;
-        volatile String serverUrl = "http://localhost";
-        volatile String deviceId = "device-now";
-        volatile boolean networking = true;
-        CountDownLatch sent = new CountDownLatch(1);
-        // when set, a send waits for it, until the connection is disconnected, and then fails as a cancelled one does
-        volatile CountDownLatch hold;
-        final CountDownLatch started = new CountDownLatch(1);
-        volatile boolean cancelled;
-
-        @NonNull @Override public Context context() {
-            return InstrumentationRegistry.getInstrumentation().getTargetContext();
-        }
-
-        @Override public boolean isRecordingAllowed() {
-            return true;
-        }
-
-        @Nullable @Override public JSONObject behaviorSettings() {
-            return null;
-        }
-
-        @NonNull @Override public String currentViewName() {
-            return "";
-        }
-
-        @Override public void recordEvent(@NonNull String key, @NonNull Map<String, Object> segmentation, long timestampMs) {
-        }
-
-        @Override public void setRecordingStream(@Nullable String stream) {
-        }
-
-        @NonNull @Override public JSONObject recordingInfo() {
-            return new JSONObject();
-        }
-
-        @Nullable @Override public String serverUrl() {
-            return serverUrl;
-        }
-
-        @Nullable @Override public String appKey() {
-            return "key";
-        }
-
-        @Nullable @Override public String deviceId() {
-            return deviceId;
-        }
-
-        @Override public boolean isNetworkingAllowed() {
-            return networking;
-        }
-
-        @NonNull @Override public HttpURLConnection openConnection(@NonNull final URL url) {
-            return new HttpURLConnection(url) {
-                private final ByteArrayOutputStream output = new ByteArrayOutputStream();
-
-                @Override public void disconnect() {
-                    if (hold != null) {
-                        cancelled = true;
-                        hold.countDown();
-                    }
-                }
-
-                @Override public boolean usingProxy() {
-                    return false;
-                }
-
-                @Override public void connect() {
-                }
-
-                @Override public java.io.OutputStream getOutputStream() {
-                    return output;
-                }
-
-                @Override public int getResponseCode() throws IOException {
-                    CountDownLatch waiting = hold;
-                    if (waiting != null) {
-                        started.countDown();
-                        try {
-                            waiting.await(5, TimeUnit.SECONDS);
-                        } catch (InterruptedException ignored) {
-                            // the send ends
-                        }
-                        if (cancelled) {
-                            throw new IOException("cancelled");
-                        }
-                    }
-                    synchronized (sentUrls) {
-                        sentUrls.add(url.toString());
-                        sentBodies.add(output.toString("UTF-8"));
-                    }
-                    sent.countDown();
-                    return status;
-                }
-
-                @Override public java.io.InputStream getInputStream() {
-                    return new java.io.ByteArrayInputStream("{}".getBytes());
-                }
-            };
-        }
-
-        @NonNull @Override public File storageDirectory() {
-            return new File(context().getCacheDir(), "session_replay_tests_host");
-        }
-
-        @NonNull @Override public ModuleLog log() {
-            return new ModuleLog();
-        }
-    }
 
     /** Shows no window */
     private static final class FakeScreens implements ScreenSource {
@@ -634,7 +512,7 @@ public class SessionReplayTests {
     public void uploader_sendsAChunkUnderTheDeviceItWasRecordedFor() throws Exception {
         FakeHost host = new FakeHost();
         host.deviceId = "device-now";
-        SessionReplayUploader uploader = new SessionReplayUploader(new File(directory, "queue"), host);
+        SessionReplayUploader uploader = new SessionReplayUploader(new File(directory, "queue"), host, SessionReplayUploader.newExecutor(), 0);
         uploader.addChunk(new byte[] { 1, 2, 3 }, "device-recorded", "rec1", "stream1", 4, true, 10L, 20L, "{\"kind\":\"study\"}");
 
         Assert.assertTrue(host.sent.await(5, TimeUnit.SECONDS));
@@ -656,7 +534,7 @@ public class SessionReplayTests {
     public void uploader_sendsAChunkAfterTheDeviceIdChangedWithoutTheRecordedOneWhenNoneWasGiven() throws Exception {
         FakeHost host = new FakeHost();
         host.deviceId = "device-now";
-        SessionReplayUploader uploader = new SessionReplayUploader(new File(directory, "queue"), host);
+        SessionReplayUploader uploader = new SessionReplayUploader(new File(directory, "queue"), host, SessionReplayUploader.newExecutor(), 0);
         uploader.addChunk(new byte[] { 1 }, null, "rec1", "stream1", 0, false, 10L, 20L, "{}");
 
         Assert.assertTrue(host.sent.await(5, TimeUnit.SECONDS));
@@ -670,7 +548,7 @@ public class SessionReplayTests {
     public void uploader_keepsAChunkOnDiskUntilItIsSentAndSendsItAfterARestart() throws Exception {
         FakeHost offline = new FakeHost();
         offline.networking = false;
-        SessionReplayUploader first = new SessionReplayUploader(new File(directory, "queue"), offline);
+        SessionReplayUploader first = new SessionReplayUploader(new File(directory, "queue"), offline, SessionReplayUploader.newExecutor(), 0);
         first.addChunk(new byte[] { 9, 9 }, "device-1", "rec1", "stream1", 0, true, 10L, 20L, "{}");
         awaitIdle(first);
         Assert.assertEquals(1, srjobCount(directory));
@@ -680,7 +558,7 @@ public class SessionReplayTests {
         Assert.assertEquals(1, srjobCount(directory));
 
         FakeHost online = new FakeHost();
-        SessionReplayUploader second = new SessionReplayUploader(new File(directory, "queue"), online);
+        SessionReplayUploader second = new SessionReplayUploader(new File(directory, "queue"), online, SessionReplayUploader.newExecutor(), 0);
         Assert.assertTrue(online.sent.await(5, TimeUnit.SECONDS));
         synchronized (online.sentUrls) {
             Assert.assertTrue(online.sentUrls.get(0), online.sentUrls.get(0).contains("device_id=device-1"));
@@ -694,7 +572,7 @@ public class SessionReplayTests {
     public void uploader_deletesWaitingChunksWhenStoppedWithRemoval() throws Exception {
         FakeHost offline = new FakeHost();
         offline.networking = false;
-        SessionReplayUploader uploader = new SessionReplayUploader(new File(directory, "queue"), offline);
+        SessionReplayUploader uploader = new SessionReplayUploader(new File(directory, "queue"), offline, SessionReplayUploader.newExecutor(), 0);
         uploader.addChunk(new byte[] { 1 }, "device-1", "rec1", "stream1", 0, false, 10L, 20L, "{}");
         uploader.addChunk(new byte[] { 2 }, "device-1", "rec1", "stream1", 1, true, 20L, 30L, "{}");
         awaitIdle(uploader);
@@ -714,7 +592,7 @@ public class SessionReplayTests {
     public void uploader_removeAllCancelsTheChunkBeingSentAndDeletesTheWaitingOnes() throws Exception {
         FakeHost host = new FakeHost();
         host.hold = new CountDownLatch(1);
-        SessionReplayUploader uploader = new SessionReplayUploader(new File(directory, "queue"), host);
+        SessionReplayUploader uploader = new SessionReplayUploader(new File(directory, "queue"), host, SessionReplayUploader.newExecutor(), 0);
         uploader.addChunk(new byte[] { 1 }, "device-1", "rec1", "stream1", 0, false, 10L, 20L, "{}");
         uploader.addChunk(new byte[] { 2 }, "device-1", "rec1", "stream1", 1, true, 20L, 30L, "{}");
         Assert.assertTrue(host.started.await(5, TimeUnit.SECONDS));
@@ -744,7 +622,7 @@ public class SessionReplayTests {
         // two chunks of one recording wait on disk from an earlier run
         FakeHost offline = new FakeHost();
         offline.networking = false;
-        SessionReplayUploader first = new SessionReplayUploader(new File(directory, "queue"), offline);
+        SessionReplayUploader first = new SessionReplayUploader(new File(directory, "queue"), offline, SessionReplayUploader.newExecutor(), 0);
         first.addChunk(new byte[] { 1 }, "device-1", "rec1", "stream1", 0, false, 10L, 20L, "{}");
         first.addChunk(new byte[] { 2 }, "device-1", "rec1", "stream1", 1, true, 20L, 30L, "{}");
         awaitIdle(first);
@@ -755,7 +633,7 @@ public class SessionReplayTests {
         // the server refuses the first one, so the second is not sent
         FakeHost host = new FakeHost();
         host.status = 403;
-        SessionReplayUploader uploader = new SessionReplayUploader(new File(directory, "queue"), host);
+        SessionReplayUploader uploader = new SessionReplayUploader(new File(directory, "queue"), host, SessionReplayUploader.newExecutor(), 0);
         Assert.assertTrue(host.sent.await(5, TimeUnit.SECONDS));
         awaitIdle(uploader);
         awaitIdle(uploader);

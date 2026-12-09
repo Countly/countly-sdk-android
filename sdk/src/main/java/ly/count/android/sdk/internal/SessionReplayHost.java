@@ -34,6 +34,14 @@ public interface SessionReplayHost {
     boolean isRecordingAllowed();
 
     /**
+     * Whether the "session_replay" consent is given now. Recordings, also the ones kept from an earlier run, are sent
+     * only while it is.
+     *
+     * @return true when it is given
+     */
+    boolean isConsentGiven();
+
+    /**
      * The Session Replay settings ("rec" and the keys that start with "rec_") of the SDK behavior settings in use.
      *
      * @return the settings, or null when the behavior settings have none

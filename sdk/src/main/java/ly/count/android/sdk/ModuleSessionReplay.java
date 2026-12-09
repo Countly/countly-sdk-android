@@ -156,6 +156,10 @@ final class ModuleSessionReplay extends ModuleBase {
             return consentProvider.getConsent(Countly.CountlyFeatureNames.sessionReplay) && configProvider.getTrackingEnabled() && deviceId() != null;
         }
 
+        @Override public boolean isConsentGiven() {
+            return consentProvider.getConsent(Countly.CountlyFeatureNames.sessionReplay);
+        }
+
         @Override @Nullable public JSONObject behaviorSettings() {
             ModuleConfiguration configurationModule = _cly.moduleConfiguration;
             return configurationModule != null ? configurationModule.sessionReplaySettings : null;

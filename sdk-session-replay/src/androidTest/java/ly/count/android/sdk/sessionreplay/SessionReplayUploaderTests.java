@@ -38,7 +38,7 @@ public class SessionReplayUploaderTests {
     public void stop_whileAChunkIsSent_sendsNoOtherChunk() throws Exception {
         host.hold = new CountDownLatch(1);
         ScheduledExecutorService executor = SessionReplayUploader.newExecutor();
-        SessionReplayUploader uploader = new SessionReplayUploader(queue, host, executor);
+        SessionReplayUploader uploader = new SessionReplayUploader(queue, host, executor, 0);
         addChunk(uploader, 0);
         addChunk(uploader, 1);
         addChunk(uploader, 2);
@@ -58,7 +58,7 @@ public class SessionReplayUploaderTests {
     public void control_withoutAStop_everyChunkIsSent() throws Exception {
         host.sent = new CountDownLatch(3);
         ScheduledExecutorService executor = SessionReplayUploader.newExecutor();
-        SessionReplayUploader uploader = new SessionReplayUploader(queue, host, executor);
+        SessionReplayUploader uploader = new SessionReplayUploader(queue, host, executor, 0);
         addChunk(uploader, 0);
         addChunk(uploader, 1);
         addChunk(uploader, 2);
@@ -76,7 +76,7 @@ public class SessionReplayUploaderTests {
         host.status = 429;
         host.reply = "{\"retry_after\":3600}";
         ScheduledExecutorService executor = SessionReplayUploader.newExecutor();
-        SessionReplayUploader uploader = new SessionReplayUploader(queue, host, executor);
+        SessionReplayUploader uploader = new SessionReplayUploader(queue, host, executor, 0);
         addChunk(uploader, 0);
         Assert.assertTrue("the chunk was sent once", host.sent.await(5, TimeUnit.SECONDS));
 
@@ -84,5 +84,49 @@ public class SessionReplayUploaderTests {
 
         Assert.assertTrue("no retry keeps the uploader's thread alive", executor.awaitTermination(5, TimeUnit.SECONDS));
         Assert.assertEquals(0, TestFiles.chunkCount(queue));
+    }
+
+    /** Stores one chunk on disk as an earlier run would leave it, through an uploader that can not send */
+    private void leaveAChunkFromAnEarlierRun() throws Exception {
+        FakeHost offline = new FakeHost(host.directory);
+        offline.networking = false;
+        ScheduledExecutorService executor = SessionReplayUploader.newExecutor();
+        SessionReplayUploader earlier = new SessionReplayUploader(queue, offline, executor, 0);
+        addChunk(earlier, 0);
+        earlier.stop(false);
+        Assert.assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
+        Assert.assertEquals(1, TestFiles.chunkCount(queue));
+    }
+
+    /** A chunk kept from an earlier run waits for this run's session_replay consent */
+    @Test
+    public void keptChunk_waitsForThisRunsConsent() throws Exception {
+        leaveAChunkFromAnEarlierRun();
+        host.consent = false;
+
+        SessionReplayUploader uploader = new SessionReplayUploader(queue, host, SessionReplayUploader.newExecutor(), 100);
+        try {
+            Assert.assertFalse("nothing is sent without the consent", host.sent.await(1, TimeUnit.SECONDS));
+            Assert.assertEquals(0, host.attemptCount());
+
+            host.consent = true;
+            Assert.assertTrue("the chunk is sent once the consent is given", host.sent.await(5, TimeUnit.SECONDS));
+        } finally {
+            uploader.stop(true);
+        }
+    }
+
+    /** A chunk kept from an earlier run is not sent at once, so the consent request of this run reaches the server first */
+    @Test
+    public void keptChunk_isNotSentAtOnce() throws Exception {
+        leaveAChunkFromAnEarlierRun();
+
+        SessionReplayUploader uploader = new SessionReplayUploader(queue, host, SessionReplayUploader.newExecutor(), 1500);
+        try {
+            Assert.assertFalse("not sent during the wait", host.sent.await(700, TimeUnit.MILLISECONDS));
+            Assert.assertTrue("sent after the wait", host.sent.await(5, TimeUnit.SECONDS));
+        } finally {
+            uploader.stop(true);
+        }
     }
 }
