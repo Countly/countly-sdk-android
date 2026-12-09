@@ -1,9 +1,18 @@
 package ly.count.android.sdk;
 
+import android.app.Activity;
 import android.content.Context;
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import ly.count.android.sdk.internal.SessionReplayHooks;
+import ly.count.android.sdk.internal.SessionReplayHost;
 import org.json.JSONObject;
 import org.junit.Assert;
 import org.junit.Before;
@@ -46,5 +55,100 @@ public class SessionReplayCoreTests {
     public void consent_sessionReplayIsAFeatureOfItsOwn() {
         Assert.assertEquals("session_replay", Countly.CountlyFeatureNames.sessionReplay);
         Assert.assertTrue(Arrays.asList(ModuleConsent.validFeatureNames).contains(Countly.CountlyFeatureNames.sessionReplay));
+    }
+
+    /** Hooks that keep the hosts each start hands them */
+    private static final class RecordingHooks implements SessionReplayHooks {
+        final List<SessionReplayHost> hosts = new ArrayList<>();
+
+        @Override public void onStart(@NonNull SessionReplayHost host) {
+            hosts.add(host);
+        }
+
+        @Override public void onActivityResumed(@NonNull Activity activity) {
+        }
+
+        @Override public void onActivityStopped(@NonNull Activity activity) {
+        }
+
+        @Override public void onActivityDestroyed(@NonNull Activity activity) {
+        }
+
+        @Override public void onConsentChanged(boolean given) {
+        }
+
+        @Override public void onSettingsChanged() {
+        }
+
+        @Override public void onDeviceIdChanged() {
+        }
+
+        @Override public void onEventRecorded(@NonNull String key, @Nullable Map<String, Object> segmentation) {
+        }
+
+        @Override public void onViewStarted(@NonNull String viewName) {
+        }
+
+        @Override public void onErrorRecorded(boolean fatal) {
+        }
+
+        @Override public void onHalt(boolean clearStoredData) {
+        }
+    }
+
+    /** The host of a halted start no longer reaches the SDK, so it can not clear the stream the next start names */
+    @Test
+    public void hostOfAHaltedStart_doesNotReachTheNextStart() {
+        RecordingHooks hooks = new RecordingHooks();
+        CountlyConfig config = new CountlyConfig(context, "appkey", "http://test.count.ly").setDeviceId("1234").setLoggingEnabled(true)
+            .setRequiresConsent(true).setConsentEnabled(new String[] { Countly.CountlyFeatureNames.sessionReplay }).setSessionReplayHooks(hooks);
+        Countly countly = new Countly();
+        try {
+            countly.init(config);
+            countly.halt();
+            countly.init(config);
+            Assert.assertEquals("each start hands over a host", 2, hooks.hosts.size());
+            SessionReplayHost halted = hooks.hosts.get(0);
+            SessionReplayHost current = hooks.hosts.get(1);
+
+            current.setRecordingStream("stream-of-the-next-start");
+            halted.setRecordingStream(null);
+            Assert.assertEquals("stream-of-the-next-start", countly.connectionQueue_.recordingStreamId);
+            Assert.assertFalse("a halted host may not record", halted.isRecordingAllowed());
+            Assert.assertFalse("a halted host may not send", halted.isConsentGiven());
+
+            // control: the current host does reach the SDK
+            Assert.assertTrue(current.isConsentGiven());
+            current.setRecordingStream(null);
+            Assert.assertNull(countly.connectionQueue_.recordingStreamId);
+        } finally {
+            countly.halt();
+        }
+    }
+
+    /** An event a halted host records does not reach the event queue of the next start */
+    @Test
+    public void hostOfAHaltedStart_recordsNoEvent() {
+        RecordingHooks hooks = new RecordingHooks();
+        CountlyConfig config = new CountlyConfig(context, "appkey", "http://test.count.ly").setDeviceId("1234").setLoggingEnabled(true)
+            .setRequiresConsent(true).setConsentEnabled(new String[] { Countly.CountlyFeatureNames.sessionReplay }).setSessionReplayHooks(hooks)
+            .setEventQueueSizeToSend(100);
+        Countly countly = new Countly();
+        try {
+            countly.init(config);
+            countly.halt();
+            countly.init(config);
+            Map<String, Object> segmentation = new HashMap<>();
+            segmentation.put("rid", "r1");
+
+            hooks.hosts.get(0).recordEvent("[CLY]_recording_start", segmentation, System.currentTimeMillis());
+            Assert.assertEquals(0, countly.countlyStore.getEventQueueSize());
+
+            // control: the current host records
+            hooks.hosts.get(1).recordEvent("[CLY]_recording_start", segmentation, System.currentTimeMillis());
+            Assert.assertEquals(1, countly.countlyStore.getEventQueueSize());
+        } finally {
+            countly.halt();
+        }
     }
 }

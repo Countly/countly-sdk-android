@@ -152,12 +152,22 @@ final class ModuleSessionReplay extends ModuleBase {
             return hostContext;
         }
 
+        /**
+         * Whether this host belongs to the start of the SDK that runs now. A host of a halted start reaches nothing,
+         * so the library's work that ends late can not change the next start.
+         *
+         * @return true while this module is the SDK's own
+         */
+        private boolean isLive() {
+            return _cly.moduleSessionReplay == ModuleSessionReplay.this;
+        }
+
         @Override public boolean isRecordingAllowed() {
-            return consentProvider.getConsent(Countly.CountlyFeatureNames.sessionReplay) && configProvider.getTrackingEnabled() && deviceId() != null;
+            return isLive() && consentProvider.getConsent(Countly.CountlyFeatureNames.sessionReplay) && configProvider.getTrackingEnabled() && deviceId() != null;
         }
 
         @Override public boolean isConsentGiven() {
-            return consentProvider.getConsent(Countly.CountlyFeatureNames.sessionReplay);
+            return isLive() && consentProvider.getConsent(Countly.CountlyFeatureNames.sessionReplay);
         }
 
         @Override @Nullable public JSONObject behaviorSettings() {
@@ -172,7 +182,7 @@ final class ModuleSessionReplay extends ModuleBase {
         }
 
         @Override public void recordEvent(@NonNull String key, @NonNull Map<String, Object> segmentation, long timestampMs) {
-            if (!consentProvider.getConsent(Countly.CountlyFeatureNames.sessionReplay)) {
+            if (!isConsentGiven()) {
                 return;
             }
 
@@ -191,6 +201,9 @@ final class ModuleSessionReplay extends ModuleBase {
         }
 
         @Override public void setRecordingStream(@Nullable String stream) {
+            if (!isLive()) {
+                return;
+            }
             ConnectionQueue connectionQueue = _cly.connectionQueue_;
             if (connectionQueue != null) {
                 connectionQueue.recordingStreamId = stream;
