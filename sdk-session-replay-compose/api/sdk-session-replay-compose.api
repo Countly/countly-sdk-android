@@ -1,0 +1,9 @@
+// Public API of :sdk-session-replay-compose: the public and protected classes and members of its release AAR, as javap prints them.
+// Classes in a package named internal are left out. ./gradlew :sdk-session-replay-compose:apiDump writes this file, and
+// ./gradlew check fails when the AAR no longer matches it. A change here needs a line in sdk-session-replay/CHANGELOG.md that tells
+// integrators what changed.
+
+public final class ly.count.android.sdk.sessionreplay.compose.CountlySessionReplayCompose {
+  public static androidx.compose.ui.Modifier countlyBlock();
+  public static androidx.compose.ui.Modifier countlyMask();
+}

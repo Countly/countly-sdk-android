@@ -18,6 +18,7 @@ buildscript {
 
     classpath 'com.google.gms:google-services:4.6.0'
     classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:$kotlin_version"
+    classpath "org.jetbrains.kotlin:compose-compiler-gradle-plugin:$kotlin_version"
     classpath 'com.huawei.agconnect:agcp:1.9.6.300'
     classpath "androidx.navigation:navigation-safe-args-gradle-plugin:2.10.2"
     classpath 'org.cyclonedx:cyclonedx-gradle-plugin:3.6.1'
@@ -41,8 +42,9 @@ allprojects {
 // and an explicitly declared compile floor; verifyConsumerContract fails `check` when any of it drifts.
 subprojects {
   plugins.withId('com.android.library') {
-    // :sdk-benchmark only holds benchmarks of the SDK and is never published, so it makes no promise to integrators
-    if (project.path == ':sdk-benchmark') {
+    // :sdk-benchmark only holds benchmarks of the SDK, and :sdk-session-replay-compose-test tests of the Compose library
+    // written with the Kotlin Compose compiler. Neither is published, so neither makes a promise to integrators
+    if (project.path in [':sdk-benchmark', ':sdk-session-replay-compose-test']) {
       return
     }
     android {
@@ -89,7 +91,8 @@ subprojects {
     // deliberate change, which then needs a line in the module's CHANGELOG.md. Classes in a package named internal are
     // left out: they are public only so that the SDK's own packages can call them.
     def apiFile = file("api/${project.name}.api")
-    def changelog = file('CHANGELOG.md').exists() ? "${project.name}/CHANGELOG.md" : 'CHANGELOG.md'
+    // A module released together with another one names that module's changelog as API_CHANGELOG in its gradle.properties
+    def changelog = file('CHANGELOG.md').exists() ? "${project.name}/CHANGELOG.md" : (project.findProperty('API_CHANGELOG') ?: 'CHANGELOG.md')
     def releaseAar = layout.buildDirectory.file("outputs/aar/${project.name}-release.aar")
     def publicApi = { File workDir ->
       def jar = new File(workDir, 'classes.jar')

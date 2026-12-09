@@ -69,6 +69,12 @@ String recordingId = CountlySessionReplay.sharedInstance().sendRecording("paymen
 `stop()` pauses recording until `start()` is called. An SDK instance created with `Countly.instance(name)` has its own
 Session Replay, `CountlySessionReplay.instance(name)`, enabled on that instance's config.
 
+## Jetpack Compose
+
+Add `ly.count.android:sdk-session-replay-compose` at the same version to record Compose screens; without it a Compose
+screen is one box. It needs Compose UI 1.0.0 or newer and raises no app's Compose version. Its
+[README](../sdk-session-replay-compose/README.md) shows how to hide parts of a Compose screen.
+
 ## What is recorded
 
 - The view tree of the app's windows as boxes with their positions, colors, borders, corner radius and text. On
@@ -78,7 +84,8 @@ Session Replay, `CountlySessionReplay.instance(name)`, enabled on that instance'
 - Text of labels and buttons is recorded unless text masking is on, the server asks for strict masking or the view is
   masked with `maskView()`.
 - Content drawn by something other than views is recorded as a box of its size: web views, maps, video, camera
-  previews, `SurfaceView` and `TextureView`, Jetpack Compose and Flutter screens, pictures and icons.
+  previews, `SurfaceView` and `TextureView`, Flutter screens, pictures and icons, and Jetpack Compose screens unless
+  `sdk-session-replay-compose` is added.
 - A window that sets `FLAG_SECURE` is recorded as one empty box.
 - Touches, and taps as `[CLY]_action` events while a Behaviour study that collects interactions records. These taps need
   only the `session_replay` consent, not `clicks`.

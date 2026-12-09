@@ -1,0 +1,245 @@
+package ly.count.android.sdk.sessionreplay
+
+import android.content.Intent
+import android.view.View
+import android.view.ViewGroup
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.AbstractComposeView
+import androidx.compose.ui.platform.ViewRootForTest
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import ly.count.android.sdk.sessionreplay.compose.CountlySessionReplayCompose
+import org.junit.After
+import org.junit.Assert
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** Compose screens as Session Replay reads them with the Compose library added */
+@RunWith(AndroidJUnit4::class)
+class ComposeReplayTests {
+    private lateinit var activity: ComposeTestActivity
+
+    @Before
+    fun setUp() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val intent = Intent(instrumentation.targetContext, ComposeTestActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        activity = instrumentation.startActivitySync(intent) as ComposeTestActivity
+    }
+
+    @After
+    fun tearDown() {
+        onMain { findComposeView(activity.window.decorView) }?.let {
+            SessionReplayRecorder.setMasked(it, false)
+            SessionReplayRecorder.setBlocked(it, false)
+        }
+        activity.finish()
+    }
+
+    /** A screen with one of each element the reader knows */
+    @Composable
+    private fun Screen() {
+        Column(Modifier.fillMaxSize().padding(16.dp)) {
+            Text("Hello from Compose")
+            Button(onClick = {}) { Text("Pay now") }
+            TextField(value = "jane@example.com", onValueChange = {}, label = { Text("Email") })
+            TextField(value = "hunter2", onValueChange = {}, label = { Text("Password") }, visualTransformation = PasswordVisualTransformation())
+            Text("Jane Smith", modifier = Modifier.then(CountlySessionReplayCompose.countlyMask()))
+            Box(Modifier.size(120.dp, 40.dp).then(CountlySessionReplayCompose.countlyBlock())) { Text("4111 1111") }
+            Checkbox(checked = true, onCheckedChange = {})
+        }
+    }
+
+    private fun <T> onMain(block: () -> T): T {
+        var result: Result<T>? = null
+        InstrumentationRegistry.getInstrumentation().runOnMainSync { result = runCatching(block) }
+        return result!!.getOrThrow()
+    }
+
+    /** Shows the screen and waits until Compose has laid it out */
+    private fun show() {
+        onMain { activity.setContent { Screen() } }
+        val deadline = System.currentTimeMillis() + 5000
+        while (System.currentTimeMillis() < deadline) {
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+            if (onMain { semanticsNodeWithText("Hello from Compose") } != null) {
+                return
+            }
+            Thread.sleep(50)
+        }
+        Assert.fail("the Compose screen was not laid out")
+    }
+
+    private fun composeView(): View = findComposeView(activity.window.decorView)!!
+
+    private fun findComposeView(view: View): View? {
+        if (view is AbstractComposeView) {
+            return view
+        }
+        if (view is ViewGroup) {
+            for (index in 0 until view.childCount) {
+                findComposeView(view.getChildAt(index))?.let { return it }
+            }
+        }
+        return null
+    }
+
+    private fun semanticsNodeWithText(text: String): SemanticsNode? {
+        val root = (composeView() as ViewGroup).getChildAt(0) as ViewRootForTest
+        val waiting = mutableListOf(root.semanticsOwner.unmergedRootSemanticsNode)
+        while (waiting.isNotEmpty()) {
+            val node = waiting.removeAt(waiting.size - 1)
+            if (node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == text } == true) {
+                return node
+            }
+            waiting.addAll(node.children)
+        }
+        return null
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun read(recorder: SessionReplayRecorder = SessionReplayRecorder()): List<List<Any?>> {
+        val frame = onMain { recorder.captureFrame(listOf(activity.window.decorView), true, 1000L) }!!
+        return frame[4] as List<List<Any?>>
+    }
+
+    private fun texts(nodes: List<List<Any?>>): List<String> = nodes.mapNotNull { it[8] as String? }
+
+    private fun nodeWithText(nodes: List<List<Any?>>, text: String): List<Any?> = nodes.single { it[8] == text }
+
+    private fun parentOf(nodes: List<List<Any?>>, node: List<Any?>): List<Any?> = nodes.single { it[0] == node[1] }
+
+    /** Where a node is on the screen in density independent pixels: its place in each node above it added up */
+    private fun screenPosition(nodes: List<List<Any?>>, node: List<Any?>): Pair<Int, Int> {
+        var x = 0
+        var y = 0
+        var current: List<Any?>? = node
+        while (current != null) {
+            x += current[3] as Int
+            y += current[4] as Int
+            current = nodes.firstOrNull { it[0] == current!![1] }
+        }
+        return Pair(x, y)
+    }
+
+    @Test
+    fun composeText_isRecordedWhereComposeDrawsIt() {
+        show()
+        val nodes = read()
+        val text = nodeWithText(nodes, "Hello from Compose")
+        Assert.assertEquals(SessionReplayRecorder.KIND_TEXT, text[2])
+
+        val expected = onMain {
+            val bounds = semanticsNodeWithText("Hello from Compose")!!.boundsInWindow
+            val windowOnScreen = IntArray(2).also { activity.window.decorView.getLocationOnScreen(it) }
+            val density = activity.resources.displayMetrics.density
+            Pair(Math.round((bounds.left + windowOnScreen[0]) / density), Math.round((bounds.top + windowOnScreen[1]) / density))
+        }
+        val actual = screenPosition(nodes, text)
+        Assert.assertTrue("x $actual against $expected", Math.abs(actual.first - expected.first) <= 1)
+        Assert.assertTrue("y $actual against $expected", Math.abs(actual.second - expected.second) <= 1)
+        Assert.assertTrue((text[7] as List<*>)[4].toString().endsWith("px"))
+    }
+
+    @Test
+    fun composeButton_holdsItsText() {
+        show()
+        val nodes = read()
+        val label = nodeWithText(nodes, "Pay now")
+        Assert.assertEquals(SessionReplayRecorder.KIND_BUTTON, parentOf(nodes, label)[2])
+    }
+
+    @Test
+    fun typedText_isNeverRecorded() {
+        show()
+        val nodes = read()
+        val shown = texts(nodes).joinToString("|")
+        Assert.assertFalse(shown, shown.contains("jane") || shown.contains("example") || shown.contains("hunter2"))
+
+        val fields = nodes.filter { it[2] == SessionReplayRecorder.KIND_FIELD && it[8] != null }
+        Assert.assertEquals(listOf("*".repeat("jane@example.com".length), "*".repeat(SessionReplayRecorder.SECRET_MASK_LENGTH)), fields.map { it[8] })
+        for (field in fields) {
+            Assert.assertEquals(SessionReplayRecorder.FLAG_MASKED, (field[9] as Int) and SessionReplayRecorder.FLAG_MASKED)
+        }
+        Assert.assertEquals(SessionReplayRecorder.KIND_FIELD, parentOf(nodes, nodeWithText(nodes, "Email"))[2])
+    }
+
+    @Test
+    fun countlyMask_masksTheText() {
+        show()
+        val nodes = read()
+        val masked = nodeWithText(nodes, "**** *****")
+        Assert.assertEquals(SessionReplayRecorder.FLAG_MASKED, (masked[9] as Int) and SessionReplayRecorder.FLAG_MASKED)
+        Assert.assertFalse(texts(nodes).any { it.contains("Jane") })
+    }
+
+    @Test
+    fun countlyBlock_isOneEmptyBoxOfItsSize() {
+        show()
+        val nodes = read()
+        val blocked = nodes.filter { it[2] == SessionReplayRecorder.KIND_BLOCKED }
+        Assert.assertEquals(1, blocked.size)
+        Assert.assertEquals(listOf(120, 40), listOf(blocked[0][5], blocked[0][6]))
+        Assert.assertFalse(texts(nodes).any { it.contains("4111") })
+    }
+
+    @Test
+    fun checkedCheckbox_isACheckedToggle() {
+        show()
+        val nodes = read()
+        Assert.assertTrue(nodes.any { it[2] == SessionReplayRecorder.KIND_FIELD && it[8] == null && ((it[9] as Int) and SessionReplayRecorder.FLAG_CHECKED) != 0 })
+    }
+
+    @Test
+    fun textMasking_masksComposeTexts() {
+        show()
+        val recorder = SessionReplayRecorder()
+        recorder.maskAllText = true
+        val shown = texts(read(recorder))
+        Assert.assertTrue(shown.toString(), shown.contains("***** **** *******"))
+        Assert.assertFalse(shown.toString(), shown.any { it.contains("Hello") || it.contains("Pay") || it.contains("Email") })
+    }
+
+    @Test
+    fun maskView_masksTheTextsOfAComposeView() {
+        show()
+        SessionReplayRecorder.setMasked(composeView(), true)
+        val shown = texts(read())
+        Assert.assertTrue(shown.toString(), shown.contains("***** **** *******"))
+        Assert.assertFalse(shown.toString(), shown.any { it.contains("Hello") })
+    }
+
+    @Test
+    fun blockView_recordsAComposeViewAsOneEmptyBox() {
+        show()
+        SessionReplayRecorder.setBlocked(composeView(), true)
+        val nodes = read()
+        Assert.assertTrue(texts(nodes).isEmpty())
+        Assert.assertEquals(1, nodes.count { it[2] == SessionReplayRecorder.KIND_BLOCKED })
+    }
+
+    @Test
+    fun unchangedScreen_sendsNothingNew() {
+        show()
+        val recorder = SessionReplayRecorder()
+        val roots = listOf<View>(activity.window.decorView)
+        Assert.assertNotNull(onMain { recorder.captureFrame(roots, true, 1000L) })
+        Assert.assertNull(onMain { recorder.captureFrame(roots, false, 1250L) })
+    }
+}

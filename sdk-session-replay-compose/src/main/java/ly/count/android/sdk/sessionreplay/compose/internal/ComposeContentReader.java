@@ -1,0 +1,163 @@
+package ly.count.android.sdk.sessionreplay.compose.internal;
+
+import android.annotation.SuppressLint;
+import android.graphics.RectF;
+import android.view.View;
+import android.view.ViewGroup;
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.compose.ui.geometry.Rect;
+import androidx.compose.ui.platform.AbstractComposeView;
+import androidx.compose.ui.platform.ViewRootForTest;
+import androidx.compose.ui.semantics.SemanticsActions;
+import androidx.compose.ui.semantics.SemanticsConfiguration;
+import androidx.compose.ui.semantics.SemanticsNode;
+import androidx.compose.ui.semantics.SemanticsProperties;
+import androidx.compose.ui.semantics.SemanticsPropertyKey;
+import androidx.compose.ui.state.ToggleableState;
+import androidx.compose.ui.text.AnnotatedString;
+import java.util.List;
+import ly.count.android.sdk.sessionreplay.internal.ContentReader;
+import ly.count.android.sdk.sessionreplay.internal.ContentScene;
+
+/**
+ * Reads a Jetpack Compose screen from its semantics tree, the description of the screen Compose keeps for
+ * accessibility services and tests, through public API only. Texts, fields, buttons, toggles, pictures that describe
+ * themselves and scroll containers are read with where they are; colors are not part of the tree and are not recorded.
+ */
+final class ComposeContentReader implements ContentReader {
+    /** How deep the tree is read, so that a screen nested without end can not exhaust the stack */
+    private static final int MAX_DEPTH = 150;
+
+    private final int[] location = new int[2];
+    private final ComposeTextLooks looks = new ComposeTextLooks();
+
+    @Override public boolean reads(@NonNull Class<? extends View> viewClass) {
+        return AbstractComposeView.class.isAssignableFrom(viewClass);
+    }
+
+    @Override public void read(@NonNull View view, @NonNull ContentScene scene) {
+        SemanticsNode root = semanticsRootOf(view);
+        if (root == null) {
+            return;
+        }
+        view.getLocationInWindow(location);
+        visit(root, ContentScene.VIEW, false, scene, 0);
+    }
+
+    /**
+     * The root of the semantics tree of a Compose view, with nothing merged. The Compose root that holds it is marked for
+     * tests, and is public since the first stable Compose release as the one way to read the semantics tree of a view.
+     */
+    @SuppressLint("VisibleForTests") @Nullable private static SemanticsNode semanticsRootOf(@NonNull View view) {
+        ViewRootForTest root = null;
+        if (view instanceof ViewRootForTest) {
+            root = (ViewRootForTest) view;
+        } else if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int index = 0; index < group.getChildCount() && root == null; index++) {
+                View child = group.getChildAt(index);
+                if (child instanceof ViewRootForTest) {
+                    root = (ViewRootForTest) child;
+                }
+            }
+        }
+        return root != null ? root.getSemanticsOwner().getUnmergedRootSemanticsNode() : null;
+    }
+
+    /** Reads a node and what is inside it, unless it is not on the screen or blocked */
+    private void visit(@NonNull SemanticsNode node, int parent, boolean maskedAbove, @NonNull ContentScene scene, int depth) {
+        if (scene.isFull() || depth > MAX_DEPTH) {
+            return;
+        }
+        RectF bounds = boundsOf(node);
+        if (bounds.width() <= 0 || bounds.height() <= 0) {
+            return;
+        }
+
+        SemanticsConfiguration config = node.getConfig();
+        if (config.contains(ComposeMarks.BLOCKED)) {
+            scene.addBlocked(node.getId(), parent, bounds);
+            return;
+        }
+
+        boolean masked = maskedAbove || config.contains(ComposeMarks.MASKED);
+        List<SemanticsNode> children = node.getChildren();
+        int inside = add(node.getId(), config, parent, bounds, masked, children.isEmpty(), scene);
+        for (SemanticsNode child : children) {
+            visit(child, inside, masked, scene, depth + 1);
+        }
+    }
+
+    /** Where a node is drawn, in pixels from the top left corner of the Compose view, cut to what is on the screen */
+    @NonNull private RectF boundsOf(@NonNull SemanticsNode node) {
+        Rect window = node.getBoundsInWindow();
+        return new RectF(window.getLeft() - location[0], window.getTop() - location[1], window.getRight() - location[0], window.getBottom() - location[1]);
+    }
+
+    /**
+     * Adds what a node shows.
+     *
+     * @return the node to place what is inside it under: its own, or the parent when it shows nothing itself
+     */
+    private int add(int key, @NonNull SemanticsConfiguration config, int parent, @NonNull RectF bounds, boolean masked, boolean leaf, @NonNull ContentScene scene) {
+        SemanticsProperties properties = SemanticsProperties.INSTANCE;
+        if (config.contains(properties.getEditableText()) || config.contains(properties.getPassword())) {
+            // what is typed is never read, only how long it is
+            AnnotatedString typed = valueOf(config, properties.getEditableText());
+            int typedLength = typed != null ? typed.getText().length() : 0;
+            return scene.addField(key, parent, bounds, typedLength, config.contains(properties.getPassword()), looks.lookOf(config, null));
+        }
+
+        List<AnnotatedString> texts = valueOf(config, properties.getText());
+        if (texts != null && !texts.isEmpty()) {
+            String text = joined(texts);
+            scene.addText(key, parent, bounds, text, masked, looks.lookOf(config, masked ? null : text));
+            return parent;
+        }
+        return addControl(key, config, parent, bounds, leaf, scene);
+    }
+
+    /**
+     * Adds a node that shows no text itself: a toggle, a button, a scroll container or a picture.
+     *
+     * @return the node to place what is inside it under: its own, or the parent when it shows nothing itself
+     */
+    private static int addControl(int key, @NonNull SemanticsConfiguration config, int parent, @NonNull RectF bounds, boolean leaf, @NonNull ContentScene scene) {
+        SemanticsProperties properties = SemanticsProperties.INSTANCE;
+        ToggleableState toggle = valueOf(config, properties.getToggleableState());
+        Boolean selected = valueOf(config, properties.getSelected());
+        if (leaf && (toggle != null || selected != null)) {
+            boolean on = toggle != null ? ToggleableState.On.equals(toggle) : selected;
+            scene.addToggle(key, parent, bounds, on);
+            return parent;
+        }
+        if (toggle != null || config.contains(SemanticsActions.INSTANCE.getOnClick())) {
+            return scene.addButton(key, parent, bounds);
+        }
+        if (config.contains(properties.getVerticalScrollAxisRange()) || config.contains(properties.getHorizontalScrollAxisRange())) {
+            return scene.addScroll(key, parent, bounds);
+        }
+        if (leaf && config.contains(properties.getContentDescription())) {
+            // a picture or an icon that says what it shows
+            scene.addImage(key, parent, bounds);
+        }
+        return parent;
+    }
+
+    /** A property's value, or null when the node does not have it */
+    @Nullable static <T> T valueOf(@NonNull SemanticsConfiguration config, @NonNull SemanticsPropertyKey<T> key) {
+        return config.contains(key) ? config.get(key) : null;
+    }
+
+    @NonNull private static String joined(@NonNull List<AnnotatedString> texts) {
+        StringBuilder text = new StringBuilder();
+        for (AnnotatedString part : texts) {
+            if (text.length() > 0) {
+                text.append(' ');
+            }
+            text.append(part.getText());
+        }
+        return text.toString();
+    }
+}
