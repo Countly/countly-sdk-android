@@ -4,7 +4,6 @@ import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Point;
-import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
@@ -13,6 +12,7 @@ import android.graphics.drawable.DrawableContainer;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.InsetDrawable;
 import android.graphics.drawable.LayerDrawable;
+import android.hardware.display.DisplayManager;
 import android.os.Build;
 import android.os.SystemClock;
 import android.text.InputType;
@@ -248,19 +248,16 @@ final class SessionReplayRecorder {
     // Screen
 
     /** The size of the screen in pixels */
+    @SuppressWarnings("deprecation")
     @NonNull static Point screenSizePx(@NonNull Context context) {
         Point size = new Point();
-        WindowManager windowManager = (WindowManager) context.getSystemService(Context.WINDOW_SERVICE);
-        if (windowManager == null) {
+        // through the display: from Android 11 the window manager wants a visual context, and recording has the application
+        DisplayManager displays = (DisplayManager) context.getSystemService(Context.DISPLAY_SERVICE);
+        Display display = displays != null ? displays.getDisplay(Display.DEFAULT_DISPLAY) : null;
+        if (display == null) {
             size.set(context.getResources().getDisplayMetrics().widthPixels, context.getResources().getDisplayMetrics().heightPixels);
             return size;
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            Rect bounds = windowManager.getMaximumWindowMetrics().getBounds();
-            size.set(bounds.width(), bounds.height());
-            return size;
-        }
-        Display display = windowManager.getDefaultDisplay();
         display.getRealSize(size);
         return size;
     }

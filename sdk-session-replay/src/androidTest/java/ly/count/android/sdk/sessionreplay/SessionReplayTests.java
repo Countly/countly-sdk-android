@@ -2,8 +2,14 @@ package ly.count.android.sdk.sessionreplay;
 
 import android.content.Context;
 import android.graphics.Point;
+import android.graphics.Rect;
 import android.graphics.drawable.ColorDrawable;
+import android.hardware.display.DisplayManager;
+import android.os.Build;
+import android.os.StrictMode;
 import android.text.InputType;
+import android.util.Log;
+import android.view.Display;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
@@ -21,12 +27,14 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.After;
 import org.junit.Assert;
+import org.junit.Assume;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -671,6 +679,33 @@ public class SessionReplayTests {
         } finally {
             controller.shutdown(true);
         }
+    }
+
+    // The screen
+
+    /** The screen size comes from the application context without a window manager, at the size a window gets */
+    @Test
+    public void screen_fromTheApplicationContext_usesNoWindowManager() throws Exception {
+        Assume.assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S);
+        final List<String> violations = new CopyOnWriteArrayList<>();
+        StrictMode.VmPolicy before = StrictMode.getVmPolicy();
+        StrictMode.setVmPolicy(new StrictMode.VmPolicy.Builder().detectIncorrectContextUse()
+            .penaltyListener(Runnable::run, violation -> violations.add(Log.getStackTraceString(violation))).build());
+        JSONObject screen;
+        try {
+            screen = SessionReplayRecorder.screen(context.getApplicationContext());
+        } finally {
+            StrictMode.setVmPolicy(before);
+        }
+        Assert.assertEquals(Collections.emptyList(), violations);
+
+        // the size the window manager of a window context gives for the same display
+        Display display = context.getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY);
+        Rect bounds = context.createWindowContext(display, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null)
+            .getSystemService(WindowManager.class).getMaximumWindowMetrics().getBounds();
+        float density = context.getResources().getDisplayMetrics().density;
+        Assert.assertEquals(Math.round(bounds.width() / density), screen.getInt("w"));
+        Assert.assertEquals(Math.round(bounds.height() / density), screen.getInt("h"));
     }
 
     private static void setField(Object target, String name, Object value) throws Exception {
