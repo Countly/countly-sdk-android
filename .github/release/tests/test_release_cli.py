@@ -60,7 +60,7 @@ class ReleaseCliTest(unittest.TestCase):
         line = output.read_text(encoding="utf-8").strip()
         self.assertTrue(line.startswith("tags="), line)
         tags = json.loads(line[len("tags="):])
-        self.assertEqual([plan_for_tag(android_config(), tag).artifacts[0].key for tag in tags], ["sdk", "sdk-native", "sdk-plugin", "sdk-session-replay"])
+        self.assertEqual([plan_for_tag(android_config(), tag).artifacts[0].key for tag in tags], ["sdk", "sdk-native", "sdk-plugin", "sdk-session-replay", "sdk-session-replay-compose"])
 
     def test_a_branch_without_releases_gets_the_empty_list_the_workflow_skips_on(self):
         output = self.folder / "output"

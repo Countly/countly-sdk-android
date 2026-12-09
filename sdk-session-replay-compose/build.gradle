@@ -49,8 +49,8 @@ if (!project.hasProperty('sessionReplayWithPublishedSdk')) {
 }
 
 dependencies {
-  // Released together with Session Replay at the same version, as it reads screens through that library's internals
-  api "ly.count.android:sdk-session-replay:${VERSION_NAME}"
+  // 'api': an app enables Session Replay through that library; this one only adds the Compose reader to it
+  api "ly.count.android:sdk-session-replay:${SESSION_REPLAY_VERSION}"
 
   // 'api': the markers return Compose modifiers. The oldest Compose UI with every API this library calls, so that the
   // library raises no app's Compose version

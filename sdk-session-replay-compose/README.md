@@ -6,13 +6,13 @@ as one box.
 
 ## Requirements
 
-- `ly.count.android:sdk-session-replay`, which comes in as a dependency at the same version, enabled as its README shows.
+- `ly.count.android:sdk-session-replay`, which comes in as a dependency, enabled as its README shows.
 - Compose UI 1.0.0 or newer. The library raises no app's Compose version.
 
 ## Installation
 
-From `https://maven.countly.com`, like the SDK, replacing `LATEST_VERSION` with the version in the Session Replay
-[CHANGELOG](../sdk-session-replay/CHANGELOG.md):
+From `https://maven.countly.com`, like the SDK, replacing `LATEST_VERSION` with the version in its
+[CHANGELOG](CHANGELOG.md):
 
 ```groovy
 dependencies {

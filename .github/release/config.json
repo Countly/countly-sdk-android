@@ -14,7 +14,8 @@
     { "tag": "{version}-nw", "branch": "staging-nw", "artifacts": ["sdk-nw"] },
     { "tag": "native-{version}", "branch": "staging", "artifacts": ["sdk-native"] },
     { "tag": "plugin-{version}", "branch": "staging", "artifacts": ["sdk-plugin", "sdk-plugin-marker"] },
-    { "tag": "replay-{version}", "branch": "staging", "artifacts": ["sdk-session-replay", "sdk-session-replay-compose"] }
+    { "tag": "replay-{version}", "branch": "staging", "artifacts": ["sdk-session-replay"] },
+    { "tag": "replay-compose-{version}", "branch": "staging", "artifacts": ["sdk-session-replay-compose"] }
   ],
   "artifacts": {
     "sdk": {
@@ -52,7 +53,7 @@
       "group": "ly.count.android", "artifact": "sdk-session-replay-compose", "packaging": "aar", "module": ":sdk-session-replay-compose", "sbom": true,
       "contract": ".github/release-contract/sdk-session-replay-compose.json", "consumerProbe": "replay-compose", "consumerMinCompileSdk": 30,
       "versionSources": [ { "file": "sdk-session-replay-compose/gradle.properties", "regex": "^VERSION_NAME=(.+)$" } ],
-      "changelog": { "file": "sdk-session-replay/CHANGELOG.md", "heading": "version" }
+      "changelog": { "file": "sdk-session-replay-compose/CHANGELOG.md", "heading": "version" }
     },
     "sdk-plugin": {
       "group": "ly.count.android", "artifact": "sdk-plugin", "packaging": "jar", "module": ":upload-plugin", "sbom": true,

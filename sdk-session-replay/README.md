@@ -71,7 +71,7 @@ Session Replay, `CountlySessionReplay.instance(name)`, enabled on that instance'
 
 ## Jetpack Compose
 
-Add `ly.count.android:sdk-session-replay-compose` at the same version to record Compose screens; without it a Compose
+Add `ly.count.android:sdk-session-replay-compose` to record Compose screens; without it a Compose
 screen is one box. It needs Compose UI 1.0.0 or newer and raises no app's Compose version. Its
 [README](../sdk-session-replay-compose/README.md) shows how to hide parts of a Compose screen.
 

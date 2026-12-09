@@ -228,7 +228,7 @@ def cmd_contract(args):
         if args.capture:
             print(json.dumps(actual, indent=2))
             continue
-        expected = contract.for_version(json.loads((REPO_ROOT / artifact.contract).read_text(encoding="utf-8")), plan.version)
+        expected = json.loads((REPO_ROOT / artifact.contract).read_text(encoding="utf-8"))
         found = contract.compare(expected, actual) + contract.module_dependency_problems(args.staging, artifact, plan.version)
         if artifact.native_libraries:
             aar = staged_file(args.staging, artifact, plan.version, ".aar").read_bytes()

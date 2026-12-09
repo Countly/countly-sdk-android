@@ -20,7 +20,8 @@ class PlanTest(unittest.TestCase):
             ("26.2.0-rc1-nw", "staging-nw", ["ly.count.android:sdk-nw"], "26.2.0-rc1", False),
             ("native-26.3.0", "staging", ["ly.count.android:sdk-native"], "26.3.0", True),
             ("plugin-26.3.0-rc2", "staging", ["ly.count.android:sdk-plugin", MARKER], "26.3.0-rc2", False),
-            ("replay-26.3.0", "staging", ["ly.count.android:sdk-session-replay", "ly.count.android:sdk-session-replay-compose"], "26.3.0", True),
+            ("replay-26.3.0", "staging", ["ly.count.android:sdk-session-replay"], "26.3.0", True),
+            ("replay-compose-26.3.0", "staging", ["ly.count.android:sdk-session-replay-compose"], "26.3.0", True),
             ("0.0.1", "staging", ["ly.count.android:sdk"], "0.0.1", True),
         ]
         for tag, branch, artifacts, version, listed in cases:
@@ -48,11 +49,11 @@ class PlanTest(unittest.TestCase):
 
     def test_checkout_tags_follow_the_branch_and_each_version_file(self):
         root = Path(tempfile.mkdtemp())
-        for relative, version in [("gradle.properties", "26.2.0"), ("sdk-native/gradle.properties", "26.3.0"), ("upload-plugin/gradle.properties", "26.3.1-rc1"), ("sdk-session-replay/gradle.properties", "26.3.2")]:
+        for relative, version in [("gradle.properties", "26.2.0"), ("sdk-native/gradle.properties", "26.3.0"), ("upload-plugin/gradle.properties", "26.3.1-rc1"), ("sdk-session-replay/gradle.properties", "26.3.2"), ("sdk-session-replay-compose/gradle.properties", "26.3.3")]:
             path = root / relative
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(f"GROUP=ly.count.android\r\nVERSION_NAME={version}\r\n".encode("utf-8"))
-        self.assertEqual(checkout_tags(self.config, root, "staging"), ["26.2.0", "native-26.3.0", "plugin-26.3.1-rc1", "replay-26.3.2"])
+        self.assertEqual(checkout_tags(self.config, root, "staging"), ["26.2.0", "native-26.3.0", "plugin-26.3.1-rc1", "replay-26.3.2", "replay-compose-26.3.3"])
         self.assertEqual(checkout_tags(self.config, root, "staging-nw"), ["26.2.0-nw"])
         self.assertEqual(checkout_tags(self.config, root, "master"), [])
 
