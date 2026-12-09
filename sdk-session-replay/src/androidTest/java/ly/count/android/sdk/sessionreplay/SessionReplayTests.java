@@ -751,6 +751,52 @@ public class SessionReplayTests {
         }
     }
 
+    // The numbers of a study
+
+    /** A study's max duration outside the 60 to 14400 seconds the dashboard allows is left out, so its first chunk does not end it */
+    @Test
+    public void study_withAMaxDurationOutOfRange_goesOnPastItsFirstChunk() throws Exception {
+        Assert.assertEquals("0", finalFlagOfTheFirstStudyChunk("md", 0));
+    }
+
+    /** A study's idle time outside the 60 to 14400 seconds the dashboard allows is left out, so its first chunk does not end it */
+    @Test
+    public void study_withAnIdleTimeOutOfRange_goesOnPastItsFirstChunk() throws Exception {
+        Assert.assertEquals("0", finalFlagOfTheFirstStudyChunk("idle", -5));
+    }
+
+    /**
+     * Records a study whose answer carries the given number and waits for its first chunk.
+     *
+     * @return the final flag the first chunk was sent with
+     */
+    @NonNull private String finalFlagOfTheFirstStudyChunk(@NonNull String key, long value) throws Exception {
+        final ReplayHarness harness = new ReplayHarness();
+        final FakeHost host = new FakeHost();
+        JSONObject settings = ReplayHarness.studySettings();
+        settings.getJSONObject("rec_st").put(key, value);
+        host.settings = settings;
+        SessionReplayController controller = null;
+        try {
+            harness.show(harness.onMain(() -> {
+                TextView text = new TextView(harness.activity);
+                text.setText("Checkout");
+                return text;
+            }));
+            controller = harness.start(host);
+            Assert.assertTrue(host.sent.await(SessionReplayUploader.RETRY_NOT_READY_SECONDS * 1000 + SessionReplayController.KEYFRAME_INTERVAL_MS + 7000, TimeUnit.MILLISECONDS));
+            synchronized (host.sentUrls) {
+                return android.net.Uri.parse(host.sentUrls.get(0)).getQueryParameter("final");
+            }
+        } finally {
+            if (controller != null) {
+                controller.shutdown(true);
+            }
+            harness.finish();
+            TestFiles.deleteRecursively(host.directory);
+        }
+    }
+
     // The limit of a day
 
     /** A recording past the daily limit is not made */

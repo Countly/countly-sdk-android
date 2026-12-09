@@ -66,6 +66,9 @@ final class SessionReplayController {
     private static final long POINTER_INTERVAL_MS = 50;
     /** A study recording that reached its maximum duration starts again when the user was active this recently */
     private static final long RECENT_ACTIVITY_MS = 60_000;
+    private static final long STUDY_SECONDS_DEFAULT = 300;
+    private static final long STUDY_SECONDS_MIN = 60;
+    private static final long STUDY_SECONDS_MAX = 4 * 60 * 60;
     private static final int MAX_TRIGGER_KEY_LENGTH = 256;
     private static final int MAX_LABEL_LENGTH = 64;
     private static final int MAX_SELECTOR_LENGTH = 128;
@@ -182,6 +185,8 @@ final class SessionReplayController {
         String kind;
         String studyId;
         JSONObject studyAnswer;
+        long studyMaxDurationSeconds;
+        long studyIdleSeconds;
         JSONObject trigger;
         long t0;
         int sequence;
@@ -843,16 +848,27 @@ final class SessionReplayController {
             return "study ended";
         }
 
-        long maxDuration = study.opt("md") instanceof Number ? study.optLong("md") : 300;
-        if (chunk.t1 - recording.t0 >= maxDuration * 1000) {
+        if (chunk.t1 - recording.t0 >= recording.studyMaxDurationSeconds * 1000) {
             return "max duration";
         }
-
-        long idle = study.opt("idle") instanceof Number ? study.optLong("idle") : 300;
-        if (chunk.t1 - lastActivity >= idle * 1000) {
+        if (chunk.t1 - lastActivity >= recording.studyIdleSeconds * 1000) {
             return "idle";
         }
         return null;
+    }
+
+    /** A limit of a study in seconds: the default when it is missing or outside the 60 to 14400 seconds the dashboard allows */
+    private long studySeconds(@NonNull JSONObject study, @NonNull String key) {
+        Object value = study.opt(key);
+        if (!(value instanceof Number)) {
+            return STUDY_SECONDS_DEFAULT;
+        }
+        long seconds = ((Number) value).longValue();
+        if (seconds < STUDY_SECONDS_MIN || seconds > STUDY_SECONDS_MAX) {
+            host.log().w("[SessionReplayController] the study's [" + key + "] is outside 60 to 14400 seconds and is left out, value: [" + value + "]");
+            return STUDY_SECONDS_DEFAULT;
+        }
+        return seconds;
     }
 
     // Recordings
@@ -883,6 +899,8 @@ final class SessionReplayController {
         recording.kind = KIND_STUDY;
         recording.studyId = study.optString("id");
         recording.studyAnswer = study;
+        recording.studyMaxDurationSeconds = studySeconds(study, "md");
+        recording.studyIdleSeconds = studySeconds(study, "idle");
         recording.t0 = currentChunk != null ? currentChunk.t0 : System.currentTimeMillis();
         studyRecording = recording;
         host.log().d("[SessionReplayController] a study recording starts, study: [" + recording.studyId + "], recording: [" + recording.id + "]");
