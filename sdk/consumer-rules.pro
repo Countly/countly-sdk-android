@@ -15,3 +15,8 @@
 # it, and R8 reports the dangling reference whenever any lambda (the SDK has some) is in the build. Lambdas
 # are rewritten to plain classes, so nothing touches it at runtime; this only silences the bogus report.
 -dontwarn java.lang.invoke.MethodHandleInfo
+
+# Session Replay reads Compose screens in SessionReplayComposeReader, which is only loaded in an app that has Compose.
+# An app without it has none of these classes, and R8 would fail its build with "Missing class".
+-dontwarn androidx.compose.ui.**
+-dontwarn kotlin.jvm.functions.Function1

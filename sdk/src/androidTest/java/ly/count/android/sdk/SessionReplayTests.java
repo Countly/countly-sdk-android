@@ -491,6 +491,183 @@ public class SessionReplayTests {
         Assert.assertEquals(12, icon.get(4));
     }
 
+    /** A Compose screen for the recorder to read, made of the elements a test gives it */
+    private static final class FakeCompose implements SessionReplayRecorder.ComposeSource {
+        View root;
+        final List<SessionReplayRecorder.ComposeElement> elements = new ArrayList<>();
+        int reads;
+        boolean broken;
+
+        @Override public boolean isRoot(@NonNull View view) {
+            return view == root;
+        }
+
+        @Override public void read(@NonNull View view, @NonNull List<SessionReplayRecorder.ComposeElement> out, int limit) {
+            reads++;
+            if (broken) {
+                throw new IllegalStateException("cannot be read");
+            }
+            out.addAll(elements);
+        }
+
+        SessionReplayRecorder.ComposeElement add(int id, int left, int top, int width, int height) {
+            SessionReplayRecorder.ComposeElement element = new SessionReplayRecorder.ComposeElement();
+            element.id = id;
+            element.left = left;
+            element.top = top;
+            element.right = left + width;
+            element.bottom = top + height;
+            elements.add(element);
+            return element;
+        }
+    }
+
+    /** A screen whose only child stands for a Compose view, placed 10 by 20 from the corner */
+    private FrameLayout composeScreen(@NonNull FakeCompose compose) throws Exception {
+        return callOnMain(() -> {
+            FrameLayout frame = new FrameLayout(context);
+            FrameLayout root = new FrameLayout(context);
+            FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(dp(300), dp(400));
+            params.leftMargin = dp(10);
+            params.topMargin = dp(20);
+            frame.addView(root, params);
+            Point size = SessionReplayRecorder.screenSizePx(context);
+            frame.measure(View.MeasureSpec.makeMeasureSpec(size.x, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(size.y, View.MeasureSpec.EXACTLY));
+            frame.layout(0, 0, size.x, size.y);
+            compose.root = root;
+            return frame;
+        });
+    }
+
+    private static List<Object> nodeOfKind(@NonNull List<List<Object>> nodes, int kind) {
+        for (List<Object> node : nodes) {
+            if ((int) node.get(2) == kind) {
+                return node;
+            }
+        }
+        Assert.fail("no node of kind " + kind + " in " + nodes);
+        return null;
+    }
+
+    @Test
+    public void captureFrame_recordsTheTextsFieldsTogglesButtonsAndImagesOfAComposeScreen() throws Exception {
+        FakeCompose compose = new FakeCompose();
+        FrameLayout screen = composeScreen(compose);
+        // bounds are in the window, where a view that is not in one counts as being at its corner
+        SessionReplayRecorder.ComposeElement label = compose.add(1, dp(16), dp(8), dp(120), dp(20));
+        label.text = "Plant list";
+        label.lineCount = 1;
+        label.lineHeight = dp(20);
+        label.fontWeight = 700;
+        SessionReplayRecorder.ComposeElement field = compose.add(2, dp(26), dp(60), dp(200), dp(48));
+        field.editable = true;
+        field.typedLength = 5;
+        SessionReplayRecorder.ComposeElement secret = compose.add(3, dp(26), dp(120), dp(200), dp(49));
+        secret.editable = true;
+        secret.secret = true;
+        secret.typedLength = 14;
+        SessionReplayRecorder.ComposeElement box = compose.add(4, dp(26), dp(180), dp(24), dp(24));
+        box.role = "Checkbox";
+        box.checked = true;
+        SessionReplayRecorder.ComposeElement button = compose.add(5, dp(26), dp(220), dp(140), dp(40));
+        button.role = "Button";
+        SessionReplayRecorder.ComposeElement icon = compose.add(6, dp(26), dp(280), dp(25), dp(25));
+        icon.role = "Image";
+        compose.add(7, 0, 0, dp(300), dp(400));
+
+        SessionReplayRecorder recorder = new SessionReplayRecorder();
+        recorder.composeSource = compose;
+        List<List<Object>> nodes = read(recorder, screen);
+
+        List<Object> root = nodeOfSize(nodes, SessionReplayRecorder.KIND_SURFACE, 300, 400);
+        List<Object> text = nodeOfKind(nodes, SessionReplayRecorder.KIND_TEXT);
+        Assert.assertEquals("Plant list", text.get(8));
+        Assert.assertEquals(root.get(0), text.get(1));
+        Assert.assertEquals(16, text.get(3));
+        Assert.assertEquals(8, text.get(4));
+        @SuppressWarnings("unchecked") List<String> textStyle = (List<String>) text.get(7);
+        // the size of the font is taken from the height of a line when the font size is not known
+        Assert.assertTrue(textStyle.get(4), textStyle.get(4).startsWith("15"));
+        Assert.assertEquals("700", textStyle.get(5));
+
+        List<String> texts = textsOf(nodes);
+        Assert.assertTrue(texts.toString(), texts.contains("*****"));
+        Assert.assertTrue(texts.toString(), texts.contains("********"));
+        Assert.assertEquals(SessionReplayRecorder.FLAG_FIELD | SessionReplayRecorder.FLAG_CHECKED, nodeOfSize(nodes, SessionReplayRecorder.KIND_FIELD, 24, 24).get(9));
+        nodeOfSize(nodes, SessionReplayRecorder.KIND_BUTTON, 140, 40);
+        nodeOfSize(nodes, SessionReplayRecorder.KIND_IMAGE, 25, 25);
+        // the element that shows nothing the recorder knows is left out: the root, three fields, and one each of the rest
+        Assert.assertEquals(8, nodes.size());
+    }
+
+    @Test
+    public void composeReader_readsTheFontSizeFromWhatATextStyleSaysOfItself() {
+        Assert.assertEquals(16f, SessionReplayComposeReader.fontSizeSp("TextStyle(color=Color(0.0, 0.0, 0.0, 1.0, sRGB), fontSize=16.0.sp, fontWeight=null, lineHeight=24.0.sp)"), 0.001f);
+        Assert.assertEquals(0f, SessionReplayComposeReader.fontSizeSp("TextStyle(color=Unspecified, fontSize=Unspecified, lineHeight=24.0.sp)"), 0.001f);
+        Assert.assertEquals(0f, SessionReplayComposeReader.fontSizeSp("TextStyle(fontSize=1.5.em)"), 0.001f);
+        Assert.assertEquals(0f, SessionReplayComposeReader.fontSizeSp(""), 0.001f);
+    }
+
+    @Test
+    public void captureFrame_masksTheTextsOfAComposeScreenWhenAskedTo() throws Exception {
+        FakeCompose compose = new FakeCompose();
+        FrameLayout screen = composeScreen(compose);
+        compose.add(1, dp(26), dp(28), dp(120), dp(20)).text = "Plant list";
+
+        SessionReplayRecorder recorder = new SessionReplayRecorder();
+        recorder.composeSource = compose;
+        recorder.maskAllText = true;
+        List<String> texts = textsOf(read(recorder, screen));
+
+        Assert.assertFalse(texts.toString(), texts.contains("Plant list"));
+        Assert.assertTrue(texts.toString(), texts.contains("***** ****"));
+    }
+
+    @Test
+    public void captureFrame_readsAComposeScreenAgainOnlyAfterItsWindowWasDrawn() throws Exception {
+        FakeCompose compose = new FakeCompose();
+        FrameLayout screen = composeScreen(compose);
+        compose.add(1, dp(26), dp(28), dp(120), dp(20)).text = "Plant list";
+        SessionReplayRecorder recorder = new SessionReplayRecorder();
+        recorder.composeSource = compose;
+        List<View> roots = Collections.singletonList((View) screen);
+
+        Assert.assertNotNull(callOnMain(() -> recorder.captureFrame(roots, true, 1000L)));
+        Assert.assertNull(callOnMain(() -> recorder.captureFrame(roots, false, 1250L)));
+        Assert.assertEquals(1, compose.reads);
+
+        compose.elements.clear();
+        compose.add(1, dp(26), dp(28), dp(120), dp(20)).text = "My garden";
+        Assert.assertNull(callOnMain(() -> recorder.captureFrame(roots, false, 1500L)));
+        callOnMain(() -> {
+            compose.root.getViewTreeObserver().dispatchOnDraw();
+            return null;
+        });
+        @SuppressWarnings("unchecked")
+        List<Object> frame = callOnMain(() -> recorder.captureFrame(roots, false, 1750L));
+        Assert.assertNotNull(frame);
+        Assert.assertEquals(2, compose.reads);
+        @SuppressWarnings("unchecked") List<List<Object>> changed = (List<List<Object>>) frame.get(4);
+        Assert.assertEquals(Collections.singletonList("My garden"), textsOf(changed));
+    }
+
+    @Test
+    public void captureFrame_recordsAComposeScreenThatCannotBeReadAsOneBlockedBox() throws Exception {
+        FakeCompose compose = new FakeCompose();
+        compose.broken = true;
+        FrameLayout screen = composeScreen(compose);
+        SessionReplayRecorder recorder = new SessionReplayRecorder();
+        recorder.composeSource = compose;
+        List<View> roots = Collections.singletonList((View) screen);
+
+        @SuppressWarnings("unchecked")
+        List<Object> frame = callOnMain(() -> recorder.captureFrame(roots, true, 1000L));
+        @SuppressWarnings("unchecked") List<List<Object>> nodes = (List<List<Object>>) frame.get(4);
+        nodeOfSize(nodes, SessionReplayRecorder.KIND_BLOCKED, 300, 400);
+        callOnMain(() -> recorder.captureFrame(roots, true, 1250L));
+        Assert.assertEquals(1, compose.reads);
+    }
+
     @Test
     public void captureFrame_recordsAWindowKeptOutOfScreenshotsAsOneBlockedBox() throws Exception {
         final ViewGroup screen = buildScreen();

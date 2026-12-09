@@ -25,6 +25,7 @@ import android.view.TextureView;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
+import android.view.ViewTreeObserver;
 import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.webkit.WebView;
@@ -105,9 +106,17 @@ final class SessionReplayRecorder {
     private static final int MARK_MASKED = 1;
     private static final int MARK_BLOCKED = 2;
 
+    /** A read of a Compose screen that takes longer than this is done less often, and twice as long still less */
+    private static final float COMPOSE_SLOW_READ_MS = 8f;
+    private static final long COMPOSE_SLOW_READ_PAUSE_MS = 500;
+    private static final String COMPOSE_TEXT_COLOR = "rgb(32, 33, 36)";
+    /** The share of the height of a line the font takes, for a text whose font size is not known */
+    private static final float COMPOSE_FONT_SIZE_OF_LINE = 0.75f;
+
     private static final List<String> NO_PAINT_STYLE = Collections.unmodifiableList(Arrays.asList("", "", "", "", "", "", "", "", "1", "", ""));
     private static final String[] MEDIA_CLASS_NAMES = { "MapView", "PlayerView", "CameraView", "PreviewView" };
-    private static final String[] FOREIGN_TOOLKIT_CLASS_NAMES = { "ComposeView", "FlutterView", "FlutterSurfaceView", "FlutterTextureView" };
+    private static final String[] COMPOSE_CLASS_NAMES = { "ComposeView" };
+    private static final String[] FOREIGN_TOOLKIT_CLASS_NAMES = { "FlutterView", "FlutterSurfaceView", "FlutterTextureView" };
     private static final String[] SCROLL_CLASS_NAMES = { "RecyclerView", "NestedScrollView", "ViewPager", "ViewPager2" };
     private static final String[] CHIP_CLASS_NAMES = { "Chip" };
     private static final String[] SWITCH_CLASS_NAMES = { "Switch" };
@@ -127,11 +136,15 @@ final class SessionReplayRecorder {
     private final Map<Class<?>, Method[]> paintMethods = new HashMap<>();
     private final Object keyboardKey = new Object();
     private final int[] location = new int[2];
+    private final int[] composeLocation = new int[2];
+    private final Map<View, ComposeState> composeStates = new WeakHashMap<>();
+    @Nullable ComposeSource composeSource = loadComposeSource();
     private int nextId = 1;
     private Map<Integer, List<Object>> lastScene;
     private List<Integer> lastOrder;
     private double captureMs;
     private float density = 1f;
+    private float scaledDensity = 1f;
 
     /** What a drawable paints behind a view, as far as it can be read */
     private static final class Paint {
@@ -141,6 +154,85 @@ final class SessionReplayRecorder {
         boolean hasBorder;
         int borderColor;
         float borderWidth;
+    }
+
+    /** What one node of a Compose screen shows, with nothing of Compose in it. Its bounds are pixels in the window. */
+    static final class ComposeElement {
+        int id;
+        float left;
+        float top;
+        float right;
+        float bottom;
+        @Nullable String text;
+        boolean editable;
+        int typedLength;
+        boolean secret;
+        @Nullable String role;
+        @Nullable Boolean checked;
+        @Nullable Boolean selected;
+        int lineCount;
+        float lineHeight;
+        float fontSizeSp;
+        int fontWeight;
+    }
+
+    /** Where the nodes of a Compose screen come from: {@link SessionReplayComposeReader} in an app that has Compose */
+    interface ComposeSource {
+        boolean isRoot(@NonNull View view);
+
+        void read(@NonNull View root, @NonNull List<ComposeElement> elements, int limit);
+    }
+
+    /** What is kept of a Compose view between frames, so that it is read again only after its window was drawn */
+    private static final class ComposeState implements ViewTreeObserver.OnDrawListener, View.OnAttachStateChangeListener {
+        boolean drawn = true;
+        boolean failed;
+        long readAfter;
+        @Nullable List<ComposeElement> elements;
+        Map<Integer, Integer> ids = new HashMap<>();
+
+        void watch(@NonNull View root) {
+            root.addOnAttachStateChangeListener(this);
+            onViewAttachedToWindow(root);
+        }
+
+        @Override public void onDraw() {
+            drawn = true;
+        }
+
+        @Override public void onViewAttachedToWindow(@NonNull View view) {
+            drawn = true;
+            try {
+                ViewTreeObserver observer = view.getViewTreeObserver();
+                if (observer.isAlive()) {
+                    observer.removeOnDrawListener(this);
+                    observer.addOnDrawListener(this);
+                }
+            } catch (RuntimeException e) {
+                // a view whose window cannot be watched is read once and stays as it was read
+                drawn = true;
+            }
+        }
+
+        @Override public void onViewDetachedFromWindow(@NonNull View view) {
+            try {
+                ViewTreeObserver observer = view.getViewTreeObserver();
+                if (observer.isAlive()) {
+                    observer.removeOnDrawListener(this);
+                }
+            } catch (RuntimeException e) {
+                // the observer of a window that is gone needs no cleaning
+            }
+        }
+    }
+
+    @Nullable private static ComposeSource loadComposeSource() {
+        try {
+            return new SessionReplayComposeReader();
+        } catch (LinkageError | RuntimeException e) {
+            // the app has no Compose
+            return null;
+        }
     }
 
     // Marking views
@@ -234,6 +326,7 @@ final class SessionReplayRecorder {
         long started = SystemClock.elapsedRealtimeNanos();
         Context context = roots.get(0).getContext();
         density = context.getResources().getDisplayMetrics().density;
+        scaledDensity = density * context.getResources().getConfiguration().fontScale;
         Point screenPx = screenSizePx(context);
 
         List<List<Object>> scene = new ArrayList<>();
@@ -489,7 +582,7 @@ final class SessionReplayRecorder {
         int kind = KIND_SURFACE;
         if (view instanceof WebView) {
             kind = KIND_FRAME;
-        } else if (classNameContains(viewClass, FOREIGN_TOOLKIT_CLASS_NAMES)) {
+        } else if (classNameContains(viewClass, FOREIGN_TOOLKIT_CLASS_NAMES) || (composeSource == null && classNameContains(viewClass, COMPOSE_CLASS_NAMES))) {
             // drawn by another UI toolkit, there are no views inside to read
             kind = KIND_BLOCKED;
         } else if (view instanceof SurfaceView || view instanceof TextureView || classNameContains(viewClass, MEDIA_CLASS_NAMES)) {
@@ -616,12 +709,13 @@ final class SessionReplayRecorder {
         Paint paint = new Paint();
         readPaint(view.getBackground(), view, paint, 0);
         applyBackgroundTint(view, paint);
+        boolean composeRoot = composeSource != null && (viewMarks & MARK_BLOCKED) == 0 && composeSource.isRoot(view);
 
         int special;
         if ((viewMarks & MARK_BLOCKED) != 0) {
             kind = KIND_BLOCKED;
             leaf = true;
-        } else if ((special = specialKindForView(view)) != KIND_SURFACE) {
+        } else if (!composeRoot && (special = specialKindForView(view)) != KIND_SURFACE) {
             kind = special;
             leaf = true;
         } else if (view instanceof EditText) {
@@ -723,7 +817,7 @@ final class SessionReplayRecorder {
         float alpha = view.getAlpha();
         boolean hasPaint = paint.hasColor || paint.hasBorder;
         boolean hasIcons = iconSource != null && kind != KIND_BLOCKED && hasCompoundDrawable(iconSource);
-        boolean emitted = kind != KIND_SURFACE || hasPaint || parentId == 0 || clips || alpha < 0.999f || splitText || hasIcons;
+        boolean emitted = kind != KIND_SURFACE || hasPaint || parentId == 0 || clips || alpha < 0.999f || splitText || hasIcons || composeRoot;
 
         int nodeId = parentId;
         float scrollX = view.getScrollX();
@@ -773,6 +867,9 @@ final class SessionReplayRecorder {
             }
             if (hasIcons) {
                 addCompoundIcons(iconSource, nodeId, width, height, scene);
+            }
+            if (composeRoot) {
+                addComposeNodes(view, nodeId, width, height, masked, scene);
             }
         }
 
@@ -881,6 +978,176 @@ final class SessionReplayRecorder {
             return room / 2;
         }
         return "right".equals(alignment) || "end".equals(alignment) ? room : 0;
+    }
+
+    // Compose
+
+    /**
+     * The nodes of a Compose view, read from its semantics tree: texts, fields, toggles, buttons and images with a role.
+     * What has no semantics, as a background or a picture without a description, is not there to be read. The tree is
+     * read again only after the window of the view was drawn, and less often when reading it takes long.
+     */
+    private void addComposeNodes(@NonNull View root, int parentId, float width, float height, boolean masked, @NonNull List<List<Object>> scene) {
+        ComposeState state = composeStates.get(root);
+        if (state == null) {
+            state = new ComposeState();
+            composeStates.put(root, state);
+            state.watch(root);
+        }
+
+        long now = SystemClock.uptimeMillis();
+        if (!state.failed && composeSource != null && (state.elements == null || (state.drawn && now >= state.readAfter))) {
+            state.drawn = false;
+            List<ComposeElement> elements = new ArrayList<>();
+            long started = SystemClock.elapsedRealtimeNanos();
+            try {
+                composeSource.read(root, elements, Math.max(0, MAX_NODES - scene.size()));
+                state.elements = elements;
+            } catch (RuntimeException | LinkageError e) {
+                // a Compose this reader cannot read stays the one box it was before
+                state.failed = true;
+                state.elements = null;
+            }
+            float tookMs = (SystemClock.elapsedRealtimeNanos() - started) / 1_000_000f;
+            state.readAfter = tookMs > COMPOSE_SLOW_READ_MS ? now + (tookMs > 2 * COMPOSE_SLOW_READ_MS ? 2 : 1) * COMPOSE_SLOW_READ_PAUSE_MS : 0;
+        }
+
+        if (state.elements == null) {
+            if (scene.size() < MAX_NODES) {
+                List<Object> node = new ArrayList<>(10);
+                node.add(nodeIdForObject(state));
+                node.add(parentId);
+                node.add(KIND_BLOCKED);
+                node.add(0);
+                node.add(0);
+                node.add(Math.round(width / density));
+                node.add(Math.round(height / density));
+                node.add(NO_PAINT_STYLE);
+                node.add(null);
+                node.add(0);
+                scene.add(node);
+            }
+            return;
+        }
+
+        root.getLocationInWindow(composeLocation);
+        Map<Integer, Integer> ids = new HashMap<>(state.elements.size() * 2);
+        for (ComposeElement element : state.elements) {
+            if (scene.size() >= MAX_NODES) {
+                break;
+            }
+            List<Object> node = ids.containsKey(element.id) ? null : composeNode(element, parentId, masked, composeLocation[0], composeLocation[1]);
+            if (node != null) {
+                Integer id = state.ids.get(element.id);
+                if (id == null) {
+                    id = nextId++;
+                }
+                node.set(NODE_ID, id);
+                ids.put(element.id, id);
+                scene.add(node);
+            }
+        }
+        state.ids = ids;
+    }
+
+    /** The node an element of a Compose screen is recorded as, null for one that shows nothing the recorder knows */
+    @Nullable private List<Object> composeNode(@NonNull ComposeElement element, int parentId, boolean masked, int originX, int originY) {
+        float width = element.right - element.left;
+        float height = element.bottom - element.top;
+        if (width <= 0 || height <= 0) {
+            return null;
+        }
+
+        int kind;
+        int flags = 0;
+        String text = null;
+        float fontSize = 0;
+        float nodeWidth = width;
+        Paint paint = new Paint();
+        boolean small = width <= 100 * density && height <= 64 * density;
+        boolean isToggle = element.checked != null || ("RadioButton".equals(element.role) && element.selected != null);
+        if (element.editable || element.secret) {
+            // what was typed is never read, only how long it is, and not even that for a secret
+            kind = KIND_FIELD;
+            flags = FLAG_FIELD | FLAG_CLIP;
+            paint.radius = 4 * density;
+            if (element.secret || element.typedLength > 0) {
+                text = placeholders(element.secret ? SECRET_MASK_LENGTH : Math.min(element.typedLength, MAX_TEXT));
+                flags |= FLAG_MASKED;
+                fontSize = 14 * density;
+            }
+        } else if (isToggle && small && (element.text == null || element.text.isEmpty())) {
+            kind = KIND_FIELD;
+            flags = FLAG_FIELD;
+            if (element.checked != null ? element.checked : element.selected) {
+                flags |= FLAG_CHECKED;
+            }
+            paint.radius = "Checkbox".equals(element.role) ? 3 * density : height / 2;
+        } else if (element.text != null && !element.text.isEmpty()) {
+            kind = KIND_TEXT;
+            text = cutText(element.text);
+            if (masked) {
+                text = maskedText(text);
+                flags |= FLAG_MASKED;
+            }
+            if (element.fontSizeSp > 0) {
+                fontSize = element.fontSizeSp * scaledDensity;
+            } else {
+                fontSize = element.lineHeight > 0 ? element.lineHeight * COMPOSE_FONT_SIZE_OF_LINE : Math.min(height * COMPOSE_FONT_SIZE_OF_LINE, 16 * density);
+            }
+            if (element.lineCount > 1) {
+                flags |= FLAG_CLIP;
+            } else {
+                nodeWidth += singleLineRoom(width);
+            }
+        } else if ("Image".equals(element.role)) {
+            kind = KIND_IMAGE;
+            if (width <= 48 * density && height <= 48 * density) {
+                // an icon is a light box, as the icons of views are
+                paint.hasColor = true;
+                paint.color = 0x808080 | (Math.round(255 * 0.35f) << 24);
+                paint.radius = Math.min(width, height) / 4;
+            }
+        } else if (element.role != null || isToggle) {
+            // a button, a tab or another control: its outline, with what it shows inside as nodes of their own
+            kind = KIND_BUTTON;
+            paint.hasBorder = true;
+            paint.borderColor = 0x808080 | (Math.round(255 * 0.4f) << 24);
+            paint.borderWidth = density;
+            paint.radius = Math.min(height / 2, 8 * density);
+        } else {
+            return null;
+        }
+
+        String border = "";
+        if (paint.hasBorder) {
+            border = pixels(paint.borderWidth) + " solid " + color(paint.borderColor, 1f);
+        }
+        List<String> style = new ArrayList<>(11);
+        style.add(paint.hasColor ? color(paint.color, 1f) : "");
+        style.add(text != null ? COMPOSE_TEXT_COLOR : "");
+        style.add(border);
+        style.add(paint.radius > 0 ? pixels(paint.radius) : "");
+        style.add(text != null ? pixels(fontSize) : "");
+        style.add(text != null ? String.valueOf(element.fontWeight >= 100 && element.fontWeight <= 900 ? element.fontWeight : 400) : "");
+        style.add(text != null ? "system-ui" : "");
+        style.add("");
+        style.add("1");
+        style.add("");
+        style.add(text != null && element.lineHeight > 0 ? pixels(element.lineHeight) : "");
+
+        List<Object> node = new ArrayList<>(10);
+        node.add(0);
+        node.add(parentId);
+        node.add(kind);
+        node.add(Math.round((element.left - originX) / density));
+        node.add(Math.round((element.top - originY) / density));
+        node.add(Math.round(nodeWidth / density));
+        node.add(Math.round(height / density));
+        node.add(style);
+        node.add(text);
+        node.add(flags);
+        return node;
     }
 
     private static boolean hasCompoundDrawable(@NonNull TextView view) {

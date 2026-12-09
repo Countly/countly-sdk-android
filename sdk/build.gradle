@@ -81,6 +81,9 @@ dependencies {
   implementation "androidx.annotation:annotation:${annotationVersion}"
   implementation "androidx.lifecycle:lifecycle-common:${lifecycleVersion}"
   implementation "androidx.lifecycle:lifecycle-process:${lifecycleVersion}"
+  // Compiled against only, for SessionReplayComposeReader, which reads the screens of an app that uses Compose. It is
+  // not a dependency of the SDK: the class is never loaded in an app without Compose.
+  compileOnly "androidx.compose.ui:ui:1.6.7"
 
   androidTestImplementation 'androidx.test:runner:1.7.0'
   androidTestImplementation 'androidx.test:rules:1.7.0'
