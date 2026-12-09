@@ -98,6 +98,9 @@ final class SessionReplayRecorder {
 
     private static final int SLOT_TEXT = 0;
     private static final int SLOT_TOGGLE = 1;
+    /** The first of four slots for the icons a text view draws next to its text, in the order left, top, right, bottom */
+    private static final int SLOT_ICON = 2;
+    private static final int SLOT_COUNT = SLOT_ICON + 4;
 
     private static final int MARK_MASKED = 1;
     private static final int MARK_BLOCKED = 2;
@@ -391,7 +394,7 @@ final class SessionReplayRecorder {
     private int extraNodeId(@NonNull View view, int slot) {
         int[] slots = extraIds.get(view);
         if (slots == null) {
-            slots = new int[2];
+            slots = new int[SLOT_COUNT];
             extraIds.put(view, slots);
         }
         if (slots[slot] == 0) {
@@ -605,6 +608,7 @@ final class SessionReplayRecorder {
         int flags = 0;
         String text = null;
         TextView textSource = null;
+        TextView iconSource = null;
         int textColor = 0;
         boolean leaf = false;
         boolean splitText = false;
@@ -622,6 +626,7 @@ final class SessionReplayRecorder {
             leaf = true;
         } else if (view instanceof EditText) {
             EditText field = (EditText) view;
+            iconSource = field;
             kind = KIND_FIELD;
             flags |= FLAG_FIELD | FLAG_CLIP;
             leaf = true;
@@ -647,6 +652,7 @@ final class SessionReplayRecorder {
             leaf = true;
         } else if (view instanceof TextView) {
             TextView label = (TextView) view;
+            iconSource = label;
             leaf = true;
             CharSequence shown = shownText(label);
             boolean hasText = shown != null && shown.length() > 0;
@@ -716,7 +722,8 @@ final class SessionReplayRecorder {
 
         float alpha = view.getAlpha();
         boolean hasPaint = paint.hasColor || paint.hasBorder;
-        boolean emitted = kind != KIND_SURFACE || hasPaint || parentId == 0 || clips || alpha < 0.999f || splitText;
+        boolean hasIcons = iconSource != null && kind != KIND_BLOCKED && hasCompoundDrawable(iconSource);
+        boolean emitted = kind != KIND_SURFACE || hasPaint || parentId == 0 || clips || alpha < 0.999f || splitText || hasIcons;
 
         int nodeId = parentId;
         float scrollX = view.getScrollX();
@@ -763,6 +770,9 @@ final class SessionReplayRecorder {
             }
             if (splitText) {
                 addTextInside(textSource, text, textColor, flags & FLAG_MASKED, nodeId, width, scene);
+            }
+            if (hasIcons) {
+                addCompoundIcons(iconSource, nodeId, width, height, scene);
             }
         }
 
@@ -871,6 +881,61 @@ final class SessionReplayRecorder {
             return room / 2;
         }
         return "right".equals(alignment) || "end".equals(alignment) ? room : 0;
+    }
+
+    private static boolean hasCompoundDrawable(@NonNull TextView view) {
+        for (Drawable drawable : view.getCompoundDrawables()) {
+            if (drawable != null && drawable.getBounds().width() > 0 && drawable.getBounds().height() > 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** The icons a text view draws beside its text, as light boxes where the view draws them */
+    private void addCompoundIcons(@NonNull TextView source, int parentId, float width, float height, @NonNull List<List<Object>> scene) {
+        Drawable[] drawables = source.getCompoundDrawables();
+        float verticalSpace = height - source.getCompoundPaddingTop() - source.getCompoundPaddingBottom();
+        float horizontalSpace = width - source.getCompoundPaddingLeft() - source.getCompoundPaddingRight();
+        for (int index = 0; index < drawables.length; index++) {
+            Drawable drawable = drawables[index];
+            if (drawable == null || scene.size() >= MAX_NODES) {
+                continue;
+            }
+            float iconWidth = drawable.getBounds().width();
+            float iconHeight = drawable.getBounds().height();
+            if (iconWidth <= 0 || iconHeight <= 0) {
+                continue;
+            }
+
+            float x;
+            float y;
+            if (index == 0 || index == 2) {
+                x = index == 0 ? source.getPaddingLeft() : width - source.getPaddingRight() - iconWidth;
+                y = source.getCompoundPaddingTop() + (verticalSpace - iconHeight) / 2;
+            } else {
+                x = source.getCompoundPaddingLeft() + (horizontalSpace - iconWidth) / 2;
+                y = index == 1 ? source.getPaddingTop() : height - source.getPaddingBottom() - iconHeight;
+            }
+
+            Paint paint = new Paint();
+            paint.hasColor = true;
+            paint.color = 0x808080 | (Math.round(255 * 0.35f) << 24);
+            paint.radius = Math.min(iconWidth, iconHeight) / 4;
+
+            List<Object> node = new ArrayList<>(10);
+            node.add(extraNodeId(source, SLOT_ICON + index));
+            node.add(parentId);
+            node.add(KIND_IMAGE);
+            node.add(Math.round(x / density));
+            node.add(Math.round(y / density));
+            node.add(Math.round(iconWidth / density));
+            node.add(Math.round(iconHeight / density));
+            node.add(style(paint, null, 0, 1f, 0));
+            node.add(null);
+            node.add(0);
+            scene.add(node);
+        }
     }
 
     /** The box or the switch of a checkbox, a radio button or a switch that has a label next to it */

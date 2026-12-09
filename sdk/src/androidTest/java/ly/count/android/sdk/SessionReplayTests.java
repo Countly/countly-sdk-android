@@ -2,6 +2,7 @@ package ly.count.android.sdk;
 
 import android.content.Context;
 import android.graphics.Point;
+import android.graphics.drawable.ColorDrawable;
 import android.text.InputType;
 import android.view.View;
 import android.view.ViewGroup;
@@ -449,6 +450,45 @@ public class SessionReplayTests {
         }
         Assert.assertTrue(hasBlocked);
         Assert.assertFalse(textsOf(nodes).contains("Your email"));
+    }
+
+    private int dp(int value) {
+        return Math.round(value * context.getResources().getDisplayMetrics().density);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Object> nodeOfSize(@NonNull List<List<Object>> nodes, int kind, int width, int height) {
+        for (List<Object> node : nodes) {
+            if ((int) node.get(2) == kind && (int) node.get(5) == width && (int) node.get(6) == height) {
+                return node;
+            }
+        }
+        Assert.fail("no node of kind " + kind + " and size " + width + "x" + height + " in " + nodes);
+        return null;
+    }
+
+    @Test
+    public void captureFrame_recordsTheIconOfATextViewThatHasNoText() throws Exception {
+        final FrameLayout screen = callOnMain(() -> {
+            FrameLayout frame = new FrameLayout(context);
+            TextView action = new TextView(context);
+            ColorDrawable icon = new ColorDrawable(0xFF0000FF);
+            icon.setBounds(0, 0, dp(24), dp(24));
+            action.setCompoundDrawables(icon, null, null, null);
+            action.setPadding(dp(12), 0, dp(12), 0);
+            frame.addView(action, new FrameLayout.LayoutParams(dp(48), dp(48)));
+            Point size = SessionReplayRecorder.screenSizePx(context);
+            frame.measure(View.MeasureSpec.makeMeasureSpec(size.x, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(size.y, View.MeasureSpec.EXACTLY));
+            frame.layout(0, 0, size.x, size.y);
+            return frame;
+        });
+
+        List<List<Object>> nodes = read(new SessionReplayRecorder(), screen);
+        List<Object> action = nodeOfSize(nodes, SessionReplayRecorder.KIND_SURFACE, 48, 48);
+        List<Object> icon = nodeOfSize(nodes, SessionReplayRecorder.KIND_IMAGE, 24, 24);
+        Assert.assertEquals(action.get(0), icon.get(1));
+        Assert.assertEquals(12, icon.get(3));
+        Assert.assertEquals(12, icon.get(4));
     }
 
     @Test
