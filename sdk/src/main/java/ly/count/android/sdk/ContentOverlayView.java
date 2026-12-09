@@ -9,6 +9,7 @@ import android.content.Intent;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
+import android.graphics.Point;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
@@ -438,18 +439,17 @@ class ContentOverlayView extends FrameLayout {
 
     @SuppressWarnings("deprecation")
     private WindowManager.LayoutParams createWindowParams(@NonNull Activity activity, @NonNull TransparentActivityConfig config) {
+        // The server places content within the area the SDK reported, which starts at these offsets.
         int adjustedX = config.x;
         int adjustedY = config.y;
 
-        if (config.useSafeArea) {
-            if (config.leftOffset > 0) {
-                adjustedX += config.leftOffset;
-                Log.d(Countly.TAG, "[ContentOverlayView] createWindowParams, adjusting x from [" + config.x + "] to [" + adjustedX + "] (leftOffset: " + config.leftOffset + ")");
-            }
-            if (config.topOffset > 0) {
-                adjustedY += config.topOffset;
-                Log.d(Countly.TAG, "[ContentOverlayView] createWindowParams, adjusting y from [" + config.y + "] to [" + adjustedY + "] (topOffset: " + config.topOffset + ")");
-            }
+        if (config.leftOffset > 0) {
+            adjustedX += config.leftOffset;
+            Log.d(Countly.TAG, "[ContentOverlayView] createWindowParams, adjusting x from [" + config.x + "] to [" + adjustedX + "] (leftOffset: " + config.leftOffset + ")");
+        }
+        if (config.topOffset > 0) {
+            adjustedY += config.topOffset;
+            Log.d(Countly.TAG, "[ContentOverlayView] createWindowParams, adjusting y from [" + config.y + "] to [" + adjustedY + "] (topOffset: " + config.topOffset + ")");
         }
 
         // FLAG_NOT_FOCUSABLE: overlay does NOT grab IME focus by default, so the
@@ -696,13 +696,19 @@ class ContentOverlayView extends FrameLayout {
         TransparentActivityConfig result = config.copy();
 
         if (!result.useSafeArea) {
-            final DisplayMetrics metrics = UtilsDevice.getDisplayMetrics(context);
+            // full screen content is laid out for the area the SDK reports, which leaves out the display cutout
+            final Point origin = new Point();
+            final DisplayMetrics metrics = UtilsDevice.getDisplayMetrics(context, origin);
+            result.leftOffset = origin.x;
+            result.topOffset = origin.y;
             if (result.width < 1) {
                 result.width = metrics.widthPixels;
             }
             if (result.height < 1) {
                 result.height = metrics.heightPixels;
             }
+            result.width = reachAreaEnd(Math.max(result.x, 0), result.width, metrics.widthPixels, metrics.density);
+            result.height = reachAreaEnd(Math.max(result.y, 0), result.height, metrics.heightPixels, metrics.density);
         } else {
             // Clamp dimensions on the copy so content doesn't exceed the safe area.
             // This must be done here (not on the original configs) because SafeAreaCalculator
@@ -718,6 +724,9 @@ class ContentOverlayView extends FrameLayout {
             if (result.height > safeHeight) {
                 result.height = safeHeight;
             }
+            float density = context.getResources().getDisplayMetrics().density;
+            result.width = reachAreaEnd(Math.max(result.x, 0), result.width, safeWidth, density);
+            result.height = reachAreaEnd(Math.max(result.y, 0), result.height, safeHeight, density);
         }
 
         if (result.x < 1) {
@@ -728,6 +737,21 @@ class ContentOverlayView extends FrameLayout {
         }
 
         return result;
+    }
+
+    /**
+     * Stretches a window that ends within one dp, rounded up, of the end of the reported area to that end. The
+     * SDK reports the area in whole dp, rounded down, so a window the server sizes to the area's end
+     * falls up to a dp short of it and would leave a strip of the screen uncovered.
+     * @param start where the window starts in the area, in pixels
+     * @param length the window's length, in pixels
+     * @param areaLength the area's length, in pixels
+     * @param density the display density
+     * @return the length to use, in pixels
+     */
+    private static int reachAreaEnd(int start, int length, int areaLength, float density) {
+        int gap = areaLength - (start + length);
+        return gap > 0 && gap <= Math.ceil(density) ? areaLength - start : length;
     }
 
     /**
