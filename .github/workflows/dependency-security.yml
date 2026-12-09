@@ -63,7 +63,9 @@ jobs:
           distribution: 'corretto'
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-provider: basic
 
       # The Android Gradle Plugin cannot configure the projects without an SDK present.
       - name: Set up Android SDK
@@ -247,7 +249,7 @@ jobs:
       - name: Use the Maven Central mirror
         run: mkdir -p ~/.gradle/init.d && cp .github/scripts/maven-mirror.init.gradle ~/.gradle/init.d/
       - name: Fail the PR on newly introduced vulnerable dependencies
-        uses: actions/dependency-review-action@2031cfc080254a8a887f58cffee85186f0e49e48 # v4.9.0
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           fail-on-severity: ${{ env.SEVERITY_THRESHOLD }}
           # The osv-scan job owns the single PR comment. A second bot comment here just
