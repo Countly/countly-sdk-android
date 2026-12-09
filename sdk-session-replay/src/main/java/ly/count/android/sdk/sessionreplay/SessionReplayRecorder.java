@@ -51,6 +51,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.WeakHashMap;
+import ly.count.android.sdk.sessionreplay.internal.ContentReader;
+import ly.count.android.sdk.sessionreplay.internal.ContentReaders;
+import ly.count.android.sdk.sessionreplay.internal.ContentScene;
+import ly.count.android.sdk.sessionreplay.internal.TextLook;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -94,6 +98,7 @@ final class SessionReplayRecorder {
 
     private static final int NODE_ID = 0;
     private static final int NODE_PARENT = 1;
+    private static final int NODE_KIND = 2;
     private static final int NODE_STYLE = 7;
 
     private static final int SLOT_TEXT = 0;
@@ -105,7 +110,7 @@ final class SessionReplayRecorder {
     private static final int MARK_MASKED = 1;
     private static final int MARK_BLOCKED = 2;
 
-    private static final List<String> NO_PAINT_STYLE = Collections.unmodifiableList(Arrays.asList("", "", "", "", "", "", "", "", "1", "", ""));
+    static final List<String> NO_PAINT_STYLE = Collections.unmodifiableList(Arrays.asList("", "", "", "", "", "", "", "", "1", "", ""));
     private static final String[] MEDIA_CLASS_NAMES = { "MapView", "PlayerView", "CameraView", "PreviewView" };
     private static final String[] FOREIGN_TOOLKIT_CLASS_NAMES = { "ComposeView", "FlutterView", "FlutterSurfaceView", "FlutterTextureView" };
     private static final String[] SCROLL_CLASS_NAMES = { "RecyclerView", "NestedScrollView", "ViewPager", "ViewPager2" };
@@ -122,16 +127,17 @@ final class SessionReplayRecorder {
 
     private final Map<Object, Integer> ids = new WeakHashMap<>();
     private final Map<View, int[]> extraIds = new WeakHashMap<>();
+    final Map<View, Map<Integer, Integer>> readerIds = new WeakHashMap<>();
     private final Map<Class<?>, Integer> specialKinds = new HashMap<>();
     private final Map<Class<?>, Boolean> scrollClasses = new HashMap<>();
     private final Map<Class<?>, Method[]> paintMethods = new HashMap<>();
     private final Object keyboardKey = new Object();
     private final int[] location = new int[2];
-    private int nextId = 1;
+    int nextId = 1;
     private Map<Integer, List<Object>> lastScene;
     private List<Integer> lastOrder;
     private double captureMs;
-    private float density = 1f;
+    float density = 1f;
 
     /** What a drawable paints behind a view, as far as it can be read */
     private static final class Paint {
@@ -207,7 +213,8 @@ final class SessionReplayRecorder {
             if (++checked > MAX_LABEL_CHECK_VIEWS) {
                 return true;
             }
-            if (marksOf(current) != 0 || current instanceof EditText || (current instanceof TextView && isSecretField((TextView) current))) {
+            if (marksOf(current) != 0 || current instanceof EditText || (current instanceof TextView && isSecretField((TextView) current))
+                || ContentReaders.readerFor(current.getClass()) != null) {
                 return true;
             }
             if (current instanceof ViewGroup) {
@@ -582,7 +589,7 @@ final class SessionReplayRecorder {
         return text.subSequence(0, end).toString();
     }
 
-    @NonNull private static String placeholders(int count) {
+    @NonNull static String placeholders(int count) {
         char[] stars = new char[count];
         Arrays.fill(stars, '*');
         return new String(stars);
@@ -603,7 +610,7 @@ final class SessionReplayRecorder {
         return String.format(Locale.US, "rgba(%d, %d, %d, %.2f)", red, green, blue, alpha);
     }
 
-    @NonNull private String pixels(float valuePx) {
+    @NonNull String pixels(float valuePx) {
         float value = Math.round(valuePx / density * 100) / 100f;
         if (value == Math.round(value)) {
             return Math.round(value) + "px";
@@ -653,9 +660,14 @@ final class SessionReplayRecorder {
         applyBackgroundTint(view, paint);
 
         int special;
+        ContentReader reader = (viewMarks & MARK_BLOCKED) != 0 ? null : ContentReaders.readerFor(view.getClass());
         if ((viewMarks & MARK_BLOCKED) != 0) {
             kind = KIND_BLOCKED;
             leaf = true;
+        } else if (reader != null) {
+            // drawn by another UI toolkit, whose reader adds what the view shows below the view's node
+            leaf = true;
+            flags |= FLAG_CLIP;
         } else if ((special = specialKindForView(view)) != KIND_SURFACE) {
             kind = special;
             leaf = true;
@@ -809,6 +821,9 @@ final class SessionReplayRecorder {
             if (hasIcons) {
                 addCompoundIcons(iconSource, nodeId, width, height, scene);
             }
+            if (reader != null) {
+                readContent(reader, view, node, masked, scene);
+            }
         }
 
         if (leaf || !(view instanceof ViewGroup)) {
@@ -829,6 +844,170 @@ final class SessionReplayRecorder {
             if (child != null) {
                 visit(child, nodeId, childOffsetX, childOffsetY, childClip, masked, scene);
             }
+        }
+    }
+
+    /**
+     * Lets a reader of another UI toolkit add what a view shows below the view's node. When the reader fails, what it
+     * added is dropped and the view is recorded as one empty box, as it is without a reader.
+     */
+    private void readContent(@NonNull ContentReader reader, @NonNull View view, @NonNull List<Object> viewNode, boolean masked, @NonNull List<List<Object>> scene) {
+        int before = scene.size();
+        ReaderScene readerScene = new ReaderScene(view, (Integer) viewNode.get(NODE_ID), masked, scene);
+        try {
+            reader.read(view, readerScene);
+            readerIds.put(view, readerScene.keptIds);
+        } catch (RuntimeException e) {
+            scene.subList(before, scene.size()).clear();
+            viewNode.set(NODE_KIND, KIND_BLOCKED);
+        }
+    }
+
+    /** Where a {@link ContentReader} adds what a view shows, under the rules every other view is read by */
+    private final class ReaderScene implements ContentScene {
+        @NonNull private final List<List<Object>> scene;
+        @NonNull private final Map<Integer, Integer> earlierIds;
+        @NonNull final Map<Integer, Integer> keptIds = new HashMap<>();
+        @NonNull private final Map<Integer, RectF> boundsOfNode = new HashMap<>();
+        private final int viewNodeId;
+        private final boolean masksText;
+
+        ReaderScene(@NonNull View view, int viewNodeId, boolean masksText, @NonNull List<List<Object>> scene) {
+            Map<Integer, Integer> earlier = readerIds.get(view);
+            this.earlierIds = earlier != null ? earlier : Collections.<Integer, Integer>emptyMap();
+            this.viewNodeId = viewNodeId;
+            this.masksText = masksText;
+            this.scene = scene;
+            boundsOfNode.put(viewNodeId, new RectF());
+        }
+
+        @Override public boolean isFull() {
+            return scene.size() >= MAX_NODES;
+        }
+
+        /**
+         * The node of an element: the one it had in the read before, so that an element that did not change is not sent
+         * again, or a new one.
+         */
+        private int idOf(int key) {
+            Integer id = keptIds.get(key);
+            if (id == null) {
+                id = earlierIds.get(key);
+                if (id == null) {
+                    id = nextId++;
+                }
+                keptIds.put(key, id);
+            }
+            return id;
+        }
+
+        /**
+         * Adds a node of the reader, placed relative to its parent.
+         *
+         * @return the node, or null when the scene is full or the parent is not a node of this read
+         */
+        @Nullable private List<Object> add(int key, int parent, int kind, @NonNull RectF bounds, @NonNull List<String> style, @Nullable String text, int flags) {
+            int parentId = parent == VIEW ? viewNodeId : parent;
+            RectF parentBounds = boundsOfNode.get(parentId);
+            if (isFull() || parentBounds == null || bounds.width() <= 0 || bounds.height() <= 0) {
+                return null;
+            }
+            int id = idOf(key);
+            boundsOfNode.put(id, new RectF(bounds));
+
+            List<Object> node = new ArrayList<>(11);
+            node.add(id);
+            node.add(parentId);
+            node.add(kind);
+            node.add(Math.round((bounds.left - parentBounds.left) / density));
+            node.add(Math.round((bounds.top - parentBounds.top) / density));
+            node.add(Math.round(bounds.width() / density));
+            node.add(Math.round(bounds.height() / density));
+            node.add(style);
+            node.add(text);
+            node.add(flags);
+            if (kind == KIND_SCROLL) {
+                // the reader places what is inside where it is shown, so the content counts as not scrolled
+                node.add(new ScrollOffset(0, 0));
+            }
+            scene.add(node);
+            return node;
+        }
+
+        /** The node a box was added as, or the parent when it was left out */
+        private int idOrParent(@Nullable List<Object> node, int parent) {
+            return node != null ? (Integer) node.get(NODE_ID) : parent;
+        }
+
+        @Override public int addContainer(int key, int parent, @NonNull RectF bounds, boolean clips) {
+            return idOrParent(add(key, parent, KIND_SURFACE, bounds, NO_PAINT_STYLE, null, clips ? FLAG_CLIP : 0), parent);
+        }
+
+        @Override public int addButton(int key, int parent, @NonNull RectF bounds) {
+            return idOrParent(add(key, parent, KIND_BUTTON, bounds, NO_PAINT_STYLE, null, 0), parent);
+        }
+
+        @Override public int addScroll(int key, int parent, @NonNull RectF bounds) {
+            return idOrParent(add(key, parent, KIND_SCROLL, bounds, NO_PAINT_STYLE, null, FLAG_CLIP), parent);
+        }
+
+        @Override public void addImage(int key, int parent, @NonNull RectF bounds) {
+            add(key, parent, KIND_IMAGE, bounds, NO_PAINT_STYLE, null, 0);
+        }
+
+        @Override public void addBlocked(int key, int parent, @NonNull RectF bounds) {
+            add(key, parent, KIND_BLOCKED, bounds, NO_PAINT_STYLE, null, 0);
+        }
+
+        @Override public void addText(int key, int parent, @NonNull RectF bounds, @NonNull CharSequence text, boolean masked, @Nullable TextLook look) {
+            if (text.length() == 0) {
+                return;
+            }
+            boolean hidden = masked || masksText;
+            String shown = hidden ? maskedText(cutText(text)) : cutText(text);
+            boolean singleLine = look != null && look.isSingleLine();
+            RectF placed = new RectF(bounds);
+            if (singleLine) {
+                // the same room a text view on one line gets, so that the player does not break the text
+                float room = singleLineRoom(placed.width());
+                placed.left -= roomBefore(look.getAlignment(), room);
+                placed.right = placed.left + bounds.width() + room;
+            }
+            add(key, parent, KIND_TEXT, placed, lookStyle(look), shown, (singleLine ? 0 : FLAG_CLIP) | (hidden ? FLAG_MASKED : 0));
+        }
+
+        @Override public int addField(int key, int parent, @NonNull RectF bounds, int typedLength, boolean secret, @Nullable TextLook look) {
+            String typed = null;
+            int flags = FLAG_FIELD | FLAG_CLIP;
+            if (secret || typedLength > 0) {
+                typed = placeholders(secret ? SECRET_MASK_LENGTH : Math.min(typedLength, MAX_TEXT));
+                flags |= FLAG_MASKED;
+            }
+            return idOrParent(add(key, parent, KIND_FIELD, bounds, lookStyle(look), typed, flags), parent);
+        }
+
+        @Override public void addToggle(int key, int parent, @NonNull RectF bounds, boolean checked) {
+            add(key, parent, KIND_FIELD, bounds, NO_PAINT_STYLE, null, FLAG_FIELD | (checked ? FLAG_CHECKED : 0));
+        }
+
+        /** The style of a node with a text a reader read, with no colors, which a reader can not read */
+        @NonNull private List<String> lookStyle(@Nullable TextLook look) {
+            if (look == null) {
+                return NO_PAINT_STYLE;
+            }
+            List<String> style = new ArrayList<>(11);
+            style.add("");
+            style.add("");
+            style.add("");
+            style.add("");
+            style.add(pixels(look.getSizePx()));
+            style.add(String.valueOf(look.getWeight()));
+            style.add(look.getFamily());
+            style.add(look.getAlignment());
+            style.add("1");
+            style.add("");
+            style.add(pixels(look.getLineHeightPx()));
+            return style;
         }
     }
 
@@ -905,13 +1084,17 @@ final class SessionReplayRecorder {
      * The room a text on one line gets besides its measured width. The player draws it in another font, in which the
      * same text can be wider, and would otherwise break it into two lines.
      */
-    private float singleLineRoom(float width) {
+    float singleLineRoom(float width) {
         return width * 0.15f + 4 * density;
     }
 
     /** How much of the room of a text on one line goes before it, so that it stays where its alignment puts it */
     private static float roomBefore(@NonNull TextView view, float room) {
-        String alignment = alignment(view);
+        return roomBefore(alignment(view), room);
+    }
+
+    /** How much of the room of a text on one line goes before it, for the alignment the player reads */
+    static float roomBefore(@NonNull String alignment, float room) {
         if ("center".equals(alignment)) {
             return room / 2;
         }
