@@ -1,4 +1,4 @@
-package ly.count.android.sdk;
+package ly.count.android.sdk.sessionreplay;
 
 import android.content.Context;
 import android.graphics.Point;
@@ -29,6 +29,8 @@ import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import ly.count.android.sdk.ModuleLog;
+import ly.count.android.sdk.internal.SessionReplayHost;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.After;
@@ -232,16 +234,16 @@ public class SessionReplayTests {
         final CountDownLatch started = new CountDownLatch(1);
         volatile boolean cancelled;
 
+        @NonNull @Override public Context context() {
+            return InstrumentationRegistry.getInstrumentation().getTargetContext();
+        }
+
         @Override public boolean isRecordingAllowed() {
             return true;
         }
 
         @Nullable @Override public JSONObject behaviorSettings() {
             return null;
-        }
-
-        @NonNull @Override public List<View> windowRoots() {
-            return Collections.emptyList();
         }
 
         @NonNull @Override public String currentViewName() {
@@ -251,7 +253,7 @@ public class SessionReplayTests {
         @Override public void recordEvent(@NonNull String key, @NonNull Map<String, Object> segmentation, long timestampMs) {
         }
 
-        @Override public void onStreamChanged(@Nullable String stream) {
+        @Override public void setRecordingStream(@Nullable String stream) {
         }
 
         @NonNull @Override public JSONObject recordingInfo() {
@@ -323,10 +325,23 @@ public class SessionReplayTests {
             };
         }
 
-        @Override public void logDebug(@NonNull String message) {
+        @NonNull @Override public File storageDirectory() {
+            return new File(context().getCacheDir(), "session_replay_tests_host");
         }
 
-        @Override public void logWarning(@NonNull String message) {
+        @NonNull @Override public ModuleLog log() {
+            return new ModuleLog();
+        }
+    }
+
+    /** Shows no window */
+    private static final class FakeScreens implements ScreenSource {
+        @NonNull @Override public List<View> windowRoots() {
+            return Collections.emptyList();
+        }
+
+        @NonNull @Override public String currentViewName() {
+            return "";
         }
     }
 
@@ -371,7 +386,7 @@ public class SessionReplayTests {
             column.addView(label);
 
             EditText name = new EditText(context);
-            name.setText("Pinar Genc");
+            name.setText("Jane Smith");
             column.addView(name);
 
             EditText secret = new EditText(context);
@@ -411,7 +426,7 @@ public class SessionReplayTests {
         Assert.assertTrue(texts.toString(), texts.contains("********"));
         Assert.assertTrue(texts.toString(), texts.contains("Your email"));
         for (String text : texts) {
-            Assert.assertFalse(text, text.contains("Pinar"));
+            Assert.assertFalse(text, text.contains("Jane"));
             Assert.assertFalse(text, text.contains("hunter"));
         }
     }
@@ -755,7 +770,7 @@ public class SessionReplayTests {
 
     @Test
     public void sendRecording_offTheMainThreadHandsOverTheIdAtOnceAndRecordsUnderIt() throws Exception {
-        final SessionReplayController controller = new SessionReplayController(context, new FakeHost(), directory, false);
+        final SessionReplayController controller = new SessionReplayController(context, new FakeHost(), new FakeScreens(), directory, false);
         try {
             Assert.assertNull(controller.sendRecording("reason"));
 
@@ -790,59 +805,5 @@ public class SessionReplayTests {
         java.lang.reflect.Field field = target.getClass().getDeclaredField(name);
         field.setAccessible(true);
         return field.get(target);
-    }
-
-    // The settings of the server
-
-    @Test
-    public void serverSettings_numbersOutOfTheirRangeAreDropped() throws Exception {
-        Countly countly = new Countly();
-        try {
-            countly.init(new CountlyConfig(context, "appkey", "http://test.count.ly").setDeviceId("1234").setLoggingEnabled(true));
-            JSONObject settings = new JSONObject("{\"rec_sr\":1.5,\"rec_w\":1000000,\"rec_a\":601,\"rec_md\":9,\"rec_mb\":99999,\"rec_pd\":0}");
-            JSONObject atTheEdges = new JSONObject("{\"rec_sr\":0,\"rec_w\":5,\"rec_a\":0,\"rec_md\":3600,\"rec_mb\":50000000,\"rec_pd\":1000}");
-
-            JSONObject outside = new JSONObject().put("v", 1).put("t", 1).put("c", settings);
-            Assert.assertTrue(countly.moduleConfiguration.validateServerConfig(outside));
-            Assert.assertEquals(0, outside.getJSONObject("c").length());
-
-            JSONObject inside = new JSONObject().put("v", 1).put("t", 1).put("c", atTheEdges);
-            Assert.assertTrue(countly.moduleConfiguration.validateServerConfig(inside));
-            Assert.assertEquals(6, inside.getJSONObject("c").length());
-        } finally {
-            countly.halt();
-        }
-    }
-
-    // The interface of the SDK
-
-    @Test
-    public void sessionReplayInterface_ignoresCallsWhenReplayIsNotEnabled() {
-        Countly countly = new Countly();
-        try {
-            CountlyConfig config = new CountlyConfig(context, "appkey", "http://test.count.ly").setDeviceId("1234").setLoggingEnabled(true);
-            countly.init(config);
-
-            ModuleSessionReplay.SessionReplay replay = countly.sessionReplay();
-            Assert.assertNotNull(replay);
-            replay.start();
-            replay.stop();
-            replay.maskView(null);
-            Assert.assertNull(replay.sendRecording("reason"));
-            Assert.assertNull(countly.moduleSessionReplay.controller);
-        } finally {
-            countly.halt();
-        }
-    }
-
-    @Test
-    public void sessionReplayInterface_isNotAvailableBeforeInit() {
-        Assert.assertNull(new Countly().sessionReplay());
-    }
-
-    @Test
-    public void consent_sessionReplayIsAFeatureOfItsOwn() {
-        Assert.assertEquals("session_replay", Countly.CountlyFeatureNames.sessionReplay);
-        Assert.assertTrue(Arrays.asList(ModuleConsent.validFeatureNames).contains(Countly.CountlyFeatureNames.sessionReplay));
     }
 }

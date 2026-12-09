@@ -1,4 +1,4 @@
-package ly.count.android.sdk;
+package ly.count.android.sdk.sessionreplay;
 
 import android.app.Activity;
 import android.content.Context;
@@ -38,6 +38,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.regex.Pattern;
 import java.util.zip.GZIPOutputStream;
+import ly.count.android.sdk.internal.SessionReplayHost;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -204,6 +205,7 @@ final class SessionReplayController {
 
     private final Context context;
     private final SessionReplayHost host;
+    private final ScreenSource screens;
     private final File directory;
     private final SessionReplayUploader uploader;
     private final Handler handler;
@@ -259,9 +261,10 @@ final class SessionReplayController {
         }
     };
 
-    SessionReplayController(@NonNull Context context, @NonNull SessionReplayHost host, @NonNull File directory, boolean maskAllText) {
+    SessionReplayController(@NonNull Context context, @NonNull SessionReplayHost host, @NonNull ScreenSource screens, @NonNull File directory, boolean maskAllText) {
         this.context = context.getApplicationContext() != null ? context.getApplicationContext() : context;
         this.host = host;
+        this.screens = screens;
         this.directory = directory;
         this.maskAllTextByDeveloper = maskAllText;
         this.handler = new Handler(Looper.getMainLooper());
@@ -498,7 +501,7 @@ final class SessionReplayController {
                 currentChunk = null;
                 recorder = null;
                 studyRecording = null;
-                host.onStreamChanged(null);
+                host.setRecordingStream(null);
             }
         });
     }
@@ -515,7 +518,7 @@ final class SessionReplayController {
             return study;
         }
 
-        String viewName = host.currentViewName();
+        String viewName = screens.currentViewName();
         for (int index = 0; index < scope.length(); index++) {
             Object pattern = scope.opt(index);
             if (pattern instanceof String && matchesScopePattern(viewName, (String) pattern)) {
@@ -569,7 +572,7 @@ final class SessionReplayController {
      * the open triggered recordings and the current chunk, which starts again with a masked keyframe.
      */
     private void dropFramesWithUnmaskedText() {
-        host.logDebug("[SessionReplayController] every text is masked from now on, the frames read before are dropped, keptChunkCount: [" + buffer.size() + "], openRecordingCount: [" + triggeredRecordings.size() + "]");
+        host.log().d("[SessionReplayController] every text is masked from now on, the frames read before are dropped, keptChunkCount: [" + buffer.size() + "], openRecordingCount: [" + triggeredRecordings.size() + "]");
         if (recorder != null) {
             recorder.maskAllText = true;
         }
@@ -583,7 +586,7 @@ final class SessionReplayController {
     }
 
     private void startCapture() {
-        host.logDebug("[SessionReplayController] recording the screen starts, bufferWanted: [" + isBufferWanted + "], study: [" + (settings.study != null) + "]");
+        host.log().d("[SessionReplayController] recording the screen starts, bufferWanted: [" + isBufferWanted + "], study: [" + (settings.study != null) + "]");
 
         isCapturing = true;
         isEnding = false;
@@ -592,7 +595,7 @@ final class SessionReplayController {
         recorder.maskAllText = settings.maskAllText;
         lastActivity = System.currentTimeMillis();
         lastLocation = null;
-        host.onStreamChanged(stream);
+        host.setRecordingStream(stream);
 
         beginChunk();
         addOverlayEntry(currentChunk != null ? currentChunk.visibility : null, System.currentTimeMillis(), 1);
@@ -605,7 +608,7 @@ final class SessionReplayController {
 
     private void stopCapture() {
         if (isCapturing) {
-            host.logDebug("[SessionReplayController] recording the screen stops");
+            host.log().d("[SessionReplayController] recording the screen stops");
         }
 
         isCapturing = false;
@@ -618,7 +621,7 @@ final class SessionReplayController {
         buffer.clear();
         triggeredRecordings.clear();
         recentTaps.clear();
-        host.onStreamChanged(null);
+        host.setRecordingStream(null);
     }
 
     /** Sends what the open recordings hold: every triggered recording as it is, and the last chunk of a study recording */
@@ -666,13 +669,13 @@ final class SessionReplayController {
         lastScreenSize.set(chunk.screen.optInt("w"), chunk.screen.optInt("h"));
 
         if (recorder != null) {
-            List<Object> keyframe = recorder.captureFrame(host.windowRoots(), true, now);
+            List<Object> keyframe = recorder.captureFrame(screens.windowRoots(), true, now);
             if (keyframe != null) {
                 chunk.frames.add(keyframe);
             }
         }
 
-        lastLocation = host.currentViewName();
+        lastLocation = screens.currentViewName();
         addOverlayEntry(chunk.location, now, lastLocation);
     }
 
@@ -689,14 +692,14 @@ final class SessionReplayController {
             addOverlayEntry(chunk.viewport, now, lastScreenSize.x, lastScreenSize.y);
         }
 
-        String location = host.currentViewName();
+        String location = screens.currentViewName();
         if (!location.equals(lastLocation)) {
             lastLocation = location;
             addOverlayEntry(chunk.location, now, location);
         }
 
         // a chunk that could not start with the whole screen, as no window was shown yet, starts with it now
-        List<Object> frame = recorder.captureFrame(host.windowRoots(), chunk.frames.isEmpty(), now);
+        List<Object> frame = recorder.captureFrame(screens.windowRoots(), chunk.frames.isEmpty(), now);
         if (frame != null) {
             chunk.frames.add(frame);
         }
@@ -716,7 +719,7 @@ final class SessionReplayController {
             try {
                 data = finishedRecorder.packChunk(finished.frames);
             } catch (JSONException e) {
-                host.logWarning("[SessionReplayController] a recording chunk could not be packed and is dropped");
+                host.log().w("[SessionReplayController] a recording chunk could not be packed and is dropped");
             }
         }
 
@@ -739,7 +742,7 @@ final class SessionReplayController {
             chunk.data = data;
             onChunk(chunk);
         } catch (JSONException e) {
-            host.logWarning("[SessionReplayController] a recording chunk could not be packed and is dropped");
+            host.log().w("[SessionReplayController] a recording chunk could not be packed and is dropped");
         }
     }
 
@@ -770,7 +773,7 @@ final class SessionReplayController {
             return;
         }
 
-        host.logDebug("[SessionReplayController] the study recording ended, reason: [" + ending + "], chunkCount: [" + (sequence + 1) + "]");
+        host.log().d("[SessionReplayController] the study recording ended, reason: [" + ending + "], chunkCount: [" + (sequence + 1) + "]");
         studyRecording = null;
         if ("idle".equals(ending)) {
             studyEndedIdle = true;
@@ -833,7 +836,7 @@ final class SessionReplayController {
         recording.studyAnswer = study;
         recording.t0 = currentChunk != null ? currentChunk.t0 : System.currentTimeMillis();
         studyRecording = recording;
-        host.logDebug("[SessionReplayController] a study recording starts, study: [" + recording.studyId + "], recording: [" + recording.id + "]");
+        host.log().d("[SessionReplayController] a study recording starts, study: [" + recording.studyId + "], recording: [" + recording.id + "]");
         recordStartOfRecording(recording);
     }
 
@@ -901,7 +904,7 @@ final class SessionReplayController {
         // The recording is made on the main thread, so its ID is chosen here to hand it to the caller at once. The checks
         // are made again there, and a recording stopped meanwhile leaves the ID unused.
         if (!isCapturing || !isBufferWanted || recordingsMadeToday() >= settings.maxPerDay) {
-            host.logDebug("[SessionReplayController] no recording is made, the screen is not being kept or the daily limit is reached");
+            host.log().d("[SessionReplayController] no recording is made, the screen is not being kept or the daily limit is reached");
             return null;
         }
 
@@ -917,11 +920,11 @@ final class SessionReplayController {
     /** Makes a recording of the last seconds, which goes on for a while and is then sent, under the given ID or a new one. Main thread only. */
     @Nullable private String trigger(@NonNull String type, @Nullable String key, @Nullable String recordingId) {
         if (!isCapturing || !isBufferWanted) {
-            host.logDebug("[SessionReplayController] no recording is made, the screen is not being kept, trigger: [" + type + "]");
+            host.log().d("[SessionReplayController] no recording is made, the screen is not being kept, trigger: [" + type + "]");
             return null;
         }
         if (!takeDailyRecording()) {
-            host.logDebug("[SessionReplayController] no recording is made, the daily limit is reached, trigger: [" + type + "]");
+            host.log().d("[SessionReplayController] no recording is made, the daily limit is reached, trigger: [" + type + "]");
             return null;
         }
 
@@ -945,7 +948,7 @@ final class SessionReplayController {
         recording.chunks.addAll(buffer);
 
         triggeredRecordings.add(recording);
-        host.logDebug("[SessionReplayController] a recording was triggered, trigger: [" + type + "], recording: [" + recording.id + "], keptChunkCount: [" + buffer.size() + "]");
+        host.log().d("[SessionReplayController] a recording was triggered, trigger: [" + type + "], recording: [" + recording.id + "], keptChunkCount: [" + buffer.size() + "]");
         recordStartOfRecording(recording);
 
         long after = Math.max(0, Math.min(settings.after, settings.maxDuration));
@@ -1028,7 +1031,7 @@ final class SessionReplayController {
                 meta.put("trigger", recording.trigger);
             }
         } catch (JSONException e) {
-            host.logWarning("[SessionReplayController] a recording chunk could not be packed and is dropped, sequence: [" + sequence + "]");
+            host.log().w("[SessionReplayController] a recording chunk could not be packed and is dropped, sequence: [" + sequence + "]");
             return;
         }
 
@@ -1041,7 +1044,7 @@ final class SessionReplayController {
                 @Override public void run() {
                     byte[] packed = gzip(envelope.toString());
                     if (packed == null) {
-                        host.logWarning("[SessionReplayController] a recording chunk could not be packed and is dropped, sequence: [" + sequence + "]");
+                        host.log().w("[SessionReplayController] a recording chunk could not be packed and is dropped, sequence: [" + sequence + "]");
                         return;
                     }
                     uploader.addChunk(packed, recordedDeviceId, recordingId, stream, sequence, isFinal, chunk.t0, chunk.t1, metaText);
@@ -1129,7 +1132,7 @@ final class SessionReplayController {
             Object watched = Proxy.newProxyInstance(Window.Callback.class.getClassLoader(), new Class<?>[] { Window.Callback.class }, new TouchWatcher(original, window));
             window.setCallback((Window.Callback) watched);
         } catch (RuntimeException e) {
-            host.logWarning("[SessionReplayController] the touches of a window can not be followed");
+            host.log().w("[SessionReplayController] the touches of a window can not be followed");
         }
     }
 
@@ -1147,7 +1150,7 @@ final class SessionReplayController {
                 try {
                     handleTouch((MotionEvent) arguments[0], window.get());
                 } catch (RuntimeException e) {
-                    host.logWarning("[SessionReplayController] a touch could not be read");
+                    host.log().w("[SessionReplayController] a touch could not be read");
                 }
             }
 
@@ -1343,7 +1346,7 @@ final class SessionReplayController {
         segmentation.put("vh", screen.optInt("h"));
         segmentation.put("sx", 0);
         segmentation.put("sy", 0);
-        segmentation.put("view", host.currentViewName());
+        segmentation.put("view", screens.currentViewName());
 
         if (view != null) {
             View target = actionTargetOf(view);

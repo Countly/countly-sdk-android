@@ -1,4 +1,4 @@
-package ly.count.android.sdk;
+package ly.count.android.sdk.sessionreplay;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -22,6 +22,7 @@ import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import ly.count.android.sdk.internal.SessionReplayHost;
 import org.json.JSONObject;
 
 /**
@@ -138,12 +139,12 @@ final class SessionReplayUploader {
                     if (oldest >= jobs.size()) {
                         break;
                     }
-                    host.logWarning("[SessionReplayUploader] too many recording chunks are waiting, the oldest one is dropped");
+                    host.log().w("[SessionReplayUploader] too many recording chunks are waiting, the oldest one is dropped");
                     forgetJob(oldest);
                 }
 
                 if (!persistJob(job, chunk)) {
-                    host.logWarning("[SessionReplayUploader] a recording chunk could not be stored and is dropped, sequence: [" + job.sequence + "]");
+                    host.log().w("[SessionReplayUploader] a recording chunk could not be stored and is dropped, sequence: [" + job.sequence + "]");
                     return;
                 }
                 jobs.add(job);
@@ -250,7 +251,7 @@ final class SessionReplayUploader {
         });
 
         if (!jobs.isEmpty()) {
-            host.logDebug("[SessionReplayUploader] recording chunks kept from an earlier run will be sent, count: [" + jobs.size() + "]");
+            host.log().d("[SessionReplayUploader] recording chunks kept from an earlier run will be sent, count: [" + jobs.size() + "]");
         }
     }
 
@@ -462,17 +463,17 @@ final class SessionReplayUploader {
 
         long delay = retryDelaySeconds(status, reply);
         if (delay > 0) {
-            host.logDebug("[SessionReplayUploader] recording chunk will be sent again, sequence: [" + job.sequence + "], statusCode: [" + status + "], retryInSeconds: [" + delay + "]");
+            host.log().d("[SessionReplayUploader] recording chunk will be sent again, sequence: [" + job.sequence + "], statusCode: [" + status + "], retryInSeconds: [" + delay + "]");
             retryAfter(delay);
             return;
         }
 
         if (delay < 0) {
             String reason = reply != null ? reply.optString("error", "") : "";
-            host.logWarning("[SessionReplayUploader] the server refused the recording, its waiting chunks are dropped, statusCode: [" + status + "], reason: [" + reason + "]");
+            host.log().w("[SessionReplayUploader] the server refused the recording, its waiting chunks are dropped, statusCode: [" + status + "], reason: [" + reason + "]");
             forgetRecording(job.recordingId);
         } else {
-            host.logDebug("[SessionReplayUploader] recording chunk sent, sequence: [" + job.sequence + "], bytes: [" + chunk.length + "]");
+            host.log().d("[SessionReplayUploader] recording chunk sent, sequence: [" + job.sequence + "], bytes: [" + chunk.length + "]");
             if (!jobs.isEmpty() && jobs.get(0) == job) {
                 forgetJob(0);
             }

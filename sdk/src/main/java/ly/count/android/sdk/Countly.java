@@ -1642,7 +1642,7 @@ public class Countly {
             }
         }
 
-        //Session Replay keeps its waiting chunks outside the store, so it has to know whether they go with it
+        //Session Replay keeps its files outside the store, so it has to know whether they go with it
         ModuleSessionReplay sessionReplayToHalt = moduleSessionReplay;
         if (sessionReplayToHalt != null) {
             sessionReplayToHalt.setClearStoredDataOnHalt(clearStoredData);
@@ -2336,21 +2336,6 @@ public class Countly {
         }
 
         return moduleContent.contentInterface;
-    }
-
-    /**
-     * Session Replay feature interface
-     *
-     * @return session replay module
-     * @apiNote This is an EXPERIMENTAL feature, and it can have breaking changes
-     */
-    public ModuleSessionReplay.SessionReplay sessionReplay() {
-        if (!isInitialized()) {
-            L.w("Countly.sharedInstance().init must be called before accessing session replay");
-            return null;
-        }
-
-        return moduleSessionReplay.sessionReplayInterface;
     }
 
     public static void applicationOnCreate() {

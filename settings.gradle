@@ -7,6 +7,7 @@ pluginManagement {
 }
 
 include ':app', ':sdk', ':sdk-native', ':app-native', ':upload-plugin'
+include ':sdk-session-replay'
 include ':app-kotlin'
 include ':app-benchmark'
 include ':sdk-benchmark'

@@ -84,12 +84,6 @@ public class ly.count.android.sdk.ConfigSdkInternalLimits {
   public synchronized ly.count.android.sdk.ConfigSdkInternalLimits setMaxValueSizePicture(int);
 }
 
-public class ly.count.android.sdk.ConfigSessionReplay {
-  public ly.count.android.sdk.ConfigSessionReplay();
-  public synchronized ly.count.android.sdk.ConfigSessionReplay enableSessionReplay();
-  public synchronized ly.count.android.sdk.ConfigSessionReplay enableTextMasking();
-}
-
 public class ly.count.android.sdk.ConfigurationProvider$FilterList<T> {
 }
 
@@ -137,7 +131,6 @@ public class ly.count.android.sdk.Countly {
   public ly.count.android.sdk.ModuleRatings$Ratings ratings();
   public ly.count.android.sdk.ModuleRemoteConfig$RemoteConfig remoteConfig();
   public ly.count.android.sdk.ModuleRequestQueue$RequestQueue requestQueue();
-  public ly.count.android.sdk.ModuleSessionReplay$SessionReplay sessionReplay();
   public ly.count.android.sdk.ModuleSessions$Sessions sessions();
   public ly.count.android.sdk.ModuleUserProfile$UserProfile userProfile();
   public ly.count.android.sdk.ModuleViews$Views views();
@@ -267,7 +260,6 @@ public class ly.count.android.sdk.CountlyConfig {
   public final ly.count.android.sdk.ConfigCrashes crashes;
   public final ly.count.android.sdk.ConfigExperimental experimental;
   public final ly.count.android.sdk.ConfigSdkInternalLimits sdkInternalLimits;
-  public final ly.count.android.sdk.ConfigSessionReplay sessionReplay;
   public ly.count.android.sdk.CountlyConfig();
   public ly.count.android.sdk.CountlyConfig(android.app.Application, java.lang.String, java.lang.String);
   public ly.count.android.sdk.CountlyConfig(android.content.Context, java.lang.String, java.lang.String);
@@ -327,6 +319,7 @@ public class ly.count.android.sdk.CountlyConfig {
   public synchronized ly.count.android.sdk.CountlyConfig setRequiresConsent(boolean);
   public synchronized ly.count.android.sdk.CountlyConfig setSDKBehaviorSettings(java.lang.String);
   public synchronized ly.count.android.sdk.CountlyConfig setServerURL(java.lang.String);
+  public synchronized ly.count.android.sdk.CountlyConfig setSessionReplayHooks(ly.count.android.sdk.internal.SessionReplayHooks);
   public synchronized ly.count.android.sdk.CountlyConfig setShouldIgnoreAppCrawlers(boolean);
   public synchronized ly.count.android.sdk.CountlyConfig setStarRatingCallback(ly.count.android.sdk.StarRatingCallback);
   public synchronized ly.count.android.sdk.CountlyConfig setStarRatingDisableAskingForEachAppVersion(boolean);
@@ -799,20 +792,6 @@ public class ly.count.android.sdk.ModuleRequestQueue$RequestQueue {
   public void flushQueues();
   public void overwriteAppKeys();
   public void recordMetrics(java.util.Map<java.lang.String, java.lang.String>);
-}
-
-public class ly.count.android.sdk.ModuleSessionReplay extends ly.count.android.sdk.ModuleBase {
-}
-
-public class ly.count.android.sdk.ModuleSessionReplay$SessionReplay {
-  public java.lang.String sendRecording(java.lang.String);
-  public ly.count.android.sdk.ModuleSessionReplay$SessionReplay(ly.count.android.sdk.ModuleSessionReplay);
-  public void blockView(android.view.View);
-  public void maskView(android.view.View);
-  public void start();
-  public void stop();
-  public void unblockView(android.view.View);
-  public void unmaskView(android.view.View);
 }
 
 public class ly.count.android.sdk.ModuleSessions extends ly.count.android.sdk.ModuleBase {

@@ -1,4 +1,4 @@
-package ly.count.android.sdk;
+package ly.count.android.sdk.sessionreplay;
 
 import android.annotation.SuppressLint;
 import android.content.Context;
