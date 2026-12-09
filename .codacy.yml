@@ -2,6 +2,7 @@
 # Paths use Java glob syntax. Coverage is unaffected: the reports only contain production classes.
 exclude_paths:
   - "sdk/src/androidTest/**"
+  - "sdk-session-replay/src/androidTest/**"
   - "sdk-native/src/test/**"
   - "upload-plugin/src/test/**"
   - "app/**"
