@@ -794,10 +794,6 @@ public class ConnectionProcessor implements Runnable {
     }
 
     /**
-     * Routes an HTTPS connection through this instance's SSL socket factory, the custom (FIPS) or the pinning one,
-     * when it has one. A plain HTTP connection is left untouched.
-     */
-    /**
      * Opens a connection for a request the request queue does not carry, with the TLS settings, the timeouts and the
      * custom headers of the SDK's own requests
      */
@@ -813,6 +809,10 @@ public class ConnectionProcessor implements Runnable {
         return httpConnection;
     }
 
+    /**
+     * Routes an HTTPS connection through this instance's SSL socket factory, the custom (FIPS) or the pinning one,
+     * when it has one. A plain HTTP connection is left untouched.
+     */
     private void applySslSocketFactory(@NonNull URLConnection connection) {
         if (sslSocketFactory_ != null && connection instanceof HttpsURLConnection) {
             ((HttpsURLConnection) connection).setSSLSocketFactory(sslSocketFactory_);
