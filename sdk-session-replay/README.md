@@ -80,4 +80,5 @@ Session Replay, `CountlySessionReplay.instance(name)`, enabled on that instance'
 - Content drawn by something other than views is recorded as a box of its size: web views, maps, video, camera
   previews, `SurfaceView` and `TextureView`, Jetpack Compose and Flutter screens, pictures and icons.
 - A window that sets `FLAG_SECURE` is recorded as one empty box.
-- Touches, and taps as `[CLY]_action` events while a Behaviour study that collects interactions records.
+- Touches, and taps as `[CLY]_action` events while a Behaviour study that collects interactions records. These taps need
+  only the `session_replay` consent, not `clicks`.

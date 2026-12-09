@@ -8,11 +8,14 @@ import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import ly.count.android.sdk.internal.SessionReplayHooks;
 import ly.count.android.sdk.internal.SessionReplayHost;
+import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 import org.junit.Assert;
 import org.junit.Before;
@@ -233,6 +236,75 @@ public class SessionReplayCoreTests {
 
             countly.deviceId().changeWithoutMerge("5678");
             Assert.assertFalse(countly.consent().getConsent(Countly.CountlyFeatureNames.sessionReplay));
+        } finally {
+            countly.halt();
+        }
+    }
+
+    /**
+     * The keys of the events the request queue carries, oldest first.
+     *
+     * @param countly the SDK instance
+     * @return the key of each event of each request that carries events
+     * @throws JSONException when the events of a request are not a JSON array
+     */
+    private static List<String> eventKeysInRequests(Countly countly) throws JSONException {
+        List<String> keys = new ArrayList<>();
+        for (Map<String, String> request : TestUtils.getCurrentRQ(countly)) {
+            String events = request.get("events");
+            if (events == null) {
+                continue;
+            }
+            JSONArray array = new JSONArray(events);
+            for (int i = 0; i < array.length(); i++) {
+                keys.add(array.getJSONObject(i).getString("key"));
+            }
+        }
+        return keys;
+    }
+
+    /**
+     * The segmentation of a tap a study records.
+     *
+     * @return a click at one point of the screen
+     */
+    private static Map<String, Object> studyTap() {
+        Map<String, Object> segmentation = new HashMap<>();
+        segmentation.put("type", "click");
+        segmentation.put("x", 10);
+        segmentation.put("y", 20);
+        return segmentation;
+    }
+
+    /** The taps of a study are sent with the session_replay consent alone, without the clicks consent */
+    @Test
+    public void studyTaps_needOnlyTheSessionReplayConsent() throws JSONException {
+        RecordingHooks hooks = new RecordingHooks();
+        Countly countly = new Countly();
+        try {
+            countly.init(new CountlyConfig(context, "appkey", "http://test.count.ly").setDeviceId("1234").setLoggingEnabled(true).setSessionReplayHooks(hooks)
+                .setRequiresConsent(true).setConsentEnabled(new String[] { Countly.CountlyFeatureNames.sessionReplay }).setEventQueueSizeToSend(1));
+            Assert.assertFalse(countly.consent().getConsent(Countly.CountlyFeatureNames.clicks));
+
+            hooks.hosts.get(0).recordEvent("[CLY]_action", studyTap(), System.currentTimeMillis());
+            Assert.assertEquals(Collections.singletonList("[CLY]_action"), eventKeysInRequests(countly));
+        } finally {
+            countly.halt();
+        }
+    }
+
+    /** The clicks consent alone sends no tap of a study */
+    @Test
+    public void studyTaps_clicksConsentAloneSendsNone() throws JSONException {
+        RecordingHooks hooks = new RecordingHooks();
+        Countly countly = new Countly();
+        try {
+            countly.init(new CountlyConfig(context, "appkey", "http://test.count.ly").setDeviceId("1234").setLoggingEnabled(true).setSessionReplayHooks(hooks)
+                .setRequiresConsent(true).setConsentEnabled(new String[] { Countly.CountlyFeatureNames.clicks }).setEventQueueSizeToSend(1));
+
+            hooks.hosts.get(0).recordEvent("[CLY]_action", studyTap(), System.currentTimeMillis());
+            Assert.assertEquals(0, countly.countlyStore.getEventQueueSize());
+            Assert.assertEquals(Collections.emptyList(), eventKeysInRequests(countly));
         } finally {
             countly.halt();
         }
