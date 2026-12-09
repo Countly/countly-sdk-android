@@ -11,7 +11,6 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
 import android.view.Window;
-import android.widget.EditText;
 import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -1300,7 +1299,7 @@ final class SessionReplayController {
 
     /** The visible label of a control, never what a user typed, and nothing where the recording hides text */
     @Nullable private String labelOf(@NonNull View view) {
-        if (settings.maskAllText || SessionReplayRecorder.isViewMasked(view) || view instanceof EditText) {
+        if (settings.maskAllText || SessionReplayRecorder.isViewMasked(view) || SessionReplayRecorder.holdsHiddenContent(view)) {
             return null;
         }
 

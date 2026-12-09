@@ -188,6 +188,41 @@ final class SessionReplayRecorder {
         return false;
     }
 
+    /** How many views a label check looks at inside a view before it treats the view as one that hides something */
+    private static final int MAX_LABEL_CHECK_VIEWS = 300;
+
+    /**
+     * Whether a view or one inside it is masked, blocked or a field, so that a label of the view, such as its content
+     * description, could say what the recording hides. A view with more views inside than are checked counts as one.
+     *
+     * @param view the view whose label would be recorded
+     * @return true when its label may not be recorded
+     */
+    static boolean holdsHiddenContent(@NonNull View view) {
+        List<View> waiting = new ArrayList<>();
+        waiting.add(view);
+        int checked = 0;
+        while (!waiting.isEmpty()) {
+            View current = waiting.remove(waiting.size() - 1);
+            if (++checked > MAX_LABEL_CHECK_VIEWS) {
+                return true;
+            }
+            if (marksOf(current) != 0 || current instanceof EditText || (current instanceof TextView && isSecretField((TextView) current))) {
+                return true;
+            }
+            if (current instanceof ViewGroup) {
+                ViewGroup group = (ViewGroup) current;
+                for (int index = 0; index < group.getChildCount(); index++) {
+                    View child = group.getChildAt(index);
+                    if (child != null) {
+                        waiting.add(child);
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
     // Screen
 
     /** The size of the screen in pixels */
