@@ -49,5 +49,7 @@ reads it through public API only:
 - Buttons and other elements that react to a click, checkboxes, switches and radio buttons with whether they are on,
   scroll containers, and pictures and icons that have a content description, as boxes of their size.
 
-Colors, backgrounds and shapes are not part of the semantics tree and are not recorded. Pictures and icons without a
-content description, text drawn on a `Canvas`, and views put into a Compose screen with `AndroidView` are not recorded.
+Colors, backgrounds and shapes are not part of the semantics tree and are not recorded, so buttons get a light outline,
+icons are light boxes and texts are dark gray. A Compose screen is read again only after it is drawn. Pictures and icons
+without a content description, text drawn on a `Canvas`, and views put into a Compose screen with `AndroidView` are not
+recorded.
