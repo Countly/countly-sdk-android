@@ -683,6 +683,74 @@ public class SessionReplayTests {
         }
     }
 
+    // The device ID of a chunk
+
+    /** Each chunk is sent under the device ID it was captured under, also when the ID changes before the recording is sent */
+    @Test
+    public void triggeredRecording_sendsEachChunkUnderTheDeviceIdItWasCapturedUnder() throws Exception {
+        final ReplayHarness harness = new ReplayHarness();
+        final FakeHost host = new FakeHost();
+        host.deviceId = "device-before";
+        host.settings = new JSONObject().put("rec", true).put("rec_sr", 1).put("rec_a", 1);
+        SessionReplayController controller = null;
+        try {
+            harness.show(harness.onMain(() -> {
+                TextView text = new TextView(harness.activity);
+                text.setText("Checkout");
+                return text;
+            }));
+            final SessionReplayController started = harness.start(host);
+            controller = started;
+            ReplayHarness.waitUntil("capture", () -> harness.onMain(started::isCapturing));
+            Thread.sleep(600);
+            Assert.assertNotNull(harness.onMain(() -> started.sendRecording("test")));
+
+            // the core tells the library about a new device ID while the recording still goes on
+            host.deviceId = "device-after";
+            harness.onMain(() -> {
+                started.ensureCapture();
+                return null;
+            });
+            long deadline = System.currentTimeMillis() + SessionReplayUploader.RETRY_NOT_READY_SECONDS * 1000 + 10_000;
+            while (!hasSentTheFinalChunk(host)) {
+                Assert.assertTrue("the final chunk is not sent", System.currentTimeMillis() < deadline);
+                Thread.sleep(100);
+            }
+
+            Map<Integer, String> deviceBySequence = new HashMap<>();
+            synchronized (host.sentUrls) {
+                for (String url : host.sentUrls) {
+                    android.net.Uri uri = android.net.Uri.parse(url);
+                    deviceBySequence.put(Integer.parseInt(uri.getQueryParameter("seq")), uri.getQueryParameter("device_id"));
+                }
+            }
+            int last = deviceBySequence.size() - 1;
+            Assert.assertTrue(deviceBySequence.toString(), last >= 1);
+            for (int sequence = 0; sequence < last; sequence++) {
+                Assert.assertEquals(deviceBySequence.toString(), "device-before", deviceBySequence.get(sequence));
+            }
+            Assert.assertEquals(deviceBySequence.toString(), "device-after", deviceBySequence.get(last));
+        } finally {
+            if (controller != null) {
+                controller.shutdown(true);
+            }
+            harness.finish();
+            TestFiles.deleteRecursively(host.directory);
+        }
+    }
+
+    /** Whether a chunk that ends its recording was sent */
+    private static boolean hasSentTheFinalChunk(@NonNull FakeHost host) {
+        synchronized (host.sentUrls) {
+            for (String url : host.sentUrls) {
+                if (url.contains("&final=1")) {
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
     // The limit of a day
 
     /** A recording past the daily limit is not made */

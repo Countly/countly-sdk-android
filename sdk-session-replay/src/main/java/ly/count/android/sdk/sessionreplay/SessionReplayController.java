@@ -151,6 +151,7 @@ final class SessionReplayController {
     private static final class Chunk {
         long t0;
         long t1;
+        @Nullable String deviceId;
         JSONObject screen;
         JSONObject overlay;
         JSONObject data;
@@ -167,6 +168,7 @@ final class SessionReplayController {
     /** The chunk that is being filled */
     private static final class OpenChunk {
         long t0;
+        @Nullable String deviceId;
         JSONObject screen;
         final List<List<Object>> frames = new ArrayList<>();
         final JSONArray pointer = new JSONArray();
@@ -584,6 +586,11 @@ final class SessionReplayController {
         if (!isCapturing) {
             startCapture();
         }
+        OpenChunk open = currentChunk;
+        if (open != null && !deviceId.equals(open.deviceId)) {
+            // a chunk shows one user: the one captured under the device ID before ends here
+            seal();
+        }
 
         if (recorder != null) {
             if (settings.maskAllText && !recorder.maskAllText) {
@@ -704,6 +711,7 @@ final class SessionReplayController {
         long now = System.currentTimeMillis();
         OpenChunk chunk = new OpenChunk();
         chunk.t0 = now;
+        chunk.deviceId = host.deviceId();
         chunk.screen = screen();
         currentChunk = chunk;
         lastScreenSize.set(chunk.screen.optInt("w"), chunk.screen.optInt("h"));
@@ -771,6 +779,7 @@ final class SessionReplayController {
         try {
             Chunk chunk = new Chunk();
             chunk.t0 = finished.t0;
+            chunk.deviceId = finished.deviceId;
             chunk.t1 = Math.max(sealedAt, (Long) finished.frames.get(finished.frames.size() - 1).get(0));
             chunk.screen = finished.screen;
             chunk.overlay = new JSONObject();
@@ -1121,8 +1130,7 @@ final class SessionReplayController {
 
         final String recordingId = recording.id;
         final String metaText = meta.toString();
-        // read here, on the main thread: the device ID can change before the chunk is packed
-        final String recordedDeviceId = host.deviceId();
+        final String recordedDeviceId = chunk.deviceId != null ? chunk.deviceId : host.deviceId();
         try {
             packExecutor.execute(new Runnable() {
                 @Override public void run() {
