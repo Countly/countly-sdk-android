@@ -1,6 +1,6 @@
 ## XX.XX.XX
 * Added Session Replay as a separate library, `ly.count.android:sdk-session-replay`, with its own [CHANGELOG](sdk-session-replay/CHANGELOG.md). The SDK carries none of its code; an app adds the library to record its screens.
-* Added the "session_replay" consent. Session Replay records only after it is given, also when consents are not required. The consent state sent to the server now includes "session_replay".
+* Added the "session_replay" consent. Session Replay records only after it is given, also when consents are not required, and then giving or removing it sends its own consent state. The consent state sent to the server now includes "session_replay".
 * Added the "rsid" parameter to the requests created while Session Replay records the screen.
 
 ## 26.8.1
