@@ -185,6 +185,10 @@ final class ModuleSessionReplay extends ModuleBase {
             if (!isConsentGiven()) {
                 return;
             }
+            // the taps a study records are clicks, which have a consent of their own
+            if (ModuleEvents.ACTION_EVENT_KEY.equals(key) && !consentProvider.getConsent(Countly.CountlyFeatureNames.clicks)) {
+                return;
+            }
 
             EventQueueProvider eventQueue = _cly.config_ != null ? _cly.config_.eventQueueProvider : null;
             SafeIDGenerator idGenerator = _cly.config_ != null ? _cly.config_.safeEventIDGenerator : null;

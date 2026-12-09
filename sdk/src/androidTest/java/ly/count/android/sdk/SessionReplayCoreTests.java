@@ -276,16 +276,40 @@ public class SessionReplayCoreTests {
         return segmentation;
     }
 
-    /** The taps of a study are sent with the session_replay consent alone, without the clicks consent */
+    /** The taps of a study are clicks, so they need the clicks consent besides the session_replay consent */
     @Test
-    public void studyTaps_needOnlyTheSessionReplayConsent() throws JSONException {
+    public void studyTaps_needTheClicksConsentToo() throws JSONException {
         RecordingHooks hooks = new RecordingHooks();
         Countly countly = new Countly();
         try {
             countly.init(new CountlyConfig(context, "appkey", "http://test.count.ly").setDeviceId("1234").setLoggingEnabled(true).setSessionReplayHooks(hooks)
                 .setRequiresConsent(true).setConsentEnabled(new String[] { Countly.CountlyFeatureNames.sessionReplay }).setEventQueueSizeToSend(1));
-            Assert.assertFalse(countly.consent().getConsent(Countly.CountlyFeatureNames.clicks));
+            SessionReplayHost host = hooks.hosts.get(0);
 
+            host.recordEvent("[CLY]_action", studyTap(), System.currentTimeMillis());
+            Assert.assertEquals(0, countly.countlyStore.getEventQueueSize());
+            Assert.assertEquals(Collections.emptyList(), eventKeysInRequests(countly));
+
+            // control: the recording's own event needs no clicks consent
+            host.recordEvent("[CLY]_recording_start", new HashMap<String, Object>(), System.currentTimeMillis());
+            Assert.assertEquals(Collections.singletonList("[CLY]_recording_start"), eventKeysInRequests(countly));
+
+            countly.consent().giveConsent(new String[] { Countly.CountlyFeatureNames.clicks });
+            host.recordEvent("[CLY]_action", studyTap(), System.currentTimeMillis());
+            Assert.assertEquals(Arrays.asList("[CLY]_recording_start", "[CLY]_action"), eventKeysInRequests(countly));
+        } finally {
+            countly.halt();
+        }
+    }
+
+    /** Without required consent the clicks consent is given with the others, so the session_replay consent sends a study's taps */
+    @Test
+    public void consentNotRequired_studyTapsGoWithTheSessionReplayConsent() throws JSONException {
+        RecordingHooks hooks = new RecordingHooks();
+        Countly countly = new Countly();
+        try {
+            countly.init(new CountlyConfig(context, "appkey", "http://test.count.ly").setDeviceId("1234").setLoggingEnabled(true).setSessionReplayHooks(hooks)
+                .setConsentEnabled(new String[] { Countly.CountlyFeatureNames.sessionReplay }).setEventQueueSizeToSend(1));
             hooks.hosts.get(0).recordEvent("[CLY]_action", studyTap(), System.currentTimeMillis());
             Assert.assertEquals(Collections.singletonList("[CLY]_action"), eventKeysInRequests(countly));
         } finally {

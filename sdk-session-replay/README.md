@@ -87,5 +87,5 @@ screen is one box. It needs Compose UI 1.0.0 or newer and raises no app's Compos
   previews, `SurfaceView` and `TextureView`, Flutter screens, pictures and icons, and Jetpack Compose screens unless
   `sdk-session-replay-compose` is added.
 - A window that sets `FLAG_SECURE` is recorded as one empty box.
-- Touches, and taps as `[CLY]_action` events while a Behaviour study that collects interactions records. These taps need
-  only the `session_replay` consent, not `clicks`.
+- Touches, and taps as `[CLY]_action` events while a Behaviour study that collects interactions records. These taps also
+  need the `clicks` consent; without it the recording goes on without them.
