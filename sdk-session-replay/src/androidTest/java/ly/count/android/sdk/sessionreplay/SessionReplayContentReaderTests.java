@@ -2,6 +2,7 @@ package ly.count.android.sdk.sessionreplay;
 
 import android.content.Context;
 import android.graphics.RectF;
+import android.os.SystemClock;
 import android.view.View;
 import android.widget.FrameLayout;
 import androidx.annotation.NonNull;
@@ -38,6 +39,7 @@ public class SessionReplayContentReaderTests {
         final AtomicReference<RuntimeException> failure = new AtomicReference<>();
         int reads;
         float density;
+        long readMs;
         boolean addsAKeyTwice;
 
         @Override public boolean reads(@NonNull Class<? extends View> viewClass) {
@@ -55,6 +57,9 @@ public class SessionReplayContentReaderTests {
             scene.addBlocked(7, ContentScene.VIEW, dp(220, 10, 300, 90));
             if (addsAKeyTwice) {
                 scene.addText(2, card, dp(20, 80, 120, 100), "Jane Smith again", false, null);
+            }
+            if (readMs > 0) {
+                SystemClock.sleep(readMs);
             }
             RuntimeException fail = failure.get();
             if (fail != null) {
@@ -79,6 +84,7 @@ public class SessionReplayContentReaderTests {
         reader.density = context.getResources().getDisplayMetrics().density;
         reader.failure.set(null);
         reader.reads = 0;
+        reader.readMs = 0;
         reader.addsAKeyTwice = false;
         ContentReaders.register(reader);
         InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
@@ -243,6 +249,11 @@ public class SessionReplayContentReaderTests {
         Assert.assertFalse(SessionReplayRecorder.holdsHiddenContent(new View(context)));
     }
 
+    /** Tells the view's window that it drew, as the system does after each frame */
+    private void draw() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> foreign.getViewTreeObserver().dispatchOnDraw());
+    }
+
     /** An element a reader adds twice in one read is recorded once, so that no two nodes share an id */
     @Test
     public void sameKeyTwice_isRecordedOnce() {
@@ -253,5 +264,65 @@ public class SessionReplayContentReaderTests {
             Assert.assertTrue("two nodes are " + node.get(0), ids.add(node.get(0)));
         }
         Assert.assertFalse(textsOf(nodes).contains("Jane Smith again"));
+    }
+
+    /** A view that did not draw since it was read is not read again, and what it showed is recorded again */
+    @Test
+    public void undrawnView_isNotReadAgain() {
+        SessionReplayRecorder recorder = new SessionReplayRecorder();
+        read(recorder);
+        List<List<Object>> again = read(recorder);
+        Assert.assertEquals(1, reader.reads);
+        Assert.assertTrue(textsOf(again).contains("Jane Smith"));
+    }
+
+    /** A view whose window drew is read again */
+    @Test
+    public void drawnView_isReadAgain() {
+        SessionReplayRecorder recorder = new SessionReplayRecorder();
+        read(recorder);
+        draw();
+        read(recorder);
+        Assert.assertEquals(2, reader.reads);
+    }
+
+    /** A read that took long is not repeated at once, even after the view drew, but it is after a pause */
+    @Test
+    public void slowRead_waitsBeforeTheNextOne() {
+        reader.readMs = 20;
+        SessionReplayRecorder recorder = new SessionReplayRecorder();
+        read(recorder);
+        draw();
+        read(recorder);
+        Assert.assertEquals(1, reader.reads);
+
+        SystemClock.sleep(1100);
+        draw();
+        read(recorder);
+        Assert.assertEquals(2, reader.reads);
+    }
+
+    /** A reader that failed on a view is not asked again, and the view stays one empty box */
+    @Test
+    public void failingReader_isNotAskedAgain() {
+        reader.failure.set(new IllegalStateException("the toolkit's tree is not ready"));
+        SessionReplayRecorder recorder = new SessionReplayRecorder();
+        read(recorder);
+        draw();
+        List<List<Object>> nodes = read(recorder);
+        Assert.assertEquals(1, reader.reads);
+        Assert.assertTrue(textsOf(nodes).isEmpty());
+        Assert.assertEquals(320, nodeOfKind(nodes, SessionReplayRecorder.KIND_BLOCKED).get(5));
+    }
+
+    /** Masking a view reads it again at once, so that no text kept from before it was masked is recorded */
+    @Test
+    public void maskingTheView_readsItAgain() {
+        SessionReplayRecorder recorder = new SessionReplayRecorder();
+        Assert.assertTrue(textsOf(read(recorder)).contains("Jane Smith"));
+        SessionReplayRecorder.setMasked(foreign, true);
+        List<String> texts = textsOf(read(recorder));
+        Assert.assertTrue(texts.toString(), texts.contains("**** *****"));
+        Assert.assertFalse(texts.toString(), texts.contains("Jane Smith"));
     }
 }

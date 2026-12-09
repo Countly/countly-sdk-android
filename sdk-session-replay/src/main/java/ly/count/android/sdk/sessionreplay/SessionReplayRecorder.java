@@ -25,6 +25,7 @@ import android.view.TextureView;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
+import android.view.ViewTreeObserver;
 import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.webkit.WebView;
@@ -112,6 +113,10 @@ final class SessionReplayRecorder {
     private static final int MARK_MASKED = 1;
     private static final int MARK_BLOCKED = 2;
 
+    /** A read of a view another toolkit draws that takes longer than this is done less often, and twice as long still less */
+    private static final float SLOW_READ_MS = 8f;
+    private static final long SLOW_READ_PAUSE_MS = 500;
+
     static final List<String> NO_PAINT_STYLE = Collections.unmodifiableList(Arrays.asList("", "", "", "", "", "", "", "", "1", "", ""));
     private static final String[] MEDIA_CLASS_NAMES = { "MapView", "PlayerView", "CameraView", "PreviewView" };
     private static final String[] FOREIGN_TOOLKIT_CLASS_NAMES = { "ComposeView", "FlutterView", "FlutterSurfaceView", "FlutterTextureView" };
@@ -130,6 +135,7 @@ final class SessionReplayRecorder {
     private final Map<Object, Integer> ids = new WeakHashMap<>();
     private final Map<View, int[]> extraIds = new WeakHashMap<>();
     final Map<View, Map<Integer, Integer>> readerIds = new WeakHashMap<>();
+    private final Map<View, ReadState> readStates = new WeakHashMap<>();
     private final Map<Class<?>, Integer> specialKinds = new HashMap<>();
     private final Map<Class<?>, Boolean> scrollClasses = new HashMap<>();
     private final Map<Class<?>, Method[]> paintMethods = new HashMap<>();
@@ -850,19 +856,105 @@ final class SessionReplayRecorder {
     }
 
     /**
-     * Lets a reader of another UI toolkit add what a view shows below the view's node. When the reader fails, what it
-     * added is dropped and the view is recorded as one empty box, as it is without a reader.
+     * What is kept of a view another toolkit draws between reads of the screen, so that it is read again only after its
+     * window drew, as nothing it shows changes without a draw.
+     */
+    private static final class ReadState implements ViewTreeObserver.OnDrawListener, View.OnAttachStateChangeListener {
+        boolean drawn = true;
+        boolean failed;
+        boolean masked;
+        long readAfter;
+        @Nullable List<List<Object>> nodes;
+
+        /** Starts listening for the draws of the view's window, also after the view moves to another window */
+        void watch(@NonNull View view) {
+            view.addOnAttachStateChangeListener(this);
+            onViewAttachedToWindow(view);
+        }
+
+        /** Stops listening, as the recording that read the view ended */
+        void unwatch(@NonNull View view) {
+            view.removeOnAttachStateChangeListener(this);
+            onViewDetachedFromWindow(view);
+        }
+
+        @Override public void onDraw() {
+            drawn = true;
+        }
+
+        @Override public void onViewAttachedToWindow(@NonNull View view) {
+            drawn = true;
+            ViewTreeObserver observer = view.getViewTreeObserver();
+            if (observer.isAlive()) {
+                // a view seen before it was attached was registered with the observer its window took over
+                observer.removeOnDrawListener(this);
+                observer.addOnDrawListener(this);
+            }
+        }
+
+        @Override public void onViewDetachedFromWindow(@NonNull View view) {
+            ViewTreeObserver observer = view.getViewTreeObserver();
+            if (observer.isAlive()) {
+                observer.removeOnDrawListener(this);
+            }
+        }
+    }
+
+    /** Stops following the draws of the views read by readers. Called when the recording that uses this recorder ends. */
+    void release() {
+        for (Map.Entry<View, ReadState> entry : readStates.entrySet()) {
+            entry.getValue().unwatch(entry.getKey());
+        }
+        readStates.clear();
+    }
+
+    /**
+     * Lets a reader of another UI toolkit add what a view shows below the view's node. The view is read again only after
+     * its window drew or its masking changed, and less often when reading it takes long; in between, what the last read
+     * added is recorded again. When the reader fails, what it added is dropped, and the view is recorded as one empty box
+     * from then on, as it is without a reader.
      */
     private void readContent(@NonNull ContentReader reader, @NonNull View view, @NonNull List<Object> viewNode, boolean masked, @NonNull List<List<Object>> scene) {
+        ReadState state = readStates.get(view);
+        if (state == null) {
+            state = new ReadState();
+            readStates.put(view, state);
+            state.watch(view);
+        }
+        if (state.failed) {
+            viewNode.set(NODE_KIND, KIND_BLOCKED);
+            return;
+        }
+
+        long now = SystemClock.uptimeMillis();
+        if (state.nodes != null && state.masked == masked && (!state.drawn || now < state.readAfter)) {
+            for (List<Object> node : state.nodes) {
+                if (scene.size() >= MAX_NODES) {
+                    break;
+                }
+                scene.add(node);
+            }
+            return;
+        }
+
+        state.drawn = false;
         int before = scene.size();
+        long started = SystemClock.elapsedRealtimeNanos();
         ReaderScene readerScene = new ReaderScene(view, (Integer) viewNode.get(NODE_ID), masked, scene);
         try {
             reader.read(view, readerScene);
             readerIds.put(view, readerScene.keptIds);
+            state.nodes = new ArrayList<>(scene.subList(before, scene.size()));
+            state.masked = masked;
         } catch (RuntimeException e) {
             scene.subList(before, scene.size()).clear();
             viewNode.set(NODE_KIND, KIND_BLOCKED);
+            state.failed = true;
+            state.nodes = null;
+            return;
         }
+        float tookMs = (SystemClock.elapsedRealtimeNanos() - started) / 1_000_000f;
+        state.readAfter = tookMs > SLOW_READ_MS ? now + (tookMs > 2 * SLOW_READ_MS ? 2 : 1) * SLOW_READ_PAUSE_MS : 0;
     }
 
     /** Where a {@link ContentReader} adds what a view shows, under the rules every other view is read by */

@@ -505,7 +505,7 @@ final class SessionReplayController {
                 handler.removeCallbacks(sealTick);
                 isCapturing = false;
                 currentChunk = null;
-                recorder = null;
+                releaseRecorder();
                 studyRecording = null;
                 host.setRecordingStream(null);
             }
@@ -612,6 +612,14 @@ final class SessionReplayController {
         handler.postDelayed(sealTick, KEYFRAME_INTERVAL_MS);
     }
 
+    /** Lets go of the recorder, which stops following the windows it read */
+    private void releaseRecorder() {
+        if (recorder != null) {
+            recorder.release();
+            recorder = null;
+        }
+    }
+
     private void stopCapture() {
         if (isCapturing) {
             host.log().d("[SessionReplayController] recording the screen stops");
@@ -621,7 +629,7 @@ final class SessionReplayController {
         generation++;
         handler.removeCallbacks(captureTick);
         handler.removeCallbacks(sealTick);
-        recorder = null;
+        releaseRecorder();
         currentChunk = null;
         studyRecording = null;
         buffer.clear();
