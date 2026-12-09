@@ -1,7 +1,9 @@
 package ly.count.android.sdk.messaging;
 
 import android.content.Context;
+import android.content.ContextWrapper;
 import android.content.res.Configuration;
+import android.content.res.Resources;
 import android.graphics.Bitmap;
 import android.graphics.Matrix;
 import android.graphics.RectF;
@@ -83,6 +85,23 @@ public class PushDialogContentTests {
     }
 
     /**
+     * A dialog that stays open while the screen turns, as in an app that handles the turn itself,
+     * gives its picture the share of the turned screen, so the text stays in view.
+     */
+    @Test
+    public void turnedWhileOpen_pictureTakesTheTurnedScreensShare() {
+        TurningScreen turning = new TurningScreen(screen(UPRIGHT_SCREEN_HEIGHT_DP, Configuration.ORIENTATION_PORTRAIT));
+        View content = measured(turning, message("A push with a picture."), square(), px(UPRIGHT_DIALOG_WIDTH_DP), View.MeasureSpec.UNSPECIFIED);
+        ImageView picture = (ImageView) column(content).getChildAt(1);
+        Assert.assertEquals(px(UPRIGHT_DIALOG_WIDTH_DP), picture.getHeight());
+
+        turning.turn(screen(SIDEWAYS_SCREEN_HEIGHT_DP, Configuration.ORIENTATION_LANDSCAPE));
+        layOut(content, px(SIDEWAYS_DIALOG_WIDTH_DP), View.MeasureSpec.UNSPECIFIED);
+
+        Assert.assertEquals((int) (px(SIDEWAYS_SCREEN_HEIGHT_DP) * CountlyPush.DIALOG_MEDIA_MAX_SCREEN_SHARE), picture.getHeight());
+    }
+
+    /**
      * Text too long for the room the dialog has scrolls, so all of it can be read.
      */
     @Test
@@ -139,13 +158,24 @@ public class PushDialogContentTests {
      */
     private View measured(Context screen, CountlyPush.Message msg, Bitmap bitmap, int width, int heightSpec) {
         View[] content = new View[1];
-        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
-            View view = CountlyPush.mediaDialogContent(screen, msg, bitmap);
-            view.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), heightSpec);
-            view.layout(0, 0, view.getMeasuredWidth(), view.getMeasuredHeight());
-            content[0] = view;
-        });
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> content[0] = CountlyPush.mediaDialogContent(screen, msg, bitmap));
+        layOut(content[0], width, heightSpec);
         return content[0];
+    }
+
+    /**
+     * Measures and lays out the dialog's content at a width, on the main thread as a dialog does,
+     * again after the screen turns.
+     *
+     * @param content the dialog's content
+     * @param width the dialog's width for its content, in pixels
+     * @param heightSpec how the dialog bounds the content's height, as a measure spec
+     */
+    private static void layOut(View content, int width, int heightSpec) {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+            content.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), heightSpec);
+            content.layout(0, 0, content.getMeasuredWidth(), content.getMeasuredHeight());
+        });
     }
 
     /**
@@ -194,6 +224,43 @@ public class PushDialogContentTests {
      */
     private static Bitmap square() {
         return Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888);
+    }
+
+    /**
+     * A context whose screen turns after views are made in it, as an activity's does when the
+     * activity handles the turn itself and is not made again.
+     */
+    private static final class TurningScreen extends ContextWrapper {
+        private Context screen;
+
+        /**
+         * Starts the context on a screen.
+         *
+         * @param screen the screen the context starts on
+         */
+        TurningScreen(Context screen) {
+            super(screen);
+            this.screen = screen;
+        }
+
+        /**
+         * Turns the screen.
+         *
+         * @param turned the screen after the turn
+         */
+        void turn(Context turned) {
+            screen = turned;
+        }
+
+        /**
+         * The resources of the screen as it is now.
+         *
+         * @return the resources
+         */
+        @Override
+        public Resources getResources() {
+            return screen.getResources();
+        }
     }
 
     /**

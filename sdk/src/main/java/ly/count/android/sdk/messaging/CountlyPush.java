@@ -813,8 +813,8 @@ public class CountlyPush {
     /**
      * The content of the dialog of a message with media: its title, its picture and its text, one under the other, in
      * a view that scrolls. The picture fits within the dialog's width and {@link #DIALOG_MEDIA_MAX_SCREEN_SHARE} of the
-     * screen's height, so on a screen held sideways it leaves room for the text and the buttons, and text too long for
-     * the screen can still be read.
+     * screen's height as it is each time the dialog is laid out, so on a screen held sideways, or turned while the
+     * dialog is open, it leaves room for the text and the buttons, and text too long for the screen can still be read.
      *
      * @param context context the views are made in
      * @param msg message to show
@@ -837,10 +837,22 @@ public class CountlyPush {
         }
 
         if (bitmap != null) {
-            ImageView imageView = new ImageView(context);
+            ImageView imageView = new ImageView(context) {
+                /**
+                 * Takes the picture's limit from the screen as it is now, since an activity that handles a turn
+                 * itself keeps the dialog open through it.
+                 *
+                 * @param widthMeasureSpec the width the dialog gives the picture
+                 * @param heightMeasureSpec the height the dialog gives the picture
+                 */
+                @Override
+                protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+                    setMaxHeight((int) (screenHeight(getContext()) * DIALOG_MEDIA_MAX_SCREEN_SHARE));
+                    super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+                }
+            };
             imageView.setImageBitmap(bitmap);
             imageView.setAdjustViewBounds(true);
-            imageView.setMaxHeight((int) (screenHeight(context) * DIALOG_MEDIA_MAX_SCREEN_SHARE));
             imageView.setPadding(padding, padding, padding, padding);
             layout.addView(imageView);
         }
