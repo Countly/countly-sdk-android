@@ -119,6 +119,12 @@ def actual_contract(staging_dir, artifact, version):
     return contract
 
 
+def for_version(expected, version):
+    """The contract with "{version}" in its POM dependencies read as the version being released, for a library released
+    together with the library it depends on and at its version."""
+    return {**expected, "pomDependencies": sorted(dependency.replace("{version}", version) for dependency in expected["pomDependencies"])}
+
+
 def compare(expected, actual):
     """Differences between the committed contract and the staged artifact, as readable problems."""
     problems = []

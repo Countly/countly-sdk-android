@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from contract import actual_contract, committed_library_problems, compare, load_alignments, module_dependency_problems, summary_rows
+from contract import actual_contract, committed_library_problems, compare, for_version, load_alignments, module_dependency_problems, summary_rows
 from plan import plan_for_tag
 from tests.builders import aar_bytes, elf_bytes, jar_bytes, module_bytes, pom_bytes, write_artifact
 from tests.support import android_config
@@ -49,6 +49,11 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(len(problems), 5, joined)
         for fragment in ["kotlin-stdlib", "minCompileSdk is 37", "major version 55", "native abis", "aligned to 4096"]:
             self.assertIn(fragment, joined)
+
+    def test_version_placeholder_reads_as_the_released_version(self):
+        expected = {**NATIVE_CONTRACT, "pomDependencies": ["ly.count.android:sdk-session-replay:{version}:compile", "androidx.compose.ui:ui:1.0.0:compile"]}
+        self.assertEqual(for_version(expected, "26.9.0")["pomDependencies"], ["androidx.compose.ui:ui:1.0.0:compile", "ly.count.android:sdk-session-replay:26.9.0:compile"])
+        self.assertEqual(expected["pomDependencies"][0], "ly.count.android:sdk-session-replay:{version}:compile")
 
     def test_dependency_only_in_the_module_file_is_reported(self):
         self.stage_native()

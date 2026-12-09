@@ -1,6 +1,6 @@
 import unittest
 
-from consumers import android_command, gradle_executable, project_agp
+from consumers import android_command, gradle_executable, pairs_for, project_agp
 from plan import plan_for_tag
 from tests.support import android_config
 
@@ -32,6 +32,11 @@ class ConsumersTest(unittest.TestCase):
         self.assertIn("-PcountlyPluginVersion=26.3.0", command)
         self.assertIn("-PcountlyProbe=none", command)
         self.assertFalse(any(part.startswith("-PcountlyDependency=") for part in command))
+
+    def test_compose_library_skips_the_pairs_below_its_compile_floor(self):
+        compose = self.config["artifacts"]["sdk-session-replay-compose"]
+        self.assertEqual(pairs_for(self.config["consumerPairs"], compose["consumerMinCompileSdk"]), [MIDDLE, CURRENT])
+        self.assertEqual(pairs_for(self.config["consumerPairs"], self.config["artifacts"]["sdk-session-replay"].get("consumerMinCompileSdk")), [FLOOR, MIDDLE, CURRENT])
 
     def test_each_pair_resolves_its_own_gradle(self):
         self.assertEqual(gradle_executable(FLOOR, "/repo/gradlew", ENVIRON), "/gradle-7.5/bin/gradle")

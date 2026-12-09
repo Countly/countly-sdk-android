@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "coordinates": "ly.count.android:sdk-session-replay-compose",
+  "pomDependencies": [
+    "androidx.annotation:annotation:1.3.0:runtime",
+    "androidx.compose.ui:ui:1.0.0:compile",
+    "ly.count.android:sdk-session-replay:{version}:compile"
+  ],
+  "moduleVariantAttributes": { "org.gradle.jvm.version": null },
+  "aarMetadata": { "minCompileSdk": "30", "minCompileSdkExtension": "0", "minAndroidGradlePluginVersion": "1.0.0", "coreLibraryDesugaringEnabled": "false" },
+  "maxClassFileMajor": 52
+}

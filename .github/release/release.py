@@ -228,7 +228,7 @@ def cmd_contract(args):
         if args.capture:
             print(json.dumps(actual, indent=2))
             continue
-        expected = json.loads((REPO_ROOT / artifact.contract).read_text(encoding="utf-8"))
+        expected = contract.for_version(json.loads((REPO_ROOT / artifact.contract).read_text(encoding="utf-8")), plan.version)
         found = contract.compare(expected, actual) + contract.module_dependency_problems(args.staging, artifact, plan.version)
         if artifact.native_libraries:
             aar = staged_file(args.staging, artifact, plan.version, ".aar").read_bytes()
@@ -311,7 +311,7 @@ def cmd_consumer(args):
     for artifact in plan.artifacts:
         if not artifact.consumer_probe:
             continue
-        for pair in config["consumerPairs"]:
+        for pair in consumers.pairs_for(config["consumerPairs"], config["artifacts"][artifact.key].get("consumerMinCompileSdk")):
             try:
                 command = consumers.android_command(pair, gradlew, repository, artifact, plan.version, checkout_agp)
             except ValueError as error:

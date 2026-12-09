@@ -20,7 +20,7 @@ class PlanTest(unittest.TestCase):
             ("26.2.0-rc1-nw", "staging-nw", ["ly.count.android:sdk-nw"], "26.2.0-rc1", False),
             ("native-26.3.0", "staging", ["ly.count.android:sdk-native"], "26.3.0", True),
             ("plugin-26.3.0-rc2", "staging", ["ly.count.android:sdk-plugin", MARKER], "26.3.0-rc2", False),
-            ("replay-26.3.0", "staging", ["ly.count.android:sdk-session-replay"], "26.3.0", True),
+            ("replay-26.3.0", "staging", ["ly.count.android:sdk-session-replay", "ly.count.android:sdk-session-replay-compose"], "26.3.0", True),
             ("0.0.1", "staging", ["ly.count.android:sdk"], "0.0.1", True),
         ]
         for tag, branch, artifacts, version, listed in cases:

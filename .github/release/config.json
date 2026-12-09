@@ -2,7 +2,7 @@
   "repository": "Countly/countly-sdk-android",
   "publicBaseUrl": { "production": "https://maven.countly.com/", "test": "https://maven-test.countly.com/" },
   "centralBaseUrl": "https://repo1.maven.org/maven2/",
-  "publishedModules": ":sdk,:sdk-native,:upload-plugin,:sdk-session-replay",
+  "publishedModules": ":sdk,:sdk-native,:upload-plugin,:sdk-session-replay,:sdk-session-replay-compose",
   "requiredChecks": ["Build and Test the SDK", "OSV scan (all modules)", "Analyze (java)", "Analyze (cpp)"],
   "consumerPairs": [
     { "name": "AGP 7.4.2 on Gradle 7.5", "gradle": "{env:GRADLE_7}", "agp": "7.4.2", "compileSdk": "24", "buildTools": "30.0.3" },
@@ -14,7 +14,7 @@
     { "tag": "{version}-nw", "branch": "staging-nw", "artifacts": ["sdk-nw"] },
     { "tag": "native-{version}", "branch": "staging", "artifacts": ["sdk-native"] },
     { "tag": "plugin-{version}", "branch": "staging", "artifacts": ["sdk-plugin", "sdk-plugin-marker"] },
-    { "tag": "replay-{version}", "branch": "staging", "artifacts": ["sdk-session-replay"] }
+    { "tag": "replay-{version}", "branch": "staging", "artifacts": ["sdk-session-replay", "sdk-session-replay-compose"] }
   ],
   "artifacts": {
     "sdk": {
@@ -46,6 +46,12 @@
       "group": "ly.count.android", "artifact": "sdk-session-replay", "packaging": "aar", "module": ":sdk-session-replay", "sbom": true,
       "contract": ".github/release-contract/sdk-session-replay.json", "consumerProbe": "replay",
       "versionSources": [ { "file": "sdk-session-replay/gradle.properties", "regex": "^VERSION_NAME=(.+)$" } ],
+      "changelog": { "file": "sdk-session-replay/CHANGELOG.md", "heading": "version" }
+    },
+    "sdk-session-replay-compose": {
+      "group": "ly.count.android", "artifact": "sdk-session-replay-compose", "packaging": "aar", "module": ":sdk-session-replay-compose", "sbom": true,
+      "contract": ".github/release-contract/sdk-session-replay-compose.json", "consumerProbe": "replay-compose", "consumerMinCompileSdk": 30,
+      "versionSources": [ { "file": "sdk-session-replay-compose/gradle.properties", "regex": "^VERSION_NAME=(.+)$" } ],
       "changelog": { "file": "sdk-session-replay/CHANGELOG.md", "heading": "version" }
     },
     "sdk-plugin": {
