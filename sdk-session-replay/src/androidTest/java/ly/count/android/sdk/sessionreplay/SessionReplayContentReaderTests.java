@@ -9,7 +9,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import ly.count.android.sdk.sessionreplay.internal.ContentReader;
 import ly.count.android.sdk.sessionreplay.internal.ContentReaders;
@@ -36,6 +38,7 @@ public class SessionReplayContentReaderTests {
         final AtomicReference<RuntimeException> failure = new AtomicReference<>();
         int reads;
         float density;
+        boolean addsAKeyTwice;
 
         @Override public boolean reads(@NonNull Class<? extends View> viewClass) {
             return ForeignView.class.isAssignableFrom(viewClass);
@@ -50,6 +53,9 @@ public class SessionReplayContentReaderTests {
             scene.addText(5, field, dp(14, 124, 60, 140), "Email", false, null);
             scene.addField(6, ContentScene.VIEW, dp(10, 170, 210, 210), 3, true, null);
             scene.addBlocked(7, ContentScene.VIEW, dp(220, 10, 300, 90));
+            if (addsAKeyTwice) {
+                scene.addText(2, card, dp(20, 80, 120, 100), "Jane Smith again", false, null);
+            }
             RuntimeException fail = failure.get();
             if (fail != null) {
                 throw fail;
@@ -73,6 +79,7 @@ public class SessionReplayContentReaderTests {
         reader.density = context.getResources().getDisplayMetrics().density;
         reader.failure.set(null);
         reader.reads = 0;
+        reader.addsAKeyTwice = false;
         ContentReaders.register(reader);
         InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
             screen = new FrameLayout(context);
@@ -234,5 +241,17 @@ public class SessionReplayContentReaderTests {
     public void viewOfAReader_holdsHiddenContent() {
         Assert.assertTrue(SessionReplayRecorder.holdsHiddenContent(foreign));
         Assert.assertFalse(SessionReplayRecorder.holdsHiddenContent(new View(context)));
+    }
+
+    /** An element a reader adds twice in one read is recorded once, so that no two nodes share an id */
+    @Test
+    public void sameKeyTwice_isRecordedOnce() {
+        reader.addsAKeyTwice = true;
+        List<List<Object>> nodes = read(new SessionReplayRecorder());
+        Set<Object> ids = new HashSet<>();
+        for (List<Object> node : nodes) {
+            Assert.assertTrue("two nodes are " + node.get(0), ids.add(node.get(0)));
+        }
+        Assert.assertFalse(textsOf(nodes).contains("Jane Smith again"));
     }
 }

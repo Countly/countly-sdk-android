@@ -47,9 +47,11 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.WeakHashMap;
 import ly.count.android.sdk.sessionreplay.internal.ContentReader;
 import ly.count.android.sdk.sessionreplay.internal.ContentReaders;
@@ -868,6 +870,7 @@ final class SessionReplayRecorder {
         @NonNull private final List<List<Object>> scene;
         @NonNull private final Map<Integer, Integer> earlierIds;
         @NonNull final Map<Integer, Integer> keptIds = new HashMap<>();
+        @NonNull private final Set<Integer> addedKeys = new HashSet<>();
         @NonNull private final Map<Integer, RectF> boundsOfNode = new HashMap<>();
         private final int viewNodeId;
         private final boolean masksText;
@@ -909,7 +912,7 @@ final class SessionReplayRecorder {
         @Nullable private List<Object> add(int key, int parent, int kind, @NonNull RectF bounds, @NonNull List<String> style, @Nullable String text, int flags) {
             int parentId = parent == VIEW ? viewNodeId : parent;
             RectF parentBounds = boundsOfNode.get(parentId);
-            if (isFull() || parentBounds == null || bounds.width() <= 0 || bounds.height() <= 0) {
+            if (isFull() || parentBounds == null || bounds.width() <= 0 || bounds.height() <= 0 || !addedKeys.add(key)) {
                 return null;
             }
             int id = idOf(key);
