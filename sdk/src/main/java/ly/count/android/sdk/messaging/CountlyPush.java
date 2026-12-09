@@ -13,6 +13,7 @@ import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.res.Configuration;
 import android.content.res.Resources;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -29,10 +30,11 @@ import android.os.Handler;
 import android.os.Parcelable;
 import android.os.SystemClock;
 import android.view.Gravity;
+import android.view.View;
 import android.view.WindowManager;
-import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import androidx.annotation.DrawableRes;
 import androidx.annotation.NonNull;
@@ -106,6 +108,12 @@ public class CountlyPush {
      * Longest side, in pixels, a notification image is decoded at; a larger image is sampled down while decoding.
      */
     static final int MEDIA_MAX_DIMENSION = 1024;
+
+    /**
+     * Largest share of the screen's height the picture of a message's dialog takes, so the title, the text and the
+     * buttons stay in view beside it on a screen held sideways.
+     */
+    static final float DIALOG_MEDIA_MAX_SCREEN_SHARE = 0.45f;
 
     //the token the app handed over last, kept so that giving push consent later can send it without asking the provider
     private static volatile String lastToken = null;
@@ -727,42 +735,7 @@ public class CountlyPush {
 
                 if (msg != null && msg.media() != null) {
                     addButtons(activity, builder, msg);
-
-                    final LinearLayout layout = new LinearLayout(activity);
-                    layout.setBackgroundColor(Color.TRANSPARENT);
-                    layout.setOrientation(LinearLayout.VERTICAL);
-
-                    int padding = (int) (10 * activity.getResources().getDisplayMetrics().density + 0.5f);
-
-                    if (msg.title() != null) {
-                        TextView textview = new TextView(activity);
-                        textview.setText(msg.title());
-                        textview.setPadding(padding, padding, padding, padding);
-                        textview.setTypeface(null, Typeface.BOLD);
-                        textview.setGravity(Gravity.CENTER);
-                        layout.addView(textview);
-                    }
-
-                    if (bitmap != null) {
-                        ImageView imageView = new ImageView(activity);
-                        imageView.setLayoutParams(new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP));
-                        if (msg.media() != null) {
-                            imageView.setImageBitmap(bitmap);
-                        }
-                        imageView.setScaleType(ImageView.ScaleType.CENTER_CROP);
-                        imageView.setAdjustViewBounds(true);
-                        imageView.setPadding(padding, padding, padding, padding);
-                        layout.addView(imageView);
-                    }
-
-                    if (msg.message() != null) {
-                        TextView textview = new TextView(activity);
-                        textview.setText(msg.message());
-                        textview.setPadding(padding, padding, padding, padding);
-                        layout.addView(textview);
-                    }
-
-                    builder.setView(layout);
+                    builder.setView(mediaDialogContent(activity, msg, bitmap));
                 } else if (msg != null && msg.link() != null) {
                     if (msg.title() != null) {
                         builder.setTitle(msg.title());
@@ -835,6 +808,71 @@ public class CountlyPush {
             }
         });
         return Boolean.TRUE;
+    }
+
+    /**
+     * The content of the dialog of a message with media: its title, its picture and its text, one under the other, in
+     * a view that scrolls. The picture fits within the dialog's width and {@link #DIALOG_MEDIA_MAX_SCREEN_SHARE} of the
+     * screen's height, so on a screen held sideways it leaves room for the text and the buttons, and text too long for
+     * the screen can still be read.
+     *
+     * @param context context the views are made in
+     * @param msg message to show
+     * @param bitmap the message's picture, or {@code null} when it could not be loaded
+     * @return the content
+     */
+    static View mediaDialogContent(@NonNull final Context context, @NonNull final Message msg, @Nullable final Bitmap bitmap) {
+        final LinearLayout layout = new LinearLayout(context);
+        layout.setBackgroundColor(Color.TRANSPARENT);
+        layout.setOrientation(LinearLayout.VERTICAL);
+
+        int padding = (int) (10 * context.getResources().getDisplayMetrics().density + 0.5f);
+
+        if (msg.title() != null) {
+            TextView textview = new TextView(context);
+            textview.setText(msg.title());
+            textview.setPadding(padding, padding, padding, padding);
+            textview.setTypeface(null, Typeface.BOLD);
+            textview.setGravity(Gravity.CENTER);
+            layout.addView(textview);
+        }
+
+        if (bitmap != null) {
+            ImageView imageView = new ImageView(context);
+            imageView.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+            imageView.setImageBitmap(bitmap);
+            imageView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            imageView.setAdjustViewBounds(true);
+            imageView.setMaxHeight((int) (screenHeight(context) * DIALOG_MEDIA_MAX_SCREEN_SHARE));
+            imageView.setPadding(padding, padding, padding, padding);
+            layout.addView(imageView);
+        }
+
+        if (msg.message() != null) {
+            TextView textview = new TextView(context);
+            textview.setText(msg.message());
+            textview.setPadding(padding, padding, padding, padding);
+            layout.addView(textview);
+        }
+
+        ScrollView scrollView = new ScrollView(context);
+        scrollView.addView(layout);
+        return scrollView;
+    }
+
+    /**
+     * Height of the screen the app's window can use, in pixels: the window's own height in split screen.
+     *
+     * @param context context whose screen is measured
+     * @return the height
+     */
+    private static int screenHeight(@NonNull final Context context) {
+        Resources resources = context.getResources();
+        int heightDp = resources.getConfiguration().screenHeightDp;
+        if (heightDp == Configuration.SCREEN_HEIGHT_DP_UNDEFINED) {
+            return resources.getDisplayMetrics().heightPixels;
+        }
+        return (int) (heightDp * resources.getDisplayMetrics().density + 0.5f);
     }
 
     private static void addButtons(final Context context, final AlertDialog.Builder builder, final Message msg) {
