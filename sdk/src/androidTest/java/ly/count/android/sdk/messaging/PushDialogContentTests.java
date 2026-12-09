@@ -3,7 +3,6 @@ package ly.count.android.sdk.messaging;
 import android.content.Context;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
-import android.graphics.Color;
 import android.graphics.Matrix;
 import android.graphics.RectF;
 import android.view.View;
@@ -50,12 +49,11 @@ public class PushDialogContentTests {
     @Test
     public void sideways_pictureKeepsToItsShareOfTheScreen() {
         Context sideways = screen(SIDEWAYS_SCREEN_HEIGHT_DP, Configuration.ORIENTATION_LANDSCAPE);
-        View content = measured(sideways, message("A push with a picture."), square(), px(SIDEWAYS_DIALOG_WIDTH_DP), View.MeasureSpec.UNSPECIFIED, 0);
-        ImageView picture = child(content, ImageView.class, 0);
-        TextView text = child(content, TextView.class, 1);
+        View content = measured(sideways, message("A push with a picture."), square(), px(SIDEWAYS_DIALOG_WIDTH_DP), View.MeasureSpec.UNSPECIFIED);
+        ImageView picture = (ImageView) column(content).getChildAt(1);
+        TextView text = (TextView) column(content).getChildAt(2);
 
-        int screenHeight = (int) (SIDEWAYS_SCREEN_HEIGHT_DP * density + 0.5f);
-        Assert.assertEquals((int) (screenHeight * CountlyPush.DIALOG_MEDIA_MAX_SCREEN_SHARE), picture.getHeight());
+        Assert.assertEquals((int) (px(SIDEWAYS_SCREEN_HEIGHT_DP) * CountlyPush.DIALOG_MEDIA_MAX_SCREEN_SHARE), picture.getHeight());
         Assert.assertEquals(px(SIDEWAYS_DIALOG_WIDTH_DP), picture.getWidth());
 
         RectF shown = shownArea(picture);
@@ -75,8 +73,8 @@ public class PushDialogContentTests {
     @Test
     public void upright_pictureFillsTheDialogsWidth() {
         Context upright = screen(UPRIGHT_SCREEN_HEIGHT_DP, Configuration.ORIENTATION_PORTRAIT);
-        View content = measured(upright, message("A push with a picture."), square(), px(UPRIGHT_DIALOG_WIDTH_DP), View.MeasureSpec.UNSPECIFIED, 0);
-        ImageView picture = child(content, ImageView.class, 0);
+        View content = measured(upright, message("A push with a picture."), square(), px(UPRIGHT_DIALOG_WIDTH_DP), View.MeasureSpec.UNSPECIFIED);
+        ImageView picture = (ImageView) column(content).getChildAt(1);
 
         Assert.assertEquals(px(UPRIGHT_DIALOG_WIDTH_DP), picture.getWidth());
         Assert.assertEquals(picture.getWidth(), picture.getHeight());
@@ -94,7 +92,7 @@ public class PushDialogContentTests {
             longText.append("A line of a long push text.\n");
         }
         Context sideways = screen(SIDEWAYS_SCREEN_HEIGHT_DP, Configuration.ORIENTATION_LANDSCAPE);
-        View content = measured(sideways, message(longText.toString()), square(), px(SIDEWAYS_DIALOG_WIDTH_DP), View.MeasureSpec.AT_MOST, px(200));
+        View content = measured(sideways, message(longText.toString()), square(), px(SIDEWAYS_DIALOG_WIDTH_DP), View.MeasureSpec.makeMeasureSpec(px(200), View.MeasureSpec.AT_MOST));
 
         Assert.assertEquals(px(200), content.getHeight());
         Assert.assertTrue("the dialog's content does not scroll", content.canScrollVertically(1));
@@ -106,8 +104,8 @@ public class PushDialogContentTests {
     @Test
     public void noPicture_titleAndText() {
         Context sideways = screen(SIDEWAYS_SCREEN_HEIGHT_DP, Configuration.ORIENTATION_LANDSCAPE);
-        View content = measured(sideways, message("No picture arrived."), null, px(SIDEWAYS_DIALOG_WIDTH_DP), View.MeasureSpec.UNSPECIFIED, 0);
-        ViewGroup column = (ViewGroup) ((ViewGroup) content).getChildAt(0);
+        View content = measured(sideways, message("No picture arrived."), null, px(SIDEWAYS_DIALOG_WIDTH_DP), View.MeasureSpec.UNSPECIFIED);
+        ViewGroup column = column(content);
 
         Assert.assertEquals(2, column.getChildCount());
         Assert.assertEquals("Pixel push", ((TextView) column.getChildAt(0)).getText().toString());
@@ -136,15 +134,14 @@ public class PushDialogContentTests {
      * @param msg the message
      * @param bitmap its picture, or null
      * @param width the dialog's width for its content, in pixels
-     * @param heightMode how the dialog bounds the content's height
-     * @param height the bound, in pixels, for a bounded mode
+     * @param heightSpec how the dialog bounds the content's height, as a measure spec
      * @return the content
      */
-    private View measured(Context screen, CountlyPush.Message msg, Bitmap bitmap, int width, int heightMode, int height) {
+    private View measured(Context screen, CountlyPush.Message msg, Bitmap bitmap, int width, int heightSpec) {
         View[] content = new View[1];
         InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
             View view = CountlyPush.mediaDialogContent(screen, msg, bitmap);
-            view.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(height, heightMode));
+            view.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), heightSpec);
             view.layout(0, 0, view.getMeasuredWidth(), view.getMeasuredHeight());
             content[0] = view;
         });
@@ -152,17 +149,13 @@ public class PushDialogContentTests {
     }
 
     /**
-     * The view of a type at a place in the content's column.
+     * The column inside the dialog's content: the title, the picture and the text.
      *
      * @param content the dialog's content
-     * @param type the view's type
-     * @param index its place after the title
-     * @param <T> the view's type
-     * @return the view
+     * @return the column
      */
-    private static <T extends View> T child(View content, Class<T> type, int index) {
-        ViewGroup column = (ViewGroup) ((ViewGroup) content).getChildAt(0);
-        return type.cast(column.getChildAt(index + 1));
+    private static ViewGroup column(View content) {
+        return (ViewGroup) ((ViewGroup) content).getChildAt(0);
     }
 
     /**
@@ -195,14 +188,12 @@ public class PushDialogContentTests {
     }
 
     /**
-     * A square picture, larger than any dialog shows it.
+     * A square picture, which the dialog scales to the size it shows it at.
      *
      * @return the picture
      */
     private static Bitmap square() {
-        Bitmap bitmap = Bitmap.createBitmap(1000, 1000, Bitmap.Config.ARGB_8888);
-        bitmap.eraseColor(Color.GRAY);
-        return bitmap;
+        return Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888);
     }
 
     /**

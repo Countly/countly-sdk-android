@@ -823,7 +823,6 @@ public class CountlyPush {
      */
     static View mediaDialogContent(@NonNull final Context context, @NonNull final Message msg, @Nullable final Bitmap bitmap) {
         final LinearLayout layout = new LinearLayout(context);
-        layout.setBackgroundColor(Color.TRANSPARENT);
         layout.setOrientation(LinearLayout.VERTICAL);
 
         int padding = (int) (10 * context.getResources().getDisplayMetrics().density + 0.5f);
@@ -839,9 +838,7 @@ public class CountlyPush {
 
         if (bitmap != null) {
             ImageView imageView = new ImageView(context);
-            imageView.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
             imageView.setImageBitmap(bitmap);
-            imageView.setScaleType(ImageView.ScaleType.FIT_CENTER);
             imageView.setAdjustViewBounds(true);
             imageView.setMaxHeight((int) (screenHeight(context) * DIALOG_MEDIA_MAX_SCREEN_SHARE));
             imageView.setPadding(padding, padding, padding, padding);
