@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
   <uses-permission android:name="android.permission.INTERNET"/>
-  <application android:usesCleartextTraffic="true"/>
+  <application android:usesCleartextTraffic="true">
+    <activity
+        android:name="ly.count.android.sdk.sessionreplay.ReplayTestActivity"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar"
+        android:exported="false"/>
+  </application>
 </manifest>

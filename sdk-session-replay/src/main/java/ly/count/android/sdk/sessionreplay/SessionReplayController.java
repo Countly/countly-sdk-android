@@ -20,10 +20,6 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.lang.ref.WeakReference;
-import java.lang.reflect.InvocationHandler;
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Method;
-import java.lang.reflect.Proxy;
 import java.security.SecureRandom;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -240,6 +236,16 @@ final class SessionReplayController {
     private float trackedStartY;
     private final List<Tap> recentTaps = new ArrayList<>();
     private boolean rageReported;
+    private final List<WeakReference<Window>> watchedWindows = new ArrayList<>();
+    private final WindowTouchCallback.TouchListener touchListener = new WindowTouchCallback.TouchListener() {
+        @Override public void onTouch(@NonNull MotionEvent event, @NonNull Window window) {
+            try {
+                handleTouch(event, window);
+            } catch (RuntimeException e) {
+                host.log().w("[SessionReplayController] a touch could not be read");
+            }
+        }
+    };
 
     private final Runnable captureTick = new Runnable() {
         @Override public void run() {
@@ -458,6 +464,7 @@ final class SessionReplayController {
             @Override public void run() {
                 isShutDown = true;
                 stopCapture();
+                unwatchTouches();
                 handler.removeCallbacksAndMessages(null);
                 packExecutor.shutdown();
                 uploader.stop(removeChunks);
@@ -1119,47 +1126,31 @@ final class SessionReplayController {
     // Touches
 
     /** Follows the touches a window gets, through the callback every window hands its input to */
-    private void watchTouches(@Nullable final Window window) {
+    private void watchTouches(@Nullable Window window) {
         if (window == null) {
             return;
         }
-        final Window.Callback original = window.getCallback();
-        if (original == null || (Proxy.isProxyClass(original.getClass()) && Proxy.getInvocationHandler(original) instanceof TouchWatcher)) {
+        if (!WindowTouchCallback.watch(window, touchListener)) {
+            host.log().w("[SessionReplayController] the touches of a window can not be followed");
             return;
         }
-
-        try {
-            Object watched = Proxy.newProxyInstance(Window.Callback.class.getClassLoader(), new Class<?>[] { Window.Callback.class }, new TouchWatcher(original, window));
-            window.setCallback((Window.Callback) watched);
-        } catch (RuntimeException e) {
-            host.log().w("[SessionReplayController] the touches of a window can not be followed");
+        for (WeakReference<Window> watched : watchedWindows) {
+            if (watched.get() == window) {
+                return;
+            }
         }
+        watchedWindows.add(new WeakReference<>(window));
     }
 
-    private final class TouchWatcher implements InvocationHandler {
-        private final Window.Callback original;
-        private final WeakReference<Window> window;
-
-        TouchWatcher(@NonNull Window.Callback original, @NonNull Window window) {
-            this.original = original;
-            this.window = new WeakReference<>(window);
-        }
-
-        @Override public Object invoke(Object proxy, Method method, Object[] arguments) throws Throwable {
-            if ("dispatchTouchEvent".equals(method.getName()) && arguments != null && arguments.length == 1 && arguments[0] instanceof MotionEvent) {
-                try {
-                    handleTouch((MotionEvent) arguments[0], window.get());
-                } catch (RuntimeException e) {
-                    host.log().w("[SessionReplayController] a touch could not be read");
-                }
-            }
-
-            try {
-                return method.invoke(original, arguments);
-            } catch (InvocationTargetException e) {
-                throw e.getCause() != null ? e.getCause() : e;
+    /** Stops following the touches of every window this recording followed */
+    private void unwatchTouches() {
+        for (WeakReference<Window> watched : watchedWindows) {
+            Window window = watched.get();
+            if (window != null) {
+                WindowTouchCallback.unwatch(window, touchListener);
             }
         }
+        watchedWindows.clear();
     }
 
     private void handleTouch(@NonNull MotionEvent event, @Nullable Window window) {
