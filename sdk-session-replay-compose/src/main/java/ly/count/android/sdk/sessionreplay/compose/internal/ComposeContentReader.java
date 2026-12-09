@@ -2,6 +2,7 @@ package ly.count.android.sdk.sessionreplay.compose.internal;
 
 import android.annotation.SuppressLint;
 import android.graphics.RectF;
+import android.util.DisplayMetrics;
 import android.view.View;
 import android.view.ViewGroup;
 import androidx.annotation.NonNull;
@@ -33,6 +34,7 @@ final class ComposeContentReader implements ContentReader {
 
     private final int[] location = new int[2];
     private final ComposeTextLooks looks = new ComposeTextLooks();
+    @NonNull private DisplayMetrics metrics = new DisplayMetrics();
 
     @Override public boolean reads(@NonNull Class<? extends View> viewClass) {
         return AbstractComposeView.class.isAssignableFrom(viewClass);
@@ -44,6 +46,7 @@ final class ComposeContentReader implements ContentReader {
             return;
         }
         view.getLocationInWindow(location);
+        metrics = view.getResources().getDisplayMetrics();
         visit(root, ContentScene.VIEW, false, scene, 0);
     }
 
@@ -108,13 +111,13 @@ final class ComposeContentReader implements ContentReader {
             // what is typed is never read, only how long it is
             AnnotatedString typed = valueOf(config, properties.getEditableText());
             int typedLength = typed != null ? typed.getText().length() : 0;
-            return scene.addField(key, parent, bounds, typedLength, config.contains(properties.getPassword()), looks.lookOf(config, null));
+            return scene.addField(key, parent, bounds, typedLength, config.contains(properties.getPassword()), looks.lookOf(config, null, metrics));
         }
 
         List<AnnotatedString> texts = valueOf(config, properties.getText());
         if (texts != null && !texts.isEmpty()) {
             String text = joined(texts);
-            scene.addText(key, parent, bounds, text, masked, looks.lookOf(config, masked ? null : text));
+            scene.addText(key, parent, bounds, text, masked, looks.lookOf(config, masked ? null : text, metrics));
             return parent;
         }
         return addControl(key, config, parent, bounds, leaf, scene);

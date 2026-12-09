@@ -22,6 +22,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import ly.count.android.sdk.sessionreplay.compose.CountlySessionReplayCompose
@@ -57,6 +58,7 @@ class ComposeReplayTests {
     private fun Screen() {
         Column(Modifier.fillMaxSize().padding(16.dp)) {
             Text("Hello from Compose")
+            Text("Big title", fontSize = 22.sp)
             Button(onClick = {}) { Text("Pay now") }
             TextField(value = "jane@example.com", onValueChange = {}, label = { Text("Email") })
             TextField(value = "hunter2", onValueChange = {}, label = { Text("Password") }, visualTransformation = PasswordVisualTransformation())
@@ -241,5 +243,12 @@ class ComposeReplayTests {
         val roots = listOf<View>(activity.window.decorView)
         Assert.assertNotNull(onMain { recorder.captureFrame(roots, true, 1000L) })
         Assert.assertNull(onMain { recorder.captureFrame(roots, false, 1250L) })
+    }
+
+    @Test
+    fun textSize_isTheSizeTheStyleStates() {
+        show()
+        val title = nodeWithText(read(), "Big title")
+        Assert.assertEquals("22px", (title[7] as List<*>)[4])
     }
 }
