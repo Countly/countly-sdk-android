@@ -19,9 +19,12 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
-import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import ly.count.android.sdk.internal.SessionReplayHost;
 import org.json.JSONObject;
 
@@ -47,7 +50,11 @@ final class SessionReplayUploader {
     private final List<Job> jobs = new ArrayList<>();
     private boolean isSending;
     private int generation;
-    private boolean isStopped;
+    // set at once by stop(), from any thread, so that the work already queued sends nothing more
+    private final AtomicBoolean isStopped = new AtomicBoolean(false);
+    // set at once by a stop that removes the chunks, so that a chunk still queued is not stored either
+    private final AtomicBoolean isRemoving = new AtomicBoolean(false);
+    private final AtomicReference<ScheduledFuture<?>> pendingRetry = new AtomicReference<>();
     // the connection of the chunk that is being sent, and how many times sending was cancelled, read by the thread that cancels
     private volatile HttpURLConnection sending;
     private volatile int cancelCount;
@@ -67,7 +74,7 @@ final class SessionReplayUploader {
     }
 
     SessionReplayUploader(@NonNull File directory, @NonNull SessionReplayHost host) {
-        this(directory, host, Executors.newSingleThreadScheduledExecutor());
+        this(directory, host, newExecutor());
     }
 
     SessionReplayUploader(@NonNull File directory, @NonNull SessionReplayHost host, @NonNull ScheduledExecutorService executor) {
@@ -80,6 +87,17 @@ final class SessionReplayUploader {
                 sendNext();
             }
         });
+    }
+
+    /**
+     * The thread chunks are sent on: a send waiting to be retried does not outlive a stop.
+     *
+     * @return the executor
+     */
+    @NonNull static ScheduledExecutorService newExecutor() {
+        ScheduledThreadPoolExecutor executor = new ScheduledThreadPoolExecutor(1);
+        executor.setRemoveOnCancelPolicy(true);
+        return executor;
     }
 
     /**
@@ -130,7 +148,7 @@ final class SessionReplayUploader {
 
         execute(new Runnable() {
             @Override public void run() {
-                if (isStopped) {
+                if (isRemoving.get()) {
                     return;
                 }
                 while (jobs.size() >= MAX_JOBS) {
@@ -177,12 +195,14 @@ final class SessionReplayUploader {
      * uploader of the next start
      */
     void stop(final boolean removeChunks) {
+        isStopped.set(true);
         if (removeChunks) {
+            isRemoving.set(true);
             cancelSending();
         }
+        cancelRetry(pendingRetry.getAndSet(null));
         execute(new Runnable() {
             @Override public void run() {
-                isStopped = true;
                 generation++;
                 isSending = false;
                 if (removeChunks) {
@@ -380,10 +400,21 @@ final class SessionReplayUploader {
 
     // Sending
 
+    /**
+     * Cancels a send waiting to be retried, so that it does not keep the thread of the uploader alive after a stop.
+     *
+     * @param retry the waiting send, or null when there is none
+     */
+    private static void cancelRetry(@Nullable ScheduledFuture<?> retry) {
+        if (retry != null) {
+            retry.cancel(false);
+        }
+    }
+
     private void retryAfter(long seconds) {
         final int scheduledGeneration = generation;
         try {
-            executor.schedule(new Runnable() {
+            ScheduledFuture<?> retry = executor.schedule(new Runnable() {
                 @Override public void run() {
                     if (scheduledGeneration != generation) {
                         return;
@@ -392,13 +423,18 @@ final class SessionReplayUploader {
                     sendNext();
                 }
             }, seconds, TimeUnit.SECONDS);
+            pendingRetry.set(retry);
+            // a stop that came in between did not see this retry, so it is cancelled here
+            if (isStopped.get()) {
+                cancelRetry(pendingRetry.getAndSet(null));
+            }
         } catch (RuntimeException ignored) {
             // the uploader was shut down
         }
     }
 
     private void sendNext() {
-        if (isStopped || isSending || jobs.isEmpty()) {
+        if (isStopped.get() || isSending || jobs.isEmpty()) {
             return;
         }
         isSending = true;

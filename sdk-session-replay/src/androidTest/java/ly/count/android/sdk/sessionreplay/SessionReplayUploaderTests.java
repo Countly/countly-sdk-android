@@ -1,0 +1,88 @@
+package ly.count.android.sdk.sessionreplay;
+
+import androidx.test.ext.junit.runners.AndroidJUnit4;
+import java.io.File;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import org.junit.After;
+import org.junit.Assert;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+
+/** How the uploader sends, keeps and drops recording chunks */
+@RunWith(AndroidJUnit4.class)
+public class SessionReplayUploaderTests {
+    private FakeHost host;
+    private File queue;
+
+    @Before
+    public void setUp() {
+        host = new FakeHost();
+        queue = new File(host.directory, "queue");
+    }
+
+    @After
+    public void tearDown() {
+        TestFiles.deleteRecursively(host.directory);
+    }
+
+    /** Adds a chunk of recording "r1" with the given sequence number */
+    private static void addChunk(SessionReplayUploader uploader, int sequence) {
+        uploader.addChunk(new byte[] { 1, 2, 3 }, "device-recorded", "r1", "s1", sequence, false, 10L, 20L, "{}");
+    }
+
+    /** A stop while a chunk is being sent lets that send finish, deletes that chunk and sends nothing else */
+    @Test
+    public void stop_whileAChunkIsSent_sendsNoOtherChunk() throws Exception {
+        host.hold = new CountDownLatch(1);
+        ScheduledExecutorService executor = SessionReplayUploader.newExecutor();
+        SessionReplayUploader uploader = new SessionReplayUploader(queue, host, executor);
+        addChunk(uploader, 0);
+        addChunk(uploader, 1);
+        addChunk(uploader, 2);
+        Assert.assertTrue("the first chunk is being sent", host.started.await(5, TimeUnit.SECONDS));
+
+        uploader.stop(false);
+        host.hold.countDown();
+
+        Assert.assertTrue("the uploader ends its work", executor.awaitTermination(5, TimeUnit.SECONDS));
+        Assert.assertEquals("no other chunk was tried", 1, host.attemptCount());
+        Assert.assertEquals("only the chunk in flight was sent", 1, host.sentCount());
+        Assert.assertEquals("the chunk the server took is gone, the others wait for the next start", 2, TestFiles.chunkCount(queue));
+    }
+
+    /** Control: without a stop every chunk is sent and none is left on disk */
+    @Test
+    public void control_withoutAStop_everyChunkIsSent() throws Exception {
+        host.sent = new CountDownLatch(3);
+        ScheduledExecutorService executor = SessionReplayUploader.newExecutor();
+        SessionReplayUploader uploader = new SessionReplayUploader(queue, host, executor);
+        addChunk(uploader, 0);
+        addChunk(uploader, 1);
+        addChunk(uploader, 2);
+
+        Assert.assertTrue("every chunk is sent", host.sent.await(5, TimeUnit.SECONDS));
+        uploader.stop(false);
+        Assert.assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
+        Assert.assertEquals(3, host.sentCount());
+        Assert.assertEquals(0, TestFiles.chunkCount(queue));
+    }
+
+    /** A stop drops the send waiting for the server's retry_after, so no thread is left waiting for it */
+    @Test
+    public void stop_dropsTheWaitingRetryAndEndsItsThread() throws Exception {
+        host.status = 429;
+        host.reply = "{\"retry_after\":3600}";
+        ScheduledExecutorService executor = SessionReplayUploader.newExecutor();
+        SessionReplayUploader uploader = new SessionReplayUploader(queue, host, executor);
+        addChunk(uploader, 0);
+        Assert.assertTrue("the chunk was sent once", host.sent.await(5, TimeUnit.SECONDS));
+
+        uploader.stop(true);
+
+        Assert.assertTrue("no retry keeps the uploader's thread alive", executor.awaitTermination(5, TimeUnit.SECONDS));
+        Assert.assertEquals(0, TestFiles.chunkCount(queue));
+    }
+}
