@@ -3,6 +3,7 @@
 exclude_paths:
   - "sdk/src/androidTest/**"
   - "sdk-session-replay/src/androidTest/**"
+  - "sdk-session-replay-compose-test/**"
   - "sdk-native/src/test/**"
   - "upload-plugin/src/test/**"
   - "app/**"
