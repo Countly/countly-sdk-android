@@ -266,21 +266,23 @@ public class SessionReplayContentReaderTests {
         Assert.assertFalse(textsOf(nodes).contains("Jane Smith again"));
     }
 
-    /** A view that did not draw since it was read is not read again, and what it showed is recorded again */
+    /** A view that did not draw since it was read is not read again, however long ago that was, and what it showed is recorded again */
     @Test
     public void undrawnView_isNotReadAgain() {
         SessionReplayRecorder recorder = new SessionReplayRecorder();
         read(recorder);
+        SystemClock.sleep(1100);
         List<List<Object>> again = read(recorder);
         Assert.assertEquals(1, reader.reads);
         Assert.assertTrue(textsOf(again).contains("Jane Smith"));
     }
 
-    /** A view whose window drew is read again */
+    /** A view whose window drew is read again, once the pause after a slow first read is over */
     @Test
     public void drawnView_isReadAgain() {
         SessionReplayRecorder recorder = new SessionReplayRecorder();
         read(recorder);
+        SystemClock.sleep(1100);
         draw();
         read(recorder);
         Assert.assertEquals(2, reader.reads);
