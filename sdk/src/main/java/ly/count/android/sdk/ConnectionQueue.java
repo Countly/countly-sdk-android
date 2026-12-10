@@ -37,6 +37,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLSocketFactory;
 import javax.net.ssl.TrustManager;
@@ -61,7 +62,7 @@ class ConnectionQueue implements RequestQueueProvider {
     private DeviceIdProvider deviceIdProvider_;
     private SSLSocketFactory sslSocketFactory_;
     /** The stream Session Replay records now, null while nothing is recorded */
-    @Nullable volatile String recordingStreamId;
+    final AtomicReference<String> recordingStreamId = new AtomicReference<>();
     private final ScheduledExecutorService backoffScheduler_ = Executors.newSingleThreadScheduledExecutor();
     private final AtomicBoolean backoff_ = new AtomicBoolean(false);
     /** Set once the owning instance tore this queue down; no processor starts on it after that. */
@@ -855,7 +856,7 @@ class ConnectionQueue implements RequestQueueProvider {
 
     /** Requests created while the screen is recorded carry the stream that is recorded */
     @NonNull private String recordingStreamParameter() {
-        String stream = recordingStreamId;
+        String stream = recordingStreamId.get();
         return stream == null || stream.isEmpty() ? "" : "&rsid=" + UtilsNetworking.urlEncodeString(stream);
     }
 

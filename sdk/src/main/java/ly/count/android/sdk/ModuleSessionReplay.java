@@ -10,6 +10,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import ly.count.android.sdk.internal.SessionReplayHooks;
 import ly.count.android.sdk.internal.SessionReplayHost;
 import org.json.JSONException;
@@ -25,7 +26,7 @@ final class ModuleSessionReplay extends ModuleBase {
 
     @Nullable private final SessionReplayHooks hooks;
     @Nullable private final Context context;
-    private volatile boolean clearStoredDataOnHalt;
+    private final AtomicBoolean clearStoredDataOnHalt = new AtomicBoolean();
 
     ModuleSessionReplay(@NonNull Countly cly, @NonNull CountlyConfig config) {
         super(cly, config);
@@ -47,13 +48,13 @@ final class ModuleSessionReplay extends ModuleBase {
      * @param clearStoredData true when stored data is deleted
      */
     void setClearStoredDataOnHalt(boolean clearStoredData) {
-        clearStoredDataOnHalt = clearStoredData;
+        clearStoredDataOnHalt.set(clearStoredData);
     }
 
     @Override
     void halt() {
         if (hooks != null) {
-            hooks.onHalt(clearStoredDataOnHalt);
+            hooks.onHalt(clearStoredDataOnHalt.get());
         }
     }
 
@@ -172,7 +173,7 @@ final class ModuleSessionReplay extends ModuleBase {
 
         @Override @Nullable public JSONObject behaviorSettings() {
             ModuleConfiguration configurationModule = _cly.moduleConfiguration;
-            return configurationModule != null ? configurationModule.sessionReplaySettings : null;
+            return configurationModule != null ? configurationModule.sessionReplaySettings.get() : null;
         }
 
         @Override @NonNull public String currentViewName() {
@@ -210,7 +211,7 @@ final class ModuleSessionReplay extends ModuleBase {
             }
             ConnectionQueue connectionQueue = _cly.connectionQueue_;
             if (connectionQueue != null) {
-                connectionQueue.recordingStreamId = stream;
+                connectionQueue.recordingStreamId.set(stream);
             }
         }
 

@@ -24,7 +24,7 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
     JSONObject latestRetrievedConfigurationFull = null;
     JSONObject latestRetrievedConfiguration = null;
     /** The Session Replay settings of the behavior settings in use, null when they have none */
-    @Nullable volatile JSONObject sessionReplaySettings = null;
+    final AtomicReference<JSONObject> sessionReplaySettings = new AtomicReference<>(null);
 
     //config keys
     final static String keyRTracking = "tracking";
@@ -404,7 +404,7 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
 
         StringBuilder sb = new StringBuilder();
         if (sessionReplaySettingsChanged) {
-            sb.append(keyRRecording).append(",");
+            sb.append(keyRRecording).append(',');
         }
 
         //A setting the configuration does not carry goes back to the developer's value in clyConfig, which the SDK
@@ -469,7 +469,7 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
             Iterator<String> keys = configuration.keys();
             while (keys.hasNext()) {
                 String key = keys.next();
-                if (key.equals(keyRRecording) || key.startsWith(RECORDING_KEY_PREFIX)) {
+                if (keyRRecording.equals(key) || key.startsWith(RECORDING_KEY_PREFIX)) {
                     if (settings == null) {
                         settings = new JSONObject();
                     }
@@ -482,10 +482,9 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
             }
         }
 
-        JSONObject before = sessionReplaySettings;
+        JSONObject before = sessionReplaySettings.getAndSet(settings);
         String beforeText = before == null ? "" : before.toString();
         String afterText = settings == null ? "" : settings.toString();
-        sessionReplaySettings = settings;
         return !beforeText.equals(afterText);
     }
 

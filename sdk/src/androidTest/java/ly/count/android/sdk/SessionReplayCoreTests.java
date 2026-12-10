@@ -116,14 +116,14 @@ public class SessionReplayCoreTests {
 
             current.setRecordingStream("stream-of-the-next-start");
             halted.setRecordingStream(null);
-            Assert.assertEquals("stream-of-the-next-start", countly.connectionQueue_.recordingStreamId);
+            Assert.assertEquals("stream-of-the-next-start", countly.connectionQueue_.recordingStreamId.get());
             Assert.assertFalse("a halted host may not record", halted.isRecordingAllowed());
             Assert.assertFalse("a halted host may not send", halted.isConsentGiven());
 
             // control: the current host does reach the SDK
             Assert.assertTrue(current.isConsentGiven());
             current.setRecordingStream(null);
-            Assert.assertNull(countly.connectionQueue_.recordingStreamId);
+            Assert.assertNull(countly.connectionQueue_.recordingStreamId.get());
         } finally {
             countly.halt();
         }
