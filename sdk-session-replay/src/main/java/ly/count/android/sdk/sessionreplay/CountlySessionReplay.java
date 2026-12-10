@@ -34,6 +34,7 @@ public final class CountlySessionReplay {
     private final Hooks hooks = new Hooks();
     private final AtomicReference<SessionReplayConfig> config = new AtomicReference<>(new SessionReplayConfig());
 
+    /** Holds only static methods */
     private CountlySessionReplay() {
     }
 

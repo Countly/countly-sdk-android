@@ -137,6 +137,7 @@ final class ComposeTextLooks {
         return Math.max(lineHeight / 2, Math.min(lineHeight, MEASURE_SIZE_PX * drawnWidth / measuredWidth));
     }
 
+    /** The system typeface nearest to a font family and weight */
     @NonNull private static Typeface typefaceOf(@NonNull String family, int weight) {
         Typeface base = Typeface.DEFAULT;
         if (MONOSPACE.equals(family)) {

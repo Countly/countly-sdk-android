@@ -157,6 +157,7 @@ final class ComposeContentReader implements ContentReader {
         return config.contains(key) ? config.get(key) : null;
     }
 
+    /** The parts of a text joined by spaces, as it is shown */
     @NonNull private static String joined(@NonNull List<AnnotatedString> texts) {
         StringBuilder text = new StringBuilder();
         for (AnnotatedString part : texts) {

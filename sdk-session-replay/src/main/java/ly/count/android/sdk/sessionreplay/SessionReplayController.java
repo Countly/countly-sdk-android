@@ -100,6 +100,7 @@ final class SessionReplayController {
         boolean maskAllText;
         @Nullable JSONObject study;
 
+        /** The settings that apply now: the defaults, with what the behavior settings give in their place */
         @NonNull static Settings resolve(@Nullable JSONObject behaviorSettings, boolean maskAllText, long now) {
             Settings settings = new Settings();
             settings.maskAllText = maskAllText;
@@ -136,11 +137,13 @@ final class SessionReplayController {
             return settings;
         }
 
+        /** A number of the behavior settings, or the fallback when it is missing or not a number */
         private static double number(@NonNull JSONObject source, @NonNull String key, double fallback) {
             Object value = source.opt(key);
             return value instanceof Number ? ((Number) value).doubleValue() : fallback;
         }
 
+        /** A flag of the behavior settings, given as a boolean or a number, or the fallback when it is missing */
         private static boolean flag(@NonNull JSONObject source, @NonNull String key, boolean fallback) {
             Object value = source.opt(key);
             if (value instanceof Boolean) {
@@ -316,6 +319,7 @@ final class SessionReplayController {
 
     // Helpers without state
 
+    /** A new random ID that starts with the given prefix */
     @NonNull static String randomId(@NonNull String prefix) {
         SecureRandom random = new SecureRandom();
         StringBuilder identifier = new StringBuilder(prefix);
@@ -348,6 +352,7 @@ final class SessionReplayController {
         return Pattern.compile(expression.toString(), Pattern.DOTALL).matcher(name).matches();
     }
 
+    /** Whether two values are equal, numbers by their value whatever their type */
     private static boolean valuesEqual(@Nullable Object value, @Nullable Object other) {
         if (value instanceof Number && other instanceof Number) {
             return ((Number) value).doubleValue() == ((Number) other).doubleValue();
@@ -355,6 +360,7 @@ final class SessionReplayController {
         return value != null && value.equals(other);
     }
 
+    /** Whether a value meets a condition of a trigger rule: a value it equals, or an object of operators it all meets */
     static boolean matchesCondition(@Nullable Object value, @Nullable Object condition) {
         if (!(condition instanceof JSONObject)) {
             return valuesEqual(value, condition);
@@ -417,6 +423,7 @@ final class SessionReplayController {
         return true;
     }
 
+    /** Whether a list holds a text */
     private static boolean contains(@NonNull JSONArray list, @NonNull String value) {
         for (int index = 0; index < list.length(); index++) {
             if (value.equals(list.opt(index))) {
@@ -426,6 +433,7 @@ final class SessionReplayController {
         return false;
     }
 
+    /** Runs work on the main thread: at once when called there, later otherwise */
     private void runOnMain(@NonNull Runnable work) {
         if (Looper.myLooper() == Looper.getMainLooper()) {
             work.run();
@@ -527,6 +535,7 @@ final class SessionReplayController {
         }
     }
 
+    /** Deletes the file of the daily count. Pack thread only. */
     private void deleteDayCount() {
         File file = new File(directory, DAY_FILE_NAME);
         if (file.exists() && !file.delete()) {
@@ -587,6 +596,7 @@ final class SessionReplayController {
         return null;
     }
 
+    /** Starts or stops recording the screen as the consent, the settings, the device ID and the app being shown allow */
     private void applyCaptureState() {
         if (isShutDown) {
             return;
@@ -649,6 +659,7 @@ final class SessionReplayController {
         }
     }
 
+    /** Starts reading the screen with a new recorder and a first chunk */
     private void startCapture() {
         host.log().d("[SessionReplayController] recording the screen starts, bufferWanted: [" + isBufferWanted + "], study: [" + (settings.study != null) + "]");
 
@@ -678,6 +689,7 @@ final class SessionReplayController {
         }
     }
 
+    /** Stops reading the screen and drops what was kept and every open recording */
     private void stopCapture() {
         if (isCapturing) {
             host.log().d("[SessionReplayController] recording the screen stops");
@@ -712,6 +724,7 @@ final class SessionReplayController {
 
     // Chunks
 
+    /** Adds an entry to a track of the overlay of a chunk, when there is one */
     private static void addOverlayEntry(@Nullable JSONArray track, Object... values) {
         if (track == null) {
             return;
@@ -723,6 +736,7 @@ final class SessionReplayController {
         track.put(entry);
     }
 
+    /** The size of the screen, or an empty object when it can not be read */
     @NonNull private JSONObject screen() {
         try {
             return SessionReplayRecorder.screen(context);
@@ -752,6 +766,7 @@ final class SessionReplayController {
         addOverlayEntry(chunk.location, now, lastLocation);
     }
 
+    /** Reads the screen into the current chunk, with changes of its size and of the view shown */
     private void onCaptureTick() {
         OpenChunk chunk = currentChunk;
         if (!isCapturing || chunk == null || recorder == null) {
@@ -812,6 +827,7 @@ final class SessionReplayController {
         }
     }
 
+    /** Hands a sealed chunk to the kept buffer, the open triggered recordings and the study recording */
     private void onChunk(@NonNull Chunk chunk) {
         if (isBufferWanted) {
             buffer.add(chunk);
@@ -885,6 +901,7 @@ final class SessionReplayController {
 
     // Recordings
 
+    /** Records the event that tells the server a recording started */
     private void recordStartOfRecording(@NonNull Recording recording) {
         Map<String, Object> segmentation = new HashMap<>();
         segmentation.put("rid", recording.id);
@@ -905,6 +922,7 @@ final class SessionReplayController {
         host.recordEvent(EVENT_RECORDING_START, segmentation, recording.t0);
     }
 
+    /** Starts a study recording with the limits the study gives */
     private void startStudyRecording(@NonNull JSONObject study) {
         Recording recording = new Recording();
         recording.id = randomId("r");
@@ -1225,6 +1243,7 @@ final class SessionReplayController {
         }
     }
 
+    /** The text compressed with gzip, or null when it could not be */
     @Nullable private static byte[] gzip(@NonNull String text) {
         try {
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
@@ -1316,6 +1335,7 @@ final class SessionReplayController {
         watchedWindows.clear();
     }
 
+    /** Adds a touch to the pointer track and records a tap, and starts again a study recording that ended idle */
     private void handleTouch(@NonNull MotionEvent event, @Nullable Window window) {
         long now = System.currentTimeMillis();
         if (studyEndedIdle) {
@@ -1370,6 +1390,7 @@ final class SessionReplayController {
         }
     }
 
+    /** Where a pointer is across the screen, also before Android 10 where only the first pointer gives it */
     private static float rawX(@NonNull MotionEvent event, int pointerIndex) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             return event.getRawX(pointerIndex);
@@ -1377,6 +1398,7 @@ final class SessionReplayController {
         return event.getRawX() - event.getX() + event.getX(pointerIndex);
     }
 
+    /** Where a pointer is down the screen, also before Android 10 where only the first pointer gives it */
     private static float rawY(@NonNull MotionEvent event, int pointerIndex) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             return event.getRawY(pointerIndex);
@@ -1384,6 +1406,7 @@ final class SessionReplayController {
         return event.getRawY() - event.getY() + event.getY(pointerIndex);
     }
 
+    /** Adds a pointer position to the current chunk */
     private void addPointer(float x, float y, int kind, long timestamp) {
         addOverlayEntry(currentChunk != null ? currentChunk.pointer : null, timestamp, Math.round(x), Math.round(y), kind);
     }
@@ -1425,6 +1448,7 @@ final class SessionReplayController {
         return view;
     }
 
+    /** The name of the resource ID of a view, or null when it has none */
     @Nullable private static String idNameOf(@NonNull View view) {
         if (view.getId() == View.NO_ID) {
             return null;
@@ -1436,6 +1460,7 @@ final class SessionReplayController {
         }
     }
 
+    /** A selector of a view from its class and ID and those of up to two views above it */
     @NonNull private static String selectorOf(@NonNull View view) {
         List<String> parts = new ArrayList<>();
         View current = view;

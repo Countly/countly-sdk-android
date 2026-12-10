@@ -11,6 +11,7 @@ import ly.count.android.sdk.sessionreplay.compose.internal.ComposeMarks;
  * In Kotlin: {@code Text(name, modifier = Modifier.then(CountlySessionReplayCompose.countlyMask()))}
  */
 public final class CountlySessionReplayCompose {
+    /** Holds only static methods */
     private CountlySessionReplayCompose() {
     }
 

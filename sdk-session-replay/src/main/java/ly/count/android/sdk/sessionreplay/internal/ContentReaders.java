@@ -25,6 +25,7 @@ public final class ContentReaders {
         }
     };
 
+    /** Holds only static methods */
     private ContentReaders() {
     }
 

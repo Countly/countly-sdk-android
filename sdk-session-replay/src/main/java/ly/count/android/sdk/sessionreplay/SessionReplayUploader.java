@@ -245,6 +245,7 @@ final class SessionReplayUploader {
         }
     }
 
+    /** Runs work on the upload thread, unless the uploader was shut down */
     private void execute(@NonNull Runnable work) {
         try {
             executor.execute(work);
@@ -255,6 +256,7 @@ final class SessionReplayUploader {
 
     // Storage
 
+    /** Reads the chunks waiting on disk from an earlier run, oldest first */
     private void restoreJobs() {
         if (!directory.isDirectory() && !directory.mkdirs()) {
             return;
@@ -290,6 +292,7 @@ final class SessionReplayUploader {
         }
     }
 
+    /** Writes a chunk and what it is sent with to disk, whole or not at all */
     private boolean persistJob(@NonNull Job job, @NonNull byte[] chunk) {
         if (!directory.isDirectory() && !directory.mkdirs()) {
             return false;
@@ -334,6 +337,7 @@ final class SessionReplayUploader {
         }
     }
 
+    /** Reads what a waiting chunk is sent with, or null when its file is broken */
     @Nullable private Job readJob(@NonNull File file) {
         DataInputStream input = null;
         try {
@@ -358,6 +362,7 @@ final class SessionReplayUploader {
         }
     }
 
+    /** Reads the bytes of a waiting chunk, or null when its file is broken */
     @Nullable private byte[] readChunk(@NonNull Job job) {
         DataInputStream input = null;
         try {
@@ -371,6 +376,7 @@ final class SessionReplayUploader {
         }
     }
 
+    /** Reads a block that starts with its length */
     @NonNull private static byte[] readBlock(@NonNull DataInputStream input, long fileLength) throws IOException {
         int length = input.readInt();
         if (length < 0 || length > fileLength) {
@@ -381,6 +387,7 @@ final class SessionReplayUploader {
         return block;
     }
 
+    /** Drops a waiting chunk and its file */
     private void forgetJob(int index) {
         if (index >= jobs.size()) {
             return;
@@ -389,6 +396,7 @@ final class SessionReplayUploader {
         jobs.remove(index);
     }
 
+    /** Drops every waiting chunk of a recording */
     private void forgetRecording(@NonNull String recordingId) {
         for (int index = jobs.size() - 1; index >= 0; index--) {
             if (jobs.get(index).recordingId.equals(recordingId)) {
@@ -397,12 +405,14 @@ final class SessionReplayUploader {
         }
     }
 
+    /** Deletes a file, or deletes it at exit when it can not be deleted now */
     private static void deleteFile(@Nullable File file) {
         if (file != null && file.exists() && !file.delete()) {
             file.deleteOnExit();
         }
     }
 
+    /** Closes a stream, ignoring an error */
     private static void closeQuietly(@Nullable java.io.Closeable closeable) {
         if (closeable != null) {
             try {
@@ -426,6 +436,7 @@ final class SessionReplayUploader {
         }
     }
 
+    /** Tries the first waiting chunk again after the given seconds */
     private void retryAfter(long seconds) {
         retryAfterMs(seconds * 1000);
     }
@@ -457,6 +468,7 @@ final class SessionReplayUploader {
         }
     }
 
+    /** Sends the first waiting chunk when the SDK is ready, and goes on with the next one */
     private void sendNext() {
         if (isStopped.get() || isSending || jobs.isEmpty()) {
             return;
@@ -552,6 +564,7 @@ final class SessionReplayUploader {
         sendNext();
     }
 
+    /** The JSON the server answered with, or null when there is none */
     @Nullable private static JSONObject readReply(@NonNull HttpURLConnection connection, int status) {
         InputStream input = null;
         try {
@@ -573,10 +586,12 @@ final class SessionReplayUploader {
         }
     }
 
+    /** Whether a text is missing or empty */
     private static boolean isEmpty(@Nullable String value) {
         return value == null || value.isEmpty();
     }
 
+    /** A value encoded for a URL */
     @NonNull private static String encode(@NonNull String value) throws IOException {
         return URLEncoder.encode(value, UTF_8);
     }

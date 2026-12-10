@@ -26,6 +26,7 @@ public final class ComposeMarks {
     /** The modifier that blocks a composable */
     @NonNull public static final Modifier BLOCK = marker(BLOCKED);
 
+    /** Holds only static methods */
     private ComposeMarks() {
     }
 

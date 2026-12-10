@@ -166,14 +166,17 @@ final class SessionReplayRecorder {
 
     // Marking views
 
+    /** Marks a view to have its text masked, or takes the mark away */
     static void setMasked(@NonNull View view, boolean masked) {
         setMark(view, MARK_MASKED, masked);
     }
 
+    /** Marks a view to be recorded as a blocked box, or takes the mark away */
     static void setBlocked(@NonNull View view, boolean blocked) {
         setMark(view, MARK_BLOCKED, blocked);
     }
 
+    /** Sets or clears a mark of a view */
     private static void setMark(@NonNull View view, int mark, boolean set) {
         synchronized (marks) {
             Integer current = marks.get(view);
@@ -186,6 +189,7 @@ final class SessionReplayRecorder {
         }
     }
 
+    /** The marks a view was given */
     private static int marksOf(@NonNull View view) {
         synchronized (marks) {
             if (marks.isEmpty()) {
@@ -441,6 +445,7 @@ final class SessionReplayRecorder {
         return 0;
     }
 
+    /** The node ID of a view or other object, the same one every frame */
     private int nodeIdForObject(@NonNull Object object) {
         Integer id = ids.get(object);
         if (id == null) {
@@ -526,6 +531,7 @@ final class SessionReplayRecorder {
         scene.add(node);
     }
 
+    /** Whether the class of a view or a class above it has one of the given names in its name */
     private static boolean classNameContains(@NonNull Class<?> viewClass, @NonNull String[] names) {
         for (Class<?> current = viewClass; current != null && current != View.class; current = current.getSuperclass()) {
             String simpleName = current.getSimpleName();
@@ -560,6 +566,7 @@ final class SessionReplayRecorder {
         return kind;
     }
 
+    /** Whether a view scrolls what it holds */
     private boolean isScrollContainer(@NonNull View view) {
         if (view instanceof ScrollView || view instanceof HorizontalScrollView || view instanceof AbsListView) {
             return true;
@@ -587,10 +594,12 @@ final class SessionReplayRecorder {
         return inputClass == InputType.TYPE_CLASS_NUMBER && variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD;
     }
 
+    /** The text with every character but spaces masked */
     @NonNull static String maskedText(@NonNull String text) {
         return text.replaceAll("\\S", "*");
     }
 
+    /** The text cut to the longest text a node keeps */
     @NonNull static String cutText(@NonNull CharSequence text) {
         return cutTo(text, MAX_TEXT);
     }
@@ -607,6 +616,7 @@ final class SessionReplayRecorder {
         return text.subSequence(0, end).toString();
     }
 
+    /** A text of the given number of masking characters */
     @NonNull static String placeholders(int count) {
         char[] stars = new char[count];
         Arrays.fill(stars, '*');
@@ -636,12 +646,14 @@ final class SessionReplayRecorder {
         return String.format(Locale.US, "%spx", value);
     }
 
+    /** A copy of the rectangle moved by the given distance */
     @NonNull private static RectF offsetRect(@NonNull RectF rect, float dx, float dy) {
         RectF moved = new RectF(rect);
         moved.offset(dx, dy);
         return moved;
     }
 
+    /** Reads a view and the views it holds into nodes of the scene, within the clip of the views above it */
     private void visit(@NonNull View view, int parentId, float offsetX, float offsetY, @NonNull RectF clip, boolean maskedAbove, @NonNull List<List<Object>> scene) {
         if (scene.size() >= MAX_NODES || view.getVisibility() != View.VISIBLE || view.getAlpha() < 0.01f) {
             return;
@@ -1195,6 +1207,7 @@ final class SessionReplayRecorder {
         }
     }
 
+    /** Whether a text view shows its text on one line */
     private static boolean isSingleLine(@NonNull TextView view) {
         Layout layout = view.getLayout();
         return layout != null && layout.getLineCount() <= 1;
@@ -1221,6 +1234,7 @@ final class SessionReplayRecorder {
         return "right".equals(alignment) || "end".equals(alignment) ? room : 0;
     }
 
+    /** Whether a text view shows an icon beside its text */
     private static boolean hasCompoundDrawable(@NonNull TextView view) {
         for (Drawable drawable : view.getCompoundDrawables()) {
             if (drawable != null && drawable.getBounds().width() > 0 && drawable.getBounds().height() > 0) {
@@ -1303,6 +1317,7 @@ final class SessionReplayRecorder {
         scene.add(node);
     }
 
+    /** Whether an image is an icon, which is recorded as a box, rather than a picture */
     private boolean isIcon(@NonNull ImageView image, float width, float height) {
         if (image.getImageTintList() != null) {
             return true;
@@ -1344,6 +1359,7 @@ final class SessionReplayRecorder {
         return style;
     }
 
+    /** The CSS font weight of a typeface */
     @NonNull private static String fontWeight(@Nullable Typeface typeface) {
         if (typeface == null) {
             return "400";
@@ -1367,6 +1383,7 @@ final class SessionReplayRecorder {
     }
 
     // The gravity is made absolute inside, so left and right are intended
+    /** The CSS text alignment of a text view */
     @SuppressLint("RtlHardcoded") @NonNull private static String alignment(@NonNull TextView view) {
         switch (view.getTextAlignment()) {
             case View.TEXT_ALIGNMENT_CENTER:
@@ -1396,6 +1413,7 @@ final class SessionReplayRecorder {
 
     // Backgrounds
 
+    /** Gives a painted background the tint the view sets on it */
     private void applyBackgroundTint(@NonNull View view, @NonNull Paint paint) {
         if (!paint.hasColor) {
             return;
@@ -1450,6 +1468,7 @@ final class SessionReplayRecorder {
         readPaintByDrawing(drawable, view, paint);
     }
 
+    /** Reads the fill and the corners of a gradient drawable */
     private void readGradient(@NonNull GradientDrawable drawable, @NonNull View view, @NonNull Paint paint) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
             return;
@@ -1477,6 +1496,7 @@ final class SessionReplayRecorder {
         }
     }
 
+    /** Sets the fill color, unless it is fully transparent */
     private static void setColor(@NonNull Paint paint, int color) {
         if ((color >>> 24) != 0) {
             paint.hasColor = true;

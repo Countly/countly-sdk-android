@@ -38,6 +38,7 @@ final class WindowTouchCallback implements Window.Callback {
     private final Window window;
     private final List<TouchListener> listeners = new CopyOnWriteArrayList<>();
 
+    /** Wraps the callback a window had */
     private WindowTouchCallback(@NonNull Window.Callback original, @NonNull Window window) {
         this.original = original;
         this.window = window;
