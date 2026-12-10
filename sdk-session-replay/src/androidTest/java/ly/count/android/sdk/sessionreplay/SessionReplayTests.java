@@ -923,6 +923,98 @@ public class SessionReplayTests {
         }
     }
 
+    /** Strict masking from the server drops what was read with text before it: the kept chunks and those of open recordings */
+    @Test
+    public void strictMaskingFromTheServer_dropsTheFramesReadBefore() throws Exception {
+        final ReplayHarness harness = new ReplayHarness();
+        final FakeHost host = new FakeHost();
+        host.settings = new JSONObject().put("rec", true).put("rec_sr", 1).put("rec_a", 60);
+        SessionReplayController controller = null;
+        try {
+            harness.show(harness.onMain(() -> {
+                TextView text = new TextView(harness.activity);
+                text.setText("Card number");
+                return text;
+            }));
+            final SessionReplayController started = harness.start(host);
+            controller = started;
+            ReplayHarness.waitUntil("capture", () -> harness.onMain(started::isCapturing));
+            Thread.sleep(600);
+            Assert.assertNotNull(harness.onMain(() -> started.sendRecording("test")));
+            final SessionReplayKeptChunks kept = (SessionReplayKeptChunks) getField(started, "keptChunks");
+            Assert.assertFalse(harness.onMain(() -> kept.openRecordings().get(0).chunks.isEmpty()));
+
+            host.settings = new JSONObject().put("rec", true).put("rec_sr", 1).put("rec_a", 60).put("rec_mask", "strict");
+            harness.onMain(() -> {
+                started.ensureCapture();
+                return null;
+            });
+            Assert.assertTrue(harness.onMain(() -> kept.openRecordings().get(0).chunks.isEmpty()));
+            Assert.assertEquals(0, (int) harness.onMain(kept::keptCount));
+            Assert.assertTrue(harness.onMain(() -> ((SessionReplayRecorder) getField(started, "recorder")).maskAllText));
+        } finally {
+            if (controller != null) {
+                controller.shutdown(true);
+            }
+            harness.finish();
+        }
+    }
+
+    /** Going to the background ends the stream, so that requests sent meanwhile carry no recording */
+    @Test
+    public void background_endsTheRecordingStream() throws Exception {
+        final ReplayHarness harness = new ReplayHarness();
+        final FakeHost host = new FakeHost();
+        host.settings = new JSONObject().put("rec", true).put("rec_sr", 1);
+        SessionReplayController controller = null;
+        try {
+            final SessionReplayController started = harness.start(host);
+            controller = started;
+            ReplayHarness.waitUntil("capture", () -> harness.onMain(started::isCapturing));
+            Assert.assertNotNull(host.currentStream());
+
+            harness.onMain(() -> {
+                started.onAppBackgrounded();
+                return null;
+            });
+            Assert.assertNull(host.currentStream());
+            Assert.assertFalse(harness.onMain(started::isCapturing));
+        } finally {
+            if (controller != null) {
+                controller.shutdown(true);
+            }
+            harness.finish();
+        }
+    }
+
+    /** The key of a trigger longer than the limit is cut to it in the event that starts the recording */
+    @Test
+    public void trigger_withAKeyPastTheLimit_isCutToIt() throws Exception {
+        final ReplayHarness harness = new ReplayHarness();
+        final FakeHost host = new FakeHost();
+        host.settings = new JSONObject().put("rec", true).put("rec_sr", 1).put("rec_a", 60);
+        SessionReplayController controller = null;
+        try {
+            final SessionReplayController started = harness.start(host);
+            controller = started;
+            ReplayHarness.waitUntil("capture", () -> harness.onMain(started::isCapturing));
+            StringBuilder reason = new StringBuilder();
+            for (int index = 0; index < 300; index++) {
+                reason.append('k');
+            }
+            Assert.assertNotNull(harness.onMain(() -> started.sendRecording(reason.toString())));
+
+            List<FakeHost.RecordedEvent> starts = host.eventsWithKey(SessionReplayController.EVENT_RECORDING_START);
+            Assert.assertEquals(1, starts.size());
+            Assert.assertEquals(256, ((String) starts.get(0).segmentation.get("trigger_key")).length());
+        } finally {
+            if (controller != null) {
+                controller.shutdown(true);
+            }
+            harness.finish();
+        }
+    }
+
     /** Triggers and a halt on the main thread leave the file of the daily count to the pack thread */
     @Test
     public void countOfTheDay_isReadAndWrittenOffTheMainThread() throws Exception {
