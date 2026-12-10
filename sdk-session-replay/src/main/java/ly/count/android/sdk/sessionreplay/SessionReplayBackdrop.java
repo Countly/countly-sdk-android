@@ -118,7 +118,7 @@ final class SessionReplayBackdrop {
     }
 
     /** The window of a view when it is the window of its activity; a dialog or a popup has no window that can be asked for */
-    @Nullable private static Window windowOf(@NonNull View view, @NonNull View root) {
+    @Nullable static Window windowOf(@NonNull View view, @NonNull View root) {
         Context context = view.getContext();
         while (context instanceof ContextWrapper) {
             if (context instanceof Activity) {

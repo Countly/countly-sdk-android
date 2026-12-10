@@ -103,6 +103,8 @@ final class SessionReplayRecorder {
     private final Map<View, ReadState> readStates = new WeakHashMap<>();
     private final SessionReplayBackgrounds backgrounds = new SessionReplayBackgrounds();
     private final SessionReplayInnerNodes innerNodes = new SessionReplayInnerNodes(this);
+    private final SessionReplaySampledPaint sampledPaint = new SessionReplaySampledPaint();
+    @Nullable private View readRoot;
     private final int[] location = new int[2];
     int nextId = 1;
     private Map<Integer, List<Object>> lastScene;
@@ -132,6 +134,7 @@ final class SessionReplayRecorder {
         Point screenPx = SessionReplayScreen.sizePx(context);
         List<List<Object>> scene = readScene(roots, screenPx);
         List<Object> frame = frameOf(scene, keyframe || lastScene == null, timestamp, screenPx);
+        sampledPaint.end(!frame.isEmpty());
         captureMs += (SystemClock.elapsedRealtimeNanos() - started) / 1_000_000.0;
         return frame;
     }
@@ -140,6 +143,7 @@ final class SessionReplayRecorder {
     @NonNull private List<List<Object>> readScene(@NonNull List<View> roots, @NonNull Point screenPx) {
         List<List<Object>> scene = new ArrayList<>();
         RectF screenRect = new RectF(0, 0, screenPx.x, screenPx.y);
+        sampledPaint.begin();
         for (View root : roots) {
             root.getLocationOnScreen(location);
             float rootLeft = root.getLeft() + root.getTranslationX();
@@ -148,6 +152,8 @@ final class SessionReplayRecorder {
                 innerNodes.addBlockedWindow(root, location[0], location[1], scene);
                 continue;
             }
+            sampledPaint.enter(root);
+            readRoot = root;
             visit(root, 0, location[0] - rootLeft, location[1] - rootTop, offsetRect(screenRect, rootLeft - location[0], rootTop - location[1]), false, scene);
         }
         innerNodes.addKeyboard(roots.get(roots.size() - 1), screenPx, scene);
@@ -303,7 +309,11 @@ final class SessionReplayRecorder {
 
         int viewMarks = SessionReplayMarks.marksOf(view);
         boolean masked = maskedAbove || maskAllText || (viewMarks & SessionReplayMarks.MARK_MASKED) != 0;
-        SessionReplayViewRead read = SessionReplayViewRead.of(view, viewMarks, masked, backgrounds.read(view), density);
+        SessionReplayPaint paint = backgrounds.read(view);
+        if (readRoot != null && (viewMarks & SessionReplayMarks.MARK_BLOCKED) == 0) {
+            sampledPaint.consider(view, readRoot, paint, density);
+        }
+        SessionReplayViewRead read = SessionReplayViewRead.of(view, viewMarks, masked, paint, density);
         read.left = left;
         read.top = top;
         if (!read.isEmitted(parentId, view.getAlpha())) {
