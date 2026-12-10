@@ -1,6 +1,9 @@
 package ly.count.android.sdk.sessionreplay;
 
 import android.content.res.ColorStateList;
+import android.graphics.Matrix;
+import android.graphics.Rect;
+import android.graphics.RectF;
 import android.view.View;
 import android.widget.Button;
 import android.widget.CompoundButton;
@@ -32,6 +35,9 @@ final class SessionReplayViewRead {
     /** Where the view is drawn inside its parent: its place in the layout moved by its translation */
     float left;
     float top;
+    /** How far inside the view what it shows starts, when it shows less than its whole area, as an icon in a taller view does */
+    float insetLeft;
+    float insetTop;
     @NonNull SessionReplayPaint paint = new SessionReplayPaint();
     @Nullable ContentReader reader;
 
@@ -179,12 +185,39 @@ final class SessionReplayViewRead {
         kind = SessionReplayRecorder.KIND_IMAGE;
         leaf = true;
         if (SessionReplayViewKinds.isIcon(image, width, height, density)) {
+            if (!hasPaint()) {
+                placeOnDrawing(image);
+            }
             ColorStateList tint = image.getImageTintList();
             int tintColor = tint != null ? tint.getColorForState(image.getDrawableState(), tint.getDefaultColor()) : 0xFF808080;
             paint.hasColor = true;
             paint.color = (tintColor & 0x00FFFFFF) | (Math.round((tintColor >>> 24) * 0.35f) << 24);
             paint.radius = Math.min(width, height) / 4;
         }
+    }
+
+    /**
+     * Makes the box of an icon the area the icon is drawn in. A view can be larger than its icon, which it then draws in
+     * its middle or at a side, and a box of the whole view would show an icon of another shape.
+     */
+    private void placeOnDrawing(@NonNull ImageView image) {
+        Rect drawableBounds = image.getDrawable().getBounds();
+        if (drawableBounds.isEmpty()) {
+            return;
+        }
+        RectF drawn = new RectF(drawableBounds);
+        Matrix matrix = image.getImageMatrix();
+        if (matrix != null) {
+            matrix.mapRect(drawn);
+        }
+        drawn.offset(image.getPaddingLeft(), image.getPaddingTop());
+        if (!drawn.intersect(0, 0, width, height) || drawn.width() < 1 || drawn.height() < 1) {
+            return;
+        }
+        insetLeft = drawn.left;
+        insetTop = drawn.top;
+        width = drawn.width();
+        height = drawn.height();
     }
 
     /** Whether the view clips what is inside it */

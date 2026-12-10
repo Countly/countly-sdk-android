@@ -366,7 +366,8 @@ final class SessionReplayRecorder {
         List<String> style = SessionReplayStyles.style(read.paint, inlineText ? read.textSource : null, read.textColor, alpha, read.hasPaint() ? view.getElevation() : 0, density);
 
         int nodeId = nodeIdForObject(view);
-        float nodeX = x;
+        float nodeX = x + read.insetLeft;
+        float nodeY = y + read.insetTop;
         float nodeWidth = read.width;
         if (read.kind == KIND_TEXT && read.textSource != null && SessionReplayTexts.isSingleLine(read.textSource)) {
             float room = singleLineRoom(read.width);
@@ -378,7 +379,7 @@ final class SessionReplayRecorder {
         node.add(parentId);
         node.add(read.kind);
         node.add(Math.round(nodeX / density));
-        node.add(Math.round(y / density));
+        node.add(Math.round(nodeY / density));
         node.add(Math.round(nodeWidth / density));
         node.add(Math.round(read.height / density));
         node.add(style);
