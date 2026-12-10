@@ -1971,29 +1971,28 @@ public class ContentOverlayViewTests {
 
     /**
      * When the host's screen changes size and keeps its orientation, and the host is created again for it, the
-     * overlay reattached to the new host tells its page the new size.
+     * overlay reattached to the new host tells its page the new size. The overlay is out of the window while
+     * the host is created again, as the content module takes it out when its host stops, so only the reattach
+     * can tell the page. The test creates the host again itself: Android does so only when the change crosses
+     * a size the app has resources for.
      */
     @Test
     public void screenResize_sameOrientation_hostRecreated_pageIsToldTheNewSize() throws Exception {
-        Countly.sharedInstance().halt();
-        Countly.sharedInstance().init(new CountlyConfig(TestUtils.getContext(), TestUtils.commonAppKey, TestUtils.commonURL)
-            .setDeviceId("overlayResize").setLoggingEnabled(true));
         scenario = ActivityScenario.launch(OverlayTestActivity.class);
         AtomicReference<Activity> first = new AtomicReference<>();
         scenario.onActivity(activity -> {
-            Countly.sharedInstance().onStart(activity);
             first.set(activity);
             overlay = createOverlay(activity);
             overlay.attachToActivity(activity);
         });
         recordResizeMessages();
         try {
+            InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> overlay.detachFromWindow());
             int widthDp = narrowDisplay(first.get());
+            scenario.recreate();
             AtomicReference<Activity> second = new AtomicReference<>();
-            Assert.assertTrue("the host was not created again", waitOnTest(20_000, () -> {
-                scenario.onActivity(second::set);
-                return second.get() != first.get();
-            }));
+            scenario.onActivity(second::set);
+            Assert.assertNotSame("the host was not created again", first.get(), second.get());
             scenario.onActivity(activity -> overlay.attachToActivity(activity));
             String told = waitForResizeMessage(widthDp);
             Assert.assertTrue("the page was not told the new width " + widthDp + " dp, it was told [" + told + "]", told.startsWith(widthDp + "x"));
