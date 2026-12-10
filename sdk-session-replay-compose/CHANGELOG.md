@@ -3,3 +3,4 @@
 * Added Jetpack Compose screens to Session Replay. Their texts, fields, buttons, toggles, pictures that describe themselves and scroll containers are recorded where they are drawn, in neutral grays, as their colors can not be read. Typed text is never recorded.
 * Added `countlyMask()` and `countlyBlock()` on `CountlySessionReplayCompose` to hide the texts of a composable, or the whole composable, in recordings: `Modifier.then(CountlySessionReplayCompose.countlyMask())`.
 * It needs Compose UI 1.0.0 or newer and raises no app's Compose version.
+* Composables that are not on the screen, because Compose has not placed them or draws them fully transparent, such as a label that is left out or fades out, are no longer recorded.

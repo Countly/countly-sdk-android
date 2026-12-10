@@ -76,7 +76,7 @@ final class ComposeContentReader implements ContentReader {
             return;
         }
         RectF bounds = boundsOf(node);
-        if (bounds.width() <= 0 || bounds.height() <= 0) {
+        if (bounds.width() <= 0 || bounds.height() <= 0 || ComposeVisibility.isHidden(node)) {
             return;
         }
 
