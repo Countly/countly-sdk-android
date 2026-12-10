@@ -50,32 +50,38 @@ final class SessionReplayStyles {
 
     /** [background, color, border, radius, fontSize, fontWeight, fontFamily, textAlign, opacity, shadow, lineHeight] */
     @NonNull static List<String> style(@NonNull SessionReplayPaint paint, @Nullable TextView textSource, int textColor, float alpha, float elevation, float density) {
-        String border = "";
-        if (paint.hasBorder) {
-            String borderColor = color(paint.borderColor, 1f);
-            if (!borderColor.isEmpty()) {
-                border = pixels(paint.borderWidth, density) + " solid " + borderColor;
-            }
-        }
-
-        String shadow = "";
-        if (elevation > 0) {
-            shadow = "0px " + pixels(elevation / 2, density) + " " + pixels(elevation, density) + " rgba(0, 0, 0, 0.2)";
-        }
-
         List<String> style = new ArrayList<>(11);
         style.add(paint.hasColor ? color(paint.color, 1f) : "");
-        style.add(textSource != null ? color(textColor, 1f) : "");
-        style.add(border);
+        style.add("");
+        style.add(border(paint, density));
         style.add(paint.radius > 0 ? pixels(paint.radius, density) : "");
-        style.add(textSource != null ? pixels(textSource.getTextSize(), density) : "");
-        style.add(textSource != null ? fontWeight(textSource.getTypeface()) : "");
-        style.add(textSource != null ? fontFamily(textSource.getTypeface()) : "");
-        style.add(textSource != null ? alignment(textSource) : "");
+        style.add("");
+        style.add("");
+        style.add("");
+        style.add("");
         style.add(alpha >= 0.999f ? "1" : String.format(Locale.US, "%.2f", alpha));
-        style.add(shadow);
-        style.add(textSource != null ? pixels(textSource.getLineHeight(), density) : "");
+        style.add(elevation > 0 ? "0px " + pixels(elevation / 2, density) + " " + pixels(elevation, density) + " rgba(0, 0, 0, 0.2)" : "");
+        style.add("");
+        if (textSource != null) {
+            addText(style, textSource, textColor, density);
+        }
         return style;
+    }
+
+    /** The CSS border of what a background paints, or an empty string for none */
+    @NonNull private static String border(@NonNull SessionReplayPaint paint, float density) {
+        String borderColor = paint.hasBorder ? color(paint.borderColor, 1f) : "";
+        return borderColor.isEmpty() ? "" : pixels(paint.borderWidth, density) + " solid " + borderColor;
+    }
+
+    /** Sets the parts of a style a text gives: its color, size, weight, family, alignment and line height */
+    private static void addText(@NonNull List<String> style, @NonNull TextView textSource, int textColor, float density) {
+        style.set(1, color(textColor, 1f));
+        style.set(4, pixels(textSource.getTextSize(), density));
+        style.set(5, fontWeight(textSource.getTypeface()));
+        style.set(6, fontFamily(textSource.getTypeface()));
+        style.set(7, alignment(textSource));
+        style.set(10, pixels(textSource.getLineHeight(), density));
     }
 
     /** The CSS font weight of a typeface */

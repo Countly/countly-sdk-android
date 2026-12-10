@@ -138,15 +138,9 @@ final class SessionReplayTouches {
     void follow(@NonNull MotionEvent event, @Nullable Window window, float density, long now) {
         int action = event.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN) {
-            trackedPointerId = event.getPointerId(0);
-            trackedStartX = event.getRawX() / density;
-            trackedStartY = event.getRawY() / density;
-            View target = window != null ? viewAt(window.getDecorView(), event.getRawX(), event.getRawY()) : null;
-            trackedTouchView = target != null ? new WeakReference<>(target) : null;
-            listener.onPointer(trackedStartX, trackedStartY, POINTER_TOUCH_START, now);
+            startTracking(event, window, density, now);
             return;
         }
-
         int pointerIndex = event.findPointerIndex(trackedPointerId);
         if (trackedPointerId < 0 || pointerIndex < 0) {
             return;
@@ -161,12 +155,24 @@ final class SessionReplayTouches {
             }
             return;
         }
-
         boolean lifted = action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP && event.getActionIndex() == pointerIndex;
-        if (!lifted && action != MotionEvent.ACTION_CANCEL) {
-            return;
+        if (lifted || action == MotionEvent.ACTION_CANCEL) {
+            endTracking(x, y, lifted, now);
         }
+    }
 
+    /** Starts following the finger that went down, and the view it went down on */
+    private void startTracking(@NonNull MotionEvent event, @Nullable Window window, float density, long now) {
+        trackedPointerId = event.getPointerId(0);
+        trackedStartX = event.getRawX() / density;
+        trackedStartY = event.getRawY() / density;
+        View target = window != null ? viewAt(window.getDecorView(), event.getRawX(), event.getRawY()) : null;
+        trackedTouchView = target != null ? new WeakReference<>(target) : null;
+        listener.onPointer(trackedStartX, trackedStartY, POINTER_TOUCH_START, now);
+    }
+
+    /** Stops following the finger, which went up, or whose touch was cancelled, and tells a tap */
+    private void endTracking(float x, float y, boolean lifted, long now) {
         listener.onPointer(x, y, POINTER_TOUCH_END, now);
         boolean isTap = lifted && Math.hypot(x - trackedStartX, y - trackedStartY) <= TAP_SLOP_DP;
         View target = trackedTouchView != null ? trackedTouchView.get() : null;

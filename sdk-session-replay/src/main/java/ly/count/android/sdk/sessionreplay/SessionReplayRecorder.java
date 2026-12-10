@@ -287,48 +287,59 @@ final class SessionReplayRecorder {
 
     /** Reads a view and the views it holds into nodes of the scene, within the clip of the views above it */
     private void visit(@NonNull View view, int parentId, float offsetX, float offsetY, @NonNull RectF clip, boolean maskedAbove, @NonNull List<List<Object>> scene) {
-        float width = view.getWidth();
-        float height = view.getHeight();
-        if (scene.size() >= MAX_NODES || view.getVisibility() != View.VISIBLE || view.getAlpha() < 0.01f || width <= 0 || height <= 0) {
+        if (!isShown(view, scene)) {
             return;
         }
-
         // a view is read where it is drawn now: its place in the layout moved by its translation
         float left = view.getLeft() + view.getTranslationX();
         float top = view.getTop() + view.getTranslationY();
-        if (isOutside(clip, left, top, width, height)) {
+        if (isOutside(clip, left, top, view.getWidth(), view.getHeight())) {
             return;
         }
 
         int viewMarks = SessionReplayMarks.marksOf(view);
         boolean masked = maskedAbove || maskAllText || (viewMarks & SessionReplayMarks.MARK_MASKED) != 0;
         SessionReplayViewRead read = SessionReplayViewRead.of(view, viewMarks, masked, backgrounds.read(view), density);
-
-        int nodeId = parentId;
-        float scrollX = view.getScrollX();
-        float scrollY = view.getScrollY();
-        float childOffsetX = offsetX + left - scrollX;
-        float childOffsetY = offsetY + top - scrollY;
-        if (read.isEmitted(parentId, view.getAlpha())) {
-            nodeId = emit(view, read, parentId, offsetX + left, offsetY + top, masked, scene);
-            // children of a scroll container are placed in its content, and its node carries how far it is scrolled
-            boolean scrolls = read.kind == KIND_SCROLL;
-            childOffsetX = scrolls ? 0 : -scrollX;
-            childOffsetY = scrolls ? 0 : -scrollY;
+        read.left = left;
+        read.top = top;
+        if (!read.isEmitted(parentId, view.getAlpha())) {
+            visitChildren(view, read, parentId, offsetX + left, offsetY + top, clip, masked, scene);
+            return;
         }
+        int nodeId = emit(view, read, parentId, offsetX + left, offsetY + top, masked, scene);
+        // children of a scroll container are placed in its content, and its node carries how far it is scrolled
+        boolean scrolls = read.kind == KIND_SCROLL;
+        visitChildren(view, read, nodeId, scrolls ? view.getScrollX() : 0, scrolls ? view.getScrollY() : 0, clip, masked, scene);
+    }
 
+    /** Whether a view is shown and the scene has room for it */
+    private static boolean isShown(@NonNull View view, @NonNull List<List<Object>> scene) {
+        return scene.size() < MAX_NODES && view.getVisibility() == View.VISIBLE && view.getAlpha() >= 0.01f && view.getWidth() > 0 && view.getHeight() > 0;
+    }
+
+    /**
+     * Reads the views a view group holds, within the clip it gives them. A leaf view holds none that are read.
+     *
+     * @param baseX where the children are placed across, before the scroll of the view is taken off
+     * @param baseY where the children are placed down, before the scroll of the view is taken off
+     * @param clip the clip of the views above the view
+     */
+    private void visitChildren(@NonNull View view, @NonNull SessionReplayViewRead read, int nodeId, float baseX, float baseY, @NonNull RectF clip, boolean masked,
+        @NonNull List<List<Object>> scene) {
         if (read.leaf || !(view instanceof ViewGroup)) {
             return;
         }
-        RectF childClip = offsetRect(clip, scrollX - left, scrollY - top);
-        if (read.clips() && !childClip.intersect(scrollX, scrollY, scrollX + width, scrollY + height)) {
+        float scrollX = view.getScrollX();
+        float scrollY = view.getScrollY();
+        RectF childClip = offsetRect(clip, scrollX - read.left, scrollY - read.top);
+        if (read.clips() && !childClip.intersect(scrollX, scrollY, scrollX + read.width, scrollY + read.height)) {
             return;
         }
         ViewGroup group = (ViewGroup) view;
         for (int index = 0; index < group.getChildCount(); index++) {
             View child = group.getChildAt(index);
             if (child != null) {
-                visit(child, nodeId, childOffsetX, childOffsetY, childClip, masked, scene);
+                visit(child, nodeId, baseX - scrollX, baseY - scrollY, childClip, masked, scene);
             }
         }
     }
@@ -485,15 +496,14 @@ final class SessionReplayRecorder {
             readerIds.put(view, readerScene.keptIds);
             state.nodes = new ArrayList<>(scene.subList(before, scene.size()));
             state.masked = masked;
+            float tookMs = (SystemClock.elapsedRealtimeNanos() - started) / 1_000_000f;
+            state.readAfter = tookMs > SLOW_READ_MS ? now + (tookMs > 2 * SLOW_READ_MS ? 2 : 1) * SLOW_READ_PAUSE_MS : 0;
         } catch (RuntimeException e) {
             scene.subList(before, scene.size()).clear();
             viewNode.set(NODE_KIND, KIND_BLOCKED);
             state.failed = true;
             state.nodes = null;
-            return;
         }
-        float tookMs = (SystemClock.elapsedRealtimeNanos() - started) / 1_000_000f;
-        state.readAfter = tookMs > SLOW_READ_MS ? now + (tookMs > 2 * SLOW_READ_MS ? 2 : 1) * SLOW_READ_PAUSE_MS : 0;
     }
 
     /** Where a {@link ContentReader} adds what a view shows, under the rules every other view is read by */
@@ -538,13 +548,13 @@ final class SessionReplayRecorder {
         /**
          * Adds a node of the reader, placed relative to its parent.
          *
-         * @return the node, or null when the scene is full or the parent is not a node of this read
+         * @return the node, or an empty list when the scene is full or the parent is not a node of this read
          */
-        @Nullable private List<Object> add(int key, int parent, int kind, @NonNull RectF bounds, @NonNull List<String> style, @Nullable String text, int flags) {
+        @NonNull private List<Object> add(int key, int parent, int kind, @NonNull RectF bounds, @NonNull List<String> style, @Nullable String text, int flags) {
             int parentId = parent == VIEW ? viewNodeId : parent;
             RectF parentBounds = boundsOfNode.get(parentId);
             if (isFull() || parentBounds == null || bounds.width() <= 0 || bounds.height() <= 0 || !addedKeys.add(key)) {
-                return null;
+                return Collections.emptyList();
             }
             int id = idOf(key);
             boundsOfNode.put(id, new RectF(bounds));
@@ -569,8 +579,8 @@ final class SessionReplayRecorder {
         }
 
         /** The node a box was added as, or the parent when it was left out */
-        private int idOrParent(@Nullable List<Object> node, int parent) {
-            return node != null ? (Integer) node.get(NODE_ID) : parent;
+        private int idOrParent(@NonNull List<Object> node, int parent) {
+            return node.isEmpty() ? parent : (Integer) node.get(NODE_ID);
         }
 
         @Override public int addContainer(int key, int parent, @NonNull RectF bounds, boolean clips) {

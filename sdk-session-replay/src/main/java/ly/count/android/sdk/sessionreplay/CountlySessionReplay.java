@@ -29,7 +29,7 @@ import ly.count.android.sdk.internal.SessionReplayHost;
 public final class CountlySessionReplay {
     private static final Object INSTANCES_LOCK = new Object();
     private static final Map<String, CountlySessionReplay> NAMED_INSTANCES = new HashMap<>();
-    private static CountlySessionReplay sharedInstance;
+    private static CountlySessionReplay defaultInstance;
 
     private final Hooks hooks = new Hooks();
     private final AtomicReference<SessionReplayConfig> config = new AtomicReference<>(new SessionReplayConfig());
@@ -45,10 +45,10 @@ public final class CountlySessionReplay {
      */
     @NonNull public static CountlySessionReplay sharedInstance() {
         synchronized (INSTANCES_LOCK) {
-            if (sharedInstance == null) {
-                sharedInstance = new CountlySessionReplay();
+            if (defaultInstance == null) {
+                defaultInstance = new CountlySessionReplay();
             }
-            return sharedInstance;
+            return defaultInstance;
         }
     }
 

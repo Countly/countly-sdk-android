@@ -601,7 +601,6 @@ final class SessionReplayController {
 
     /** Adds a touch to the pointer track and records a tap, and starts again a study recording that ended idle */
     private void handleTouch(@NonNull MotionEvent event, @Nullable Window window) {
-        long now = System.currentTimeMillis();
         if (studyEndedIdle) {
             // a study recording that ended while the user was idle starts again with the next touch
             studyEndedIdle = false;
@@ -610,6 +609,7 @@ final class SessionReplayController {
         if (!capturing.get()) {
             return;
         }
+        long now = System.currentTimeMillis();
         lastActivity = now;
         touches.follow(event, window, context.getResources().getDisplayMetrics().density, now);
     }

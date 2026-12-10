@@ -123,7 +123,7 @@ final class ComposeTextLooks {
      */
     private float sizeOf(@NonNull TextLayoutResult layout, float lineHeight, int weight, @NonNull String family, @Nullable String measured) {
         float fromLine = lineHeight * SIZE_OF_LINE;
-        if (measured == null || measured.trim().isEmpty() || layout.getLineCount() != 1 || layout.isLineEllipsized(0)) {
+        if (measured == null || isBlank(measured) || layout.getLineCount() != 1 || layout.isLineEllipsized(0)) {
             return fromLine;
         }
         measure.setTextSize(MEASURE_SIZE_PX);
@@ -146,5 +146,15 @@ final class ComposeTextLooks {
             base = Typeface.SERIF;
         }
         return Typeface.create(base, weight >= BOLD ? Typeface.BOLD : Typeface.NORMAL);
+    }
+
+    /** Whether a text holds nothing but white space */
+    private static boolean isBlank(@NonNull String text) {
+        for (int index = 0; index < text.length(); index++) {
+            if (!Character.isWhitespace(text.charAt(index))) {
+                return false;
+            }
+        }
+        return true;
     }
 }

@@ -29,6 +29,9 @@ final class SessionReplayViewRead {
     boolean toggle;
     float width;
     float height;
+    /** Where the view is drawn inside its parent: its place in the layout moved by its translation */
+    float left;
+    float top;
     @NonNull SessionReplayPaint paint = new SessionReplayPaint();
     @Nullable ContentReader reader;
 

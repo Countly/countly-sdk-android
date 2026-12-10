@@ -438,12 +438,23 @@ final class SessionReplayUploader {
             return;
         }
 
-        Answer answer = send(job, chunk, deviceId);
+        if (onAnswer(job, chunk.length, send(job, chunk, deviceId))) {
+            isSending = false;
+            sendNext();
+        }
+    }
+
+    /**
+     * Acts on what the server answered to a chunk: waits to send it again, drops a refused recording, or forgets the sent chunk.
+     *
+     * @return true when the next chunk can be sent now
+     */
+    private boolean onAnswer(@NonNull Job job, int chunkBytes, @NonNull Answer answer) {
         long delay = retryDelaySeconds(answer.status, answer.reply);
         if (delay > 0) {
             host.log().d("[SessionReplayUploader] recording chunk will be sent again, sequence: [" + job.sequence + "], statusCode: [" + answer.status + "], retryInSeconds: [" + delay + "]");
             retryAfter(delay);
-            return;
+            return false;
         }
 
         if (delay < 0) {
@@ -451,14 +462,12 @@ final class SessionReplayUploader {
             host.log().w("[SessionReplayUploader] the server refused the recording, its waiting chunks are dropped, statusCode: [" + answer.status + "], reason: [" + reason + "]");
             forgetRecording(job.recordingId);
         } else {
-            host.log().d("[SessionReplayUploader] recording chunk sent, sequence: [" + job.sequence + "], bytes: [" + chunk.length + "]");
+            host.log().d("[SessionReplayUploader] recording chunk sent, sequence: [" + job.sequence + "], bytes: [" + chunkBytes + "]");
             if (!jobs.isEmpty() && job.equals(jobs.get(0))) {
                 forgetJob(0);
             }
         }
-
-        isSending = false;
-        sendNext();
+        return true;
     }
 
     /** Whether the SDK can send a chunk of the given user now: it knows the server, networking is on and the consent is given */

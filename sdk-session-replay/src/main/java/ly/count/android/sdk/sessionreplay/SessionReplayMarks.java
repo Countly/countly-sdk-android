@@ -84,12 +84,11 @@ final class SessionReplayMarks {
     static boolean holdsHiddenContent(@NonNull View view) {
         List<View> waiting = new ArrayList<>();
         waiting.add(view);
-        int checked = 0;
-        while (!waiting.isEmpty()) {
-            View current = waiting.remove(waiting.size() - 1);
-            if (++checked > MAX_LABEL_CHECK_VIEWS) {
+        for (int checked = 1; !waiting.isEmpty(); checked++) {
+            if (checked > MAX_LABEL_CHECK_VIEWS) {
                 return true;
             }
+            View current = waiting.remove(waiting.size() - 1);
             if (marksOf(current) != 0 || current instanceof EditText || (current instanceof TextView && isSecretField((TextView) current))
                 || ContentReaders.readerFor(current.getClass()) != null) {
                 return true;
