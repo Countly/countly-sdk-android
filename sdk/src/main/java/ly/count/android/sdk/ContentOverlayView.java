@@ -721,10 +721,10 @@ class ContentOverlayView extends FrameLayout {
             int safeWidth = isLandscape ? safeArea.landscapeWidth : safeArea.portraitWidth;
             int safeHeight = isLandscape ? safeArea.landscapeHeight : safeArea.portraitHeight;
 
-            if (result.width > safeWidth) {
+            if (result.width < 1 || result.width > safeWidth) {
                 result.width = safeWidth;
             }
-            if (result.height > safeHeight) {
+            if (result.height < 1 || result.height > safeHeight) {
                 result.height = safeHeight;
             }
             float density = context.getResources().getDisplayMetrics().density;
