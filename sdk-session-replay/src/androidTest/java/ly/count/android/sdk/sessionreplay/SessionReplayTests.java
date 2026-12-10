@@ -450,7 +450,7 @@ public class SessionReplayTests {
         SessionReplayRecorder recorder = new SessionReplayRecorder();
         @SuppressWarnings("unchecked")
         List<Object> frame = callOnMain(() -> recorder.captureFrame(Collections.singletonList((View) screen), true, 1000L));
-        JSONObject data = recorder.packChunk(Collections.singletonList(frame));
+        JSONObject data = SessionReplayRecorder.packChunk(Collections.singletonList(frame), 3);
 
         JSONArray styles = data.getJSONArray("styles");
         JSONArray nodes = data.getJSONArray("frames").getJSONArray(0).getJSONArray(4);
@@ -865,6 +865,59 @@ public class SessionReplayTests {
         // a violation on a thread with a looper reaches the listener of the policy in place at the next message
         InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> StrictMode.setThreadPolicy(before[0]));
         Assert.assertEquals(Collections.emptyList(), violations);
+    }
+
+    /** A triggered recording packs its chunks and measures their size on the pack thread, never on the main thread */
+    @Test
+    @SuppressWarnings("unchecked")
+    public void triggeredRecording_packsAndMeasuresItsChunksOffTheMainThread() throws Exception {
+        final SessionReplayController controller = capturingController(5);
+        setField(getField(controller, "settings"), "after", 0L);
+        final List<Thread> packedOn = new CopyOnWriteArrayList<>();
+        final List<Thread> measuredOn = new CopyOnWriteArrayList<>();
+
+        // a style that tells when it is looked up while packing, and a value that tells when it is written out to be measured
+        ViewGroup screen = buildScreen();
+        SessionReplayRecorder recorder = new SessionReplayRecorder();
+        List<Object> frame = callOnMain(() -> recorder.captureFrame(Collections.singletonList((View) screen), true, System.currentTimeMillis()));
+        List<Object> node = ((List<List<Object>>) frame.get(4)).get(0);
+        node.set(7, new ArrayList<String>((List<String>) node.get(7)) {
+            @Override public int hashCode() {
+                packedOn.add(Thread.currentThread());
+                return super.hashCode();
+            }
+        });
+        frame.set(1, new Object() {
+            @Override public String toString() {
+                measuredOn.add(Thread.currentThread());
+                return "0";
+            }
+        });
+
+        java.lang.reflect.Constructor<?> openChunk = Class.forName(SessionReplayController.class.getName() + "$OpenChunk").getDeclaredConstructor();
+        openChunk.setAccessible(true);
+        Object open = openChunk.newInstance();
+        setField(open, "t0", System.currentTimeMillis() - 1000);
+        setField(open, "screen", new JSONObject());
+        ((List<List<Object>>) getField(open, "frames")).add(frame);
+        setField(controller, "recorder", recorder);
+        setField(controller, "currentChunk", open);
+
+        try {
+            Assert.assertNotNull(sendOnMain(controller, "spy"));
+            // the recording is sent at the next message of the main thread, which hands its chunks to the pack thread
+            InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> { });
+            InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> { });
+            ((ExecutorService) getField(controller, "packExecutor")).submit(() -> { }).get(5, TimeUnit.SECONDS);
+
+            Thread main = context.getMainLooper().getThread();
+            Assert.assertFalse(packedOn.isEmpty());
+            Assert.assertFalse(measuredOn.isEmpty());
+            Assert.assertFalse(packedOn.toString(), packedOn.contains(main));
+            Assert.assertFalse(measuredOn.toString(), measuredOn.contains(main));
+        } finally {
+            shutdownOnMain(controller, true);
+        }
     }
 
     // The screen

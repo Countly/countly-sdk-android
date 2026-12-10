@@ -374,7 +374,7 @@ final class SessionReplayRecorder {
 
     /** Packs frames into the data of a chunk: every style is listed once and nodes refer to it by its index */
     @SuppressWarnings("unchecked")
-    @NonNull JSONObject packChunk(@NonNull List<List<Object>> frames) throws JSONException {
+    @NonNull static JSONObject packChunk(@NonNull List<List<Object>> frames, long captureMs) throws JSONException {
         JSONArray styles = new JSONArray();
         Map<List<String>, Integer> styleIndexes = new HashMap<>();
         JSONArray packedFrames = new JSONArray();
@@ -416,9 +416,15 @@ final class SessionReplayRecorder {
         JSONObject data = new JSONObject();
         data.put("styles", styles);
         data.put("frames", packedFrames);
-        data.put("captureMs", Math.round(captureMs));
-        captureMs = 0;
+        data.put("captureMs", captureMs);
         return data;
+    }
+
+    /** The time spent reading the screen since the last call, in whole milliseconds */
+    long takeCaptureMs() {
+        long taken = Math.round(captureMs);
+        captureMs = 0;
+        return taken;
     }
 
     /** The node a view was last recorded as, or the node of the nearest view above it that was recorded, or 0 */
