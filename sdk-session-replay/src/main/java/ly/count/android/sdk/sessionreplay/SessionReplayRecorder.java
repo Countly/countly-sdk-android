@@ -69,6 +69,8 @@ final class SessionReplayRecorder {
     /** A read of a view another toolkit draws that takes longer than this is done less often, and twice as long still less */
     private static final float SLOW_READ_MS = 8f;
     private static final long SLOW_READ_PAUSE_MS = 500;
+    /** How long what such a view shows is held back for the color behind it, so that it is not shown on the color of the window first */
+    long backdropWaitMs = 500;
     /** The outline of a control a reader adds, whose own colors can not be read */
     static final int READER_OUTLINE_COLOR = 0x66808080;
     /** An icon a reader adds is a light box, as the icons of views are */
@@ -76,6 +78,8 @@ final class SessionReplayRecorder {
     static final float READER_ICON_MAX_DP = 48f;
     /** The color of a text a reader adds, whose own color can not be read */
     static final String READER_TEXT_COLOR = "rgb(32, 33, 36)";
+    /** The same on a dark color */
+    static final String READER_TEXT_COLOR_ON_DARK = "rgb(232, 234, 237)";
 
     static final List<String> NO_PAINT_STYLE = Collections.unmodifiableList(Arrays.asList("", "", "", "", "", "", "", "", "1", "", ""));
 
@@ -413,7 +417,11 @@ final class SessionReplayRecorder {
         boolean drawn = true;
         boolean failed;
         boolean masked;
+        boolean dark;
+        boolean backdropWaits;
+        final long since = SystemClock.uptimeMillis();
         long readAfter;
+        final SessionReplayBackdrop backdrop = new SessionReplayBackdrop();
         @Nullable List<List<Object>> nodes;
 
         /** Starts listening for the draws of the view's window, also after the view moves to another window */
@@ -476,8 +484,18 @@ final class SessionReplayRecorder {
             return;
         }
 
+        state.backdropWaits = state.backdrop.refresh(view, state.drawn || state.backdropWaits);
+        boolean dark = state.backdrop.isDark();
+        @SuppressWarnings("unchecked") List<String> viewStyle = (List<String>) viewNode.get(NODE_STYLE);
+        if (state.backdrop.hasColor && viewStyle.get(0).isEmpty()) {
+            viewStyle.set(0, SessionReplayStyles.color(state.backdrop.color, 1f));
+        }
+
         long now = SystemClock.uptimeMillis();
-        if (state.nodes != null && state.masked == masked && (!state.drawn || now < state.readAfter)) {
+        if (!state.backdrop.answered && now - state.since < backdropWaitMs) {
+            return;
+        }
+        if (state.nodes != null && state.masked == masked && state.dark == dark && (!state.drawn || now < state.readAfter)) {
             for (List<Object> node : state.nodes) {
                 if (scene.size() >= MAX_NODES) {
                     break;
@@ -490,12 +508,13 @@ final class SessionReplayRecorder {
         state.drawn = false;
         int before = scene.size();
         long started = SystemClock.elapsedRealtimeNanos();
-        ReaderScene readerScene = new ReaderScene(view, (Integer) viewNode.get(NODE_ID), masked, scene);
+        ReaderScene readerScene = new ReaderScene(view, (Integer) viewNode.get(NODE_ID), masked, dark, scene);
         try {
             reader.read(view, readerScene);
             readerIds.put(view, readerScene.keptIds);
             state.nodes = new ArrayList<>(scene.subList(before, scene.size()));
             state.masked = masked;
+            state.dark = dark;
             float tookMs = (SystemClock.elapsedRealtimeNanos() - started) / 1_000_000f;
             state.readAfter = tookMs > SLOW_READ_MS ? now + (tookMs > 2 * SLOW_READ_MS ? 2 : 1) * SLOW_READ_PAUSE_MS : 0;
         } catch (RuntimeException e) {
@@ -515,8 +534,10 @@ final class SessionReplayRecorder {
         @NonNull private final Map<Integer, RectF> boundsOfNode = new HashMap<>();
         private final int viewNodeId;
         private final boolean masksText;
+        private final boolean onDark;
 
-        ReaderScene(@NonNull View view, int viewNodeId, boolean masksText, @NonNull List<List<Object>> scene) {
+        ReaderScene(@NonNull View view, int viewNodeId, boolean masksText, boolean onDark, @NonNull List<List<Object>> scene) {
+            this.onDark = onDark;
             Map<Integer, Integer> earlier = readerIds.get(view);
             this.earlierIds = earlier != null ? earlier : Collections.<Integer, Integer>emptyMap();
             this.viewNodeId = viewNodeId;
@@ -660,7 +681,7 @@ final class SessionReplayRecorder {
          */
         @NonNull private List<String> textStyle(@Nullable TextLook look, float radiusPx, @NonNull RectF bounds) {
             List<String> style = boxStyle("", "", radiusPx);
-            style.set(1, READER_TEXT_COLOR);
+            style.set(1, onDark ? READER_TEXT_COLOR_ON_DARK : READER_TEXT_COLOR);
             style.set(4, pixels(look != null ? look.getSizePx() : Math.min(bounds.height() * 0.75f, 16 * density)));
             style.set(5, look != null ? String.valueOf(look.getWeight()) : "400");
             style.set(6, look != null ? look.getFamily() : "system-ui");
