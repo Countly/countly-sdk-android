@@ -15,6 +15,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.AbstractComposeView
 import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.semantics.SemanticsNode
@@ -65,6 +67,12 @@ class ComposeReplayTests {
             Text("Jane Smith", modifier = Modifier.then(CountlySessionReplayCompose.countlyMask()))
             Box(Modifier.size(120.dp, 40.dp).then(CountlySessionReplayCompose.countlyBlock())) { Text("4111 1111") }
             Checkbox(checked = true, onCheckedChange = {})
+            Box(Modifier.graphicsLayer { alpha = 0f }) { Text("Faded out") }
+            Box(Modifier.graphicsLayer { alpha = 0.5f }) { Text("Half faded") }
+            Layout(content = { Text("Left out") }) { measurables, constraints ->
+                measurables.forEach { it.measure(constraints) }
+                layout(100, 20) { }
+            }
         }
     }
 
@@ -250,5 +258,14 @@ class ComposeReplayTests {
         show()
         val title = nodeWithText(read(), "Big title")
         Assert.assertEquals("22px", (title[7] as List<*>)[4])
+    }
+
+    @Test
+    fun hiddenComposable_isNotRecorded() {
+        show()
+        val shown = texts(read())
+        Assert.assertFalse(shown.toString(), shown.contains("Faded out"))
+        Assert.assertFalse(shown.toString(), shown.contains("Left out"))
+        Assert.assertTrue(shown.toString(), shown.contains("Half faded"))
     }
 }
