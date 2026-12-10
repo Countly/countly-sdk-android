@@ -39,6 +39,8 @@ final class SessionReplayOpenChunk {
         chunk.screenWidth = screen.optInt("w");
         chunk.screenHeight = screen.optInt("h");
         chunk.viewName = viewName;
+        // a chunk says where it starts, as a turn of the screen between two chunks is in neither
+        addEntry(chunk.viewport, now, chunk.screenWidth, chunk.screenHeight);
         addEntry(chunk.location, now, viewName);
         return chunk;
     }
