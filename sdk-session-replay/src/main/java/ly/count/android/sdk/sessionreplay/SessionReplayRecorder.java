@@ -53,6 +53,8 @@ final class SessionReplayRecorder {
     static final int FLAG_FIELD = 4;
     static final int FLAG_CHECKED = 8;
     static final int FLAG_CLIP = 16;
+    /** The box is the on screen keyboard, so that it is not drawn as a part of the app kept out of the recording */
+    static final int FLAG_KEYBOARD = 32;
 
     static final int MAX_NODES = 1500;
     static final int MAX_TEXT = 300;
