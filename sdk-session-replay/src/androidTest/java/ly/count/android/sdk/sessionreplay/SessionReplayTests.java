@@ -554,6 +554,24 @@ public class SessionReplayTests {
         uploader.stop(true);
     }
 
+    /** A chunk waits on disk while networking is off and is sent once it is back on, without a restart */
+    @Test
+    public void uploader_sendsAWaitingChunkOnceNetworkingIsBackOn() throws Exception {
+        FakeHost host = new FakeHost();
+        host.networking = false;
+        SessionReplayUploader uploader = new SessionReplayUploader(new File(directory, "queue"), host, SessionReplayUploader.newExecutor(), 200);
+        uploader.addChunk(new byte[] { 1 }, "device-1", "rec1", "stream1", 0, true, 10L, 20L, "{}");
+
+        Assert.assertFalse(host.sent.await(1, TimeUnit.SECONDS));
+        Assert.assertEquals(1, srjobCount(directory));
+
+        host.networking = true;
+        Assert.assertTrue(host.sent.await(5, TimeUnit.SECONDS));
+        awaitIdle(uploader);
+        Assert.assertEquals(0, srjobCount(directory));
+        uploader.stop(true);
+    }
+
     @Test
     public void uploader_keepsAChunkOnDiskUntilItIsSentAndSendsItAfterARestart() throws Exception {
         FakeHost offline = new FakeHost();
