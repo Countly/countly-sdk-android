@@ -1,6 +1,5 @@
 package ly.count.android.sdk.sessionreplay;
 
-import android.annotation.TargetApi;
 import android.graphics.Point;
 import android.graphics.drawable.Drawable;
 import android.os.Build;
@@ -11,6 +10,7 @@ import android.widget.CompoundButton;
 import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.annotation.RequiresApi;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -172,7 +172,7 @@ final class SessionReplayInnerNodes {
     }
 
     /** How much of the screen the keyboard covers, in pixels, or 0 when it is not shown */
-    @TargetApi(Build.VERSION_CODES.M)
+    @RequiresApi(Build.VERSION_CODES.M)
     private int keyboardHeight(@Nullable WindowInsets insets) {
         if (insets == null) {
             return 0;
