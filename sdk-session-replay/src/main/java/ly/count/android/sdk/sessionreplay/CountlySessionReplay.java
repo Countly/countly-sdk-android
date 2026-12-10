@@ -254,8 +254,9 @@ public final class CountlySessionReplay {
 
         @Override public void onActivityStopped(@NonNull Activity activity) {
             Activity resumed = resumedActivity != null ? resumedActivity.get() : null;
-            // when another activity of the app took over, it was resumed before this one stopped
-            if (activity == resumed) {
+            // when another activity of the app took over, it was resumed before this one stopped; an activity that stops
+            // to be made again, as after a rotation, leaves the app on the screen
+            if (activity == resumed && !activity.isChangingConfigurations()) {
                 resumedActivity = null;
                 SessionReplayController current = controller.get();
                 if (current != null) {
