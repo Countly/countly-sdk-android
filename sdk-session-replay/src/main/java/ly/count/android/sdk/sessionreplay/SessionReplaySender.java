@@ -56,6 +56,7 @@ final class SessionReplaySender {
             @Override public void run() {
                 List<SessionReplayChunk> kept = SessionReplayChunk.newestWithin(chunks, maxBytes);
                 long t0 = kept.get(0).t0;
+                startOn(meta, kept.get(0));
                 for (int index = 0; index < kept.size(); index++) {
                     write(kept.get(index), recordingId, meta, t0, deviceIdNow, index, index == kept.size() - 1);
                 }
@@ -74,6 +75,9 @@ final class SessionReplaySender {
      */
     void sendChunk(@NonNull final SessionReplayChunk chunk, @NonNull SessionReplayRecording recording, final int sequence, final boolean isFinal, @NonNull JSONObject screen) {
         final JSONObject meta = meta(recording, screen);
+        if (meta != null) {
+            startOn(meta, chunk);
+        }
         if (meta == null) {
             host.log().w("[SessionReplayController] a recording chunk could not be packed and is dropped, sequence: [" + sequence + "]");
             return;
@@ -86,6 +90,20 @@ final class SessionReplaySender {
                 write(chunk, recordingId, meta, t0, deviceIdNow, sequence, isFinal);
             }
         });
+    }
+
+    /**
+     * Names the screen a chunk starts with as the screen of what is sent, so that a recording made while the screen is
+     * turned is not said to start on the screen it was sent on.
+     */
+    private static void startOn(@NonNull JSONObject meta, @NonNull SessionReplayChunk chunk) {
+        if (chunk.screen != null) {
+            try {
+                meta.put("screen", chunk.screen);
+            } catch (JSONException ignored) {
+                // the screen at the time of sending stays
+            }
+        }
     }
 
     /** What the server is told about a recording, read on the main thread: the app, the screen and why it was made */
