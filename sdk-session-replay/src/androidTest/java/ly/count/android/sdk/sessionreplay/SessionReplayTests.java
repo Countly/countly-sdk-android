@@ -71,34 +71,34 @@ public class SessionReplayTests {
 
     @Test
     public void cutTo_keepsShortTextWhole() {
-        Assert.assertEquals("abc", SessionReplayRecorder.cutTo("abc", 3));
-        Assert.assertEquals("", SessionReplayRecorder.cutTo("", 3));
+        Assert.assertEquals("abc", SessionReplayTexts.cutTo("abc", 3));
+        Assert.assertEquals("", SessionReplayTexts.cutTo("", 3));
     }
 
     @Test
     public void cutTo_cutsLongTextAtTheLimit() {
-        Assert.assertEquals("abc", SessionReplayRecorder.cutTo("abcdef", 3));
+        Assert.assertEquals("abc", SessionReplayTexts.cutTo("abcdef", 3));
     }
 
     @Test
     public void cutTo_neverSplitsACharacterMadeOfTwoCodeUnits() {
         // the emoji takes two code units, so a cut after the first one would leave half of it
         String text = "ab😀cd";
-        Assert.assertEquals("ab", SessionReplayRecorder.cutTo(text, 3));
-        Assert.assertEquals("ab😀", SessionReplayRecorder.cutTo(text, 4));
+        Assert.assertEquals("ab", SessionReplayTexts.cutTo(text, 3));
+        Assert.assertEquals("ab😀", SessionReplayTexts.cutTo(text, 4));
     }
 
     @Test
     public void maskedText_replacesEveryVisibleCharacterAndKeepsSpaces() {
-        Assert.assertEquals("*** **\n**", SessionReplayRecorder.maskedText("abc de\nfg"));
-        Assert.assertEquals("*", SessionReplayRecorder.maskedText("😀"));
+        Assert.assertEquals("*** **\n**", SessionReplayTexts.maskedText("abc de\nfg"));
+        Assert.assertEquals("*", SessionReplayTexts.maskedText("😀"));
     }
 
     @Test
     public void color_isEmptyForNoColorAndRgbOrRgbaOtherwise() {
-        Assert.assertEquals("", SessionReplayRecorder.color(0x00FFFFFF, 1f));
-        Assert.assertEquals("rgb(18, 175, 81)", SessionReplayRecorder.color(0xFF12AF51, 1f));
-        Assert.assertEquals("rgba(0, 0, 0, 0.50)", SessionReplayRecorder.color(0x80000000, 1f));
+        Assert.assertEquals("", SessionReplayStyles.color(0x00FFFFFF, 1f));
+        Assert.assertEquals("rgb(18, 175, 81)", SessionReplayStyles.color(0xFF12AF51, 1f));
+        Assert.assertEquals("rgba(0, 0, 0, 0.50)", SessionReplayStyles.color(0x80000000, 1f));
     }
 
     // Settings of the server
@@ -286,7 +286,7 @@ public class SessionReplayTests {
             empty.setHint("Your email");
             column.addView(empty);
 
-            Point screen = SessionReplayRecorder.screenSizePx(context);
+            Point screen = SessionReplayScreen.sizePx(context);
             column.measure(View.MeasureSpec.makeMeasureSpec(screen.x, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(screen.y, View.MeasureSpec.AT_MOST));
             column.layout(0, 0, column.getMeasuredWidth(), column.getMeasuredHeight());
             return column;
@@ -337,8 +337,8 @@ public class SessionReplayTests {
         final TextView label = (TextView) screen.getChildAt(0);
         final EditText hinted = (EditText) screen.getChildAt(3);
         callOnMain(() -> {
-            SessionReplayRecorder.setMasked(label, true);
-            SessionReplayRecorder.setBlocked(hinted, true);
+            SessionReplayMarks.setMasked(label, true);
+            SessionReplayMarks.setBlocked(hinted, true);
             return null;
         });
 
@@ -380,7 +380,7 @@ public class SessionReplayTests {
             action.setCompoundDrawables(icon, null, null, null);
             action.setPadding(dp(12), 0, dp(12), 0);
             frame.addView(action, new FrameLayout.LayoutParams(dp(48), dp(48)));
-            Point size = SessionReplayRecorder.screenSizePx(context);
+            Point size = SessionReplayScreen.sizePx(context);
             frame.measure(View.MeasureSpec.makeMeasureSpec(size.x, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(size.y, View.MeasureSpec.EXACTLY));
             frame.layout(0, 0, size.x, size.y);
             return frame;
@@ -403,7 +403,7 @@ public class SessionReplayTests {
             View card = new View(context);
             card.setBackground(new RoundedBoxDrawable(0xFFFFFFFF, 0xFF0000FF, dp(2), dp(12)));
             frame.addView(card, new FrameLayout.LayoutParams(dp(120), dp(48)));
-            Point size = SessionReplayRecorder.screenSizePx(context);
+            Point size = SessionReplayScreen.sizePx(context);
             frame.measure(View.MeasureSpec.makeMeasureSpec(size.x, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(size.y, View.MeasureSpec.EXACTLY));
             frame.layout(0, 0, size.x, size.y);
             return frame;
@@ -466,7 +466,7 @@ public class SessionReplayTests {
             screen.setLayoutParams(params);
             return null;
         });
-        Assert.assertTrue(SessionReplayRecorder.isSecureWindow(screen));
+        Assert.assertTrue(SessionReplayViewKinds.isSecureWindow(screen));
 
         List<List<Object>> nodes = read(new SessionReplayRecorder(), screen);
         Assert.assertEquals(1, nodes.size());
@@ -477,12 +477,12 @@ public class SessionReplayTests {
     @Test
     public void isSecureWindow_isFalseForAWindowWithoutTheFlag() throws Exception {
         final ViewGroup screen = buildScreen();
-        Assert.assertFalse(SessionReplayRecorder.isSecureWindow(screen));
+        Assert.assertFalse(SessionReplayViewKinds.isSecureWindow(screen));
         callOnMain(() -> {
             screen.setLayoutParams(new WindowManager.LayoutParams());
             return null;
         });
-        Assert.assertFalse(SessionReplayRecorder.isSecureWindow(screen));
+        Assert.assertFalse(SessionReplayViewKinds.isSecureWindow(screen));
     }
 
     @Test
@@ -491,9 +491,9 @@ public class SessionReplayTests {
         final SessionReplayRecorder recorder = new SessionReplayRecorder();
         final List<View> roots = Collections.singletonList((View) screen);
 
-        Assert.assertNotNull(callOnMain(() -> recorder.captureFrame(roots, true, 1000L)));
+        Assert.assertFalse(callOnMain(() -> recorder.captureFrame(roots, true, 1000L)).isEmpty());
         // nothing changed
-        Assert.assertNull(callOnMain(() -> recorder.captureFrame(roots, false, 1250L)));
+        Assert.assertTrue(callOnMain(() -> recorder.captureFrame(roots, false, 1250L)).isEmpty());
 
         callOnMain(() -> {
             ((TextView) screen.getChildAt(0)).setText("Order total: 5");
@@ -513,7 +513,7 @@ public class SessionReplayTests {
         SessionReplayRecorder recorder = new SessionReplayRecorder();
         @SuppressWarnings("unchecked")
         List<Object> frame = callOnMain(() -> recorder.captureFrame(Collections.singletonList((View) screen), true, 1000L));
-        JSONObject data = SessionReplayRecorder.packChunk(Collections.singletonList(frame), 3);
+        JSONObject data = SessionReplayChunk.pack(Collections.singletonList(frame), 3);
 
         JSONArray styles = data.getJSONArray("styles");
         JSONArray nodes = data.getJSONArray("frames").getJSONArray(0).getJSONArray(4);
@@ -535,9 +535,9 @@ public class SessionReplayTests {
             EditText plain = new EditText(context);
             return new EditText[] { password, pin, plain };
         });
-        Assert.assertTrue(SessionReplayRecorder.isSecretField(fields[0]));
-        Assert.assertTrue(SessionReplayRecorder.isSecretField(fields[1]));
-        Assert.assertFalse(SessionReplayRecorder.isSecretField(fields[2]));
+        Assert.assertTrue(SessionReplayMarks.isSecretField(fields[0]));
+        Assert.assertTrue(SessionReplayMarks.isSecretField(fields[1]));
+        Assert.assertFalse(SessionReplayMarks.isSecretField(fields[2]));
     }
 
     @Test
@@ -548,17 +548,17 @@ public class SessionReplayTests {
             outer.addView(view);
             return view;
         });
-        Assert.assertFalse(SessionReplayRecorder.isViewMasked(inner));
+        Assert.assertFalse(SessionReplayMarks.isViewMasked(inner));
         callOnMain(() -> {
-            SessionReplayRecorder.setMasked(outer, true);
+            SessionReplayMarks.setMasked(outer, true);
             return null;
         });
-        Assert.assertTrue(SessionReplayRecorder.isViewMasked(inner));
+        Assert.assertTrue(SessionReplayMarks.isViewMasked(inner));
         callOnMain(() -> {
-            SessionReplayRecorder.setMasked(outer, false);
+            SessionReplayMarks.setMasked(outer, false);
             return null;
         });
-        Assert.assertFalse(SessionReplayRecorder.isViewMasked(inner));
+        Assert.assertFalse(SessionReplayMarks.isViewMasked(inner));
     }
 
     // Sending
@@ -1011,7 +1011,7 @@ public class SessionReplayTests {
             .penaltyListener(Runnable::run, violation -> violations.add(Log.getStackTraceString(violation))).build());
         JSONObject screen;
         try {
-            screen = SessionReplayRecorder.screen(context.getApplicationContext());
+            screen = SessionReplayScreen.describe(context.getApplicationContext());
         } finally {
             StrictMode.setVmPolicy(before);
         }

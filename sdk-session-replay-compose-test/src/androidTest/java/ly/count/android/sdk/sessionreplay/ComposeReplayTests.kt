@@ -47,8 +47,8 @@ class ComposeReplayTests {
     @After
     fun tearDown() {
         onMain { findComposeView(activity.window.decorView) }?.let {
-            SessionReplayRecorder.setMasked(it, false)
-            SessionReplayRecorder.setBlocked(it, false)
+            SessionReplayMarks.setMasked(it, false)
+            SessionReplayMarks.setBlocked(it, false)
         }
         activity.finish()
     }
@@ -221,7 +221,7 @@ class ComposeReplayTests {
     @Test
     fun maskView_masksTheTextsOfAComposeView() {
         show()
-        SessionReplayRecorder.setMasked(composeView(), true)
+        SessionReplayMarks.setMasked(composeView(), true)
         val shown = texts(read())
         Assert.assertTrue(shown.toString(), shown.contains("***** **** *******"))
         Assert.assertFalse(shown.toString(), shown.any { it.contains("Hello") })
@@ -230,7 +230,7 @@ class ComposeReplayTests {
     @Test
     fun blockView_recordsAComposeViewAsOneEmptyBox() {
         show()
-        SessionReplayRecorder.setBlocked(composeView(), true)
+        SessionReplayMarks.setBlocked(composeView(), true)
         val nodes = read()
         Assert.assertTrue(texts(nodes).isEmpty())
         Assert.assertEquals(1, nodes.count { it[2] == SessionReplayRecorder.KIND_BLOCKED })
@@ -241,8 +241,8 @@ class ComposeReplayTests {
         show()
         val recorder = SessionReplayRecorder()
         val roots = listOf<View>(activity.window.decorView)
-        Assert.assertNotNull(onMain { recorder.captureFrame(roots, true, 1000L) })
-        Assert.assertNull(onMain { recorder.captureFrame(roots, false, 1250L) })
+        Assert.assertFalse(onMain { recorder.captureFrame(roots, true, 1000L) }.isEmpty())
+        Assert.assertTrue(onMain { recorder.captureFrame(roots, false, 1250L) }.isEmpty())
     }
 
     @Test

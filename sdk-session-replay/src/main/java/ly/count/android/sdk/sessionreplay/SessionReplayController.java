@@ -395,7 +395,7 @@ final class SessionReplayController {
     /** Starts a chunk with the whole screen, so that it plays on its own */
     private void beginChunk() {
         long now = System.currentTimeMillis();
-        SessionReplayOpenChunk chunk = SessionReplayOpenChunk.begin(now, host.deviceId(), SessionReplayRecorder.screen(context), screens.currentViewName());
+        SessionReplayOpenChunk chunk = SessionReplayOpenChunk.begin(now, host.deviceId(), SessionReplayScreen.describe(context), screens.currentViewName());
         currentChunk = chunk;
         if (recorder != null) {
             chunk.addFrame(recorder.captureFrame(screens.windowRoots(), true, now));
@@ -409,7 +409,7 @@ final class SessionReplayController {
             return;
         }
         long now = System.currentTimeMillis();
-        chunk.follow(now, SessionReplayRecorder.screen(context), screens.currentViewName());
+        chunk.follow(now, SessionReplayScreen.describe(context), screens.currentViewName());
         // a chunk that could not start with the whole screen, as no window was shown yet, starts with it now
         chunk.addFrame(recorder.captureFrame(screens.windowRoots(), chunk.frames.isEmpty(), now));
     }
@@ -444,7 +444,7 @@ final class SessionReplayController {
         String ending = isEnding ? "closed" : recording.endingWith(chunk, lastActivity);
         int sequence = recording.sequence;
         recording.sequence = sequence + 1;
-        sender.sendChunk(chunk, recording, sequence, ending != null, SessionReplayRecorder.screen(context));
+        sender.sendChunk(chunk, recording, sequence, ending != null, SessionReplayScreen.describe(context));
         if (ending == null) {
             return;
         }
@@ -544,7 +544,7 @@ final class SessionReplayController {
     /** Sends a triggered recording, which is then no longer open */
     private void sendTriggeredRecording(@NonNull SessionReplayRecording recording) {
         keptChunks.close(recording);
-        sender.sendTriggered(recording, settings().maxBytes, SessionReplayRecorder.screen(context));
+        sender.sendTriggered(recording, settings().maxBytes, SessionReplayScreen.describe(context));
     }
 
     // Triggers
@@ -621,7 +621,7 @@ final class SessionReplayController {
             return;
         }
 
-        Map<String, Object> segmentation = SessionReplayTouches.tapSegmentation(x, y, SessionReplayRecorder.screen(context), screens.currentViewName());
+        Map<String, Object> segmentation = SessionReplayTouches.tapSegmentation(x, y, SessionReplayScreen.describe(context), screens.currentViewName());
         if (view != null) {
             SessionReplayTouches.describeTarget(segmentation, view, settings().maskAllText, recorder);
         }

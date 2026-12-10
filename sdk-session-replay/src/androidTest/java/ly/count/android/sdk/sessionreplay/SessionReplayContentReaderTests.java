@@ -104,8 +104,8 @@ public class SessionReplayContentReaderTests {
 
     @After
     public void tearDown() {
-        SessionReplayRecorder.setMasked(foreign, false);
-        SessionReplayRecorder.setBlocked(foreign, false);
+        SessionReplayMarks.setMasked(foreign, false);
+        SessionReplayMarks.setBlocked(foreign, false);
     }
 
     private List<List<Object>> read(@NonNull SessionReplayRecorder recorder) {
@@ -193,11 +193,11 @@ public class SessionReplayContentReaderTests {
         Assert.assertTrue(texts.toString(), texts.contains("Jane Smith"));
         Assert.assertTrue(texts.toString(), texts.contains("**** ******"));
 
-        SessionReplayRecorder.setMasked(foreign, true);
+        SessionReplayMarks.setMasked(foreign, true);
         texts = textsOf(read(new SessionReplayRecorder()));
         Assert.assertTrue(texts.toString(), texts.contains("**** *****"));
         Assert.assertFalse(texts.toString(), texts.contains("Jane Smith") || texts.contains("Email"));
-        SessionReplayRecorder.setMasked(foreign, false);
+        SessionReplayMarks.setMasked(foreign, false);
 
         SessionReplayRecorder recorder = new SessionReplayRecorder();
         recorder.maskAllText = true;
@@ -211,7 +211,7 @@ public class SessionReplayContentReaderTests {
         List<List<Object>> nodes = read(new SessionReplayRecorder());
         Assert.assertEquals(80, nodeOfKind(nodes, SessionReplayRecorder.KIND_BLOCKED).get(5));
 
-        SessionReplayRecorder.setBlocked(foreign, true);
+        SessionReplayMarks.setBlocked(foreign, true);
         int readsBefore = reader.reads;
         nodes = read(new SessionReplayRecorder());
         Assert.assertEquals(readsBefore, reader.reads);
@@ -243,15 +243,15 @@ public class SessionReplayContentReaderTests {
             first.set(recorder.captureFrame(roots, true, 1000L));
             second.set(recorder.captureFrame(roots, false, 1250L));
         });
-        Assert.assertNotNull(first.get());
-        Assert.assertNull(second.get());
+        Assert.assertFalse(first.get().isEmpty());
+        Assert.assertTrue(second.get().isEmpty());
     }
 
     /** The label of a view another toolkit draws is never a tap's text, as it may say what is hidden inside */
     @Test
     public void viewOfAReader_holdsHiddenContent() {
-        Assert.assertTrue(SessionReplayRecorder.holdsHiddenContent(foreign));
-        Assert.assertFalse(SessionReplayRecorder.holdsHiddenContent(new View(context)));
+        Assert.assertTrue(SessionReplayMarks.holdsHiddenContent(foreign));
+        Assert.assertFalse(SessionReplayMarks.holdsHiddenContent(new View(context)));
     }
 
     /** Tells the view's window that it drew, as the system does after each frame */
@@ -327,7 +327,7 @@ public class SessionReplayContentReaderTests {
     public void maskingTheView_readsItAgain() {
         SessionReplayRecorder recorder = new SessionReplayRecorder();
         Assert.assertTrue(textsOf(read(recorder)).contains("Jane Smith"));
-        SessionReplayRecorder.setMasked(foreign, true);
+        SessionReplayMarks.setMasked(foreign, true);
         List<String> texts = textsOf(read(recorder));
         Assert.assertTrue(texts.toString(), texts.contains("**** *****"));
         Assert.assertFalse(texts.toString(), texts.contains("Jane Smith"));

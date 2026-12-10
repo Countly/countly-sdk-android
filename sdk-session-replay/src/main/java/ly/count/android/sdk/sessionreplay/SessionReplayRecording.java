@@ -49,7 +49,7 @@ final class SessionReplayRecording {
             trigger.put("type", type);
             trigger.put("ts", now);
             if (key != null && !key.isEmpty()) {
-                trigger.put("key", SessionReplayRecorder.cutTo(key, MAX_TRIGGER_KEY_LENGTH));
+                trigger.put("key", SessionReplayTexts.cutTo(key, MAX_TRIGGER_KEY_LENGTH));
             }
             recording.trigger = trigger;
         } catch (JSONException ignored) {

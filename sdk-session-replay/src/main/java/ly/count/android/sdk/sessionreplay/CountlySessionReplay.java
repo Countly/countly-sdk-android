@@ -156,7 +156,7 @@ public final class CountlySessionReplay {
      */
     public void maskView(@Nullable View view) {
         if (canMarkView(view, "maskView")) {
-            SessionReplayRecorder.setMasked(view, true);
+            SessionReplayMarks.setMasked(view, true);
         }
     }
 
@@ -168,7 +168,7 @@ public final class CountlySessionReplay {
      */
     public void unmaskView(@Nullable View view) {
         if (canMarkView(view, "unmaskView")) {
-            SessionReplayRecorder.setMasked(view, false);
+            SessionReplayMarks.setMasked(view, false);
         }
     }
 
@@ -180,7 +180,7 @@ public final class CountlySessionReplay {
      */
     public void blockView(@Nullable View view) {
         if (canMarkView(view, "blockView")) {
-            SessionReplayRecorder.setBlocked(view, true);
+            SessionReplayMarks.setBlocked(view, true);
         }
     }
 
@@ -192,7 +192,7 @@ public final class CountlySessionReplay {
      */
     public void unblockView(@Nullable View view) {
         if (canMarkView(view, "unblockView")) {
-            SessionReplayRecorder.setBlocked(view, false);
+            SessionReplayMarks.setBlocked(view, false);
         }
     }
 

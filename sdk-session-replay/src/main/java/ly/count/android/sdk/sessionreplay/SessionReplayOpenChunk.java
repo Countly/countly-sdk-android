@@ -65,10 +65,10 @@ final class SessionReplayOpenChunk {
     /**
      * Adds a frame, when there is one.
      *
-     * @param frame the frame, or null for none
+     * @param frame the frame, or an empty list for none
      */
-    void addFrame(@Nullable List<Object> frame) {
-        if (frame != null) {
+    void addFrame(@NonNull List<Object> frame) {
+        if (!frame.isEmpty()) {
             frames.add(frame);
         }
     }

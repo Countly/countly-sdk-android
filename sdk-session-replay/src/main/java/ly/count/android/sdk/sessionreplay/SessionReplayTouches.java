@@ -347,12 +347,12 @@ final class SessionReplayTouches {
             }
             selector.append(part);
         }
-        return SessionReplayRecorder.cutTo(selector, MAX_SELECTOR_LENGTH);
+        return SessionReplayTexts.cutTo(selector, MAX_SELECTOR_LENGTH);
     }
 
     /** The visible label of a control, never what a user typed, and nothing where the recording hides text */
     @Nullable private static String labelOf(@NonNull View view) {
-        if (SessionReplayRecorder.isViewMasked(view) || SessionReplayRecorder.holdsHiddenContent(view)) {
+        if (SessionReplayMarks.isViewMasked(view) || SessionReplayMarks.holdsHiddenContent(view)) {
             return null;
         }
 
@@ -368,6 +368,6 @@ final class SessionReplayTouches {
         if (text.isEmpty()) {
             return null;
         }
-        return SessionReplayRecorder.cutTo(text, MAX_LABEL_LENGTH);
+        return SessionReplayTexts.cutTo(text, MAX_LABEL_LENGTH);
     }
 }

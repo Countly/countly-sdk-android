@@ -5,8 +5,11 @@ import androidx.annotation.Nullable;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.zip.GZIPOutputStream;
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -31,7 +34,7 @@ final class SessionReplayChunk {
         if (!isPacked && frames != null) {
             isPacked = true;
             try {
-                packedData = SessionReplayRecorder.packChunk(frames, captureMs);
+                packedData = pack(frames, captureMs);
             } catch (JSONException e) {
                 packedData = null;
             }
@@ -118,5 +121,53 @@ final class SessionReplayChunk {
             output.write(text.getBytes(StandardCharsets.UTF_8));
         }
         return bytes.toByteArray();
+    }
+
+    /** Packs frames into the data of a chunk: every style is listed once and nodes refer to it by its index */
+    @SuppressWarnings("unchecked")
+    @NonNull static JSONObject pack(@NonNull List<List<Object>> frames, long captureMs) throws JSONException {
+        JSONArray styles = new JSONArray();
+        Map<List<String>, Integer> styleIndexes = new HashMap<>();
+        JSONArray packedFrames = new JSONArray();
+
+        for (List<Object> frame : frames) {
+            JSONArray packedNodes = new JSONArray();
+            for (List<Object> node : (List<List<Object>>) frame.get(4)) {
+                List<String> style = (List<String>) node.get(SessionReplayRecorder.NODE_STYLE);
+                Integer styleIndex = styleIndexes.get(style);
+                if (styleIndex == null) {
+                    styleIndex = styles.length();
+                    styleIndexes.put(style, styleIndex);
+                    styles.put(new JSONArray(style));
+                }
+
+                JSONArray packedNode = new JSONArray();
+                for (int index = 0; index < node.size(); index++) {
+                    Object value = node.get(index);
+                    if (index == SessionReplayRecorder.NODE_STYLE) {
+                        packedNode.put(styleIndex.intValue());
+                    } else if (value == null) {
+                        packedNode.put(JSONObject.NULL);
+                    } else if (value instanceof SessionReplayRecorder.ScrollOffset) {
+                        packedNode.put(new JSONArray().put(((SessionReplayRecorder.ScrollOffset) value).x).put(((SessionReplayRecorder.ScrollOffset) value).y));
+                    } else {
+                        packedNode.put(value);
+                    }
+                }
+                packedNodes.put(packedNode);
+            }
+
+            JSONArray packedFrame = new JSONArray();
+            packedFrame.put(frame.get(0)).put(frame.get(1)).put(frame.get(2)).put(frame.get(3));
+            packedFrame.put(packedNodes);
+            packedFrame.put(new JSONArray((List<Integer>) frame.get(5)));
+            packedFrames.put(packedFrame);
+        }
+
+        JSONObject data = new JSONObject();
+        data.put("styles", styles);
+        data.put("frames", packedFrames);
+        data.put("captureMs", captureMs);
+        return data;
     }
 }

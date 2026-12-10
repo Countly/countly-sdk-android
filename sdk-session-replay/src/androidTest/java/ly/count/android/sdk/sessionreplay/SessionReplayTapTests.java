@@ -52,9 +52,9 @@ public class SessionReplayTapTests {
             TextView text = inside == Inside.FIELD ? new EditText(harness.activity) : new TextView(harness.activity);
             text.setText("4242 4242");
             if (inside == Inside.MASKED_TEXT) {
-                SessionReplayRecorder.setMasked(text, true);
+                SessionReplayMarks.setMasked(text, true);
             } else if (inside == Inside.BLOCKED_TEXT) {
-                SessionReplayRecorder.setBlocked(text, true);
+                SessionReplayMarks.setBlocked(text, true);
             }
             made.addView(text, new LinearLayout.LayoutParams(400, 150));
             return made;
