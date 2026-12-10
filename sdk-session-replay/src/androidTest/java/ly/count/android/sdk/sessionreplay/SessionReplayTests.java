@@ -15,6 +15,7 @@ import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import androidx.annotation.NonNull;
@@ -392,6 +393,31 @@ public class SessionReplayTests {
         Assert.assertEquals(action.get(0), icon.get(1));
         Assert.assertEquals(12, icon.get(3));
         Assert.assertEquals(12, icon.get(4));
+    }
+
+    /** An icon in a view taller than it is a box where the icon is drawn, not a box of the whole view */
+    @Test
+    public void captureFrame_recordsAnIconWhereItIsDrawnInsideALargerView() throws Exception {
+        final FrameLayout screen = callOnMain(() -> {
+            FrameLayout frame = new FrameLayout(context);
+            ImageView like = new ImageView(context);
+            android.graphics.drawable.ShapeDrawable icon = new android.graphics.drawable.ShapeDrawable();
+            icon.setIntrinsicWidth(dp(18));
+            icon.setIntrinsicHeight(dp(18));
+            like.setImageDrawable(icon);
+            FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(dp(18), dp(38));
+            params.leftMargin = dp(60);
+            params.topMargin = dp(100);
+            frame.addView(like, params);
+            Point size = SessionReplayScreen.sizePx(context);
+            frame.measure(View.MeasureSpec.makeMeasureSpec(size.x, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(size.y, View.MeasureSpec.EXACTLY));
+            frame.layout(0, 0, size.x, size.y);
+            return frame;
+        });
+
+        List<Object> icon = nodeOfSize(read(new SessionReplayRecorder(), screen), SessionReplayRecorder.KIND_IMAGE, 18, 18);
+        Assert.assertEquals(60, icon.get(3));
+        Assert.assertEquals(110, icon.get(4));
     }
 
     /** A drawable of a UI library, whose methods a minified app renames, is read from what it draws */
