@@ -333,4 +333,24 @@ public class SessionReplayCoreTests {
             countly.halt();
         }
     }
+
+    /** An action event the app or the SDK records outside recording keeps needing the clicks or scrolls consent */
+    @Test
+    public void actionEvents_outsideRecording_keepTheClicksConsent() throws JSONException {
+        Countly countly = new Countly();
+        try {
+            countly.init(new CountlyConfig(context, "appkey", "http://test.count.ly").setDeviceId("1234").setLoggingEnabled(true).setSessionReplayHooks(new RecordingHooks())
+                .setRequiresConsent(true).setConsentEnabled(new String[] { Countly.CountlyFeatureNames.sessionReplay }).setEventQueueSizeToSend(1));
+
+            countly.moduleEvents.recordEventInternal("[CLY]_action", studyTap(), 1, 0, 0, null, null);
+            Assert.assertEquals(0, countly.countlyStore.getEventQueueSize());
+            Assert.assertEquals(Collections.emptyList(), eventKeysInRequests(countly));
+
+            countly.consent().giveConsent(new String[] { Countly.CountlyFeatureNames.clicks });
+            countly.moduleEvents.recordEventInternal("[CLY]_action", studyTap(), 1, 0, 0, null, null);
+            Assert.assertEquals(Collections.singletonList("[CLY]_action"), eventKeysInRequests(countly));
+        } finally {
+            countly.halt();
+        }
+    }
 }
