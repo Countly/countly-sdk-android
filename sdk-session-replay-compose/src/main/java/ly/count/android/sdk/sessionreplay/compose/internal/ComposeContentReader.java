@@ -31,10 +31,14 @@ final class ComposeContentReader implements ContentReader {
     private static final int MAX_DEPTH = 150;
     /** How much wider than high a toggle is for it to be a switch */
     private static final float SWITCH_SHAPE = 1.3f;
+    /** What the role of a tab reads as; a role has no other form that Java can compare */
+    private static final String TAB_ROLE = "Tab";
 
     private final int[] location = new int[2];
     private final ComposeTextLooks looks = new ComposeTextLooks();
     @NonNull private DisplayMetrics metrics = new DisplayMetrics();
+    /** How many elements this read added so far, to tell whether anything inside a node was read */
+    private int added;
 
     @Override public boolean reads(@NonNull Class<? extends View> viewClass) {
         return AbstractComposeView.class.isAssignableFrom(viewClass);
@@ -47,6 +51,7 @@ final class ComposeContentReader implements ContentReader {
         }
         view.getLocationInWindow(location);
         metrics = view.getResources().getDisplayMetrics();
+        added = 0;
         visit(root, ContentScene.VIEW, false, scene, 0);
     }
 
@@ -88,9 +93,15 @@ final class ComposeContentReader implements ContentReader {
 
         boolean masked = maskedAbove || config.contains(ComposeMarks.MASKED);
         List<SemanticsNode> children = node.getChildren();
+        int before = added;
         int inside = add(node.getId(), config, parent, bounds, masked, children.isEmpty(), scene);
         for (SemanticsNode child : children) {
             visit(child, inside, masked, scene, depth + 1);
+        }
+        if (added == before && !children.isEmpty() && config.contains(SemanticsProperties.INSTANCE.getContentDescription())) {
+            // it says what it shows and nothing inside it could be read, as with a drawing or an animation
+            scene.addImage(node.getId(), parent, bounds);
+            added++;
         }
     }
 
@@ -111,12 +122,14 @@ final class ComposeContentReader implements ContentReader {
             // what is typed is never read, only how long it is
             AnnotatedString typed = valueOf(config, properties.getEditableText());
             int typedLength = typed != null ? typed.getText().length() : 0;
+            added++;
             return scene.addField(key, parent, bounds, typedLength, config.contains(properties.getPassword()), looks.lookOf(config, null, metrics));
         }
 
         List<AnnotatedString> texts = valueOf(config, properties.getText());
         if (texts != null && !texts.isEmpty()) {
             String text = joined(texts);
+            added++;
             scene.addText(key, parent, bounds, text, masked, looks.lookOf(config, masked ? null : text, metrics));
             return parent;
         }
@@ -128,7 +141,7 @@ final class ComposeContentReader implements ContentReader {
      *
      * @return the node to place what is inside it under: its own, or the parent when it shows nothing itself
      */
-    private static int addControl(int key, @NonNull SemanticsConfiguration config, int parent, @NonNull RectF bounds, boolean leaf, @NonNull ContentScene scene) {
+    private int addControl(int key, @NonNull SemanticsConfiguration config, int parent, @NonNull RectF bounds, boolean leaf, @NonNull ContentScene scene) {
         SemanticsProperties properties = SemanticsProperties.INSTANCE;
         ToggleableState toggle = valueOf(config, properties.getToggleableState());
         Boolean selected = valueOf(config, properties.getSelected());
@@ -136,10 +149,16 @@ final class ComposeContentReader implements ContentReader {
             boolean on = toggle != null ? ToggleableState.On.equals(toggle) : selected;
             // a radio button is selected, a switch is wider than high, a checkbox is neither
             boolean round = toggle == null || bounds.width() > bounds.height() * SWITCH_SHAPE;
+            added++;
             scene.addToggle(key, parent, bounds, on, round);
             return parent;
         }
+        if (TAB_ROLE.equals(String.valueOf(valueOf(config, properties.getRole())))) {
+            // a tab fills its part of a bar and has no outline of its own; it adds nothing that is drawn
+            return scene.addContainer(key, parent, bounds, false);
+        }
         if (toggle != null || config.contains(SemanticsActions.INSTANCE.getOnClick())) {
+            added++;
             return scene.addButton(key, parent, bounds);
         }
         if (config.contains(properties.getVerticalScrollAxisRange()) || config.contains(properties.getHorizontalScrollAxisRange())) {
@@ -147,6 +166,7 @@ final class ComposeContentReader implements ContentReader {
         }
         if (leaf && config.contains(properties.getContentDescription())) {
             // a picture or an icon that says what it shows
+            added++;
             scene.addImage(key, parent, bounds);
         }
         return parent;
