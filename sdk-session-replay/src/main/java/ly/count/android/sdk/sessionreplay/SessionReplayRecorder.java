@@ -3,7 +3,11 @@ package ly.count.android.sdk.sessionreplay;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.res.ColorStateList;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Outline;
 import android.graphics.Point;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
@@ -43,7 +47,6 @@ import android.widget.TextView;
 import android.widget.TimePicker;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -130,10 +133,7 @@ final class SessionReplayRecorder {
     private static final String[] SCROLL_CLASS_NAMES = { "RecyclerView", "NestedScrollView", "ViewPager", "ViewPager2" };
     private static final String[] CHIP_CLASS_NAMES = { "Chip" };
     private static final String[] SWITCH_CLASS_NAMES = { "Switch" };
-    private static final String[] PAINT_COLOR_METHODS = { "getChipBackgroundColor", "getFillColor", "getColor" };
-    private static final String[] PAINT_RADIUS_METHODS = { "getChipCornerRadius", "getTopLeftCornerResolvedSize", "getRadius", "getCornerRadius" };
-    private static final String[] PAINT_STROKE_COLOR_METHODS = { "getChipStrokeColor", "getStrokeColor" };
-    private static final String[] PAINT_STROKE_WIDTH_METHODS = { "getChipStrokeWidth", "getStrokeWidth" };
+    private static final int MAX_PAINT_COLUMN_PX = 4096;
 
     private static final Map<View, Integer> marks = new WeakHashMap<>();
 
@@ -145,7 +145,7 @@ final class SessionReplayRecorder {
     private final Map<View, ReadState> readStates = new WeakHashMap<>();
     private final Map<Class<?>, Integer> specialKinds = new HashMap<>();
     private final Map<Class<?>, Boolean> scrollClasses = new HashMap<>();
-    private final Map<Class<?>, Method[]> paintMethods = new HashMap<>();
+    @Nullable private Bitmap paintColumn;
     private final Object keyboardKey = new Object();
     private final int[] location = new int[2];
     int nextId = 1;
@@ -1447,7 +1447,7 @@ final class SessionReplayRecorder {
             return;
         }
 
-        readPaintByName(drawable, view, paint);
+        readPaintByDrawing(drawable, view, paint);
     }
 
     private void readGradient(@NonNull GradientDrawable drawable, @NonNull View view, @NonNull Paint paint) {
@@ -1485,78 +1485,58 @@ final class SessionReplayRecorder {
     }
 
     /**
-     * Reads a drawable that is not part of the framework by the public methods drawables of UI libraries have for
-     * their fill color, corner radius and stroke. A drawable without them paints nothing that can be read.
+     * Reads a drawable of a UI library from what it draws, as a minified app renames its methods: it is drawn down the
+     * middle of its width into a column one pixel wide, whose middle gives the fill and whose top gives the border. The
+     * corners come from its outline. A framework drawable left here, such as a picture, is not read.
      */
-    private void readPaintByName(@NonNull Drawable drawable, @NonNull View view, @NonNull Paint paint) {
-        Class<?> drawableClass = drawable.getClass();
-        Method[] methods = paintMethods.get(drawableClass);
-        if (methods == null) {
-            methods = new Method[] {
-                findMethod(drawableClass, PAINT_COLOR_METHODS),
-                findMethod(drawableClass, PAINT_RADIUS_METHODS),
-                findMethod(drawableClass, PAINT_STROKE_COLOR_METHODS),
-                findMethod(drawableClass, PAINT_STROKE_WIDTH_METHODS),
-                findMethod(drawableClass, new String[] { "getTintList" }),
-            };
-            paintMethods.put(drawableClass, methods);
+    private void readPaintByDrawing(@NonNull Drawable drawable, @NonNull View view, @NonNull Paint paint) {
+        if (drawable.getClass().getName().startsWith("android.")) {
+            return;
+        }
+        Rect bounds = drawable.getBounds();
+        if (bounds.isEmpty() && view.getWidth() > 0 && view.getHeight() > 0) {
+            // the view sizes its background when it draws, which a view read before its first draw has not done yet
+            drawable.setBounds(0, 0, view.getWidth(), view.getHeight());
+            bounds = drawable.getBounds();
+        }
+        int height = bounds.height();
+        if (bounds.isEmpty() || height > MAX_PAINT_COLUMN_PX) {
+            return;
         }
 
-        int[] state = view.getDrawableState();
+        if (paintColumn == null || paintColumn.getHeight() < height) {
+            paintColumn = Bitmap.createBitmap(1, Math.max(height, 64), Bitmap.Config.ARGB_8888);
+        }
+        paintColumn.eraseColor(0);
+        Canvas canvas = new Canvas(paintColumn);
+        canvas.translate(-bounds.centerX(), -bounds.top);
         try {
-            if (methods[0] != null) {
-                Integer color = colorOf(methods[0].invoke(drawable), state);
-                if (color != null) {
-                    setColor(paint, color);
-                }
-            }
-            if (methods[4] != null) {
-                // a tint replaces the fill color, as it does for a filled button
-                Object tint = methods[4].invoke(drawable);
-                if (tint instanceof ColorStateList) {
-                    int tintColor = ((ColorStateList) tint).getColorForState(state, ((ColorStateList) tint).getDefaultColor());
-                    paint.hasColor = (tintColor >>> 24) != 0;
-                    paint.color = tintColor;
-                }
-            }
-            if (methods[1] != null) {
-                Object radius = methods[1].invoke(drawable);
-                if (radius instanceof Float) {
-                    paint.radius = (Float) radius;
-                }
-            }
-            if (methods[2] != null && methods[3] != null) {
-                Integer strokeColor = colorOf(methods[2].invoke(drawable), state);
-                Object strokeWidth = methods[3].invoke(drawable);
-                if (strokeColor != null && (strokeColor >>> 24) != 0 && strokeWidth instanceof Float && (Float) strokeWidth > 0) {
-                    paint.hasBorder = true;
-                    paint.borderColor = strokeColor;
-                    paint.borderWidth = (Float) strokeWidth;
-                }
-            }
-        } catch (Exception ignored) {
-            // a drawable that can not be read paints nothing in the recording
+            drawable.draw(canvas);
+        } catch (RuntimeException e) {
+            return;
         }
-    }
 
-    @Nullable private static Integer colorOf(@Nullable Object value, @NonNull int[] state) {
-        if (value instanceof ColorStateList) {
-            ColorStateList colors = (ColorStateList) value;
-            return colors.getColorForState(state, colors.getDefaultColor());
+        int fill = paintColumn.getPixel(0, height / 2);
+        setColor(paint, fill);
+        int edge = 0;
+        while (edge < height / 2 && paintColumn.getPixel(0, edge) != fill) {
+            edge++;
         }
-        return value instanceof Integer ? (Integer) value : null;
-    }
-
-    @Nullable private static Method findMethod(@NonNull Class<?> target, @NonNull String[] names) {
-        for (String name : names) {
-            try {
-                Method method = target.getMethod(name);
-                method.setAccessible(true);
-                return method;
-            } catch (Exception ignored) {
-                // the next name is tried
+        if (edge > 0 && edge < height / 2) {
+            int border = paintColumn.getPixel(0, edge / 2);
+            if ((border >>> 24) != 0) {
+                paint.hasBorder = true;
+                paint.borderColor = border;
+                paint.borderWidth = edge;
             }
         }
-        return null;
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            Outline outline = new Outline();
+            drawable.getOutline(outline);
+            if (outline.getRadius() > 0) {
+                paint.radius = outline.getRadius();
+            }
+        }
     }
 }

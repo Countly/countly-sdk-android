@@ -394,6 +394,69 @@ public class SessionReplayTests {
         Assert.assertEquals(12, icon.get(4));
     }
 
+    /** A drawable of a UI library, whose methods a minified app renames, is read from what it draws */
+    @Test
+    @SuppressWarnings("unchecked")
+    public void captureFrame_readsTheFillBorderAndCornersADrawableOfALibraryDraws() throws Exception {
+        final FrameLayout screen = callOnMain(() -> {
+            FrameLayout frame = new FrameLayout(context);
+            View card = new View(context);
+            card.setBackground(new RoundedBoxDrawable(0xFFFFFFFF, 0xFF0000FF, dp(2), dp(12)));
+            frame.addView(card, new FrameLayout.LayoutParams(dp(120), dp(48)));
+            Point size = SessionReplayRecorder.screenSizePx(context);
+            frame.measure(View.MeasureSpec.makeMeasureSpec(size.x, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(size.y, View.MeasureSpec.EXACTLY));
+            frame.layout(0, 0, size.x, size.y);
+            return frame;
+        });
+
+        List<String> style = (List<String>) nodeOfSize(read(new SessionReplayRecorder(), screen), SessionReplayRecorder.KIND_SURFACE, 120, 48).get(7);
+        Assert.assertEquals("rgb(255, 255, 255)", style.get(0));
+        Assert.assertTrue(style.get(2), style.get(2).endsWith(" solid rgb(0, 0, 255)"));
+        float borderWidth = Float.parseFloat(style.get(2).substring(0, style.get(2).indexOf("px")));
+        Assert.assertEquals(2f, borderWidth, 0.5f);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            // the sizes were given in whole pixels, so they come back within a pixel of what was asked
+            Assert.assertEquals(12f, Float.parseFloat(style.get(3).replace("px", "")), 0.5f);
+        }
+    }
+
+    /** A box with a fill, a border and round corners, as UI libraries draw cards and buttons */
+    private static final class RoundedBoxDrawable extends android.graphics.drawable.Drawable {
+        private final android.graphics.Paint fill = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.Paint stroke = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final float radius;
+
+        RoundedBoxDrawable(int fillColor, int strokeColor, float strokeWidth, float radius) {
+            fill.setColor(fillColor);
+            stroke.setColor(strokeColor);
+            stroke.setStyle(android.graphics.Paint.Style.STROKE);
+            stroke.setStrokeWidth(strokeWidth);
+            this.radius = radius;
+        }
+
+        @Override public void draw(@NonNull android.graphics.Canvas canvas) {
+            android.graphics.RectF box = new android.graphics.RectF(getBounds());
+            canvas.drawRoundRect(box, radius, radius, fill);
+            float half = stroke.getStrokeWidth() / 2;
+            box.inset(half, half);
+            canvas.drawRoundRect(box, radius, radius, stroke);
+        }
+
+        @Override public void getOutline(@NonNull android.graphics.Outline outline) {
+            outline.setRoundRect(getBounds(), radius);
+        }
+
+        @Override public void setAlpha(int alpha) {
+        }
+
+        @Override public void setColorFilter(@Nullable android.graphics.ColorFilter colorFilter) {
+        }
+
+        @Override public int getOpacity() {
+            return android.graphics.PixelFormat.TRANSLUCENT;
+        }
+    }
+
     @Test
     public void captureFrame_recordsAWindowKeptOutOfScreenshotsAsOneBlockedBox() throws Exception {
         final ViewGroup screen = buildScreen();
