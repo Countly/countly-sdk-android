@@ -4,6 +4,7 @@ import android.content.Intent
 import android.view.View
 import android.view.ViewGroup
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,6 +16,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.AbstractComposeView
@@ -83,8 +85,8 @@ class ComposeReplayTests {
     }
 
     /** Shows the screen and waits until Compose has laid it out */
-    private fun show() {
-        onMain { activity.setContent { Screen() } }
+    private fun show(content: @Composable () -> Unit = { Screen() }) {
+        onMain { activity.setContent { content() } }
         val deadline = System.currentTimeMillis() + 5000
         while (System.currentTimeMillis() < deadline) {
             InstrumentationRegistry.getInstrumentation().waitForIdleSync()
@@ -125,6 +127,8 @@ class ComposeReplayTests {
 
     @Suppress("UNCHECKED_CAST")
     private fun read(recorder: SessionReplayRecorder = SessionReplayRecorder()): List<List<Any?>> {
+        // what the screen shows is read at once, without the wait for the color behind it
+        recorder.backdropWaitMs = 0
         val frame = onMain { recorder.captureFrame(listOf(activity.window.decorView), true, 1000L) }!!
         return frame[4] as List<List<Any?>>
     }
@@ -249,6 +253,7 @@ class ComposeReplayTests {
         show()
         val recorder = SessionReplayRecorder()
         val roots = listOf<View>(activity.window.decorView)
+        readUntilColored(recorder)
         Assert.assertFalse(onMain { recorder.captureFrame(roots, true, 1000L) }.isEmpty())
         Assert.assertTrue(onMain { recorder.captureFrame(roots, false, 1250L) }.isEmpty())
     }
@@ -267,5 +272,46 @@ class ComposeReplayTests {
         Assert.assertFalse(shown.toString(), shown.contains("Faded out"))
         Assert.assertFalse(shown.toString(), shown.contains("Left out"))
         Assert.assertTrue(shown.toString(), shown.contains("Half faded"))
+    }
+
+    /** Reads the screen until the Compose view has the color behind its content, and returns that read */
+    @Suppress("UNCHECKED_CAST")
+    private fun readUntilColored(recorder: SessionReplayRecorder): List<List<Any?>> {
+        val roots = listOf<View>(activity.window.decorView)
+        val deadline = System.currentTimeMillis() + 3000
+        while (System.currentTimeMillis() < deadline) {
+            val nodes = onMain { recorder.captureFrame(roots, true, 1000L) }[4] as List<List<Any?>>
+            val text = nodes.firstOrNull { it[8] == "Hello from Compose" }
+            if (text != null && (parentOf(nodes, text)[7] as List<*>)[0] != "") {
+                return nodes
+            }
+            Thread.sleep(50)
+        }
+        Assert.fail("the color behind the Compose screen was not read")
+        return emptyList()
+    }
+
+    private fun channels(color: String): List<Int> = Regex("\\d+").findAll(color).map { it.value.toInt() }.toList()
+
+    @Test
+    fun composeScreen_hasTheColorItPaintsBehindItsContent() {
+        show { Box(Modifier.fillMaxSize().background(Color(0xFF0B1E3C))) { Text("Hello from Compose") } }
+        val nodes = readUntilColored(SessionReplayRecorder())
+        val text = nodeWithText(nodes, "Hello from Compose")
+        val painted = channels((parentOf(nodes, text)[7] as List<*>)[0] as String)
+        listOf(0x0B, 0x1E, 0x3C).forEachIndexed { index, expected ->
+            Assert.assertTrue(painted.toString(), Math.abs(painted[index] - expected) <= 8)
+        }
+        // a text on a dark color is light
+        Assert.assertEquals(SessionReplayRecorder.READER_TEXT_COLOR_ON_DARK, (text[7] as List<*>)[1])
+    }
+
+    @Test
+    fun composeScreen_isHeldBackUntilTheColorBehindItIsRead() {
+        show()
+        val recorder = SessionReplayRecorder()
+        recorder.backdropWaitMs = 60_000
+        val nodes = readUntilColored(recorder)
+        Assert.assertEquals(SessionReplayRecorder.READER_TEXT_COLOR, (nodeWithText(nodes, "Hello from Compose")[7] as List<*>)[1])
     }
 }
