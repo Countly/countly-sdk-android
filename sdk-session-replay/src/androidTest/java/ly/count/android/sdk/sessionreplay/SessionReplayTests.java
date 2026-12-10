@@ -105,7 +105,7 @@ public class SessionReplayTests {
 
     @Test
     public void resolve_usesDefaultsWithoutSettings() {
-        SessionReplayController.Settings settings = SessionReplayController.Settings.resolve(null, false, 0);
+        SessionReplaySettings settings = SessionReplaySettings.resolve(null, false, 0);
         Assert.assertTrue(settings.enabled);
         Assert.assertEquals(1.0, settings.sampleRate, 0);
         Assert.assertEquals(40, settings.window);
@@ -123,7 +123,7 @@ public class SessionReplayTests {
     public void resolve_readsTheKeysOfTheServer() throws Exception {
         JSONObject server = new JSONObject("{\"rec\":false,\"rec_sr\":0.25,\"rec_w\":20,\"rec_a\":5,\"rec_md\":100,\"rec_mb\":1000,\"rec_pd\":3,\"rec_tcf\":false,\"rec_tcn\":0,"
             + "\"rec_te\":[\"purchase\"],\"rec_tv\":[\"Checkout\"],\"rec_mask\":\"strict\"}");
-        SessionReplayController.Settings settings = SessionReplayController.Settings.resolve(server, false, 0);
+        SessionReplaySettings settings = SessionReplaySettings.resolve(server, false, 0);
         Assert.assertFalse(settings.enabled);
         Assert.assertEquals(0.25, settings.sampleRate, 0);
         Assert.assertEquals(20, settings.window);
@@ -141,7 +141,7 @@ public class SessionReplayTests {
     @Test
     public void resolve_ignoresValuesOfTheWrongType() throws Exception {
         JSONObject server = new JSONObject("{\"rec_w\":\"many\",\"rec_te\":\"purchase\",\"rec_mask\":5,\"rec_st\":\"yes\"}");
-        SessionReplayController.Settings settings = SessionReplayController.Settings.resolve(server, false, 0);
+        SessionReplaySettings settings = SessionReplaySettings.resolve(server, false, 0);
         Assert.assertEquals(40, settings.window);
         Assert.assertEquals(0, settings.events.length());
         Assert.assertFalse(settings.maskAllText);
@@ -150,35 +150,35 @@ public class SessionReplayTests {
 
     @Test
     public void resolve_keepsTheDevelopersMaskingWhateverTheServerSays() throws Exception {
-        SessionReplayController.Settings settings = SessionReplayController.Settings.resolve(new JSONObject("{\"rec_mask\":\"standard\"}"), true, 0);
+        SessionReplaySettings settings = SessionReplaySettings.resolve(new JSONObject("{\"rec_mask\":\"standard\"}"), true, 0);
         Assert.assertTrue(settings.maskAllText);
     }
 
     @Test
     public void resolve_keepsAStudyOnlyWhileItLasts() throws Exception {
         JSONObject server = new JSONObject("{\"rec_st\":{\"id\":\"s1\",\"until\":2000,\"md\":60,\"idle\":60}}");
-        Assert.assertNotNull(SessionReplayController.Settings.resolve(server, false, 1000).study);
-        Assert.assertNull(SessionReplayController.Settings.resolve(server, false, 2000).study);
-        Assert.assertNull(SessionReplayController.Settings.resolve(new JSONObject("{\"rec_st\":{\"until\":2000}}"), false, 1000).study);
+        Assert.assertNotNull(SessionReplaySettings.resolve(server, false, 1000).study);
+        Assert.assertNull(SessionReplaySettings.resolve(server, false, 2000).study);
+        Assert.assertNull(SessionReplaySettings.resolve(new JSONObject("{\"rec_st\":{\"until\":2000}}"), false, 1000).study);
     }
 
     // Matching
 
     @Test
     public void sampleUnit_isTheSameForADeviceAndBetweenZeroAndOne() {
-        double first = SessionReplayController.sampleUnit("device-1");
-        Assert.assertEquals(first, SessionReplayController.sampleUnit("device-1"), 0);
+        double first = SessionReplayRules.sampleUnit("device-1");
+        Assert.assertEquals(first, SessionReplayRules.sampleUnit("device-1"), 0);
         Assert.assertTrue(first >= 0 && first < 1);
-        Assert.assertNotEquals(first, SessionReplayController.sampleUnit("device-2"), 0);
+        Assert.assertNotEquals(first, SessionReplayRules.sampleUnit("device-2"), 0);
     }
 
     @Test
     public void matchesScopePattern_treatsAnAsteriskAsAnyText() {
-        Assert.assertTrue(SessionReplayController.matchesScopePattern("Checkout", "Checkout"));
-        Assert.assertTrue(SessionReplayController.matchesScopePattern("Checkout/Payment", "Checkout*"));
-        Assert.assertTrue(SessionReplayController.matchesScopePattern("A.B", "*.B"));
-        Assert.assertFalse(SessionReplayController.matchesScopePattern("CheckoutX", "Checkout"));
-        Assert.assertFalse(SessionReplayController.matchesScopePattern("AxB", "A.B"));
+        Assert.assertTrue(SessionReplayRules.matchesScopePattern("Checkout", "Checkout"));
+        Assert.assertTrue(SessionReplayRules.matchesScopePattern("Checkout/Payment", "Checkout*"));
+        Assert.assertTrue(SessionReplayRules.matchesScopePattern("A.B", "*.B"));
+        Assert.assertFalse(SessionReplayRules.matchesScopePattern("CheckoutX", "Checkout"));
+        Assert.assertFalse(SessionReplayRules.matchesScopePattern("AxB", "A.B"));
     }
 
     @Test
@@ -187,21 +187,21 @@ public class SessionReplayTests {
         segmentation.put("amount", 50);
         segmentation.put("plan", "pro");
 
-        Assert.assertTrue(SessionReplayController.eventMatchesRule("buy", segmentation, "buy"));
-        Assert.assertFalse(SessionReplayController.eventMatchesRule("sell", segmentation, "buy"));
-        Assert.assertTrue(SessionReplayController.eventMatchesRule("buy", segmentation, new JSONObject("{\"key\":\"buy\"}")));
-        Assert.assertTrue(SessionReplayController.eventMatchesRule("buy", segmentation, new JSONObject("{\"key\":\"buy\",\"sg\":{\"plan\":\"pro\",\"amount\":{\"$gte\":50,\"$lt\":100}}}")));
-        Assert.assertFalse(SessionReplayController.eventMatchesRule("buy", segmentation, new JSONObject("{\"key\":\"buy\",\"sg\":{\"amount\":{\"$gt\":50}}}")));
-        Assert.assertFalse(SessionReplayController.eventMatchesRule("buy", segmentation, new JSONObject("{\"key\":\"buy\",\"sg\":{\"missing\":\"x\"}}")));
-        Assert.assertFalse(SessionReplayController.eventMatchesRule("buy", segmentation, new JSONObject("{\"key\":\"buy\",\"sg\":{\"plan\":{\"$regex\":\"p\"}}}")));
-        Assert.assertTrue(SessionReplayController.eventMatchesRule("buy", segmentation, new JSONObject("{\"key\":\"buy\",\"sg\":{\"plan\":{\"$ne\":\"free\"}}}")));
+        Assert.assertTrue(SessionReplayRules.eventMatchesRule("buy", segmentation, "buy"));
+        Assert.assertFalse(SessionReplayRules.eventMatchesRule("sell", segmentation, "buy"));
+        Assert.assertTrue(SessionReplayRules.eventMatchesRule("buy", segmentation, new JSONObject("{\"key\":\"buy\"}")));
+        Assert.assertTrue(SessionReplayRules.eventMatchesRule("buy", segmentation, new JSONObject("{\"key\":\"buy\",\"sg\":{\"plan\":\"pro\",\"amount\":{\"$gte\":50,\"$lt\":100}}}")));
+        Assert.assertFalse(SessionReplayRules.eventMatchesRule("buy", segmentation, new JSONObject("{\"key\":\"buy\",\"sg\":{\"amount\":{\"$gt\":50}}}")));
+        Assert.assertFalse(SessionReplayRules.eventMatchesRule("buy", segmentation, new JSONObject("{\"key\":\"buy\",\"sg\":{\"missing\":\"x\"}}")));
+        Assert.assertFalse(SessionReplayRules.eventMatchesRule("buy", segmentation, new JSONObject("{\"key\":\"buy\",\"sg\":{\"plan\":{\"$regex\":\"p\"}}}")));
+        Assert.assertTrue(SessionReplayRules.eventMatchesRule("buy", segmentation, new JSONObject("{\"key\":\"buy\",\"sg\":{\"plan\":{\"$ne\":\"free\"}}}")));
     }
 
     @Test
     public void randomId_hasItsPrefixAnd24HexadecimalDigits() {
-        String id = SessionReplayController.randomId("r");
+        String id = SessionReplayRules.randomId("r");
         Assert.assertTrue(id, id.matches("r[0-9a-f]{24}"));
-        Assert.assertNotEquals(id, SessionReplayController.randomId("r"));
+        Assert.assertNotEquals(id, SessionReplayRules.randomId("r"));
     }
 
     // Retrying
@@ -743,8 +743,8 @@ public class SessionReplayTests {
         try {
             Assert.assertNull(controller.sendRecording("reason"));
 
-            setField(controller, "isCapturing", true);
-            setField(controller, "isBufferWanted", true);
+            ((java.util.concurrent.atomic.AtomicBoolean) getField(controller, "capturing")).set(true);
+            ((java.util.concurrent.atomic.AtomicBoolean) getField(controller, "bufferWanted")).set(true);
             long start = System.currentTimeMillis();
             String id = controller.sendRecording("reason");
             Assert.assertTrue(System.currentTimeMillis() - start < 1000);
@@ -935,7 +935,7 @@ public class SessionReplayTests {
             StrictMode.setThreadPolicy(new StrictMode.ThreadPolicy.Builder().detectDiskReads().detectDiskWrites()
                 .penaltyListener(Runnable::run, violation -> {
                     String trace = Log.getStackTraceString(violation);
-                    if (trace.contains(SessionReplayController.class.getName())) {
+                    if (trace.contains(SessionReplayController.class.getName()) || trace.contains(SessionReplayDayCount.class.getName())) {
                         violations.add(trace);
                     }
                 }).build());
@@ -953,7 +953,7 @@ public class SessionReplayTests {
     @SuppressWarnings("unchecked")
     public void triggeredRecording_packsAndMeasuresItsChunksOffTheMainThread() throws Exception {
         final SessionReplayController controller = capturingController(5);
-        setField(getField(controller, "settings"), "after", 0L);
+        setField(((java.util.concurrent.atomic.AtomicReference<?>) getField(controller, "currentSettings")).get(), "after", 0L);
         final List<Thread> packedOn = new CopyOnWriteArrayList<>();
         final List<Thread> measuredOn = new CopyOnWriteArrayList<>();
 
@@ -1034,9 +1034,9 @@ public class SessionReplayTests {
      */
     @NonNull private SessionReplayController capturingController(long maxPerDay) throws Exception {
         SessionReplayController controller = new SessionReplayController(context, new FakeHost(), new FakeScreens(), directory, false);
-        setField(controller, "isCapturing", true);
-        setField(controller, "isBufferWanted", true);
-        setField(getField(controller, "settings"), "maxPerDay", maxPerDay);
+        ((java.util.concurrent.atomic.AtomicBoolean) getField(controller, "capturing")).set(true);
+        ((java.util.concurrent.atomic.AtomicBoolean) getField(controller, "bufferWanted")).set(true);
+        setField(((java.util.concurrent.atomic.AtomicReference<?>) getField(controller, "currentSettings")).get(), "maxPerDay", maxPerDay);
         ((ExecutorService) getField(controller, "packExecutor")).submit(() -> { }).get(5, TimeUnit.SECONDS);
         return controller;
     }

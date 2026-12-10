@@ -1,0 +1,75 @@
+package ly.count.android.sdk.sessionreplay;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+/** The settings recording follows: the defaults with what the server sent on top */
+final class SessionReplaySettings {
+    boolean enabled = true;
+    double sampleRate = 1;
+    long window = 40;
+    long after = 10;
+    long maxDuration = 300;
+    long maxBytes = 2_000_000;
+    long maxPerDay = 10;
+    boolean crashFatal = true;
+    boolean crashNonfatal = true;
+    @NonNull JSONArray events = new JSONArray();
+    @NonNull JSONArray views = new JSONArray();
+    boolean maskAllText;
+    @Nullable JSONObject study;
+
+    /** The settings that apply now: the defaults, with what the behavior settings give in their place */
+    @NonNull static SessionReplaySettings resolve(@Nullable JSONObject behaviorSettings, boolean maskAllText, long now) {
+        SessionReplaySettings settings = new SessionReplaySettings();
+        settings.maskAllText = maskAllText;
+        if (behaviorSettings == null) {
+            return settings;
+        }
+
+        settings.sampleRate = number(behaviorSettings, "rec_sr", settings.sampleRate);
+        settings.window = (long) number(behaviorSettings, "rec_w", settings.window);
+        settings.after = (long) number(behaviorSettings, "rec_a", settings.after);
+        settings.maxDuration = (long) number(behaviorSettings, "rec_md", settings.maxDuration);
+        settings.maxBytes = (long) number(behaviorSettings, "rec_mb", settings.maxBytes);
+        settings.maxPerDay = (long) number(behaviorSettings, "rec_pd", settings.maxPerDay);
+        settings.enabled = flag(behaviorSettings, "rec", settings.enabled);
+        settings.crashFatal = flag(behaviorSettings, "rec_tcf", settings.crashFatal);
+        settings.crashNonfatal = flag(behaviorSettings, "rec_tcn", settings.crashNonfatal);
+
+        JSONArray events = behaviorSettings.optJSONArray("rec_te");
+        if (events != null) {
+            settings.events = events;
+        }
+        JSONArray views = behaviorSettings.optJSONArray("rec_tv");
+        if (views != null) {
+            settings.views = views;
+        }
+        if ("strict".equals(behaviorSettings.opt("rec_mask"))) {
+            settings.maskAllText = true;
+        }
+
+        JSONObject study = behaviorSettings.optJSONObject("rec_st");
+        if (study != null && study.opt("id") instanceof String && study.opt("until") instanceof Number && study.optLong("until") > now) {
+            settings.study = study;
+        }
+        return settings;
+    }
+
+    /** A number of the behavior settings, or the fallback when it is missing or not a number */
+    private static double number(@NonNull JSONObject source, @NonNull String key, double fallback) {
+        Object value = source.opt(key);
+        return value instanceof Number ? ((Number) value).doubleValue() : fallback;
+    }
+
+    /** A flag of the behavior settings, given as a boolean or a number, or the fallback when it is missing */
+    private static boolean flag(@NonNull JSONObject source, @NonNull String key, boolean fallback) {
+        Object value = source.opt(key);
+        if (value instanceof Boolean) {
+            return (Boolean) value;
+        }
+        return value instanceof Number ? ((Number) value).doubleValue() != 0 : fallback;
+    }
+}
