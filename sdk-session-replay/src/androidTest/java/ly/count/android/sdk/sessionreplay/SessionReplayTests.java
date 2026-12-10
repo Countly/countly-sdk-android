@@ -756,7 +756,7 @@ public class SessionReplayTests {
                 @Override public void run() {
                 }
             });
-            List<?> recordings = (List<?>) getField(controller, "triggeredRecordings");
+            List<?> recordings = ((SessionReplayKeptChunks) getField(controller, "keptChunks")).openRecordings();
             Assert.assertEquals(1, recordings.size());
             Assert.assertEquals(id, getField(recordings.get(0), "id"));
         } finally {
@@ -975,12 +975,10 @@ public class SessionReplayTests {
             }
         });
 
-        java.lang.reflect.Constructor<?> openChunk = Class.forName(SessionReplayController.class.getName() + "$OpenChunk").getDeclaredConstructor();
-        openChunk.setAccessible(true);
-        Object open = openChunk.newInstance();
-        setField(open, "t0", System.currentTimeMillis() - 1000);
-        setField(open, "screen", new JSONObject());
-        ((List<List<Object>>) getField(open, "frames")).add(frame);
+        SessionReplayOpenChunk open = new SessionReplayOpenChunk();
+        open.t0 = System.currentTimeMillis() - 1000;
+        open.screen = new JSONObject();
+        open.frames.add(frame);
         setField(controller, "recorder", recorder);
         setField(controller, "currentChunk", open);
 

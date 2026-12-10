@@ -11,8 +11,10 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import org.json.JSONObject;
 
 /**
  * Follows the touches of the windows: one finger at a time, as pointer positions and taps, and the taps that come fast
@@ -208,6 +210,30 @@ final class SessionReplayTouches {
     /** Forgets the taps kept, so that the next tap starts no burst with them */
     void forgetTaps() {
         recentTaps.clear();
+    }
+
+    /**
+     * The segmentation of a tap event: where the tap was, on which screen size and view.
+     *
+     * @param x where across the screen, in dp
+     * @param y where down the screen, in dp
+     * @param screen the size of the screen
+     * @param viewName the view the user is on
+     * @return the segmentation
+     */
+    @NonNull static Map<String, Object> tapSegmentation(float x, float y, @NonNull JSONObject screen, @NonNull String viewName) {
+        Map<String, Object> segmentation = new HashMap<>();
+        segmentation.put("type", "click");
+        segmentation.put("x", Math.round(x));
+        segmentation.put("y", Math.round(y));
+        segmentation.put("width", screen.optInt("w"));
+        segmentation.put("height", screen.optInt("h"));
+        segmentation.put("vw", screen.optInt("w"));
+        segmentation.put("vh", screen.optInt("h"));
+        segmentation.put("sx", 0);
+        segmentation.put("sy", 0);
+        segmentation.put("view", viewName);
+        return segmentation;
     }
 
     /**

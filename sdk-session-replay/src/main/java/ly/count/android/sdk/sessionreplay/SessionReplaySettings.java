@@ -2,6 +2,7 @@ package ly.count.android.sdk.sessionreplay;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import java.util.Map;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -71,5 +72,51 @@ final class SessionReplaySettings {
             return (Boolean) value;
         }
         return value instanceof Number ? ((Number) value).doubleValue() != 0 : fallback;
+    }
+
+    /**
+     * The study that records on the view the user is on: the study, unless it is scoped to other views.
+     *
+     * @param viewName the view the user is on
+     * @return the study, or null when there is none for this view
+     */
+    @Nullable JSONObject studyInScope(@NonNull String viewName) {
+        JSONArray scope = study != null ? study.optJSONArray("scope") : null;
+        if (study == null || scope == null || scope.length() == 0) {
+            return study;
+        }
+        for (int index = 0; index < scope.length(); index++) {
+            Object pattern = scope.opt(index);
+            if (pattern instanceof String && SessionReplayRules.matchesScopePattern(viewName, (String) pattern)) {
+                return study;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Whether an event the app recorded triggers a recording.
+     *
+     * @param key the key of the event
+     * @param segmentation the segmentation of the event, or null for none
+     * @return whether a rule of the settings names it
+     */
+    boolean triggersOnEvent(@NonNull String key, @Nullable Map<String, Object> segmentation) {
+        for (int index = 0; index < events.length(); index++) {
+            if (SessionReplayRules.eventMatchesRule(key, segmentation, events.opt(index))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether an error the app recorded triggers a recording.
+     *
+     * @param isFatal whether the error ended the app
+     * @return whether the settings ask for a recording of such an error
+     */
+    boolean triggersOnError(boolean isFatal) {
+        return isFatal ? crashFatal : crashNonfatal;
     }
 }

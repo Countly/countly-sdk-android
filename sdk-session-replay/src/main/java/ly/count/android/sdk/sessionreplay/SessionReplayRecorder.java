@@ -139,6 +139,18 @@ final class SessionReplayRecorder {
 
     boolean maskAllText;
 
+    /**
+     * Masks every text, or stops masking what the developer did not mask.
+     *
+     * @param maskAll whether every text is masked from now on
+     * @return true when every text is masked from now on and was not before
+     */
+    boolean setMaskAllText(boolean maskAll) {
+        boolean switchedOn = maskAll && !maskAllText;
+        maskAllText = maskAll;
+        return switchedOn;
+    }
+
     private final Map<Object, Integer> ids = new WeakHashMap<>();
     private final Map<View, int[]> extraIds = new WeakHashMap<>();
     final Map<View, Map<Integer, Integer>> readerIds = new WeakHashMap<>();
@@ -267,13 +279,18 @@ final class SessionReplayRecorder {
     }
 
     /** The screen as a recording describes it: its size in density independent pixels and its density */
-    @NonNull static JSONObject screen(@NonNull Context context) throws JSONException {
+    @NonNull static JSONObject screen(@NonNull Context context) {
         float density = context.getResources().getDisplayMetrics().density;
         Point size = screenSizePx(context);
         JSONObject screen = new JSONObject();
-        screen.put("w", Math.round(size.x / density));
-        screen.put("h", Math.round(size.y / density));
-        screen.put("dpr", density);
+        try {
+            screen.put("w", Math.round(size.x / density));
+            screen.put("h", Math.round(size.y / density));
+            screen.put("dpr", density);
+        } catch (JSONException e) {
+            // a density that is not a number leaves the size out
+            return new JSONObject();
+        }
         return screen;
     }
 
