@@ -168,7 +168,7 @@ final class SessionReplayInnerNodes {
             return;
         }
         scene.add(node(recorder.nodeIdForObject(keyboardKey), 0, SessionReplayRecorder.KIND_BLOCKED, new float[] { 0, screenPx.y - height, screenPx.x, height },
-            SessionReplayRecorder.NO_PAINT_STYLE, null, 0));
+            SessionReplayRecorder.NO_PAINT_STYLE, null, SessionReplayRecorder.FLAG_KEYBOARD));
     }
 
     /** How much of the screen the keyboard covers, in pixels, or 0 when it is not shown */
