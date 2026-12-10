@@ -48,6 +48,10 @@ class ContentOverlayView extends FrameLayout {
     TransparentActivityConfig configPortrait;
     TransparentActivityConfig configLandscape;
     int currentOrientation;
+    // The host screen's size the overlay is laid out for, in dp. Folding or unfolding a foldable changes it
+    // and keeps the orientation.
+    private int currentScreenWidthDp;
+    private int currentScreenHeightDp;
     // Owning Countly instance. Content/feedback events recorded from the overlay and its request
     // flushes must go to the instance that opened the overlay, not to Countly.sharedInstance()
     // (which would route every instance's content events into the default instance's queue).
@@ -123,7 +127,7 @@ class ContentOverlayView extends FrameLayout {
     private final View.OnLayoutChangeListener hostLayoutListener = (v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
         Activity host = currentHostActivity;
         if (host != null) {
-            syncOrientationWithHost(host, "host layout");
+            syncScreenWithHost(host, "host layout");
         }
     };
 
@@ -165,6 +169,9 @@ class ContentOverlayView extends FrameLayout {
         this.configPortrait = portrait;
         this.configLandscape = landscape;
         this.currentOrientation = orientation;
+        Configuration hostConfiguration = activity.getResources().getConfiguration();
+        this.currentScreenWidthDp = hostConfiguration.screenWidthDp;
+        this.currentScreenHeightDp = hostConfiguration.screenHeightDp;
         this.contentCallback = callback;
         this.onCloseRunnable = onClose;
         this.currentHostActivity = activity;
@@ -357,7 +364,7 @@ class ContentOverlayView extends FrameLayout {
 
             Activity activity = overlay.currentHostActivity;
             if (activity != null && !activity.isFinishing()) {
-                overlay.syncOrientationWithHost(activity, "configuration change");
+                overlay.syncScreenWithHost(activity, "configuration change");
             }
         }
 
@@ -529,7 +536,7 @@ class ContentOverlayView extends FrameLayout {
         // Check if we're already attached to this activity
         if (currentHostActivity == activity && isAddedToWindow) {
             // Still check for orientation changes — WindowManager views don't get onConfigurationChanged
-            syncOrientationWithHost(activity, "reattach");
+            syncScreenWithHost(activity, "reattach");
             if (isImmersiveModeActive) {
                 applyImmersiveFlags(activity);
             }
@@ -538,11 +545,7 @@ class ContentOverlayView extends FrameLayout {
 
         currentHostActivity = activity;
 
-        int newOrientation = activity.getResources().getConfiguration().orientation;
-        boolean orientationChanged = currentOrientation != newOrientation;
-        if (orientationChanged) {
-            currentOrientation = newOrientation;
-        }
+        boolean screenChanged = adoptHostScreen(activity.getResources().getConfiguration());
 
         TransparentActivityConfig config = getCurrentConfig();
         if (config.useSafeArea) {
@@ -557,11 +560,11 @@ class ContentOverlayView extends FrameLayout {
         // This happens during the activity transition animation so the user doesn't
         // perceive the single-frame remove/add.
         removeFromWindow();
-        addToWindow(activity, wmParams, config, orientationChanged);
+        addToWindow(activity, wmParams, config, screenChanged);
     }
 
     private void addToWindow(@NonNull Activity activity, @NonNull WindowManager.LayoutParams wmParams,
-        @NonNull TransparentActivityConfig config, boolean orientationChanged) {
+        @NonNull TransparentActivityConfig config, boolean screenChanged) {
         WindowManager wm = (WindowManager) activity.getSystemService(Context.WINDOW_SERVICE);
         if (wm == null) {
             Log.w(Countly.TAG, "[ContentOverlayView] addToWindow, WindowManager is null, skipping");
@@ -577,7 +580,7 @@ class ContentOverlayView extends FrameLayout {
             wmParams.token = activity.getWindow().getAttributes().token;
             windowManager.addView(this, wmParams);
             isAddedToWindow = true;
-            onWindowAttached(activity, config, orientationChanged);
+            onWindowAttached(activity, config, screenChanged);
         } catch (WindowManager.BadTokenException e) {
             // Token not ready yet — post to decor view to retry on next frame
             Log.w(Countly.TAG, "[ContentOverlayView] addToWindow, token not ready, retrying on next frame");
@@ -595,7 +598,7 @@ class ContentOverlayView extends FrameLayout {
                     wmParams.token = activity.getWindow().getAttributes().token;
                     windowManager.addView(this, wmParams);
                     isAddedToWindow = true;
-                    onWindowAttached(activity, config, orientationChanged);
+                    onWindowAttached(activity, config, screenChanged);
                 } catch (Exception e2) {
                     Log.e(Countly.TAG, "[ContentOverlayView] addToWindow, retry also failed", e2);
                     isAddedToWindow = false;
@@ -609,7 +612,7 @@ class ContentOverlayView extends FrameLayout {
         }
     }
 
-    private void onWindowAttached(@NonNull Activity activity, @NonNull TransparentActivityConfig config, boolean orientationChanged) {
+    private void onWindowAttached(@NonNull Activity activity, @NonNull TransparentActivityConfig config, boolean screenChanged) {
         hideKeyboard(activity);
 
         if (!config.useSafeArea) {
@@ -618,7 +621,7 @@ class ContentOverlayView extends FrameLayout {
 
         Log.d(Countly.TAG, "[ContentOverlayView] onWindowAttached, attached to [" + activity.getClass().getSimpleName() + "], orientation: [" + currentOrientation + "], size: [" + config.width + "x" + config.height + "]");
 
-        if (orientationChanged) {
+        if (screenChanged) {
             notifyWebViewOfResize(activity);
         }
 
@@ -779,24 +782,29 @@ class ContentOverlayView extends FrameLayout {
     }
 
     /**
-     * Lays the overlay out for its host's orientation when that is not the one it is laid out for. The
+     * Lays the overlay out for its host's screen when that is not the one it is laid out for: another
+     * orientation, or the same orientation at another size, as when a foldable folds or unfolds. The
      * host's own configuration decides, not the one the application's configuration callback carries: the
      * host has its new configuration by the time its window is laid out for it, while the callback can
      * come before or after that.
      * @param activity the host activity
      * @param trigger what asked for the check, for the log
      */
-    private void syncOrientationWithHost(@NonNull Activity activity, @NonNull String trigger) {
+    private void syncScreenWithHost(@NonNull Activity activity, @NonNull String trigger) {
         if (isClosed || !isAddedToWindow || windowManager == null || activity.isFinishing()) {
             return;
         }
 
-        int hostOrientation = activity.getResources().getConfiguration().orientation;
-        if (hostOrientation == Configuration.ORIENTATION_UNDEFINED || hostOrientation == currentOrientation) {
+        Configuration host = activity.getResources().getConfiguration();
+        if (host.orientation == Configuration.ORIENTATION_UNDEFINED) {
             return;
         }
-        Log.d(Countly.TAG, "[ContentOverlayView] syncOrientationWithHost, " + trigger + ", orientation changed from [" + currentOrientation + "] to [" + hostOrientation + "]");
-        currentOrientation = hostOrientation;
+        String laidOutFor = describeScreen(currentOrientation, currentScreenWidthDp, currentScreenHeightDp);
+        if (!adoptHostScreen(host)) {
+            return;
+        }
+        Log.d(Countly.TAG, "[ContentOverlayView] syncScreenWithHost, " + trigger + ", screen changed from [" + laidOutFor + "] to ["
+            + describeScreen(host.orientation, host.screenWidthDp, host.screenHeightDp) + "]");
 
         TransparentActivityConfig currentConfig = getCurrentConfig();
         if (currentConfig.useSafeArea) {
@@ -808,10 +816,37 @@ class ContentOverlayView extends FrameLayout {
         try {
             windowManager.updateViewLayout(this, createWindowParams(activity, currentConfig));
         } catch (Exception e) {
-            Log.w(Countly.TAG, "[ContentOverlayView] syncOrientationWithHost, failed to update layout", e);
+            Log.w(Countly.TAG, "[ContentOverlayView] syncScreenWithHost, failed to update layout", e);
         }
 
         notifyWebViewOfResize(activity);
+    }
+
+    /**
+     * Takes the host's orientation and screen size as the ones the overlay is laid out for.
+     * @param host the host activity's configuration
+     * @return true when either differs from the one the overlay was laid out for
+     */
+    private boolean adoptHostScreen(@NonNull Configuration host) {
+        boolean changed = host.orientation != currentOrientation
+            || host.screenWidthDp != currentScreenWidthDp
+            || host.screenHeightDp != currentScreenHeightDp;
+        currentOrientation = host.orientation;
+        currentScreenWidthDp = host.screenWidthDp;
+        currentScreenHeightDp = host.screenHeightDp;
+        return changed;
+    }
+
+    /**
+     * A screen as the log shows it.
+     * @param orientation the Configuration orientation
+     * @param widthDp the screen width in dp
+     * @param heightDp the screen height in dp
+     * @return "orientation O, WxH dp"
+     */
+    @NonNull
+    private static String describeScreen(int orientation, int widthDp, int heightDp) {
+        return "orientation " + orientation + ", " + widthDp + "x" + heightDp + " dp";
     }
 
     private void notifyWebViewOfResize(@NonNull Activity activity) {

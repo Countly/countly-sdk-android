@@ -21,6 +21,7 @@ import org.junit.Assume;
 import android.os.SystemClock;
 import android.view.Gravity;
 import android.graphics.PixelFormat;
+import android.graphics.Point;
 import android.view.View;
 import android.view.ViewTreeObserver;
 import android.view.WindowManager;
@@ -1911,6 +1912,12 @@ public class ContentOverlayViewTests {
         boolean holds();
     }
 
+    /** A condition checked on the test thread. */
+    @FunctionalInterface
+    interface TestCondition {
+        boolean holds();
+    }
+
     /**
      * Checks a condition on the main thread every 100 ms until it holds.
      * @param timeoutMs how long to keep checking
@@ -1923,6 +1930,147 @@ public class ContentOverlayViewTests {
         while (SystemClock.uptimeMillis() < end) {
             InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> held.set(condition.holds()));
             if (held.get()) {
+                return true;
+            }
+            SystemClock.sleep(100);
+        }
+        return false;
+    }
+
+    // ===================== Screen size =====================
+
+    /**
+     * When the host's screen changes size and keeps its orientation, as when a foldable folds or unfolds, the
+     * overlay tells its page the new size and takes the size the page answers with. The host handles the change
+     * itself, so the activity and the overlay window stay.
+     */
+    @Test
+    public void screenResize_sameOrientation_hostKept_pageIsToldTheNewSize() throws Exception {
+        try (ActivityScenario<RotatingTestActivity> rotating = ActivityScenario.launch(RotatingTestActivity.class)) {
+            Activity host = hostOf(rotating);
+            turnHost(host, false);
+            attachOverlay(host);
+            recordResizeMessages();
+            try {
+                int widthDp = narrowDisplay(host);
+                awaitHostSettled(host, Configuration.ORIENTATION_PORTRAIT);
+                String told = waitForResizeMessage(widthDp);
+                Assert.assertTrue("the page was not told the new width " + widthDp + " dp, it was told [" + told + "]", told.startsWith(widthDp + "x"));
+
+                int heightDp = Integer.parseInt(told.substring(told.indexOf('x') + 1));
+                answerResize(widthDp, heightDp);
+                float density = host.getResources().getDisplayMetrics().density;
+                String expected = (int) Math.ceil(widthDp * density) + "x" + (int) Math.ceil(heightDp * density);
+                Assert.assertTrue("the overlay size after the answer is " + overlayWindowSize() + ", expected " + expected, waitForOverlaySize(expected));
+            } finally {
+                shell("wm size reset");
+                awaitHostSettled(host, Configuration.ORIENTATION_PORTRAIT);
+            }
+        }
+    }
+
+    /**
+     * When the host's screen changes size and keeps its orientation, and the host is created again for it, the
+     * overlay reattached to the new host tells its page the new size.
+     */
+    @Test
+    public void screenResize_sameOrientation_hostRecreated_pageIsToldTheNewSize() throws Exception {
+        Countly.sharedInstance().halt();
+        Countly.sharedInstance().init(new CountlyConfig(TestUtils.getContext(), TestUtils.commonAppKey, TestUtils.commonURL)
+            .setDeviceId("overlayResize").setLoggingEnabled(true));
+        scenario = ActivityScenario.launch(OverlayTestActivity.class);
+        AtomicReference<Activity> first = new AtomicReference<>();
+        scenario.onActivity(activity -> {
+            Countly.sharedInstance().onStart(activity);
+            first.set(activity);
+            overlay = createOverlay(activity);
+            overlay.attachToActivity(activity);
+        });
+        recordResizeMessages();
+        try {
+            int widthDp = narrowDisplay(first.get());
+            AtomicReference<Activity> second = new AtomicReference<>();
+            Assert.assertTrue("the host was not created again", waitOnTest(20_000, () -> {
+                scenario.onActivity(second::set);
+                return second.get() != first.get();
+            }));
+            scenario.onActivity(activity -> overlay.attachToActivity(activity));
+            String told = waitForResizeMessage(widthDp);
+            Assert.assertTrue("the page was not told the new width " + widthDp + " dp, it was told [" + told + "]", told.startsWith(widthDp + "x"));
+        } finally {
+            shell("wm size reset");
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+        }
+    }
+
+    /**
+     * Makes the display a quarter narrower, still upright, and waits until the host's configuration has the new
+     * width.
+     * @param host the host activity
+     * @return the width the overlay is expected to tell its page, in dp
+     */
+    private static int narrowDisplay(Activity host) throws Exception {
+        Point real = new Point();
+        host.getWindowManager().getDefaultDisplay().getRealSize(real);
+        int width = Math.min(real.x, real.y) * 3 / 4;
+        int height = Math.max(real.x, real.y);
+        int before = host.getResources().getConfiguration().screenWidthDp;
+        float density = host.getResources().getDisplayMetrics().density;
+        shell("wm size " + width + "x" + height);
+        waitOnTest(10_000, () -> host.isDestroyed() || host.getResources().getConfiguration().screenWidthDp != before);
+        return Math.round(width / density);
+    }
+
+    /** Has the overlay's page keep every resize message the SDK posts to it, as "WxH" in dp. */
+    private void recordResizeMessages() {
+        Assert.assertTrue("the overlay's page did not load", waitOnMain(5_000, () -> overlay.webView.getProgress() == 100));
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> overlay.webView.evaluateJavascript(
+            "window.clyResizes = []; window.addEventListener('message', function (m) {"
+                + " if (m.data && m.data.type === 'resize') { window.clyResizes.push(m.data.width + 'x' + m.data.height); } });", null));
+    }
+
+    /**
+     * Waits until the page has received a resize message for a width.
+     * @param widthDp the width in dp
+     * @return the last resize message the page received, "WxH" in dp, or "" when it received none
+     */
+    private String waitForResizeMessage(int widthDp) {
+        AtomicReference<String> last = new AtomicReference<>("");
+        waitOnTest(5_000, () -> {
+            AtomicReference<String> value = new AtomicReference<>();
+            InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> overlay.webView.evaluateJavascript(
+                "window.clyResizes.length ? window.clyResizes[window.clyResizes.length - 1] : ''", value::set));
+            waitOnTest(1_000, () -> value.get() != null);
+            String told = value.get() == null ? "" : value.get().replace("\"", "");
+            last.set(told);
+            return told.startsWith(widthDp + "x");
+        });
+        return last.get();
+    }
+
+    /**
+     * Answers a resize the way the content page does: the size for both orientations, at the screen's corner.
+     * @param widthDp the width in dp
+     * @param heightDp the height in dp
+     */
+    private void answerResize(int widthDp, int heightDp) {
+        String rect = "{\"x\":0,\"y\":0,\"w\":" + widthDp + ",\"h\":" + heightDp + "}";
+        String url = Utils.COMM_URL + "/?cly_x_action_event=1&action=resize_me&resize_me={\"p\":" + rect + ",\"l\":" + rect + "}";
+        AtomicBoolean handled = new AtomicBoolean(false);
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> handled.set(overlay.contentUrlAction(url, overlay.webView)));
+        Assert.assertTrue("the overlay did not take the resize_me answer", handled.get());
+    }
+
+    /**
+     * Checks a condition on the test thread every 100 ms until it holds.
+     * @param timeoutMs how long to keep checking
+     * @param condition the condition
+     * @return true when it held within the time
+     */
+    private static boolean waitOnTest(long timeoutMs, TestCondition condition) {
+        long end = SystemClock.uptimeMillis() + timeoutMs;
+        while (SystemClock.uptimeMillis() < end) {
+            if (condition.holds()) {
                 return true;
             }
             SystemClock.sleep(100);
