@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Text
@@ -21,9 +22,14 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.AbstractComposeView
 import androidx.compose.ui.platform.ViewRootForTest
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -69,6 +75,8 @@ class ComposeReplayTests {
             Text("Jane Smith", modifier = Modifier.then(CountlySessionReplayCompose.countlyMask()))
             Box(Modifier.size(120.dp, 40.dp).then(CountlySessionReplayCompose.countlyBlock())) { Text("4111 1111") }
             Checkbox(checked = true, onCheckedChange = {})
+            Box(Modifier.size(80.dp, 64.dp).selectable(selected = true, role = Role.Tab, onClick = {})) { Text("Saved tab") }
+            Box(Modifier.size(90.dp, 70.dp).clearAndSetSemantics { contentDescription = "Animated cover" }) { Box(Modifier.size(10.dp).semantics { testTag = "drawn" }) }
             Box(Modifier.graphicsLayer { alpha = 0f }) { Text("Faded out") }
             Box(Modifier.graphicsLayer { alpha = 0.5f }) { Text("Half faded") }
             Layout(content = { Text("Left out") }) { measurables, constraints ->
@@ -256,6 +264,22 @@ class ComposeReplayTests {
         readUntilColored(recorder)
         Assert.assertFalse(onMain { recorder.captureFrame(roots, true, 1000L) }.isEmpty())
         Assert.assertTrue(onMain { recorder.captureFrame(roots, false, 1250L) }.isEmpty())
+    }
+
+    @Test
+    fun composeTab_isNotOutlinedAsAButton() {
+        show()
+        val nodes = read()
+        val holder = parentOf(nodes, nodeWithText(nodes, "Saved tab"))
+        Assert.assertNotEquals(SessionReplayRecorder.KIND_BUTTON, holder[2])
+        Assert.assertEquals(SessionReplayRecorder.KIND_BUTTON, parentOf(nodes, nodeWithText(nodes, "Pay now"))[2])
+    }
+
+    @Test
+    fun describedComposable_isAPictureWhenNothingInsideItIsRead() {
+        show()
+        val pictures = read().filter { it[2] == SessionReplayRecorder.KIND_IMAGE && it[5] == 90 && it[6] == 70 }
+        Assert.assertEquals(1, pictures.size)
     }
 
     @Test
