@@ -3,6 +3,7 @@ package ly.count.android.sdk.sessionreplay;
 import android.content.Context;
 import android.graphics.Point;
 import android.graphics.Rect;
+import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
 import android.hardware.display.DisplayManager;
 import android.os.Build;
@@ -531,6 +532,92 @@ public class SessionReplayTests {
         @SuppressWarnings("unchecked") List<List<Object>> changed = (List<List<Object>>) frame.get(4);
         Assert.assertEquals(1, changed.size());
         Assert.assertEquals("Order total: 5", changed.get(0).get(8));
+    }
+
+    private static View box(Context context, int color, int left, int top, int width, int height) {
+        View view = new View(context);
+        view.setBackgroundColor(color);
+        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(width, height);
+        params.leftMargin = left;
+        params.topMargin = top;
+        view.setLayoutParams(params);
+        return view;
+    }
+
+    private static void layOut(View screen) {
+        screen.measure(View.MeasureSpec.makeMeasureSpec(400, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY));
+        screen.layout(0, 0, 400, 800);
+    }
+
+    private static List<Integer> idsOf(Object nodes) {
+        List<Integer> ids = new ArrayList<>();
+        for (Object node : (List<?>) nodes) {
+            ids.add((Integer) ((List<?>) node).get(0));
+        }
+        return ids;
+    }
+
+    @Test
+    public void captureFrame_sendsAgainTheViewsOverAViewAddedUnderThem() throws Exception {
+        final SessionReplayRecorder recorder = new SessionReplayRecorder();
+        final FrameLayout screen = callOnMain(() -> {
+            FrameLayout frame = new FrameLayout(context);
+            frame.setBackgroundColor(Color.WHITE);
+            return frame;
+        });
+        final FrameLayout card = callOnMain(() -> {
+            FrameLayout frame = new FrameLayout(context);
+            frame.setBackgroundColor(Color.RED);
+            FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(300, 200);
+            params.leftMargin = 20;
+            params.topMargin = 100;
+            frame.setLayoutParams(params);
+            TextView title = new TextView(context);
+            title.setText("Order total");
+            frame.addView(title);
+            screen.addView(frame);
+            layOut(screen);
+            return frame;
+        });
+        final List<View> roots = Collections.singletonList((View) screen);
+        Assert.assertFalse(callOnMain(() -> recorder.captureFrame(roots, true, 1000L)).isEmpty());
+        final int cardId = recorder.nodeIdForView(card);
+        final int titleId = recorder.nodeIdForView(card.getChildAt(0));
+
+        // a view added over the others is drawn last, which a change says by itself
+        callOnMain(() -> {
+            screen.addView(box(context, Color.BLUE, 0, 700, 400, 40));
+            layOut(screen);
+            return null;
+        });
+        List<Object> over = callOnMain(() -> recorder.captureFrame(roots, false, 1250L));
+        Assert.assertEquals(1, ((List<?>) over.get(4)).size());
+        Assert.assertEquals(0, ((List<?>) over.get(5)).size());
+
+        // a view added under one it overlaps is not: the one over it is taken away and sent again after it
+        final View backdrop = callOnMain(() -> {
+            View view = box(context, Color.GREEN, 0, 0, 400, 300);
+            screen.addView(view, 0);
+            layOut(screen);
+            return view;
+        });
+        List<Object> under = callOnMain(() -> recorder.captureFrame(roots, false, 1500L));
+        Assert.assertEquals(0, under.get(1));
+        Assert.assertTrue(((List<?>) under.get(5)).contains(cardId));
+        List<Integer> ids = idsOf(under.get(4));
+        Assert.assertTrue(ids.contains(recorder.nodeIdForView(backdrop)));
+        Assert.assertTrue(ids.indexOf(recorder.nodeIdForView(backdrop)) < ids.indexOf(cardId));
+        Assert.assertTrue(ids.contains(titleId));
+
+        // a view added under views it does not overlap changes nothing that is seen
+        callOnMain(() -> {
+            screen.addView(box(context, Color.GRAY, 0, 760, 400, 40), 0);
+            layOut(screen);
+            return null;
+        });
+        List<Object> apart = callOnMain(() -> recorder.captureFrame(roots, false, 1750L));
+        Assert.assertEquals(1, ((List<?>) apart.get(4)).size());
+        Assert.assertEquals(0, ((List<?>) apart.get(5)).size());
     }
 
     @Test
