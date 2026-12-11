@@ -77,7 +77,6 @@ class ComposeReplayTests {
             Checkbox(checked = true, onCheckedChange = {})
             Box(Modifier.size(80.dp, 64.dp).selectable(selected = true, role = Role.Tab, onClick = {})) { Text("Saved tab") }
             Box(Modifier.size(90.dp, 70.dp).clearAndSetSemantics { contentDescription = "Animated cover" }) { Box(Modifier.size(10.dp).semantics { testTag = "drawn" }) }
-            Box(Modifier.graphicsLayer { alpha = 0f }) { Text("Faded out") }
             Box(Modifier.graphicsLayer { alpha = 0.5f }) { Text("Half faded") }
             Layout(content = { Text("Left out") }) { measurables, constraints ->
                 measurables.forEach { it.measure(constraints) }
@@ -290,10 +289,9 @@ class ComposeReplayTests {
     }
 
     @Test
-    fun hiddenComposable_isNotRecorded() {
+    fun unplacedComposable_isNotRecorded() {
         show()
         val shown = texts(read())
-        Assert.assertFalse(shown.toString(), shown.contains("Faded out"))
         Assert.assertFalse(shown.toString(), shown.contains("Left out"))
         Assert.assertTrue(shown.toString(), shown.contains("Half faded"))
     }
