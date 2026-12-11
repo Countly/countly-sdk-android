@@ -5,7 +5,6 @@ import android.graphics.Rect;
 import android.graphics.drawable.ColorDrawable;
 import android.os.Build;
 import android.os.Handler;
-import android.os.HandlerThread;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.view.PixelCopy;
@@ -42,8 +41,6 @@ final class SessionReplaySampledPaint {
     private static final int SAME_COLOR = 10;
     private static final int POINTS = 10;
     private static final int POINTS_TO_AGREE = 7;
-
-    @Nullable private static Handler worker;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Map<View, Integer> colors = new WeakHashMap<>();
@@ -90,14 +87,7 @@ final class SessionReplaySampledPaint {
      * @param density the pixels of a dp
      */
     void consider(@NonNull View view, @NonNull View root, @NonNull SessionReplayPaint paint, float density) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || root != window || paint.hasColor || paint.hasBorder) {
-            return;
-        }
-        if (view.getBackground() == null || view.getBackground() instanceof ColorDrawable || !(view instanceof ViewGroup) || ((ViewGroup) view).getChildCount() == 0) {
-            return;
-        }
-        float minSide = MIN_SIDE_DP * density;
-        if (view.getWidth() < minSide || view.getHeight() < minSide || view.getAlpha() < 0.999f) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || root != window || paint.hasColor || paint.hasBorder || !isAskable(view, density)) {
             return;
         }
         Integer color = colors.get(view);
@@ -111,6 +101,15 @@ final class SessionReplaySampledPaint {
             view.getLocationInWindow(location);
             views.add(new Asked(view, new Rect(location[0], location[1], location[0] + view.getWidth(), location[1] + view.getHeight())));
         }
+    }
+
+    /** Whether a view is one to ask about: one that holds views, paints a background that can not be read, and is large and opaque */
+    private static boolean isAskable(@NonNull View view, float density) {
+        if (view.getBackground() == null || view.getBackground() instanceof ColorDrawable || !(view instanceof ViewGroup) || ((ViewGroup) view).getChildCount() == 0) {
+            return false;
+        }
+        float minSide = MIN_SIDE_DP * density;
+        return view.getWidth() >= minSide && view.getHeight() >= minSide && view.getAlpha() >= 0.999f;
     }
 
     /**
@@ -135,6 +134,7 @@ final class SessionReplaySampledPaint {
         }
     }
 
+    /** Asks for a small copy of the window, whose colors the copy thread reads for the views asked about */
     @RequiresApi(Build.VERSION_CODES.O) private void copy(@NonNull View root, @NonNull final List<Asked> askedNow) {
         // the root of a window does not name its activity, a view inside it does
         View inside = askedNow.get(0).view.get();
@@ -160,7 +160,7 @@ final class SessionReplaySampledPaint {
                     }
                 });
             }
-        }, worker());
+        }, SessionReplayCopyThread.handler());
     }
 
     /** Keeps what a copy said. A view the copy found no color for keeps the one it had. */
@@ -217,17 +217,9 @@ final class SessionReplaySampledPaint {
         return null;
     }
 
+    /** Whether two colors are close enough in each channel to be the same color */
     private static boolean isSame(int first, int second) {
         return Math.abs(((first >> 16) & 0xFF) - ((second >> 16) & 0xFF)) <= SAME_COLOR && Math.abs(((first >> 8) & 0xFF) - ((second >> 8) & 0xFF)) <= SAME_COLOR
             && Math.abs((first & 0xFF) - (second & 0xFF)) <= SAME_COLOR;
-    }
-
-    @NonNull private static synchronized Handler worker() {
-        if (worker == null) {
-            HandlerThread thread = new HandlerThread("CountlySessionReplayPaint");
-            thread.start();
-            worker = new Handler(thread.getLooper());
-        }
-        return worker;
     }
 }

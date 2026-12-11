@@ -58,14 +58,13 @@ final class SessionReplayRecorder {
 
     static final int MAX_NODES = 1500;
     static final int MAX_TEXT = 300;
-    private static final int MAX_SIBLINGS_COMPARED = 200;
     /** A field that holds a secret is recorded with this many placeholders whatever its length */
     static final int SECRET_MASK_LENGTH = 8;
     /** Views this far outside the visible area are still read, so a scroll does not uncover blanks between two reads */
     private static final float CULL_BAND_DP = 100f;
 
-    private static final int NODE_ID = 0;
-    private static final int NODE_PARENT = 1;
+    static final int NODE_ID = 0;
+    static final int NODE_PARENT = 1;
     private static final int NODE_KIND = 2;
     static final int NODE_STYLE = 7;
 
@@ -107,13 +106,10 @@ final class SessionReplayRecorder {
     private final SessionReplayBackgrounds backgrounds = new SessionReplayBackgrounds();
     private final SessionReplayInnerNodes innerNodes = new SessionReplayInnerNodes(this);
     private final SessionReplaySampledPaint sampledPaint = new SessionReplaySampledPaint();
+    private final SessionReplaySceneDiff sceneDiff = new SessionReplaySceneDiff();
     @Nullable private View readRoot;
     private final int[] location = new int[2];
     int nextId = 1;
-    private Map<Integer, List<Object>> lastScene;
-    private List<Integer> lastOrder;
-    /** The nodes in the order a player draws them in: as the last whole scene had them, with nodes sent since drawn last */
-    private List<Integer> shownOrder;
     private double captureMs;
     float density = 1f;
 
@@ -138,7 +134,7 @@ final class SessionReplayRecorder {
         density = context.getResources().getDisplayMetrics().density;
         Point screenPx = SessionReplayScreen.sizePx(context);
         List<List<Object>> scene = readScene(roots, screenPx);
-        List<Object> frame = frameOf(scene, keyframe || lastScene == null, timestamp, screenPx);
+        List<Object> frame = sceneDiff.frameOf(scene, keyframe, timestamp, Math.round(screenPx.x / density), Math.round(screenPx.y / density));
         sampledPaint.end(!frame.isEmpty());
         captureMs += (SystemClock.elapsedRealtimeNanos() - started) / 1_000_000.0;
         return frame;
@@ -165,237 +161,6 @@ final class SessionReplayRecorder {
         return scene;
     }
 
-    /**
-     * The frame of a scene: the whole scene for a keyframe, otherwise what changed since the scene before.
-     *
-     * @return the frame, or an empty list when nothing changed
-     */
-    @NonNull private List<Object> frameOf(@NonNull List<List<Object>> scene, boolean full, long timestamp, @NonNull Point screenPx) {
-        Map<Integer, List<Object>> current = new HashMap<>(scene.size() * 2);
-        List<Integer> order = new ArrayList<>(scene.size());
-        for (List<Object> node : scene) {
-            Integer id = (Integer) node.get(NODE_ID);
-            current.put(id, node);
-            order.add(id);
-        }
-
-        List<List<Object>> upserts = scene;
-        List<Integer> removes = new ArrayList<>();
-        if (!full) {
-            removes = removedSince(current);
-            upserts = changedSince(scene, current, !removes.isEmpty());
-            // what changed does not say where a node is among the nodes beside it, so a player draws a node that is new
-            // over them; the nodes that are to be drawn over it are sent again, which draws them last
-            // the same nodes in the same order are drawn as they were
-            boolean sameOrder = shownOrder != null && order.equals(lastOrder);
-            List<Integer> shown = sameOrder ? shownOrder : orderShownAfter(!removes.isEmpty(), current, order);
-            List<Integer> again = new ArrayList<>();
-            Set<Integer> redrawn = sameOrder ? Collections.<Integer>emptySet() : nodesToDrawAgain(shown, order, current, again);
-            if (!redrawn.isEmpty()) {
-                Set<Integer> changedIds = new HashSet<>(upserts.size() * 2);
-                for (List<Object> node : upserts) {
-                    changedIds.add((Integer) node.get(NODE_ID));
-                }
-                List<Integer> kept = new ArrayList<>(shown.size());
-                Set<Integer> keptIds = new HashSet<>(shown.size() * 2);
-                for (Integer id : shown) {
-                    List<Object> before = lastScene.get(id);
-                    if (!redrawn.contains(id) && before != null && !(!removes.isEmpty() && wasUnderRemovedNode(before, current))) {
-                        kept.add(id);
-                        keptIds.add(id);
-                    }
-                }
-                List<List<Object>> withRedrawn = new ArrayList<>();
-                for (List<Object> node : scene) {
-                    Integer id = (Integer) node.get(NODE_ID);
-                    if (redrawn.contains(id) || changedIds.contains(id)) {
-                        withRedrawn.add(node);
-                    }
-                    if (!keptIds.contains(id)) {
-                        kept.add(id);
-                    }
-                }
-                for (Integer id : again) {
-                    if (lastScene.containsKey(id)) {
-                        removes.add(id);
-                    }
-                }
-                upserts = withRedrawn;
-                shown = kept;
-            }
-            shownOrder = shown;
-        }
-        if (full) {
-            shownOrder = order;
-        }
-        lastScene = current;
-        lastOrder = order;
-        if (!full && upserts.isEmpty() && removes.isEmpty()) {
-            return Collections.emptyList();
-        }
-
-        List<Object> frame = new ArrayList<>(6);
-        frame.add(timestamp);
-        frame.add(full ? 1 : 0);
-        frame.add(Math.round(screenPx.x / density));
-        frame.add(Math.round(screenPx.y / density));
-        frame.add(upserts);
-        frame.add(removes);
-        return frame;
-    }
-
-    /** The nodes of the scene before that are gone; a removal takes the nodes under it along, so only the topmost one is listed */
-    @NonNull private List<Integer> removedSince(@NonNull Map<Integer, List<Object>> current) {
-        List<Integer> removes = new ArrayList<>();
-        for (Integer id : lastOrder) {
-            if (current.containsKey(id)) {
-                continue;
-            }
-            Integer parent = (Integer) lastScene.get(id).get(NODE_PARENT);
-            if (!lastScene.containsKey(parent) || current.containsKey(parent)) {
-                removes.add(id);
-            }
-        }
-        return removes;
-    }
-
-    /** The nodes that are new or changed since the scene before, and those that sat under a removed node */
-    @NonNull private List<List<Object>> changedSince(@NonNull List<List<Object>> scene, @NonNull Map<Integer, List<Object>> current, boolean anyRemoved) {
-        List<List<Object>> changed = new ArrayList<>();
-        for (List<Object> node : scene) {
-            List<Object> before = lastScene.get(node.get(NODE_ID));
-            if (before == null || !before.equals(node) || anyRemoved && wasUnderRemovedNode(before, current)) {
-                changed.add(node);
-            }
-        }
-        return changed;
-    }
-
-    /** The order a player draws the nodes in once it has what changed: the nodes it keeps in the order it had them, then the rest */
-    @NonNull private List<Integer> orderShownAfter(boolean anyRemoved, @NonNull Map<Integer, List<Object>> current, @NonNull List<Integer> order) {
-        List<Integer> shown = new ArrayList<>(order.size());
-        Set<Integer> kept = new HashSet<>(order.size() * 2);
-        if (shownOrder != null) {
-            for (Integer id : shownOrder) {
-                List<Object> before = lastScene.get(id);
-                if (!current.containsKey(id) || before == null || anyRemoved && wasUnderRemovedNode(before, current)) {
-                    continue;
-                }
-                shown.add(id);
-                kept.add(id);
-            }
-        }
-        for (Integer id : order) {
-            if (!kept.contains(id)) {
-                shown.add(id);
-            }
-        }
-        return shown;
-    }
-
-    /**
-     * The nodes a player would draw under a node beside them that they are over on the screen, with what is inside them.
-     * Only nodes that overlap count, as the order of the others can not be seen.
-     *
-     * @param roots gets the topmost of those nodes
-     */
-    @NonNull private static Set<Integer> nodesToDrawAgain(@NonNull List<Integer> shown, @NonNull List<Integer> order, @NonNull Map<Integer, List<Object>> current, @NonNull List<Integer> roots) {
-        Map<Integer, Integer> place = new HashMap<>(shown.size() * 2);
-        for (int index = 0; index < shown.size(); index++) {
-            place.put(shown.get(index), index);
-        }
-        // the children of every node in the order they are drawn in, and whether a player has them in another order
-        Map<Integer, List<Integer>> children = new HashMap<>();
-        Set<Integer> mixed = new HashSet<>();
-        for (Integer id : order) {
-            Integer parent = (Integer) current.get(id).get(NODE_PARENT);
-            List<Integer> list = children.get(parent);
-            if (list == null) {
-                list = new ArrayList<>();
-                children.put(parent, list);
-            }
-            if (!list.isEmpty() && place.get(list.get(list.size() - 1)) > place.get(id)) {
-                mixed.add(parent);
-            }
-            list.add(id);
-        }
-        Set<Integer> redrawn = new HashSet<>();
-        if (mixed.isEmpty()) {
-            return redrawn;
-        }
-        Map<Integer, Integer> firstAgain = new HashMap<>();
-        Map<Integer, Integer> seen = new HashMap<>();
-        for (Integer id : order) {
-            Integer parent = (Integer) current.get(id).get(NODE_PARENT);
-            if (redrawn.contains(parent)) {
-                redrawn.add(id);
-                continue;
-            }
-            if (!mixed.contains(parent)) {
-                continue;
-            }
-            Integer from = firstAgain.get(parent);
-            if (from == null) {
-                from = firstChildToDrawAgain(children.get(parent), place, current);
-                firstAgain.put(parent, from);
-            }
-            Integer index = seen.get(parent);
-            int at = index == null ? 0 : index;
-            seen.put(parent, at + 1);
-            if (at >= from) {
-                redrawn.add(id);
-                roots.add(id);
-            }
-        }
-        return redrawn;
-    }
-
-    /**
-     * Where in the children of a node those start that are to be sent again: after the first one a player draws over a
-     * later one that it overlaps. The count of the children when there is none.
-     */
-    private static int firstChildToDrawAgain(@NonNull List<Integer> list, @NonNull Map<Integer, Integer> place, @NonNull Map<Integer, List<Object>> current) {
-        for (int under = 0; under + 1 < list.size(); under++) {
-            int underPlace = place.get(list.get(under));
-            List<Object> underNode = current.get(list.get(under));
-            for (int over = under + 1; over < list.size(); over++) {
-                if (place.get(list.get(over)) > underPlace) {
-                    continue;
-                }
-                // with very many children the boxes are not compared, every wrong order counts
-                if (list.size() > MAX_SIBLINGS_COMPARED || overlap(underNode, current.get(list.get(over)))) {
-                    return under + 1;
-                }
-            }
-        }
-        return list.size();
-    }
-
-    /** Whether the boxes of two nodes of one parent overlap */
-    private static boolean overlap(@NonNull List<Object> first, @NonNull List<Object> second) {
-        int left = Math.max((Integer) first.get(3), (Integer) second.get(3));
-        int top = Math.max((Integer) first.get(4), (Integer) second.get(4));
-        int right = Math.min((Integer) first.get(3) + (Integer) first.get(5), (Integer) second.get(3) + (Integer) second.get(5));
-        int bottom = Math.min((Integer) first.get(4) + (Integer) first.get(6), (Integer) second.get(4) + (Integer) second.get(6));
-        return right > left && bottom > top;
-    }
-
-    /** Whether a node that is still there sat under one that is gone, and so has to be sent again */
-    private boolean wasUnderRemovedNode(@NonNull List<Object> node, @NonNull Map<Integer, List<Object>> current) {
-        Integer parent = (Integer) node.get(NODE_PARENT);
-        while (parent != 0) {
-            List<Object> ancestor = lastScene.get(parent);
-            if (ancestor == null) {
-                return false;
-            }
-            if (!current.containsKey(parent)) {
-                return true;
-            }
-            parent = (Integer) ancestor.get(NODE_PARENT);
-        }
-        return false;
-    }
-
     /** The time spent reading the screen since the last call, in whole milliseconds */
     long takeCaptureMs() {
         long taken = Math.round(captureMs);
@@ -408,7 +173,7 @@ final class SessionReplayRecorder {
         View current = view;
         while (current != null) {
             Integer id = ids.get(current);
-            if (id != null && lastScene != null && lastScene.containsKey(id)) {
+            if (id != null && sceneDiff.wasSent(id)) {
                 return id;
             }
             ViewParent parent = current.getParent();
@@ -635,56 +400,77 @@ final class SessionReplayRecorder {
     }
 
     /**
-     * Lets a reader of another UI toolkit add what a view shows below the view's node. The view is read again only after
-     * its window drew or its masking changed, and less often when reading it takes long; in between, what the last read
-     * added is recorded again. When the reader fails, what it added is dropped, and the view is recorded as one empty box
-     * from then on, as it is without a reader.
+     * Adds what a view another toolkit draws shows, read by its reader. A view whose window has not drawn since it was
+     * read is not read again, and a reader that reads slowly is asked less often.
      */
     private void readContent(@NonNull ContentReader reader, @NonNull View view, @NonNull List<Object> viewNode, boolean masked, @NonNull List<List<Object>> scene) {
+        ReadState state = readStateOf(view);
+        if (state.failed) {
+            viewNode.set(NODE_KIND, KIND_BLOCKED);
+            return;
+        }
+        paintBackdrop(view, viewNode, state);
+        long now = SystemClock.uptimeMillis();
+        if (!state.backdrop.isAnswered() && now - state.since < backdropWaitMs) {
+            return;
+        }
+        boolean dark = state.backdrop.isDark();
+        if (state.nodes != null && state.masked == masked && state.dark == dark && (!state.drawn || now < state.readAfter)) {
+            addKeptNodes(state.nodes, scene);
+            return;
+        }
+        readAgain(reader, view, viewNode, new boolean[] { masked, dark }, state, scene);
+    }
+
+    /** The state of the reads of a view, which starts to follow the draws of its window at the first read */
+    @NonNull private ReadState readStateOf(@NonNull View view) {
         ReadState state = readStates.get(view);
         if (state == null) {
             state = new ReadState();
             readStates.put(view, state);
             state.watch(view);
         }
-        if (state.failed) {
-            viewNode.set(NODE_KIND, KIND_BLOCKED);
-            return;
-        }
+        return state;
+    }
 
+    /** Gives the node of a view the color it paints behind its content, when one was read and the view paints none it says */
+    private void paintBackdrop(@NonNull View view, @NonNull List<Object> viewNode, @NonNull ReadState state) {
         state.backdropWaits = state.backdrop.refresh(view, state.drawn || state.backdropWaits);
-        boolean dark = state.backdrop.isDark();
         @SuppressWarnings("unchecked") List<String> viewStyle = (List<String>) viewNode.get(NODE_STYLE);
-        if (state.backdrop.hasColor && viewStyle.get(0).isEmpty()) {
-            viewStyle.set(0, SessionReplayStyles.color(state.backdrop.color, 1f));
+        if (state.backdrop.hasColor() && viewStyle.get(0).isEmpty()) {
+            viewStyle.set(0, SessionReplayStyles.color(state.backdrop.color(), 1f));
         }
+    }
 
-        long now = SystemClock.uptimeMillis();
-        if (!state.backdrop.answered && now - state.since < backdropWaitMs) {
-            return;
-        }
-        if (state.nodes != null && state.masked == masked && state.dark == dark && (!state.drawn || now < state.readAfter)) {
-            for (List<Object> node : state.nodes) {
-                if (scene.size() >= MAX_NODES) {
-                    break;
-                }
-                scene.add(node);
+    /** Adds the nodes read the last time, as long as the scene has room */
+    private static void addKeptNodes(@NonNull List<List<Object>> nodes, @NonNull List<List<Object>> scene) {
+        for (List<Object> node : nodes) {
+            if (scene.size() >= MAX_NODES) {
+                return;
             }
-            return;
+            scene.add(node);
         }
+    }
 
+    /**
+     * Reads a view through its reader and keeps what it added. A reader that fails is not asked again.
+     *
+     * @param looks whether text is masked, then whether the view paints a dark color
+     */
+    private void readAgain(@NonNull ContentReader reader, @NonNull View view, @NonNull List<Object> viewNode, @NonNull boolean[] looks, @NonNull ReadState state,
+        @NonNull List<List<Object>> scene) {
         state.drawn = false;
         int before = scene.size();
         long started = SystemClock.elapsedRealtimeNanos();
-        ReaderScene readerScene = new ReaderScene(view, (Integer) viewNode.get(NODE_ID), masked, dark, scene);
+        ReaderScene readerScene = new ReaderScene(view, (Integer) viewNode.get(NODE_ID), looks[0], looks[1], scene);
         try {
             reader.read(view, readerScene);
             readerIds.put(view, readerScene.keptIds);
             state.nodes = new ArrayList<>(scene.subList(before, scene.size()));
-            state.masked = masked;
-            state.dark = dark;
+            state.masked = looks[0];
+            state.dark = looks[1];
             float tookMs = (SystemClock.elapsedRealtimeNanos() - started) / 1_000_000f;
-            state.readAfter = tookMs > SLOW_READ_MS ? now + (tookMs > 2 * SLOW_READ_MS ? 2 : 1) * SLOW_READ_PAUSE_MS : 0;
+            state.readAfter = tookMs > SLOW_READ_MS ? SystemClock.uptimeMillis() + (tookMs > 2 * SLOW_READ_MS ? 2 : 1) * SLOW_READ_PAUSE_MS : 0;
         } catch (RuntimeException e) {
             scene.subList(before, scene.size()).clear();
             viewNode.set(NODE_KIND, KIND_BLOCKED);
