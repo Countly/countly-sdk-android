@@ -1140,6 +1140,25 @@ public class ModuleAgentsTests {
     }
 
     /**
+     * The list of watched windows does not grow as activities come and go
+     */
+    @Test
+    public void inputWatch_windowsListDoesNotGrow() {
+        Assume.assumeTrue(Build.VERSION.SDK_INT >= ModuleAgents.INJECTED_DEVICE_ID_MIN_API);
+        CountlyConfig config = config();
+        config.agents.setAgentBehavior(true);
+        Countly countly = new Countly().init(config);
+        for (int i = 0; i < 6; i++) {
+            launchActivity();
+            scenario.close();
+            scenario = null;
+            waitForNoStartedActivity();
+        }
+
+        Assert.assertTrue("windows still listed: " + countly.moduleAgents.watchedWindows.size(), countly.moduleAgents.watchedWindows.size() <= 1);
+    }
+
+    /**
      * The metric is put into a request's metrics wherever the parameter is, and a request whose metrics can not be read
      * is left as it was
      */

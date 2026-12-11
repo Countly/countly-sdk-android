@@ -89,7 +89,7 @@ public class ModuleAgents extends ModuleBase {
     final AtomicBoolean injectedTouch = new AtomicBoolean(false);
     final AtomicBoolean inputWatchAllowed = new AtomicBoolean(false);
     private final AtomicBoolean halted = new AtomicBoolean(false);
-    private final List<WeakReference<Window>> watchedWindows = new CopyOnWriteArrayList<>();
+    final List<WeakReference<Window>> watchedWindows = new CopyOnWriteArrayList<>();
     private final AtomicBoolean sessionOpenOnServer = new AtomicBoolean(false);
     private final AtomicReference<WeakReference<Activity>> resumedActivity = new AtomicReference<>(null);
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -350,13 +350,16 @@ public class ModuleAgents extends ModuleBase {
         if (window == null) {
             return;
         }
+        boolean known = false;
         for (WeakReference<Window> watched : watchedWindows) {
-            if (watched.get() == window) {
-                WindowTouchCallback.watch(window, touchListener);
-                return;
+            Window followed = watched.get();
+            if (followed == null) {
+                watchedWindows.remove(watched);
+            } else if (followed == window) {
+                known = true;
             }
         }
-        if (WindowTouchCallback.watch(window, touchListener)) {
+        if (WindowTouchCallback.watch(window, touchListener) && !known) {
             watchedWindows.add(new WeakReference<>(window));
         }
     }
@@ -463,6 +466,13 @@ public class ModuleAgents extends ModuleBase {
         WeakReference<Activity> resumed = resumedActivity.get();
         if (resumed != null && resumed.get() == activity) {
             resumedActivity.compareAndSet(resumed, null);
+        }
+        Window window = activity.getWindow();
+        for (WeakReference<Window> watched : watchedWindows) {
+            Window followed = watched.get();
+            if (followed == null || followed == window) {
+                watchedWindows.remove(watched);
+            }
         }
     }
 
