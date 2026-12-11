@@ -365,16 +365,34 @@ public class ModuleAgents extends ModuleBase {
     }
 
     /**
-     * Stops following the touches of every window followed
+     * Stops following the touches of every window followed. The windows are changed only on the main thread, so that
+     * this never runs in the middle of {@link #watchActivity(Activity)}.
      */
     private void unwatchAllWindows() {
-        for (WeakReference<Window> watched : watchedWindows) {
-            Window window = watched.get();
-            if (window != null) {
-                WindowTouchCallback.unwatch(window, touchListener);
+        runOnMainThread(new Runnable() {
+            @Override public void run() {
+                for (WeakReference<Window> watched : watchedWindows) {
+                    Window window = watched.get();
+                    if (window != null) {
+                        WindowTouchCallback.unwatch(window, touchListener);
+                    }
+                }
+                watchedWindows.clear();
             }
+        });
+    }
+
+    /**
+     * Runs work now when called on the main thread, otherwise posts it there
+     *
+     * @param work the work
+     */
+    private void runOnMainThread(@NonNull Runnable work) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            work.run();
+        } else {
+            mainHandler.post(work);
         }
-        watchedWindows.clear();
     }
 
     /**

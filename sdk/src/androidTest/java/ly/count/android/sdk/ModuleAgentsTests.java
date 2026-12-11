@@ -1159,6 +1159,42 @@ public class ModuleAgentsTests {
     }
 
     /**
+     * A stop of the watch from another thread changes the windows on the main thread only, after the main thread's own
+     * work, so it can not run in the middle of watching a window
+     */
+    @Test
+    public void inputWatch_stopFromAnotherThread_runsOnMainThread() throws Exception {
+        Assume.assumeTrue(Build.VERSION.SDK_INT >= ModuleAgents.INJECTED_DEVICE_ID_MIN_API);
+        CountlyConfig config = config();
+        config.agents.setAgentBehavior(true);
+        config.setRequiresConsent(true).giveAllConsents();
+        Countly countly = new Countly().init(config);
+        TouchActivity activity = launchActivity();
+        Assert.assertEquals(1, countly.moduleAgents.watchedWindows.size());
+
+        CountDownLatch mainBusy = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        activity.runOnUiThread(() -> {
+            mainBusy.countDown();
+            try {
+                release.await(10, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        try {
+            Assert.assertTrue(mainBusy.await(5, TimeUnit.SECONDS));
+            countly.consent().removeConsent(new String[] { Countly.CountlyFeatureNames.clicks });
+            Assert.assertEquals("the windows changed off the main thread", 1, countly.moduleAgents.watchedWindows.size());
+        } finally {
+            release.countDown();
+        }
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+        Assert.assertEquals(0, countly.moduleAgents.watchedWindows.size());
+        Assert.assertFalse(countly.moduleAgents.inputWatchAllowed.get());
+    }
+
+    /**
      * The metric is put into a request's metrics wherever the parameter is, and a request whose metrics can not be read
      * is left as it was
      */
