@@ -58,6 +58,7 @@ final class SessionReplayRecorder {
 
     static final int MAX_NODES = 1500;
     static final int MAX_TEXT = 300;
+    private static final int MAX_SIBLINGS_COMPARED = 200;
     /** A field that holds a secret is recorded with this many placeholders whatever its length */
     static final int SECRET_MASK_LENGTH = 8;
     /** Views this far outside the visible area are still read, so a scroll does not uncover blanks between two reads */
@@ -111,6 +112,8 @@ final class SessionReplayRecorder {
     int nextId = 1;
     private Map<Integer, List<Object>> lastScene;
     private List<Integer> lastOrder;
+    /** The nodes in the order a player draws them in: as the last whole scene had them, with nodes sent since drawn last */
+    private List<Integer> shownOrder;
     private double captureMs;
     float density = 1f;
 
@@ -181,6 +184,49 @@ final class SessionReplayRecorder {
         if (!full) {
             removes = removedSince(current);
             upserts = changedSince(scene, current, !removes.isEmpty());
+            // what changed does not say where a node is among the nodes beside it, so a player draws a node that is new
+            // over them; the nodes that are to be drawn over it are sent again, which draws them last
+            // the same nodes in the same order are drawn as they were
+            boolean sameOrder = shownOrder != null && order.equals(lastOrder);
+            List<Integer> shown = sameOrder ? shownOrder : orderShownAfter(!removes.isEmpty(), current, order);
+            List<Integer> again = new ArrayList<>();
+            Set<Integer> redrawn = sameOrder ? Collections.<Integer>emptySet() : nodesToDrawAgain(shown, order, current, again);
+            if (!redrawn.isEmpty()) {
+                Set<Integer> changedIds = new HashSet<>(upserts.size() * 2);
+                for (List<Object> node : upserts) {
+                    changedIds.add((Integer) node.get(NODE_ID));
+                }
+                List<Integer> kept = new ArrayList<>(shown.size());
+                Set<Integer> keptIds = new HashSet<>(shown.size() * 2);
+                for (Integer id : shown) {
+                    List<Object> before = lastScene.get(id);
+                    if (!redrawn.contains(id) && before != null && !(!removes.isEmpty() && wasUnderRemovedNode(before, current))) {
+                        kept.add(id);
+                        keptIds.add(id);
+                    }
+                }
+                List<List<Object>> withRedrawn = new ArrayList<>();
+                for (List<Object> node : scene) {
+                    Integer id = (Integer) node.get(NODE_ID);
+                    if (redrawn.contains(id) || changedIds.contains(id)) {
+                        withRedrawn.add(node);
+                    }
+                    if (!keptIds.contains(id)) {
+                        kept.add(id);
+                    }
+                }
+                for (Integer id : again) {
+                    if (lastScene.containsKey(id)) {
+                        removes.add(id);
+                    }
+                }
+                upserts = withRedrawn;
+                shown = kept;
+            }
+            shownOrder = shown;
+        }
+        if (full) {
+            shownOrder = order;
         }
         lastScene = current;
         lastOrder = order;
@@ -223,6 +269,115 @@ final class SessionReplayRecorder {
             }
         }
         return changed;
+    }
+
+    /** The order a player draws the nodes in once it has what changed: the nodes it keeps in the order it had them, then the rest */
+    @NonNull private List<Integer> orderShownAfter(boolean anyRemoved, @NonNull Map<Integer, List<Object>> current, @NonNull List<Integer> order) {
+        List<Integer> shown = new ArrayList<>(order.size());
+        Set<Integer> kept = new HashSet<>(order.size() * 2);
+        if (shownOrder != null) {
+            for (Integer id : shownOrder) {
+                List<Object> before = lastScene.get(id);
+                if (!current.containsKey(id) || before == null || anyRemoved && wasUnderRemovedNode(before, current)) {
+                    continue;
+                }
+                shown.add(id);
+                kept.add(id);
+            }
+        }
+        for (Integer id : order) {
+            if (!kept.contains(id)) {
+                shown.add(id);
+            }
+        }
+        return shown;
+    }
+
+    /**
+     * The nodes a player would draw under a node beside them that they are over on the screen, with what is inside them.
+     * Only nodes that overlap count, as the order of the others can not be seen.
+     *
+     * @param roots gets the topmost of those nodes
+     */
+    @NonNull private static Set<Integer> nodesToDrawAgain(@NonNull List<Integer> shown, @NonNull List<Integer> order, @NonNull Map<Integer, List<Object>> current, @NonNull List<Integer> roots) {
+        Map<Integer, Integer> place = new HashMap<>(shown.size() * 2);
+        for (int index = 0; index < shown.size(); index++) {
+            place.put(shown.get(index), index);
+        }
+        // the children of every node in the order they are drawn in, and whether a player has them in another order
+        Map<Integer, List<Integer>> children = new HashMap<>();
+        Set<Integer> mixed = new HashSet<>();
+        for (Integer id : order) {
+            Integer parent = (Integer) current.get(id).get(NODE_PARENT);
+            List<Integer> list = children.get(parent);
+            if (list == null) {
+                list = new ArrayList<>();
+                children.put(parent, list);
+            }
+            if (!list.isEmpty() && place.get(list.get(list.size() - 1)) > place.get(id)) {
+                mixed.add(parent);
+            }
+            list.add(id);
+        }
+        Set<Integer> redrawn = new HashSet<>();
+        if (mixed.isEmpty()) {
+            return redrawn;
+        }
+        Map<Integer, Integer> firstAgain = new HashMap<>();
+        Map<Integer, Integer> seen = new HashMap<>();
+        for (Integer id : order) {
+            Integer parent = (Integer) current.get(id).get(NODE_PARENT);
+            if (redrawn.contains(parent)) {
+                redrawn.add(id);
+                continue;
+            }
+            if (!mixed.contains(parent)) {
+                continue;
+            }
+            Integer from = firstAgain.get(parent);
+            if (from == null) {
+                from = firstChildToDrawAgain(children.get(parent), place, current);
+                firstAgain.put(parent, from);
+            }
+            Integer index = seen.get(parent);
+            int at = index == null ? 0 : index;
+            seen.put(parent, at + 1);
+            if (at >= from) {
+                redrawn.add(id);
+                roots.add(id);
+            }
+        }
+        return redrawn;
+    }
+
+    /**
+     * Where in the children of a node those start that are to be sent again: after the first one a player draws over a
+     * later one that it overlaps. The count of the children when there is none.
+     */
+    private static int firstChildToDrawAgain(@NonNull List<Integer> list, @NonNull Map<Integer, Integer> place, @NonNull Map<Integer, List<Object>> current) {
+        for (int under = 0; under + 1 < list.size(); under++) {
+            int underPlace = place.get(list.get(under));
+            List<Object> underNode = current.get(list.get(under));
+            for (int over = under + 1; over < list.size(); over++) {
+                if (place.get(list.get(over)) > underPlace) {
+                    continue;
+                }
+                // with very many children the boxes are not compared, every wrong order counts
+                if (list.size() > MAX_SIBLINGS_COMPARED || overlap(underNode, current.get(list.get(over)))) {
+                    return under + 1;
+                }
+            }
+        }
+        return list.size();
+    }
+
+    /** Whether the boxes of two nodes of one parent overlap */
+    private static boolean overlap(@NonNull List<Object> first, @NonNull List<Object> second) {
+        int left = Math.max((Integer) first.get(3), (Integer) second.get(3));
+        int top = Math.max((Integer) first.get(4), (Integer) second.get(4));
+        int right = Math.min((Integer) first.get(3) + (Integer) first.get(5), (Integer) second.get(3) + (Integer) second.get(5));
+        int bottom = Math.min((Integer) first.get(4) + (Integer) first.get(6), (Integer) second.get(4) + (Integer) second.get(6));
+        return right > left && bottom > top;
     }
 
     /** Whether a node that is still there sat under one that is gone, and so has to be sent again */
