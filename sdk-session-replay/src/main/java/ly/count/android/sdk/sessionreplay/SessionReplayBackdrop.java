@@ -6,8 +6,6 @@ import android.content.ContextWrapper;
 import android.graphics.Bitmap;
 import android.graphics.Rect;
 import android.os.Build;
-import android.os.Handler;
-import android.os.HandlerThread;
 import android.os.SystemClock;
 import android.view.PixelCopy;
 import android.view.View;
@@ -17,6 +15,8 @@ import android.view.WindowManager;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.RequiresApi;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * The color most of a view another toolkit draws is filled with, which is what it paints behind its content. Such a view
@@ -35,22 +35,34 @@ final class SessionReplayBackdrop {
     private static final int SAME_COLOR = 8;
     private static final int BUCKET_BITS = 4;
 
-    @Nullable private static Handler worker;
-
-    /** The color read last, and whether one was read at all */
-    volatile int color;
-    volatile boolean hasColor;
+    /** The color read last, null while none was read; written on the copy thread */
+    private final AtomicReference<Integer> lastColor = new AtomicReference<>();
     /** Whether the first copy was answered, or no copy can be taken at all */
-    volatile boolean answered;
-
+    private final AtomicBoolean answered = new AtomicBoolean();
+    private final AtomicBoolean copying = new AtomicBoolean();
     private long copiedAt;
-    private volatile boolean copying;
     private final int[] location = new int[2];
+
+    /** Whether a color was read */
+    boolean hasColor() {
+        return lastColor.get() != null;
+    }
+
+    /** The color read last, or 0 when none was */
+    int color() {
+        Integer value = lastColor.get();
+        return value != null ? value : 0;
+    }
+
+    /** Whether the first copy was answered, or no copy can be taken at all */
+    boolean isAnswered() {
+        return answered.get();
+    }
 
     /** Whether the color is dark, so that what is drawn on it is drawn light */
     boolean isDark() {
-        int value = color;
-        return hasColor && (0.299f * ((value >> 16) & 0xFF) + 0.587f * ((value >> 8) & 0xFF) + 0.114f * (value & 0xFF)) < 128;
+        Integer value = lastColor.get();
+        return value != null && (0.299f * ((value >> 16) & 0xFF) + 0.587f * ((value >> 8) & 0xFF) + 0.114f * (value & 0xFF)) < 128;
     }
 
     /**
@@ -62,28 +74,29 @@ final class SessionReplayBackdrop {
      */
     boolean refresh(@NonNull View view, boolean changed) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-            answered = true;
+            answered.set(true);
             return false;
         }
         if (!changed) {
             return false;
         }
         long now = SystemClock.uptimeMillis();
-        if (copying || now - copiedAt < PAUSE_MS) {
+        if (copying.get() || now - copiedAt < PAUSE_MS) {
             return true;
         }
         try {
             copy(view);
         } catch (RuntimeException e) {
-            copying = false;
+            copying.set(false);
         }
-        if (!copying) {
-            answered = true;
+        if (!copying.get()) {
+            answered.set(true);
         }
         copiedAt = now;
         return false;
     }
 
+    /** Asks for a small copy of where the view is in its window, which the copy thread reads */
     @RequiresApi(Build.VERSION_CODES.O) private void copy(@NonNull View view) {
         View root = view.getRootView();
         ViewGroup.LayoutParams params = root.getLayoutParams();
@@ -97,6 +110,10 @@ final class SessionReplayBackdrop {
             return;
         }
 
+        Window window = windowOf(view, root);
+        if (window == null) {
+            return;
+        }
         final Bitmap bitmap = Bitmap.createBitmap(COPY_WIDTH, COPY_HEIGHT, Bitmap.Config.ARGB_8888);
         PixelCopy.OnPixelCopyFinishedListener done = new PixelCopy.OnPixelCopyFinishedListener() {
             @Override public void onPixelCopyFinished(int result) {
@@ -104,17 +121,12 @@ final class SessionReplayBackdrop {
                     keep(bitmap);
                 }
                 bitmap.recycle();
-                answered = true;
-                copying = false;
+                answered.set(true);
+                copying.set(false);
             }
         };
-        Window window = windowOf(view, root);
-        if (window == null) {
-            bitmap.recycle();
-            return;
-        }
-        copying = true;
-        PixelCopy.request(window, area, bitmap, done, worker());
+        copying.set(true);
+        PixelCopy.request(window, area, bitmap, done, SessionReplayCopyThread.handler());
     }
 
     /** The window of a view when it is the window of its activity; a dialog or a popup has no window that can be asked for */
@@ -139,12 +151,13 @@ final class SessionReplayBackdrop {
         int best = 0;
         for (int pixel : pixels) {
             int bucket = bucketOf(pixel, shift);
-            if (++counts[bucket] > counts[best]) {
+            counts[bucket]++;
+            if (counts[bucket] > counts[best]) {
                 best = bucket;
             }
         }
         if (counts[best] < pixels.length * MIN_SHARE) {
-            hasColor = false;
+            lastColor.set(null);
             return;
         }
         long red = 0;
@@ -159,27 +172,20 @@ final class SessionReplayBackdrop {
         }
         int count = counts[best];
         int found = 0xFF000000 | ((int) (red / count) << 16) | ((int) (green / count) << 8) | (int) (blue / count);
-        if (!hasColor || !isSame(found, color)) {
-            color = found;
-            hasColor = true;
+        Integer before = lastColor.get();
+        if (before == null || !isSame(found, before)) {
+            lastColor.set(found);
         }
     }
 
+    /** The bucket of colors a pixel falls in, of the given number of bits for each channel */
     private static int bucketOf(int pixel, int shift) {
         return ((((pixel >> 16) & 0xFF) >> shift) << (2 * BUCKET_BITS)) | ((((pixel >> 8) & 0xFF) >> shift) << BUCKET_BITS) | ((pixel & 0xFF) >> shift);
     }
 
+    /** Whether two colors are close enough in each channel to be the same color */
     private static boolean isSame(int first, int second) {
         return Math.abs(((first >> 16) & 0xFF) - ((second >> 16) & 0xFF)) <= SAME_COLOR && Math.abs(((first >> 8) & 0xFF) - ((second >> 8) & 0xFF)) <= SAME_COLOR
             && Math.abs((first & 0xFF) - (second & 0xFF)) <= SAME_COLOR;
-    }
-
-    @NonNull private static synchronized Handler worker() {
-        if (worker == null) {
-            HandlerThread thread = new HandlerThread("CountlySessionReplayBackdrop");
-            thread.start();
-            worker = new Handler(thread.getLooper());
-        }
-        return worker;
     }
 }
