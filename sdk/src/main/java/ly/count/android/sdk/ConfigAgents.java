@@ -43,8 +43,9 @@ public class ConfigAgents {
      * Makes the SDK watch the touches of the app's activities, on Android 12 and later, for touches that software
      * injected, such as those of test frameworks, "adb" and agents that drive the phone through it, and screen mirroring
      * tools. Such a touch adds "ij" to the "_agent" metric until the app goes to the background. Touches from the
-     * screen, a stylus, a mouse and accessibility services are never counted. It needs the "clicks" and "sessions"
-     * consents, and "ij" goes out only while the "_agent" metric is on. Off by default.
+     * screen, a stylus, a mouse and accessibility services are never counted. Only the activities' own windows are
+     * watched: dialogs, popups and bottom sheets have windows of their own, so touches on them add nothing. It needs
+     * the "clicks" and "sessions" consents, and "ij" goes out only while the "_agent" metric is on. Off by default.
      *
      * @param enabled true to watch the touches
      * @return Returns the same config object for convenient linking
