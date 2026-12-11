@@ -59,6 +59,8 @@ public class CountlyConfig {
 
     protected ModuleBase testModuleListener = null;
 
+    ModuleAgents.TestDeviceProbe agentTestDeviceProbe = null;
+
     protected Map<String, Object> providedUserProperties = null;
 
     protected Countly.LifecycleObserver lifecycleObserver = null;
@@ -1109,6 +1111,11 @@ public class CountlyConfig {
      * @apiNote This is an EXPERIMENTAL feature, and it can have breaking changes
      */
     public final ConfigExperimental experimental = new ConfigExperimental();
+
+    /**
+     * Configuration of the signals that tell the server when software or an AI agent drives the app
+     */
+    public final ConfigAgents agents = new ConfigAgents();
 
     /**
      * What a config's derived fields held before any {@code init()} touched them.

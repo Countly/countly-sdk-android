@@ -72,6 +72,9 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
     final static String keyREventSegmentationWhitelist = "esw"; // json
     final static String keyRJourneyTriggerEvents = "jte";
     final static String keyRJourneyTriggerViews = "jtv";
+    final static String keyRAgentSignals = "ags";
+    final static String keyRIgnoreAgents = "iga";
+    final static String keyRAgentBehavior = "agb";
     final static String keyRLogGathering = "lg"; //top level key, a sibling of 'c', not a member of it
     final static String keyRConnectionTest = "ct"; //top level key, a sibling of 'c', read from a live response and never stored
     final static String keyRGzip = "gzip"; //top level key, a sibling of 'c', read from a live response and never stored
@@ -110,6 +113,9 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
     boolean currentVLocationTracking = true;
     boolean currentVRefreshContentZone = true;
     boolean currentVBackoffMechanism = true;
+    boolean currentVAgentSignals = true;
+    boolean currentVIgnoreAgents = false;
+    boolean currentVAgentBehavior = false;
 
     //defaults of the settings that no CountlyConfig option sets, a setting the server does not send goes back to these
     final static int bomAcceptedTimeoutSecondsDefault = 10;
@@ -211,6 +217,9 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
         currentVRequiresConsent = config.shouldRequireConsent;
         currentVZoneTimerInterval = config.content.zoneTimerInterval;
         currentVBackoffMechanism = config.backOffMechanismEnabled;
+        currentVAgentSignals = config.agents.agentSignalsEnabled;
+        currentVIgnoreAgents = config.agents.ignoreAgentsEnabled;
+        currentVAgentBehavior = config.agents.agentBehaviorEnabled;
 
         //seed the automatic tracking flags from the local config: it is the lowest-precedence layer.
         //the SBS layers (provided -> stored -> server) override these in updateConfigVariables, giving the precedence
@@ -397,6 +406,9 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
         serverConfigUpdateInterval = extractValue(keyRServerConfigUpdateInterval, sb, serverConfigUpdateInterval, serverConfigUpdateIntervalDefault, Integer.class, (Integer value) -> value > 0);
         currentVRefreshContentZone = extractValue(keyRRefreshContentZone, sb, currentVRefreshContentZone, true);
         currentVBackoffMechanism = extractValue(keyRBackoffMechanism, sb, currentVBackoffMechanism, clyConfig.backOffMechanismEnabled);
+        currentVAgentSignals = extractValue(keyRAgentSignals, sb, currentVAgentSignals, clyConfig.agents.agentSignalsEnabled);
+        currentVIgnoreAgents = extractValue(keyRIgnoreAgents, sb, currentVIgnoreAgents, clyConfig.agents.ignoreAgentsEnabled);
+        currentVAgentBehavior = extractValue(keyRAgentBehavior, sb, currentVAgentBehavior, clyConfig.agents.agentBehaviorEnabled);
         currentVBOMAcceptedTimeoutSeconds = extractValue(keyRBOMAcceptedTimeout, sb, currentVBOMAcceptedTimeoutSeconds, bomAcceptedTimeoutSecondsDefault, Integer.class, (Integer value) -> value > 0);
         currentVBOMRQPercentage = extractValue(keyRBOMRQPercentage, sb, currentVBOMRQPercentage, bomRQPercentageDefault, Double.class, (Double value) -> value > 0.0 && value < 1.0);
         currentVBOMRequestAge = extractValue(keyRBOMRequestAge, sb, currentVBOMRequestAge, bomRequestAgeDefault, Integer.class, (Integer value) -> value > 0);
@@ -743,6 +755,9 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
                 case keyRBackoffMechanism:
                 case keyRLogging:
                 case keyRConsentRequired:
+                case keyRAgentSignals:
+                case keyRIgnoreAgents:
+                case keyRAgentBehavior:
                     isValid = value instanceof Boolean;
                     break;
 
@@ -1103,6 +1118,18 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
 
     @Override public boolean getLocationTrackingEnabled() {
         return currentVLocationTracking;
+    }
+
+    @Override public boolean getAgentSignalsEnabled() {
+        return currentVAgentSignals;
+    }
+
+    @Override public boolean getIgnoreAgentsEnabled() {
+        return currentVIgnoreAgents;
+    }
+
+    @Override public boolean getAgentBehaviorEnabled() {
+        return currentVAgentBehavior;
     }
 
     @Override public boolean getRefreshContentZoneEnabled() {

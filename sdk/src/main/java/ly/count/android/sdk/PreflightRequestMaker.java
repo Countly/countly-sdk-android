@@ -41,13 +41,18 @@ class PreflightRequestMaker extends AsyncTask<Object, Void, Boolean> implements 
      * 6 - log module
      */
     protected Boolean doInBackground(Object... params) {
-        final String urlRequest = (String) params[0];
         final ConnectionProcessor cp = (ConnectionProcessor) params[2];
         callback = (ImmediateRequestMaker.InternalImmediateRequestCallback) params[5];
         L = (ModuleLog) params[6];
 
         L.v("[PreflightRequestMaker] doPreflightRequest, Starting preflight request");
 
+        if (cp.requestInfoProvider_.ignoresAgentRequests()) {
+            L.d("[PreflightRequestMaker] doPreflightRequest, software or an AI agent drives the app and agents are ignored, request cancelled");
+            return false;
+        }
+
+        final String urlRequest = (String) params[0];
         HttpURLConnection connection = null;
         int previousSocketTag = UtilsNetworking.tagSocketsOfThread();
 
@@ -57,7 +62,7 @@ class PreflightRequestMaker extends AsyncTask<Object, Void, Boolean> implements 
                 connection = (HttpURLConnection) cp.urlConnectionForPreflightRequest(urlRequest);
             } catch (IOException e) {
                 L.e("[PreflightRequestMaker] doPreflightRequest, IOException while preparing preflight request :[" + e + "]");
-                return null;
+                return false;
             }
 
             int responseCode = connection.getResponseCode();
@@ -82,7 +87,7 @@ class PreflightRequestMaker extends AsyncTask<Object, Void, Boolean> implements 
         L.v("[PreflightRequestMaker] onPostExecute");
 
         if (callback != null) {
-            callback.callback(result ? new JSONObject() : null);
+            callback.callback(Boolean.TRUE.equals(result) ? new JSONObject() : null);
         }
     }
 }
