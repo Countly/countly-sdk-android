@@ -900,7 +900,8 @@ class ConnectionQueue implements RequestQueueProvider {
             data += "&oi=1";
         }
 
-        return data;
+        ModuleAgents agents = cly != null ? cly.moduleAgents : null;
+        return agents != null ? agents.withAgentMetric(data) : data;
     }
 
     /**
@@ -1141,6 +1142,10 @@ class ConnectionQueue implements RequestQueueProvider {
     /**
      * Adds a request to the queue with an optional callback.
      * <p>
+     * The request gets the "_agent" metric when the agents module has something to report, and is not queued at all
+     * while agents are ignored and the app shows that software or an AI agent drives it; a callback then hears of it as
+     * a failed request.
+     * <p>
      * When a callback is provided:
      * - A unique UUID is generated and stored with the callback in internalRequestCallbacks
      * - The callback_id is appended to the request data
@@ -1151,13 +1156,26 @@ class ConnectionQueue implements RequestQueueProvider {
      * @param callback Optional callback to be notified when the request completes. May be null.
      */
     void addRequestToQueue(final @NonNull String requestData, final boolean writeInSync, InternalRequestCallback callback) {
+        String data = requestData;
+        ModuleAgents agents = cly != null ? cly.moduleAgents : null;
+        if (agents != null) {
+            if (agents.ignoresRequests()) {
+                L.d("[ConnectionQueue] addRequestToQueue, software or an AI agent drives the app and agents are ignored, the request is not queued");
+                if (callback != null) {
+                    callback.onRequestCompleted("Requests are not sent while agents are ignored", false);
+                }
+                return;
+            }
+            data = agents.withAgentMetric(data);
+        }
+
         if (callback == null) {
-            storageProvider.addRequest(requestData, writeInSync);
+            storageProvider.addRequest(data, writeInSync);
         } else {
             String callbackID = UUID.randomUUID().toString();
             internalRequestCallbacks.put(callbackID, callback);
             String callbackParam = "&callback_id=" + UtilsNetworking.urlEncodeString(callbackID);
-            storageProvider.addRequest(requestData + callbackParam, writeInSync);
+            storageProvider.addRequest(data + callbackParam, writeInSync);
         }
     }
 
