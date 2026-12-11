@@ -438,13 +438,6 @@ public class ModuleFeedback extends ModuleBase {
             return;
         }
 
-        int currentOrientation = context.getResources().getConfiguration().orientation;
-        WebViewDisplayOption displayOption = _cly.config_.webViewDisplayOption;
-        L.d("[ModuleFeedback] showFeedbackWidget_newActivity, display option: [" + displayOption + "]");
-        boolean useSafeArea = displayOption == WebViewDisplayOption.SAFE_AREA;
-        TransparentActivityConfig pConfig = widgetConfig(url, useSafeArea);
-        TransparentActivityConfig lConfig = widgetConfig(url, useSafeArea);
-
         ContentCallback feedbackCallback = null;
         if (devCallback != null) {
             feedbackCallback = (contentStatus, contentData) -> {
@@ -466,6 +459,13 @@ public class ModuleFeedback extends ModuleBase {
             }
             return;
         }
+
+        int currentOrientation = context.getResources().getConfiguration().orientation;
+        WebViewDisplayOption displayOption = _cly.config_.webViewDisplayOption;
+        L.d("[ModuleFeedback] showFeedbackWidget_newActivity, display option: [" + displayOption + "]");
+        boolean useSafeArea = displayOption == WebViewDisplayOption.SAFE_AREA;
+        TransparentActivityConfig pConfig = widgetConfig(url, useSafeArea);
+        TransparentActivityConfig lConfig = widgetConfig(url, useSafeArea);
 
         // Clean up any existing feedback overlay
         if (feedbackOverlay != null) {

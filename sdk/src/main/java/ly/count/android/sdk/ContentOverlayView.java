@@ -799,12 +799,13 @@ class ContentOverlayView extends FrameLayout {
         if (host.orientation == Configuration.ORIENTATION_UNDEFINED) {
             return;
         }
-        String laidOutFor = describeScreen(currentOrientation, currentScreenWidthDp, currentScreenHeightDp);
-        if (!adoptHostScreen(host)) {
+        if (isLaidOutFor(host)) {
             return;
         }
-        Log.d(Countly.TAG, "[ContentOverlayView] syncScreenWithHost, " + trigger + ", screen changed from [" + laidOutFor + "] to ["
+        Log.d(Countly.TAG, "[ContentOverlayView] syncScreenWithHost, " + trigger + ", screen changed from ["
+            + describeScreen(currentOrientation, currentScreenWidthDp, currentScreenHeightDp) + "] to ["
             + describeScreen(host.orientation, host.screenWidthDp, host.screenHeightDp) + "]");
+        adoptHostScreen(host);
 
         TransparentActivityConfig currentConfig = getCurrentConfig();
         if (currentConfig.useSafeArea) {
@@ -828,13 +829,22 @@ class ContentOverlayView extends FrameLayout {
      * @return true when either differs from the one the overlay was laid out for
      */
     private boolean adoptHostScreen(@NonNull Configuration host) {
-        boolean changed = host.orientation != currentOrientation
-            || host.screenWidthDp != currentScreenWidthDp
-            || host.screenHeightDp != currentScreenHeightDp;
+        boolean changed = !isLaidOutFor(host);
         currentOrientation = host.orientation;
         currentScreenWidthDp = host.screenWidthDp;
         currentScreenHeightDp = host.screenHeightDp;
         return changed;
+    }
+
+    /**
+     * Whether the overlay is laid out for the host's orientation and screen size.
+     * @param host the host activity's configuration
+     * @return true when both match the ones the overlay was laid out for
+     */
+    private boolean isLaidOutFor(@NonNull Configuration host) {
+        return host.orientation == currentOrientation
+            && host.screenWidthDp == currentScreenWidthDp
+            && host.screenHeightDp == currentScreenHeightDp;
     }
 
     /**
