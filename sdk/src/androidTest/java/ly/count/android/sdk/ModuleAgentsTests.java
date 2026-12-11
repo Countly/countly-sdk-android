@@ -411,7 +411,7 @@ public class ModuleAgentsTests {
 
     /**
      * The app's label: commas and control characters become single spaces, the label is trimmed and cut to the value
-     * size limit, an empty one is ignored, null clears it, and it comes after the device's tokens.
+     * size limit, null, an empty label and one that cleans to nothing clear it, and it comes after the device's tokens.
      */
     @Test
     public void setAgent_label() throws JSONException {
@@ -423,7 +423,11 @@ public class ModuleAgentsTests {
         Assert.assertEquals("d:shop agent v2", countly.moduleAgents.agentMetric());
 
         countly.agents().setAgent(",,\n ");
-        Assert.assertEquals("d:shop agent v2", countly.moduleAgents.agentMetric());
+        Assert.assertNull(countly.moduleAgents.agentMetric());
+
+        countly.agents().setAgent("shop");
+        countly.agents().setAgent("");
+        Assert.assertNull(countly.moduleAgents.agentMetric());
 
         countly.agents().setAgent("a-very-long-agent-name");
         Assert.assertEquals("d:a-very-long-agen", countly.moduleAgents.agentMetric());
