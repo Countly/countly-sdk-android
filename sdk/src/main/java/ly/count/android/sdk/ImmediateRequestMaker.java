@@ -45,6 +45,17 @@ class ImmediateRequestMaker extends AsyncTask<Object, Void, JSONObject> implemen
     }
 
     /**
+     * Whether a request is the SDK behavior settings fetch, which always goes out so that the server can change the
+     * settings back
+     *
+     * @param requestData the request
+     * @return true for the fetch
+     */
+    static boolean isBehaviorSettingsFetch(@NonNull String requestData) {
+        return requestData.contains("&method=sc&") || requestData.endsWith("&method=sc");
+    }
+
+    /**
      * params fields:
      * 0 - requestData
      * 1 - custom endpoint
@@ -65,6 +76,12 @@ class ImmediateRequestMaker extends AsyncTask<Object, Void, JSONObject> implemen
 
         if (!networkingIsEnabled) {
             L.d("[ImmediateRequestMaker] ImmediateRequestMaker, Networking config is disabled, request cancelled. Endpoint[" + customEndpoint + "] request[" + requestData + "]");
+
+            return null;
+        }
+
+        if (!isBehaviorSettingsFetch(requestData) && cp.requestInfoProvider_.ignoresAgentRequests()) {
+            L.d("[ImmediateRequestMaker] ImmediateRequestMaker, software or an AI agent drives the app and agents are ignored, request cancelled. Endpoint[" + customEndpoint + "]");
 
             return null;
         }

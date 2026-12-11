@@ -25,7 +25,13 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import okhttp3.mockwebserver.Dispatcher;
+import okhttp3.mockwebserver.MockResponse;
+import okhttp3.mockwebserver.MockWebServer;
+import okhttp3.mockwebserver.RecordedRequest;
 import org.json.JSONException;
 import org.json.JSONObject;
 import org.junit.After;
@@ -1033,6 +1039,104 @@ public class ModuleAgentsTests {
             SystemClock.sleep(50);
         }
         Assert.assertEquals("the test runner's own activity is still started", 0, CountlyLifecycleDispatcher.getInstance().getStartedActivityCount());
+    }
+
+    /** Records the requests a mock server gets and answers every one */
+    private static class RecordingDispatcher extends Dispatcher {
+        final List<String> requests = new CopyOnWriteArrayList<>();
+
+        @NonNull @Override public MockResponse dispatch(@NonNull RecordedRequest request) {
+            String body = request.getBody().readUtf8();
+            requests.add(request.getPath() + (body.isEmpty() ? "" : "|" + body));
+            if (String.valueOf(request.getPath()).contains("method=sc") || body.contains("method=sc")) {
+                return new MockResponse().setResponseCode(200).setBody(behaviorSettings("{}"));
+            }
+            return new MockResponse().setResponseCode(200).setBody("{\"result\":\"Success\"}");
+        }
+
+        /**
+         * @param marker a part of the request
+         * @return how many requests had it
+         */
+        int count(@NonNull String marker) {
+            int n = 0;
+            for (String request : requests) {
+                if (request.contains(marker)) {
+                    n++;
+                }
+            }
+            return n;
+        }
+    }
+
+    /**
+     * Makes the immediate requests of A/B testing, content, the feedback widget list and a rating widget's data through
+     * the SDK's own request makers against a mock server, and waits until their callbacks ran
+     *
+     * @param ignore whether agents are ignored on a test device
+     * @return what the server got
+     * @throws Exception when the server fails or the wait is interrupted
+     */
+    private static RecordingDispatcher immediateRequests(boolean ignore) throws Exception {
+        RecordingDispatcher dispatcher = new RecordingDispatcher();
+        try (MockWebServer server = new MockWebServer()) {
+            server.setDispatcher(dispatcher);
+            server.start();
+            String url = server.url("/").toString();
+            CountlyConfig config = TestUtils.withCrashReporting(new CountlyConfig(TestUtils.getApplication(), TestUtils.commonAppKey, url.substring(0, url.length() - 1))
+                .setDeviceId("android_agent_immediate").setLoggingEnabled(true).enableManualSessionControl().disableHealthCheck());
+            config.agentTestDeviceProbe = probe(ignore, false, false);
+            config.agents.setIgnoreAgents(ignore);
+            Countly countly = new Countly().init(config);
+            long until = SystemClock.uptimeMillis() + 5000;
+            while (dispatcher.count("method=sc") == 0 && SystemClock.uptimeMillis() < until) {
+                SystemClock.sleep(50);
+            }
+
+            ModuleFeedback.CountlyFeedbackWidget widget = new ModuleFeedback.CountlyFeedbackWidget();
+            widget.name = "agent_widget";
+            widget.widgetId = "agent_widget";
+            widget.type = ModuleFeedback.FeedbackWidgetType.rating;
+            CountDownLatch done = new CountDownLatch(4);
+            countly.remoteConfig().testingEnrollIntoVariant("key", "variant", (result, error) -> done.countDown());
+            countly.remoteConfig().testingDownloadVariantInformation((result, error) -> done.countDown());
+            countly.feedback().getAvailableFeedbackWidgets((widgets, error) -> done.countDown());
+            countly.feedback().getFeedbackWidgetData(widget, (data, error) -> done.countDown());
+            countly.contents().previewContent("agent_content");
+            Assert.assertTrue(done.await(10, TimeUnit.SECONDS));
+            until = SystemClock.uptimeMillis() + 2000;
+            while (dispatcher.count("/o/sdk/content") == 0 && SystemClock.uptimeMillis() < until) {
+                SystemClock.sleep(50);
+            }
+            countly.halt();
+        }
+        return dispatcher;
+    }
+
+    /**
+     * With agents ignored on a test device, the immediate requests of A/B testing, content, feedback and rating widgets
+     * are not sent; only the behavior settings fetch goes out
+     */
+    @Test
+    public void ignoreAgents_immediateRequests_onlyBehaviorSettings() throws Exception {
+        RecordingDispatcher server = immediateRequests(true);
+
+        Assert.assertEquals(server.requests.toString(), 1, server.count("method=sc"));
+        Assert.assertEquals(server.requests.toString(), 1, server.requests.size());
+    }
+
+    /**
+     * Positive control of the test above: on a normal device the same calls reach the server
+     */
+    @Test
+    public void immediateRequests_normalDevice_sent() throws Exception {
+        RecordingDispatcher server = immediateRequests(false);
+
+        Assert.assertEquals(server.requests.toString(), 1, server.count("method=ab_fetch_variants"));
+        Assert.assertEquals(server.requests.toString(), 1, server.count("method=feedback"));
+        Assert.assertEquals(server.requests.toString(), 1, server.count("/o/surveys/rating/widget"));
+        Assert.assertTrue(server.requests.toString(), server.count("/o/sdk/content") >= 1);
+        Assert.assertTrue(server.requests.toString(), server.count("variant=variant") >= 1);
     }
 
     /**

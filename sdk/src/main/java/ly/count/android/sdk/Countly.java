@@ -1217,6 +1217,11 @@ public class Countly {
                     //stall its queue against a salt-enforcing server
                     return requestSaltSnapshot;
                 }
+
+                @Override public boolean ignoresAgentRequests() {
+                    ModuleAgents agents = moduleAgents;
+                    return agents != null && agents.ignoresRequests();
+                }
             };
 
             //Cleared before the SDK counts as initialised, and unconditionally: the lifecycle gate reads both
