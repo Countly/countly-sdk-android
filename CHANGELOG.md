@@ -9,6 +9,7 @@
 * Touches from the screen, a stylus, a mouse or an accessibility service never add "ij", so people who use switch or voice access are not reported. A person who controls the phone through a screen mirroring tool is reported as automation.
 * Touches on dialogs, popups and bottom sheets are not watched, as they have windows of their own, so an agent that taps only those adds no "ij".
 
+* Mitigated an issue where a preflight request whose connection could not be prepared, such as one with a malformed server URL, crashed the app on the main thread.
 * Mitigated an issue where full screen content and feedback widgets were shifted toward the display cutout, or pushed against it, on devices with a cutout on the left or top of the screen.
 * Mitigated an issue where content and feedback widgets could leave a thin strip uncovered at the right or bottom edge of the screen, or of the safe area when they are shown in the safe area.
 * Mitigated an issue where the star rating dialog brought back the status and navigation bars when shown over a full screen activity. The dialog now keeps hidden the bars the activity hides.
