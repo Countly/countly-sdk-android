@@ -76,6 +76,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: ./gradlew sdk-native:build
 
+      - name: Build and Check the Session Replay libraries
+        if: ${{ !cancelled() }}
+        run: ./gradlew sdk-session-replay:build sdk-session-replay-compose:build
+
       - name: Build and Test the Symbol Upload Plugin
         if: ${{ !cancelled() }}
         run: ./gradlew upload-plugin:build
@@ -173,14 +177,17 @@ jobs:
           # boots from the cached snapshot and leaves it unchanged
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -no-audio -no-boot-anim -camera-back none
           disable-animations: true
-          script: ./gradlew sdk:connectedAndroidTest -Pandroid.testInstrumentationRunnerArguments.numShards=$SHARDS -Pandroid.testInstrumentationRunnerArguments.shardIndex=$SHARD_INDEX -Pandroid.testInstrumentationRunnerArguments.listener=ly.count.android.sdk.StrictModeAuditListener
+          script: ./gradlew sdk:connectedAndroidTest sdk-session-replay:connectedAndroidTest sdk-session-replay-compose-test:connectedAndroidTest -Pandroid.testInstrumentationRunnerArguments.numShards=$SHARDS -Pandroid.testInstrumentationRunnerArguments.shardIndex=$SHARD_INDEX -Pandroid.testInstrumentationRunnerArguments.listener=ly.count.android.sdk.StrictModeAuditListener
 
       - name: Upload the test results
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: unit-test-results-shard-${{ matrix.shard }}
-          path: sdk/build/outputs/androidTest-results/
+          path: |
+            sdk/build/outputs/androidTest-results/
+            sdk-session-replay/build/outputs/androidTest-results/
+            sdk-session-replay-compose-test/build/outputs/androidTest-results/
           if-no-files-found: ignore
 
       - name: Upload the coverage data
@@ -196,7 +203,10 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: strictmode-violations-shard-${{ matrix.shard }}
-          path: sdk/build/outputs/connected_android_test_additional_output/
+          path: |
+            sdk/build/outputs/connected_android_test_additional_output/
+            sdk-session-replay/build/outputs/connected_android_test_additional_output/
+            sdk-session-replay-compose-test/build/outputs/connected_android_test_additional_output/
           if-no-files-found: warn
 
   # Judges the violations StrictModeAuditListener recorded on every shard, whether or not their tests passed.
@@ -219,7 +229,7 @@ jobs:
           path: strictmode-violations
 
       - name: Check the StrictMode violations
-        run: python3 .github/scripts/strictmode_audit.py --sources sdk/src/main/java --allowlist .github/strictmode-allowlist.txt strictmode-violations
+        run: python3 .github/scripts/strictmode_audit.py --sources sdk/src/main/java --sources sdk-session-replay/src/main/java --sources sdk-session-replay-compose/src/main/java --allowlist .github/strictmode-allowlist.txt strictmode-violations
 
   # Keeps the check name the release workflow requires, and fails when any build or test job did.
   results:

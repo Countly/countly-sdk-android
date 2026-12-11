@@ -1,0 +1,23 @@
+// Public API of :sdk-session-replay: the public and protected classes and members of its release AAR, as javap prints them.
+// Classes in a package named internal are left out. ./gradlew :sdk-session-replay:apiDump writes this file, and
+// ./gradlew check fails when the AAR no longer matches it. A change here needs a line in sdk-session-replay/CHANGELOG.md that tells
+// integrators what changed.
+
+public final class ly.count.android.sdk.sessionreplay.CountlySessionReplay {
+  public java.lang.String sendRecording(java.lang.String);
+  public static ly.count.android.sdk.sessionreplay.CountlySessionReplay instance(java.lang.String);
+  public static ly.count.android.sdk.sessionreplay.CountlySessionReplay sharedInstance();
+  public void blockView(android.view.View);
+  public void enable(ly.count.android.sdk.CountlyConfig);
+  public void enable(ly.count.android.sdk.CountlyConfig, ly.count.android.sdk.sessionreplay.SessionReplayConfig);
+  public void maskView(android.view.View);
+  public void start();
+  public void stop();
+  public void unblockView(android.view.View);
+  public void unmaskView(android.view.View);
+}
+
+public class ly.count.android.sdk.sessionreplay.SessionReplayConfig {
+  public ly.count.android.sdk.sessionreplay.SessionReplayConfig();
+  public synchronized ly.count.android.sdk.sessionreplay.SessionReplayConfig enableTextMasking();
+}

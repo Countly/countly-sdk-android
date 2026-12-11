@@ -794,6 +794,22 @@ public class ConnectionProcessor implements Runnable {
     }
 
     /**
+     * Opens a connection for a request the request queue does not carry, with the TLS settings, the timeouts and the
+     * custom headers of the SDK's own requests
+     */
+    @NonNull HttpURLConnection openConnection(@NonNull URL url) throws IOException {
+        URLConnection connection = url.openConnection();
+        applySslSocketFactory(connection);
+        HttpURLConnection httpConnection = (HttpURLConnection) connection;
+        httpConnection.setConnectTimeout(configProvider_.getRequestTimeoutDurationMillis());
+        httpConnection.setReadTimeout(configProvider_.getRequestTimeoutDurationMillis());
+        httpConnection.setUseCaches(false);
+        httpConnection.setDoInput(true);
+        addCustomRequestHeaders(httpConnection);
+        return httpConnection;
+    }
+
+    /**
      * Routes an HTTPS connection through this instance's SSL socket factory, the custom (FIPS) or the pinning one,
      * when it has one. A plain HTTP connection is left untouched.
      */

@@ -1,0 +1,636 @@
+package ly.count.android.sdk.sessionreplay;
+
+import android.app.Activity;
+import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.Window;
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import java.io.File;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicBoolean;
+import ly.count.android.sdk.internal.SessionReplayHost;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+/**
+ * Decides when the screen is recorded and what becomes a recording.
+ * <p>
+ * While recording is wanted, the screen is read a few times a second into chunks of a few seconds, each starting with
+ * the whole screen. Chunks of the last seconds are kept in memory. A trigger turns them into a recording that goes on
+ * for a while and is then sent. A Behaviour study the server answers with is recorded and sent chunk by chunk.
+ * <p>
+ * Everything here runs on the main thread, except packing a chunk for the uploader.
+ */
+final class SessionReplayController {
+    static final String EVENT_RECORDING_START = "[CLY]_recording_start";
+    static final String EVENT_ACTION = "[CLY]_action";
+
+    static final String TRIGGER_CRASH = "crash";
+    static final String TRIGGER_EVENT = "event";
+    static final String TRIGGER_VIEW = "view";
+    static final String TRIGGER_API = "api";
+
+
+    /** How often the screen is read for changes, and how long a chunk is before the next one starts with a full scene */
+    static final long CAPTURE_INTERVAL_MS = 250;
+    static final long KEYFRAME_INTERVAL_MS = 8000;
+    /** A study recording that reached its maximum duration starts again when the user was active this recently */
+    private static final long RECENT_ACTIVITY_MS = 60_000;
+
+
+        private static final String QUEUE_DIRECTORY_NAME = "queue";
+
+    private final Context context;
+    private final SessionReplayHost host;
+    private final ScreenSource screens;
+    private final SessionReplayUploader uploader;
+    private final Handler handler;
+    private final ExecutorService packExecutor;
+    private final boolean maskAllTextByDeveloper;
+    private final String stream;
+    private final SessionReplayDayCount dayCount;
+    private final SessionReplaySender sender;
+
+    private boolean isStopped;
+    private boolean isForeground;
+    // read also off the main thread, by sendRecording
+    private final AtomicBoolean capturing = new AtomicBoolean();
+    private final AtomicBoolean bufferWanted = new AtomicBoolean();
+    private boolean isEnding;
+    private boolean studyEndedIdle;
+    private boolean isShutDown;
+    private final AtomicReference<SessionReplaySettings> currentSettings = new AtomicReference<>(new SessionReplaySettings());
+    @Nullable private SessionReplayRecorder recorder;
+    @Nullable private SessionReplayOpenChunk currentChunk;
+    private final SessionReplayKeptChunks keptChunks = new SessionReplayKeptChunks();
+    @Nullable private SessionReplayRecording studyRecording;
+    private long lastActivity;
+    private int generation;
+
+    private final SessionReplayTouches touches = new SessionReplayTouches(new SessionReplayTouches.Listener() {
+        @Override public void onPointer(float x, float y, int kind, long timestamp) {
+            addToCurrentChunk(currentChunk == null ? null : currentChunk.pointer, timestamp, Math.round(x), Math.round(y), kind);
+        }
+
+        @Override public void onTap(float x, float y, @Nullable View target, long timestamp) {
+            recordTap(x, y, target, timestamp);
+        }
+    });
+    private final WindowTouchCallback.TouchListener touchListener = new WindowTouchCallback.TouchListener() {
+        @Override public void onTouch(@NonNull MotionEvent event, @NonNull Window window) {
+            try {
+                handleTouch(event, window);
+            } catch (RuntimeException e) {
+                host.log().w("[SessionReplayController] a touch could not be read");
+            }
+        }
+    };
+
+    private final Runnable captureTick = new Runnable() {
+        @Override public void run() {
+            if (!capturing.get()) {
+                return;
+            }
+            onCaptureTick();
+            handler.postDelayed(this, CAPTURE_INTERVAL_MS);
+        }
+    };
+
+    private final Runnable sealTick = new Runnable() {
+        @Override public void run() {
+            if (!capturing.get()) {
+                return;
+            }
+            seal();
+            handler.postDelayed(this, KEYFRAME_INTERVAL_MS);
+        }
+    };
+
+    SessionReplayController(@NonNull Context context, @NonNull SessionReplayHost host, @NonNull ScreenSource screens, @NonNull File directory, boolean maskAllText) {
+        this.context = context.getApplicationContext() != null ? context.getApplicationContext() : context;
+        this.host = host;
+        this.screens = screens;
+        this.maskAllTextByDeveloper = maskAllText;
+        this.handler = new Handler(Looper.getMainLooper());
+        this.packExecutor = Executors.newSingleThreadExecutor();
+        this.stream = SessionReplayRules.randomId("s");
+        this.uploader = new SessionReplayUploader(new File(directory, QUEUE_DIRECTORY_NAME), host);
+        this.dayCount = new SessionReplayDayCount(directory, packExecutor);
+        this.sender = new SessionReplaySender(host, uploader, packExecutor, stream);
+        dayCount.restore();
+    }
+
+    /** The settings that apply now. Can be called on any thread. */
+    @NonNull private SessionReplaySettings settings() {
+        return currentSettings.get();
+    }
+
+    /** Runs work on the main thread: at once when called there, later otherwise */
+    private void runOnMain(@NonNull Runnable work) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            work.run();
+        } else {
+            handler.post(work);
+        }
+    }
+
+    // Start and stop
+
+    /** Lets recording go on again after {@link #stop()} */
+    void start() {
+        runOnMain(new Runnable() {
+            @Override public void run() {
+                isStopped = false;
+                applyCaptureState();
+            }
+        });
+    }
+
+    /** Stops recording until {@link #start()} is called. Recordings in progress are closed and sent. */
+    void stop() {
+        runOnMain(new Runnable() {
+            @Override public void run() {
+                isStopped = true;
+                closeOpenRecordings();
+                stopCapture();
+            }
+        });
+    }
+
+    void onConsentChanged(final boolean given) {
+        runOnMain(new Runnable() {
+            @Override public void run() {
+                if (given) {
+                    applyCaptureState();
+                    return;
+                }
+                // nothing recorded before the consent was withdrawn is sent: neither what is kept in memory nor the chunks
+                // that wait to be sent, also the ones still being packed, which reach the uploader first
+                stopCapture();
+                try {
+                    packExecutor.execute(new Runnable() {
+                        @Override public void run() {
+                            uploader.removeAll();
+                        }
+                    });
+                } catch (RuntimeException ignored) {
+                    // recording was shut down
+                }
+            }
+        });
+    }
+
+    /** Looks again at whether the screen should be recorded: after new settings, a device ID change or the SDK start */
+    void ensureCapture() {
+        runOnMain(new Runnable() {
+            @Override public void run() {
+                applyCaptureState();
+            }
+        });
+    }
+
+    /**
+     * Ends recording for good.
+     *
+     * @param removeChunks true to delete the chunks that wait to be sent; false to leave them on disk for the next start
+     */
+    void shutdown(final boolean removeChunks) {
+        runOnMain(new Runnable() {
+            @Override public void run() {
+                isShutDown = true;
+                stopCapture();
+                touches.unwatchAll(touchListener);
+                handler.removeCallbacksAndMessages(null);
+                if (removeChunks) {
+                    dayCount.forget();
+                }
+                packExecutor.shutdown();
+                uploader.stop(removeChunks);
+            }
+        });
+    }
+
+    void onActivityResumed(@NonNull final Activity activity) {
+        runOnMain(new Runnable() {
+            @Override public void run() {
+                isForeground = true;
+                watchTouches(activity.getWindow());
+                applyCaptureState();
+            }
+        });
+    }
+
+    void onAppBackgrounded() {
+        runOnMain(new Runnable() {
+            @Override public void run() {
+                isForeground = false;
+                if (!capturing.get()) {
+                    return;
+                }
+
+                addToCurrentChunk(currentChunk == null ? null : currentChunk.visibility, System.currentTimeMillis(), 0);
+                closeOpenRecordings();
+                handler.removeCallbacks(captureTick);
+                handler.removeCallbacks(sealTick);
+                capturing.set(false);
+                currentChunk = null;
+                releaseRecorder();
+                studyRecording = null;
+                host.setRecordingStream(null);
+            }
+        });
+    }
+
+    boolean isCapturing() {
+        return capturing.get();
+    }
+
+    /** The study this user records for now: the one the server answered with, when the screen is in its scope */
+    @Nullable private JSONObject studyInScope() {
+        return settings().studyInScope(screens.currentViewName());
+    }
+
+    /** The device ID to record under, or null when nothing may be recorded now: no device ID, no consent, stopped or in the background */
+    @Nullable private String deviceIdToRecord() {
+        String deviceId = host.deviceId();
+        boolean mayRecord = !isStopped && isForeground && host.isRecordingAllowed();
+        return mayRecord && deviceId != null && !deviceId.isEmpty() ? deviceId : null;
+    }
+
+    /** Starts or stops recording the screen as the consent, the settings, the device ID and the app being shown allow */
+    private void applyCaptureState() {
+        if (isShutDown) {
+            return;
+        }
+
+        currentSettings.set(SessionReplaySettings.resolve(host.behaviorSettings(), maskAllTextByDeveloper, System.currentTimeMillis()));
+
+        String deviceId = deviceIdToRecord();
+        if (deviceId == null) {
+            stopCapture();
+            return;
+        }
+
+        bufferWanted.set(settings().enabled && SessionReplayRules.sampleUnit(deviceId) < settings().sampleRate);
+        JSONObject study = studyEndedIdle ? null : studyInScope();
+        if (!bufferWanted.get() && study == null && studyRecording == null) {
+            stopCapture();
+            return;
+        }
+
+        followCapture(deviceId);
+        if (study != null && studyRecording == null) {
+            startStudyRecording(study);
+        }
+    }
+
+    /** Starts reading the screen, or goes on with a new device ID and the masking the settings ask for */
+    private void followCapture(@NonNull String deviceId) {
+        if (!capturing.get()) {
+            startCapture();
+        }
+        SessionReplayOpenChunk open = currentChunk;
+        if (open != null && !deviceId.equals(open.deviceId)) {
+            // a chunk shows one user: the one captured under the device ID before ends here
+            seal();
+        }
+        if (recorder != null && recorder.setMaskAllText(settings().maskAllText)) {
+            dropFramesWithUnmaskedText();
+        }
+        if (!bufferWanted.get()) {
+            keptChunks.clearKept();
+        }
+    }
+
+    /**
+     * Masks every text from now on and drops the frames read before, which show it: the kept chunks, the chunks of
+     * the open triggered recordings and the current chunk, which starts again with a masked keyframe.
+     */
+    private void dropFramesWithUnmaskedText() {
+        host.log().d("[SessionReplayController] every text is masked from now on, the frames read before are dropped, keptChunkCount: [" + keptChunks.keptCount() + "], openRecordingCount: [" + keptChunks.openCount() + "]");
+        keptChunks.dropFrames();
+        if (currentChunk != null) {
+            beginChunk();
+        }
+    }
+
+    /** Starts reading the screen with a new recorder and a first chunk */
+    private void startCapture() {
+        host.log().d("[SessionReplayController] recording the screen starts, bufferWanted: [" + bufferWanted.get() + "], study: [" + (settings().study != null) + "]");
+
+        capturing.set(true);
+        isEnding = false;
+        generation++;
+        recorder = new SessionReplayRecorder();
+        recorder.maskAllText = settings().maskAllText;
+        lastActivity = System.currentTimeMillis();
+        host.setRecordingStream(stream);
+
+        beginChunk();
+        addToCurrentChunk(currentChunk == null ? null : currentChunk.visibility, System.currentTimeMillis(), 1);
+
+        handler.removeCallbacks(captureTick);
+        handler.removeCallbacks(sealTick);
+        handler.postDelayed(captureTick, CAPTURE_INTERVAL_MS);
+        handler.postDelayed(sealTick, KEYFRAME_INTERVAL_MS);
+    }
+
+    /** Lets go of the recorder, which stops following the windows it read */
+    private void releaseRecorder() {
+        if (recorder != null) {
+            recorder.release();
+            recorder = null;
+        }
+    }
+
+    /** Stops reading the screen and drops what was kept and every open recording */
+    private void stopCapture() {
+        if (capturing.get()) {
+            host.log().d("[SessionReplayController] recording the screen stops");
+        }
+
+        capturing.set(false);
+        generation++;
+        handler.removeCallbacks(captureTick);
+        handler.removeCallbacks(sealTick);
+        releaseRecorder();
+        currentChunk = null;
+        studyRecording = null;
+        keptChunks.clear();
+        touches.forgetTaps();
+        host.setRecordingStream(null);
+    }
+
+    /** Sends what the open recordings hold: every triggered recording as it is, and the last chunk of a study recording */
+    private void closeOpenRecordings() {
+        if (!capturing.get()) {
+            return;
+        }
+
+        isEnding = true;
+        seal();
+        for (SessionReplayRecording recording : keptChunks.openRecordings()) {
+            sendTriggeredRecording(recording);
+        }
+        isEnding = false;
+    }
+
+    // Chunks
+
+    /** Adds an entry to a track of the current chunk, when there is one */
+    private static void addToCurrentChunk(@Nullable JSONArray track, Object... values) {
+        if (track != null) {
+            SessionReplayOpenChunk.addEntry(track, values);
+        }
+    }
+
+    /** Starts a chunk with the whole screen, so that it plays on its own */
+    private void beginChunk() {
+        long now = System.currentTimeMillis();
+        SessionReplayOpenChunk chunk = SessionReplayOpenChunk.begin(now, host.deviceId(), SessionReplayScreen.describe(context), screens.currentViewName());
+        currentChunk = chunk;
+        if (recorder != null) {
+            chunk.addFrame(recorder.captureFrame(screens.windowRoots(), true, now));
+        }
+    }
+
+    /** Reads the screen into the current chunk, with changes of its size and of the view shown */
+    private void onCaptureTick() {
+        SessionReplayOpenChunk chunk = currentChunk;
+        if (!capturing.get() || chunk == null || recorder == null) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        chunk.follow(now, SessionReplayScreen.describe(context), screens.currentViewName());
+        // a chunk that could not start with the whole screen, as no window was shown yet, starts with it now
+        chunk.addFrame(recorder.captureFrame(screens.windowRoots(), chunk.frames.isEmpty(), now));
+    }
+
+    /** Closes the current chunk and starts the next one */
+    private void seal() {
+        SessionReplayOpenChunk finished = currentChunk;
+        if (!capturing.get() || finished == null || recorder == null) {
+            return;
+        }
+
+        long sealedAt = System.currentTimeMillis();
+        long captureMs = recorder.takeCaptureMs();
+        beginChunk();
+        SessionReplayChunk chunk = finished.seal(sealedAt, captureMs);
+        if (chunk != null) {
+            onChunk(chunk);
+        }
+    }
+
+    /** Hands a sealed chunk to the kept chunks, the open triggered recordings and the study recording */
+    private void onChunk(@NonNull SessionReplayChunk chunk) {
+        keptChunks.add(chunk, bufferWanted.get(), settings().window);
+        SessionReplayRecording recording = studyRecording;
+        if (recording != null) {
+            sendStudyChunk(recording, chunk);
+        }
+    }
+
+    /** Sends a chunk of the study recording, and ends the recording when the chunk is its last */
+    private void sendStudyChunk(@NonNull SessionReplayRecording recording, @NonNull SessionReplayChunk chunk) {
+        String ending = isEnding ? "closed" : recording.endingWith(chunk, lastActivity);
+        int sequence = recording.sequence;
+        recording.sequence = sequence + 1;
+        sender.sendChunk(chunk, recording, sequence, ending != null, SessionReplayScreen.describe(context));
+        if (ending == null) {
+            return;
+        }
+
+        host.log().d("[SessionReplayController] the study recording ended, reason: [" + ending + "], chunkCount: [" + (sequence + 1) + "]");
+        studyRecording = null;
+        if ("idle".equals(ending)) {
+            studyEndedIdle = true;
+        }
+
+        JSONObject study = studyInScope();
+        if ("max duration".equals(ending) && study != null && chunk.t1 - lastActivity < RECENT_ACTIVITY_MS) {
+            startStudyRecording(study);
+        } else if (!bufferWanted.get() && !isEnding) {
+            stopCapture();
+        }
+    }
+
+    // Recordings
+
+    /** Records the event that tells the server a recording started */
+    private void recordStartOfRecording(@NonNull SessionReplayRecording recording) {
+        // the event is placed where the recording starts, which for a triggered one is before now
+        host.recordEvent(EVENT_RECORDING_START, recording.startSegmentation(), recording.t0);
+    }
+
+    /** Starts a study recording with the limits the study gives */
+    private void startStudyRecording(@NonNull JSONObject study) {
+        SessionReplayRecording recording = SessionReplayRecording.study(study, currentChunk != null ? currentChunk.t0 : System.currentTimeMillis(), host);
+        studyRecording = recording;
+        host.log().d("[SessionReplayController] a study recording starts, study: [" + recording.studyId + "], recording: [" + recording.id + "]");
+        recordStartOfRecording(recording);
+    }
+
+    /**
+     * Sends the last seconds of the screen as a recording, as a trigger from the settings would.
+     *
+     * @return the ID of the recording, or null when nothing is recorded now or the limit of the day is reached
+     */
+    @Nullable String sendRecording(@Nullable String reason) {
+        final String key = reason != null && !reason.isEmpty() ? reason : TRIGGER_API;
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            return trigger(TRIGGER_API, key, null);
+        }
+
+        // The recording is made on the main thread, so its ID is chosen here to hand it to the caller at once. The checks
+        // are made again there, and a recording stopped meanwhile leaves the ID unused.
+        if (!capturing.get() || !bufferWanted.get() || dayCount.madeToday() >= settings().maxPerDay) {
+            host.log().d("[SessionReplayController] no recording is made, the screen is not being kept or the daily limit is reached");
+            return null;
+        }
+
+        final String recordingId = SessionReplayRules.randomId("r");
+        handler.post(new Runnable() {
+            @Override public void run() {
+                trigger(TRIGGER_API, key, recordingId);
+            }
+        });
+        return recordingId;
+    }
+
+    /** Makes a recording of the last seconds, which goes on for a while and is then sent, under the given ID or a new one. Main thread only. */
+    @Nullable private String trigger(@NonNull String type, @Nullable String key, @Nullable String recordingId) {
+        if (!capturing.get() || !bufferWanted.get()) {
+            host.log().d("[SessionReplayController] no recording is made, the screen is not being kept, trigger: [" + type + "]");
+            return null;
+        }
+        if (!dayCount.take(settings().maxPerDay)) {
+            host.log().d("[SessionReplayController] no recording is made, the daily limit is reached, trigger: [" + type + "]");
+            return null;
+        }
+
+        seal();
+
+        long now = System.currentTimeMillis();
+        final SessionReplayRecording recording = SessionReplayRecording.triggered(recordingId != null ? recordingId : SessionReplayRules.randomId("r"), type, key, now);
+        int keptCount = keptChunks.keptCount();
+        keptChunks.open(recording, now);
+        host.log().d("[SessionReplayController] a recording was triggered, trigger: [" + type + "], recording: [" + recording.id + "], keptChunkCount: [" + keptCount + "]");
+        recordStartOfRecording(recording);
+
+        long after = Math.max(0, Math.min(settings().after, settings().maxDuration));
+        final int scheduledGeneration = generation;
+        handler.postDelayed(new Runnable() {
+            @Override public void run() {
+                if (scheduledGeneration != generation || !keptChunks.isOpen(recording)) {
+                    return;
+                }
+                seal();
+                sendTriggeredRecording(recording);
+            }
+        }, after * 1000);
+
+        return recording.id;
+    }
+
+    /** Sends a triggered recording, which is then no longer open */
+    private void sendTriggeredRecording(@NonNull SessionReplayRecording recording) {
+        keptChunks.close(recording);
+        sender.sendTriggered(recording, settings().maxBytes, SessionReplayScreen.describe(context));
+    }
+
+    // Triggers
+
+    /** Called for an event the app recorded, from any thread */
+    void onEventRecorded(@NonNull final String key, @Nullable Map<String, Object> segmentation) {
+        final Map<String, Object> values = segmentation != null ? new HashMap<>(segmentation) : null;
+        handler.post(new Runnable() {
+            @Override public void run() {
+                if (capturing.get() && settings().triggersOnEvent(key, values)) {
+                    trigger(TRIGGER_EVENT, key, null);
+                }
+            }
+        });
+    }
+
+    /** Called when the user reaches a view, from any thread */
+    void onViewStarted(@NonNull final String viewName) {
+        handler.post(new Runnable() {
+            @Override public void run() {
+                if (!capturing.get() && settings().study == null) {
+                    return;
+                }
+                // a study scoped to some screens starts when one of them is reached
+                if (studyRecording == null) {
+                    applyCaptureState();
+                }
+                if (SessionReplayRules.contains(settings().views, viewName)) {
+                    trigger(TRIGGER_VIEW, viewName, null);
+                }
+            }
+        });
+    }
+
+    /** Called for an error the running app recorded, from any thread */
+    void onErrorRecorded(final boolean isFatal) {
+        handler.post(new Runnable() {
+            @Override public void run() {
+                if (settings().triggersOnError(isFatal)) {
+                    trigger(TRIGGER_CRASH, isFatal ? "fatal" : "nonfatal", null);
+                }
+            }
+        });
+    }
+
+    // Touches
+
+    /** Follows the touches a window gets */
+    private void watchTouches(@Nullable Window window) {
+        if (!touches.watch(window, touchListener)) {
+            host.log().w("[SessionReplayController] the touches of a window can not be followed");
+        }
+    }
+
+    /** Adds a touch to the pointer track and records a tap, and starts again a study recording that ended idle */
+    private void handleTouch(@NonNull MotionEvent event, @Nullable Window window) {
+        if (studyEndedIdle) {
+            // a study recording that ended while the user was idle starts again with the next touch
+            studyEndedIdle = false;
+            applyCaptureState();
+        }
+        if (!capturing.get()) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        lastActivity = now;
+        touches.follow(event, window, context.getResources().getDisplayMetrics().density, now);
+    }
+
+    /** Records a tap as an event while a study that collects interactions is recording */
+    private void recordTap(float x, float y, @Nullable View view, long timestamp) {
+        SessionReplayRecording recording = studyRecording;
+        if (recording == null || !recording.collectsTaps()) {
+            return;
+        }
+
+        Map<String, Object> segmentation = SessionReplayTouches.tapSegmentation(x, y, SessionReplayScreen.describe(context), screens.currentViewName());
+        if (view != null) {
+            SessionReplayTouches.describeTarget(segmentation, view, settings().maskAllText, recorder);
+        }
+        host.recordEvent(EVENT_ACTION, new HashMap<>(segmentation), timestamp);
+
+        // several fast taps on one spot are reported once more, as a sign that nothing seemed to happen
+        if (touches.isRageTap(x, y, timestamp)) {
+            segmentation.put("type", "rage_click");
+            host.recordEvent(EVENT_ACTION, segmentation, timestamp);
+        }
+    }
+}

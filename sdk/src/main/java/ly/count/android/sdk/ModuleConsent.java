@@ -5,6 +5,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -30,7 +31,8 @@ public class ModuleConsent extends ModuleBase implements ConsentProvider {
         Countly.CountlyFeatureNames.clicks,
         Countly.CountlyFeatureNames.scrolls,
         Countly.CountlyFeatureNames.content,
-        Countly.CountlyFeatureNames.metrics
+        Countly.CountlyFeatureNames.metrics,
+        Countly.CountlyFeatureNames.sessionReplay
     };
 
     public enum ConsentChangeSource {ChangeConsentCall, DeviceIDChangedNotMerged}
@@ -55,6 +57,11 @@ public class ModuleConsent extends ModuleBase implements ConsentProvider {
         //initialize all features to "false"
         for (String featureName : validFeatureNames) {
             featureConsentValues.put(featureName, false);
+        }
+
+        //Session Replay's consent is given in the init config also when consent is not required
+        if (!resolvedRequiresConsent && (config.enableAllConsents || (config.enabledFeatureNames != null && Arrays.asList(config.enabledFeatureNames).contains(Countly.CountlyFeatureNames.sessionReplay)))) {
+            featureConsentValues.put(Countly.CountlyFeatureNames.sessionReplay, true);
         }
 
         //react to given consent during init
@@ -90,6 +97,10 @@ public class ModuleConsent extends ModuleBase implements ConsentProvider {
     /** Reads the consent without logging, see {@link ConsentProvider#getConsentSilently(String)}. */
     @Override
     public boolean getConsentSilently(@NonNull final String featureName) {
+        if (Countly.CountlyFeatureNames.sessionReplay.equals(featureName)) {
+            // never implied: Session Replay records only after its own consent, also when consent is not required
+            return getConsentTrue(featureName);
+        }
         return !requiresConsent || getConsentTrue(featureName);
     }
 
@@ -234,7 +245,8 @@ public class ModuleConsent extends ModuleBase implements ConsentProvider {
     void setConsentInternal(@Nullable final String[] featureNames, final boolean isConsentGiven, final ConsentChangeSource changeSource) {
         L.d("[ModuleConsent] setConsentInternal, featureNames: [" + Arrays.toString(featureNames) + "] to value: [" + isConsentGiven + "], changeSource: [" + changeSource + "]");
         if (!requiresConsent) {
-            L.i("[ModuleConsent] setConsentInternal, Consent is not required, ignoring the call");
+            setSessionReplayConsentNotRequired(featureNames, isConsentGiven, changeSource);
+            L.i("[ModuleConsent] setConsentInternal, Consent is not required, ignoring the call for the other features");
             return;
         }
 
@@ -290,6 +302,43 @@ public class ModuleConsent extends ModuleBase implements ConsentProvider {
     }
 
     /**
+     * Gives or withdraws Session Replay's consent while consent is not required, as it is never implied, and tells the
+     * server its new value
+     *
+     * @param featureNames the features the call names; nothing happens unless they name Session Replay
+     * @param isConsentGiven true to give the consent
+     * @param changeSource why the consent changes; a new device ID without a merge sends nothing
+     */
+    private void setSessionReplayConsentNotRequired(@Nullable final String[] featureNames, final boolean isConsentGiven, final ConsentChangeSource changeSource) {
+        String sessionReplay = Countly.CountlyFeatureNames.sessionReplay;
+        if (featureNames == null || !Arrays.asList(featureNames).contains(sessionReplay) || getConsentTrue(sessionReplay) == isConsentGiven) {
+            return;
+        }
+
+        L.d("[ModuleConsent] setSessionReplayConsentNotRequired, consent is not required, setting the Session Replay consent to: [" + isConsentGiven + "]");
+        List<String> delta = Collections.singletonList(sessionReplay);
+        for (ModuleBase module : _cly.modules) {
+            module.consentWillChange(delta, isConsentGiven);
+        }
+        featureConsentValues.put(sessionReplay, isConsentGiven);
+        for (ModuleBase module : _cly.modules) {
+            module.onConsentChanged(delta, isConsentGiven, changeSource);
+        }
+        if (isConsentGiven || !changeSource.equals(ConsentChangeSource.DeviceIDChangedNotMerged)) {
+            requestQueueProvider.sendConsentChanges(sessionReplayConsentState());
+        }
+    }
+
+    /**
+     * Session Replay's consent alone, as it is sent while consent is not required
+     *
+     * @return the consent state in json format
+     */
+    private @NonNull String sessionReplayConsentState() {
+        return "{\"" + Countly.CountlyFeatureNames.sessionReplay + "\":" + getConsentTrue(Countly.CountlyFeatureNames.sessionReplay) + "}";
+    }
+
+    /**
      * Remove the consent of a feature
      *
      * @param featureNames the names of features for which consent should be removed
@@ -324,10 +373,16 @@ public class ModuleConsent extends ModuleBase implements ConsentProvider {
             if (L.logEnabled()) {
                 checkAllConsentInternal();
             }
-        } else if (!config.disableStoringDefaultPushConsent) {
-            //if consent is not required, we need to make sure that the push consent is set to true
-            //so that the "getConsentPushNoInit" returns true
-            doPushConsentSpecialAction(true);
+        } else {
+            if (!config.disableStoringDefaultPushConsent) {
+                //if consent is not required, we need to make sure that the push consent is set to true
+                //so that the "getConsentPushNoInit" returns true
+                doPushConsentSpecialAction(true);
+            }
+            if (getConsentTrue(Countly.CountlyFeatureNames.sessionReplay)) {
+                L.d("[ModuleConsent] initFinished, consent is not required, sending the Session Replay consent given in the init config");
+                requestQueueProvider.sendConsentChanges(sessionReplayConsentState());
+            }
         }
     }
 
