@@ -142,22 +142,15 @@ final class ComposeContentReader implements ContentReader {
      * @return the node to place what is inside it under: its own, or the parent when it shows nothing itself
      */
     private int addControl(int key, @NonNull SemanticsConfiguration config, int parent, @NonNull RectF bounds, boolean leaf, @NonNull ContentScene scene) {
-        SemanticsProperties properties = SemanticsProperties.INSTANCE;
-        ToggleableState toggle = valueOf(config, properties.getToggleableState());
-        Boolean selected = valueOf(config, properties.getSelected());
-        if (leaf && (toggle != null || selected != null)) {
-            boolean on = toggle != null ? ToggleableState.On.equals(toggle) : selected;
-            // a radio button is selected, a switch is wider than high, a checkbox is neither
-            boolean round = toggle == null || bounds.width() > bounds.height() * SWITCH_SHAPE;
-            added++;
-            scene.addToggle(key, parent, bounds, on, round);
+        if (leaf && addToggle(key, config, parent, bounds, scene)) {
             return parent;
         }
+        SemanticsProperties properties = SemanticsProperties.INSTANCE;
         if (TAB_ROLE.equals(String.valueOf(valueOf(config, properties.getRole())))) {
             // a tab fills its part of a bar and has no outline of its own; it adds nothing that is drawn
             return scene.addContainer(key, parent, bounds, false);
         }
-        if (toggle != null || config.contains(SemanticsActions.INSTANCE.getOnClick())) {
+        if (config.contains(properties.getToggleableState()) || config.contains(SemanticsActions.INSTANCE.getOnClick())) {
             added++;
             return scene.addButton(key, parent, bounds);
         }
@@ -170,6 +163,26 @@ final class ComposeContentReader implements ContentReader {
             scene.addImage(key, parent, bounds);
         }
         return parent;
+    }
+
+    /**
+     * Adds a node that can be on or off, such as a checkbox, a switch or a radio button.
+     *
+     * @return false when the node is not such a control
+     */
+    private boolean addToggle(int key, @NonNull SemanticsConfiguration config, int parent, @NonNull RectF bounds, @NonNull ContentScene scene) {
+        SemanticsProperties properties = SemanticsProperties.INSTANCE;
+        ToggleableState toggle = valueOf(config, properties.getToggleableState());
+        Boolean selected = valueOf(config, properties.getSelected());
+        if (toggle == null && selected == null) {
+            return false;
+        }
+        boolean on = toggle != null ? ToggleableState.On.equals(toggle) : selected;
+        // a radio button is selected, a switch is wider than high, a checkbox is neither
+        boolean round = toggle == null || bounds.width() > bounds.height() * SWITCH_SHAPE;
+        added++;
+        scene.addToggle(key, parent, bounds, on, round);
+        return true;
     }
 
     /** A property's value, or null when the node does not have it */
