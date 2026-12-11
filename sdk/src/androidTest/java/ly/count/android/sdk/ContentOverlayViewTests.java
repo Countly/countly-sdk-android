@@ -1906,6 +1906,20 @@ public class ContentOverlayViewTests {
         });
     }
 
+    /**
+     * Waits until the overlay window covers an area. The page is told the area in whole dp, rounded, so the
+     * window it asks for may end up to one pixel past the area's edge.
+     * @param width the area's width in pixels
+     * @param height the area's height in pixels
+     * @return true when the window covered the area, by at most one pixel more each way, within three seconds
+     */
+    private boolean waitForOverlayCovering(int width, int height) {
+        return waitOnMain(3_000, () -> {
+            WindowManager.LayoutParams params = (WindowManager.LayoutParams) overlay.getLayoutParams();
+            return params.width >= width && params.width <= width + 1 && params.height >= height && params.height <= height + 1;
+        });
+    }
+
     /** A condition checked on the main thread. */
     @FunctionalInterface
     interface MainCondition {
@@ -1959,9 +1973,10 @@ public class ContentOverlayViewTests {
 
                 int heightDp = Integer.parseInt(told.substring(told.indexOf('x') + 1));
                 answerResize(widthDp, heightDp);
-                float density = host.getResources().getDisplayMetrics().density;
-                String expected = (int) Math.ceil(widthDp * density) + "x" + (int) Math.ceil(heightDp * density);
-                Assert.assertTrue("the overlay size after the answer is " + overlayWindowSize() + ", expected " + expected, waitForOverlaySize(expected));
+                AtomicReference<DisplayMetrics> area = new AtomicReference<>();
+                InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> area.set(UtilsDevice.getDisplayMetrics(host)));
+                Assert.assertTrue("the overlay size after the answer is " + overlayWindowSize() + ", expected it to cover the reported area "
+                    + area.get().widthPixels + "x" + area.get().heightPixels, waitForOverlayCovering(area.get().widthPixels, area.get().heightPixels));
             } finally {
                 shell("wm size reset");
                 awaitHostSettled(host, Configuration.ORIENTATION_PORTRAIT);
