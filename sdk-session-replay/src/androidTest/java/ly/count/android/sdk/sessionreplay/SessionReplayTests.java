@@ -586,7 +586,7 @@ public class SessionReplayTests {
 
         // a view added over the others is drawn last, which a change says by itself
         callOnMain(() -> {
-            screen.addView(box(context, Color.BLUE, 0, 700, 400, 40));
+            screen.addView(box(context, Color.BLUE, 0, 400, 400, 40));
             layOut(screen);
             return null;
         });
@@ -611,7 +611,7 @@ public class SessionReplayTests {
 
         // a view added under views it does not overlap changes nothing that is seen
         callOnMain(() -> {
-            screen.addView(box(context, Color.GRAY, 0, 760, 400, 40), 0);
+            screen.addView(box(context, Color.GRAY, 0, 460, 400, 40), 0);
             layOut(screen);
             return null;
         });
