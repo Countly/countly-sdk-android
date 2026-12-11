@@ -26,7 +26,9 @@ public class ConfigAgents {
     /**
      * Makes the SDK queue and send nothing while the app is driven by software or an AI agent, as far as the SDK can
      * tell: on a test device, after a touch that software injected, or once the app gave its own verdict with
-     * "setAgent". The SDK behavior settings fetch still goes out. Off by default.
+     * "setAgent". What keeps the server's records right still goes out: a change or merge of the device ID, a consent
+     * change, and the duration and end of a session that started before, as well as the SDK behavior settings fetch.
+     * Requests queued before are still sent. Off by default.
      *
      * @param enabled true to send nothing from such use
      * @return Returns the same config object for convenient linking

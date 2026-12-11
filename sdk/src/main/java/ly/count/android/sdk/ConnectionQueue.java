@@ -267,7 +267,7 @@ class ConnectionQueue implements RequestQueueProvider {
 
         cly.isBeginSessionSent = true;
 
-        addRequestToQueue(data, false, null);
+        addRequestToQueue(data, false, null, ModuleAgents.RequestKind.SESSION_BEGIN);
         tick();
     }
 
@@ -345,7 +345,7 @@ class ConnectionQueue implements RequestQueueProvider {
             String data = prepareCommonRequestData();
             data += "&session_duration=" + duration;
 
-            addRequestToQueue(data, false, null);
+            addRequestToQueue(data, false, null, ModuleAgents.RequestKind.SESSION_UPDATE);
             tick();
         }
     }
@@ -360,7 +360,7 @@ class ConnectionQueue implements RequestQueueProvider {
 
         data += "&old_device_id=" + UtilsNetworking.urlEncodeString(oldDeviceId);
 
-        addRequestToQueue(data, false, null);
+        addRequestToQueue(data, false, null, ModuleAgents.RequestKind.IDENTITY_OR_CONSENT);
         tick();
     }
 
@@ -430,7 +430,7 @@ class ConnectionQueue implements RequestQueueProvider {
             data += "&session_duration=" + duration;
         }
 
-        addRequestToQueue(data, false, null);
+        addRequestToQueue(data, false, null, ModuleAgents.RequestKind.SESSION_END);
         tick();
     }
 
@@ -704,7 +704,7 @@ class ConnectionQueue implements RequestQueueProvider {
         final String data = prepareCommonRequestData()
             + "&consent=" + UtilsNetworking.urlEncodeString(formattedConsentChanges);
 
-        addRequestToQueue(data, false, null);
+        addRequestToQueue(data, false, null, ModuleAgents.RequestKind.IDENTITY_OR_CONSENT);
 
         tick();
     }
@@ -1142,9 +1142,10 @@ class ConnectionQueue implements RequestQueueProvider {
     /**
      * Adds a request to the queue with an optional callback.
      * <p>
-     * The request gets the "_agent" metric when the agents module has something to report, and is not queued at all
-     * while agents are ignored and the app shows that software or an AI agent drives it; a callback then hears of it as
-     * a failed request.
+     * The request gets the "_agent" metric when the agents module has something to report. While agents are ignored
+     * and the app shows that software or an AI agent drives it, only the requests the agents module admits are queued,
+     * see {@link ModuleAgents#admitsRequest(ModuleAgents.RequestKind)}; a callback hears of a dropped one as a failed
+     * request.
      * <p>
      * When a callback is provided:
      * - A unique UUID is generated and stored with the callback in internalRequestCallbacks
@@ -1156,10 +1157,22 @@ class ConnectionQueue implements RequestQueueProvider {
      * @param callback Optional callback to be notified when the request completes. May be null.
      */
     void addRequestToQueue(final @NonNull String requestData, final boolean writeInSync, InternalRequestCallback callback) {
+        addRequestToQueue(requestData, writeInSync, callback, ModuleAgents.RequestKind.OTHER);
+    }
+
+    /**
+     * Adds a request to the queue, see {@link #addRequestToQueue(String, boolean, InternalRequestCallback)}
+     *
+     * @param requestData The request data to queue
+     * @param writeInSync Whether to write synchronously (used for crash reports)
+     * @param callback Optional callback to be notified when the request completes. May be null.
+     * @param kind what the request does, which decides whether it is kept while agents are ignored
+     */
+    void addRequestToQueue(final @NonNull String requestData, final boolean writeInSync, InternalRequestCallback callback, @NonNull ModuleAgents.RequestKind kind) {
         String data = requestData;
         ModuleAgents agents = cly != null ? cly.moduleAgents : null;
         if (agents != null) {
-            if (agents.ignoresRequests()) {
+            if (!agents.admitsRequest(kind)) {
                 L.d("[ConnectionQueue] addRequestToQueue, software or an AI agent drives the app and agents are ignored, the request is not queued");
                 if (callback != null) {
                     callback.onRequestCompleted("Requests are not sent while agents are ignored", false);

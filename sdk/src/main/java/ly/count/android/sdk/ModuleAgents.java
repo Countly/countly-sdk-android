@@ -35,6 +35,20 @@ public class ModuleAgents extends ModuleBase {
     /** Android 12, from which the platform gives every injected event the device id -1 */
     static final int INJECTED_DEVICE_ID_MIN_API = 31;
 
+    /** What a queued request does, which decides whether it is kept while agents are ignored */
+    enum RequestKind {
+        /** Starts a session */
+        SESSION_BEGIN,
+        /** Reports the duration of a running session */
+        SESSION_UPDATE,
+        /** Ends a session */
+        SESSION_END,
+        /** Changes or merges the device ID, or changes consent */
+        IDENTITY_OR_CONSENT,
+        /** Anything else */
+        OTHER
+    }
+
     /** What the device says about being a test device; replaced in tests */
     interface TestDeviceProbe {
         /**
@@ -76,6 +90,7 @@ public class ModuleAgents extends ModuleBase {
     final AtomicBoolean inputWatchAllowed = new AtomicBoolean(false);
     private final AtomicBoolean halted = new AtomicBoolean(false);
     private final List<WeakReference<Window>> watchedWindows = new CopyOnWriteArrayList<>();
+    private final AtomicBoolean sessionOpenOnServer = new AtomicBoolean(false);
     private final AtomicReference<WeakReference<Activity>> resumedActivity = new AtomicReference<>(null);
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     final WindowTouchCallback.TouchListener touchListener = new WindowTouchCallback.TouchListener() {
@@ -161,6 +176,31 @@ public class ModuleAgents extends ModuleBase {
      */
     boolean ignoresRequests() {
         return !halted.get() && configProvider.getIgnoreAgentsEnabled() && (testDevice || injectedTouch.get() || label.get() != null);
+    }
+
+    /**
+     * Decides whether a request is queued. While agents are ignored, only the requests that keep the server's records
+     * right are: a change or merge of the device ID, a consent change, and the duration and end of a session whose
+     * start was queued. A session that starts while agents are ignored is not queued, nor anything that follows it.
+     *
+     * @param kind what the request does
+     * @return true to queue it
+     */
+    boolean admitsRequest(@NonNull RequestKind kind) {
+        boolean ignoring = ignoresRequests();
+        switch (kind) {
+            case SESSION_BEGIN:
+                sessionOpenOnServer.set(!ignoring);
+                return !ignoring;
+            case SESSION_UPDATE:
+                return !ignoring || sessionOpenOnServer.get();
+            case SESSION_END:
+                return sessionOpenOnServer.getAndSet(false) || !ignoring;
+            case IDENTITY_OR_CONSENT:
+                return true;
+            default:
+                return !ignoring;
+        }
     }
 
     /**

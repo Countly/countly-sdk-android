@@ -843,6 +843,66 @@ public class ModuleAgentsTests {
     }
 
     /**
+     * The queued requests that have the given parameter
+     *
+     * @param param a parameter, such as "events"
+     * @return those requests, in queue order
+     */
+    private static List<Map<String, String>> requestsWith(@NonNull String param) {
+        List<Map<String, String>> found = new ArrayList<>();
+        for (Map<String, String> request : TestUtils.getCurrentRQ()) {
+            if (request.containsKey(param)) {
+                found.add(request);
+            }
+        }
+        return found;
+    }
+
+    /**
+     * A visit that the app labels midway, with agents ignored: the device ID merge, the consent change and the end of
+     * the session that started before are still queued, anything else is not
+     */
+    @Test
+    public void ignoreAgents_flaggedMidVisit_keepsIdentityConsentAndSessionEnd() {
+        CountlyConfig config = config();
+        config.agents.setIgnoreAgents(true);
+        config.setRequiresConsent(true).giveAllConsents();
+        Countly countly = new Countly().init(config);
+        countly.sessions().beginSession();
+        Assert.assertEquals(1, requestsWith("begin_session").size());
+        int consentRequests = requestsWith("consent").size();
+
+        countly.agents().setAgent("agent");
+        countly.deviceId().changeWithMerge("android_agent_merged");
+        countly.consent().removeConsent(new String[] { Countly.CountlyFeatureNames.attribution });
+        countly.events().recordEvent("dropped_event");
+        countly.moduleRequestQueue.sendEventsIfNeeded(true);
+        countly.sessions().endSession();
+
+        Assert.assertEquals(1, requestsWith("old_device_id").size());
+        Assert.assertEquals(consentRequests + 1, requestsWith("consent").size());
+        Assert.assertEquals(1, requestsWith("end_session").size());
+        for (Map<String, String> events : requestsWith("events")) {
+            Assert.assertFalse(events.get("events").contains("dropped_event"));
+        }
+    }
+
+    /**
+     * With agents ignored on a test device, a session never reaches the queue, so neither does its end
+     */
+    @Test
+    public void ignoreAgents_sessionStartedWhileIgnored_endNotQueued() {
+        CountlyConfig config = config();
+        config.agentTestDeviceProbe = probe(true, false, false);
+        config.agents.setIgnoreAgents(true);
+        Countly countly = new Countly().init(config);
+        countly.sessions().beginSession();
+        countly.sessions().endSession();
+
+        Assert.assertEquals(0, TestUtils.getCurrentRQ().length);
+    }
+
+    /**
      * The metric is put into a request's metrics wherever the parameter is, and a request whose metrics can not be read
      * is left as it was
      */
