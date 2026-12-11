@@ -7,7 +7,7 @@ import androidx.annotation.Nullable;
 
 /** The one thread small copies of the screen are read on, so that the main thread never waits for one */
 final class SessionReplayCopyThread {
-    @Nullable private static Handler handler;
+    @Nullable private static Handler copyHandler;
 
     /** Holds only static methods */
     private SessionReplayCopyThread() {
@@ -15,11 +15,11 @@ final class SessionReplayCopyThread {
 
     /** The handler of the thread, which starts at the first copy */
     @NonNull static synchronized Handler handler() {
-        if (handler == null) {
+        if (copyHandler == null) {
             HandlerThread thread = new HandlerThread("CountlySessionReplayCopy");
             thread.start();
-            handler = new Handler(thread.getLooper());
+            copyHandler = new Handler(thread.getLooper());
         }
-        return handler;
+        return copyHandler;
     }
 }
