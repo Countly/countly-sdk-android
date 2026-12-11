@@ -204,6 +204,33 @@ public class ModuleAgents extends ModuleBase {
     }
 
     /**
+     * Moves the recorded events into a request before what the requests carry changes, so that each event goes out, or
+     * is dropped while agents are ignored, by the state in which it was recorded
+     */
+    private void flushEventsBeforeChange() {
+        ModuleRequestQueue requestQueue = _cly.moduleRequestQueue;
+        if (requestQueue != null) {
+            requestQueue.sendEventsIfNeeded(true);
+        }
+    }
+
+    /**
+     * Withdraws an injected touch that was seen, after sending the events recorded while it counted
+     *
+     * @param reason why it no longer counts, for the log
+     */
+    private void clearInjectedTouch(@NonNull String reason) {
+        synchronized (_cly) {
+            if (!injectedTouch.get()) {
+                return;
+            }
+            flushEventsBeforeChange();
+            injectedTouch.set(false);
+        }
+        L.d("[ModuleAgents] clearInjectedTouch, the injected touch no longer counts, " + reason);
+    }
+
+    /**
      * Gives a request the "_agent" metric when it has to carry one: added to its "metrics" parameter, or as a new
      * "metrics" parameter when it has none.
      *
@@ -259,9 +286,17 @@ public class ModuleAgents extends ModuleBase {
         if (!inputWatchAllowed.get() || event.getActionMasked() != MotionEvent.ACTION_DOWN || event.getDeviceId() >= 0 || (event.getFlags() & FLAG_IS_ACCESSIBILITY_EVENT) != 0) {
             return;
         }
-        if (injectedTouch.compareAndSet(false, true)) {
-            L.d("[ModuleAgents] onTouchEvent, a touch was injected by software, the requests of this visit carry [" + TOKEN_INJECTED_TOUCH + "]");
+        if (injectedTouch.get()) {
+            return;
         }
+        synchronized (_cly) {
+            if (injectedTouch.get()) {
+                return;
+            }
+            flushEventsBeforeChange();
+            injectedTouch.set(true);
+        }
+        L.d("[ModuleAgents] onTouchEvent, a touch was injected by software, the requests of this visit carry [" + TOKEN_INJECTED_TOUCH + "]");
     }
 
     /**
@@ -287,7 +322,7 @@ public class ModuleAgents extends ModuleBase {
         if (!allowed) {
             L.d("[ModuleAgents] updateInputWatch, the touches are no longer watched");
             unwatchAllWindows();
-            injectedTouch.set(false);
+            clearInjectedTouch("the touches are no longer watched");
             return;
         }
         L.d("[ModuleAgents] updateInputWatch, the touches are watched");
@@ -358,6 +393,9 @@ public class ModuleAgents extends ModuleBase {
      */
     void setAgentInternal(@Nullable String newLabel) {
         if (newLabel == null) {
+            if (label.get() != null) {
+                flushEventsBeforeChange();
+            }
             label.set(null);
             L.i("[ModuleAgents] setAgentInternal, cleared the app's agent label");
             return;
@@ -383,6 +421,9 @@ public class ModuleAgents extends ModuleBase {
             return;
         }
         String cut = UtilsInternalLimits.truncateValueSize(trimmed, _cly.sdkInternalLimits_.maxValueSize, L, "[ModuleAgents] setAgentInternal");
+        if (!cut.equals(label.get())) {
+            flushEventsBeforeChange();
+        }
         label.set(cut);
         L.i("[ModuleAgents] setAgentInternal, the app labels its use as an agent's, [" + cut + "]");
         if (configProvider.getIgnoreAgentsEnabled()) {
@@ -412,8 +453,8 @@ public class ModuleAgents extends ModuleBase {
 
     @Override
     void onActivityStopped(int updatedActivityCount) {
-        if (updatedActivityCount <= 0 && injectedTouch.compareAndSet(true, false)) {
-            L.d("[ModuleAgents] onActivityStopped, the app went to the background, the injected touch no longer counts");
+        if (updatedActivityCount <= 0) {
+            clearInjectedTouch("the app went to the background");
         }
     }
 
@@ -452,7 +493,8 @@ public class ModuleAgents extends ModuleBase {
         /**
          * Reports the app's own verdict that an AI agent drives it, such as the name of the agent or its operator. The
          * requests that follow carry it in the "_agent" metric after "d:", so that the server counts this use as an
-         * agent's. Commas and control characters become spaces, and the label is cut to the value size limit.
+         * agent's. Commas and control characters become spaces, and the label is cut to the value size limit. The events
+         * recorded before the call go out with the label that held when they were recorded.
          *
          * @param label the agent or its operator, such as "shopping-agent"; null clears it
          */

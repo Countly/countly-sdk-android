@@ -48,6 +48,7 @@ public class ModuleAgentsTests {
         TestUtils.getCountlyStore().clear();
         Countly.sharedInstance().halt();
         irg = new CapturingIRG(null);
+        waitForNoStartedActivity();
     }
 
     @After
@@ -574,19 +575,21 @@ public class ModuleAgentsTests {
         config.agents.setIgnoreAgents(true);
         Countly countly = new Countly().init(config);
         countly.sessions().beginSession();
-        Assert.assertEquals(1, TestUtils.getCurrentRQ().length);
+        Assert.assertEquals(1, requestsWith("begin_session").size());
 
         countly.agents().setAgent("agent");
         countly.events().recordEvent("dropped");
         countly.moduleRequestQueue.sendEventsIfNeeded(true);
-        Assert.assertEquals(1, TestUtils.getCurrentRQ().length);
+        for (Map<String, String> events : requestsWith("events")) {
+            Assert.assertFalse(events.get("events").contains("\"dropped\""));
+        }
 
         countly.agents().setAgent(null);
         countly.events().recordEvent("kept");
         countly.moduleRequestQueue.sendEventsIfNeeded(true);
-        Map<String, String>[] rq = TestUtils.getCurrentRQ();
-        Assert.assertEquals(2, rq.length);
-        Assert.assertTrue(rq[1].get("events").contains("kept"));
+        List<Map<String, String>> events = requestsWith("events");
+        Assert.assertTrue(events.get(events.size() - 1).get("events").contains("\"kept\""));
+        Assert.assertEquals(1, requestsWith("begin_session").size());
     }
 
     /**
@@ -859,6 +862,25 @@ public class ModuleAgentsTests {
     }
 
     /**
+     * The "_agent" metric of the queued events request that holds the given event
+     *
+     * @param eventKey the event's key
+     * @return the metric, null when that request has none
+     * @throws JSONException when the metrics are not JSON
+     */
+    @Nullable
+    private static String agentOfEvent(@NonNull String eventKey) throws JSONException {
+        for (Map<String, String> request : requestsWith("events")) {
+            if (request.get("events").contains("\"" + eventKey + "\"")) {
+                String metrics = request.get("metrics");
+                return metrics == null ? null : new JSONObject(metrics).optString(ModuleAgents.METRIC_KEY, null);
+            }
+        }
+        Assert.fail("no queued request holds the event [" + eventKey + "]");
+        return null;
+    }
+
+    /**
      * A visit that the app labels midway, with agents ignored: the device ID merge, the consent change and the end of
      * the session that started before are still queued, anything else is not
      */
@@ -900,6 +922,117 @@ public class ModuleAgentsTests {
         countly.sessions().endSession();
 
         Assert.assertEquals(0, TestUtils.getCurrentRQ().length);
+    }
+
+    /**
+     * With agents ignored, a person's events recorded before the app's label still go out, the agent's after it do not
+     */
+    @Test
+    public void ignoreAgents_eventsBeforeLabel_stillSent() {
+        CountlyConfig config = config();
+        config.agents.setIgnoreAgents(true);
+        Countly countly = new Countly().init(config);
+        countly.events().recordEvent("person_event");
+        countly.agents().setAgent("agent");
+        countly.events().recordEvent("agent_event");
+        countly.moduleRequestQueue.sendEventsIfNeeded(true);
+
+        List<Map<String, String>> events = requestsWith("events");
+        Assert.assertEquals(1, events.size());
+        Assert.assertTrue(events.get(0).get("events").contains("person_event"));
+        Assert.assertFalse(events.get(0).get("events").contains("agent_event"));
+    }
+
+    /**
+     * Events recorded while the app's label held go out with it, also when they are sent after the label is cleared
+     */
+    @Test
+    public void eventsBeforeLabelCleared_carryTheLabel() throws JSONException {
+        Countly countly = new Countly().init(config());
+        countly.agents().setAgent("agent");
+        countly.events().recordEvent("agent_event");
+        countly.agents().setAgent(null);
+        countly.events().recordEvent("person_event");
+        countly.moduleRequestQueue.sendEventsIfNeeded(true);
+
+        Assert.assertEquals("d:agent", agentOfEvent("agent_event"));
+        Assert.assertNull(agentOfEvent("person_event"));
+    }
+
+    /**
+     * With agents ignored, the agent's events recorded before the label is cleared are dropped, the person's after it go
+     * out
+     */
+    @Test
+    public void ignoreAgents_eventsBeforeLabelCleared_dropped() {
+        CountlyConfig config = config();
+        config.agents.setIgnoreAgents(true);
+        Countly countly = new Countly().init(config);
+        countly.agents().setAgent("agent");
+        countly.events().recordEvent("agent_event");
+        countly.agents().setAgent(null);
+        countly.events().recordEvent("person_event");
+        countly.moduleRequestQueue.sendEventsIfNeeded(true);
+
+        List<Map<String, String>> events = requestsWith("events");
+        Assert.assertEquals(1, events.size());
+        Assert.assertTrue(events.get(0).get("events").contains("person_event"));
+        Assert.assertFalse(events.get(0).get("events").contains("agent_event"));
+    }
+
+    /**
+     * Events recorded before an injected touch go out without "ij", the ones after it with it
+     */
+    @Test
+    public void inputWatch_eventsBeforeInjectedTouch_noIj() throws JSONException {
+        Assume.assumeTrue(Build.VERSION.SDK_INT >= ModuleAgents.INJECTED_DEVICE_ID_MIN_API);
+        CountlyConfig config = config();
+        config.agents.setAgentBehavior(true);
+        Countly countly = new Countly().init(config);
+        TouchActivity activity = launchActivity();
+        countly.events().recordEvent("person_event");
+        instrumentationTap(activity);
+        countly.events().recordEvent("agent_event");
+        countly.moduleRequestQueue.sendEventsIfNeeded(true);
+
+        Assert.assertNull(agentOfEvent("person_event"));
+        Assert.assertEquals("ij", agentOfEvent("agent_event"));
+    }
+
+    /**
+     * Events recorded during a visit with an injected touch go out with "ij", also when they are sent after the app
+     * went to the background
+     */
+    @Test
+    public void inputWatch_eventsOfTheVisit_keepIj() throws JSONException {
+        Assume.assumeTrue(Build.VERSION.SDK_INT >= ModuleAgents.INJECTED_DEVICE_ID_MIN_API);
+        CountlyConfig config = config();
+        config.agents.setAgentBehavior(true);
+        Countly countly = new Countly().init(config);
+        TouchActivity activity = launchActivity();
+        instrumentationTap(activity);
+        countly.events().recordEvent("agent_event");
+
+        scenario.close();
+        scenario = null;
+        waitForNoStartedActivity();
+        Assert.assertFalse(countly.moduleAgents.injectedTouch.get());
+        countly.moduleRequestQueue.sendEventsIfNeeded(true);
+
+        Assert.assertEquals("ij", agentOfEvent("agent_event"));
+    }
+
+    /**
+     * Waits until no activity of the test process is started any more, as the test runner starts one of its own when an
+     * activity scenario closes
+     */
+    private static void waitForNoStartedActivity() {
+        long until = SystemClock.uptimeMillis() + 5000;
+        while (CountlyLifecycleDispatcher.getInstance().getStartedActivityCount() > 0 && SystemClock.uptimeMillis() < until) {
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+            SystemClock.sleep(50);
+        }
+        Assert.assertEquals("the test runner's own activity is still started", 0, CountlyLifecycleDispatcher.getInstance().getStartedActivityCount());
     }
 
     /**
