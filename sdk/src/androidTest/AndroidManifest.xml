@@ -24,6 +24,9 @@
         android:name="ly.count.android.sdk.ContentOverlayViewTests$RotatingTestActivity"
         android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize"
         android:exported="false"/>
+    <activity
+        android:name="ly.count.android.sdk.StarRatingDialogSystemBarsTests$HostActivity"
+        android:exported="false"/>
     <uses-library android:name="android.test.runner"/>
   </application>
 
