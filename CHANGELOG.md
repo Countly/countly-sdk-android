@@ -1,4 +1,13 @@
 ## XX.XX.XX
+* Added an opt-in module for OpenTelemetry traces, metrics and logs, `ly.count.android:sdk-otel`. Nothing changes for an app that does not add it. (Experimental!)
+  * "CountlyOtel.init(CountlyOtelConfig)" starts it, and "startSpan", "recordMetric", "emitLog" and "reportTrace" of "CountlyOtel" record with it.
+  * It sends to the Countly server, or to another OTLP/HTTP address set with "setEndpoint(String)".
+  * It needs the "apm" consent when consent is required. Removing the consent drops what was not sent yet.
+  * "setAutoInstrument(true)" records screen changes, uncaught exceptions, and memory, CPU, storage and battery metrics. It is off by default.
+  * "CountlyOtelInterceptor" records the requests of the OkHttpClient it is added to. Requests made with HttpURLConnection are not traced automatically.
+  * It declares OpenTelemetry 1.55.0, which Android Gradle Plugin 7.4 can build. With 8.1 or later, an app can raise it: `implementation 'io.opentelemetry:opentelemetry-sdk:1.69.0'`.
+  * An app with a `minSdk` below 26 has to enable core library desugaring to use it. Without desugaring, telemetry logs an error and stays off on Android versions below 8.0.
+
 * Mitigated an issue where full screen content and feedback widgets were shifted toward the display cutout, or pushed against it, on devices with a cutout on the left or top of the screen.
 * Mitigated an issue where content and feedback widgets could leave a thin strip uncovered at the right or bottom edge of the screen, or of the safe area when they are shown in the safe area.
 * Mitigated an issue where the star rating dialog brought back the status and navigation bars when shown over a full screen activity. The dialog now keeps hidden the bars the activity hides.

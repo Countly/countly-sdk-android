@@ -6,7 +6,7 @@ pluginManagement {
   }
 }
 
-include ':app', ':sdk', ':sdk-native', ':app-native', ':upload-plugin'
+include ':app', ':sdk', ':sdk-native', ':sdk-otel', ':app-native', ':upload-plugin'
 include ':app-kotlin'
 include ':app-benchmark'
 include ':sdk-benchmark'

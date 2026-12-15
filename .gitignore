@@ -50,3 +50,6 @@ resolved-dependencies.txt
 
 # Release consumer project build output
 .github/release/consumers/**/build/
+
+# Build output of the OpenTelemetry module
+sdk-otel/build/
