@@ -76,6 +76,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: ./gradlew sdk-native:build
 
+      - name: Build and Test the OpenTelemetry Module
+        if: ${{ !cancelled() }}
+        run: ./gradlew sdk-otel:build
+
       - name: Build and Test the Symbol Upload Plugin
         if: ${{ !cancelled() }}
         run: ./gradlew upload-plugin:build
@@ -91,6 +95,7 @@ jobs:
           name: unit-test-results-modules
           path: |
             sdk-native/build/test-results/
+            sdk-otel/build/test-results/
             upload-plugin/build/test-results/
           if-no-files-found: ignore
 
@@ -173,14 +178,18 @@ jobs:
           # boots from the cached snapshot and leaves it unchanged
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -no-audio -no-boot-anim -camera-back none
           disable-animations: true
-          script: ./gradlew sdk:connectedAndroidTest -Pandroid.testInstrumentationRunnerArguments.numShards=$SHARDS -Pandroid.testInstrumentationRunnerArguments.shardIndex=$SHARD_INDEX -Pandroid.testInstrumentationRunnerArguments.listener=ly.count.android.sdk.StrictModeAuditListener
+          script: |
+            ./gradlew sdk:connectedAndroidTest -Pandroid.testInstrumentationRunnerArguments.numShards=$SHARDS -Pandroid.testInstrumentationRunnerArguments.shardIndex=$SHARD_INDEX -Pandroid.testInstrumentationRunnerArguments.listener=ly.count.android.sdk.StrictModeAuditListener
+            ./gradlew sdk-otel:connectedAndroidTest -Pandroid.testInstrumentationRunnerArguments.numShards=$SHARDS -Pandroid.testInstrumentationRunnerArguments.shardIndex=$SHARD_INDEX
 
       - name: Upload the test results
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: unit-test-results-shard-${{ matrix.shard }}
-          path: sdk/build/outputs/androidTest-results/
+          path: |
+            sdk/build/outputs/androidTest-results/
+            sdk-otel/build/outputs/androidTest-results/
           if-no-files-found: ignore
 
       - name: Upload the coverage data

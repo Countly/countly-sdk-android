@@ -3,6 +3,8 @@
 exclude_paths:
   - "sdk/src/androidTest/**"
   - "sdk-native/src/test/**"
+  - "sdk-otel/src/test/**"
+  - "sdk-otel/src/androidTest/**"
   - "upload-plugin/src/test/**"
   - "app/**"
   - "app-kotlin/**"

@@ -2,7 +2,7 @@
   "repository": "Countly/countly-sdk-android",
   "publicBaseUrl": { "production": "https://maven.countly.com/", "test": "https://maven-test.countly.com/" },
   "centralBaseUrl": "https://repo1.maven.org/maven2/",
-  "publishedModules": ":sdk,:sdk-native,:upload-plugin",
+  "publishedModules": ":sdk,:sdk-native,:sdk-otel,:upload-plugin",
   "requiredChecks": ["Build and Test the SDK", "OSV scan (all modules)", "Analyze (java)", "Analyze (cpp)"],
   "consumerPairs": [
     { "name": "AGP 7.4.2 on Gradle 7.5", "gradle": "{env:GRADLE_7}", "agp": "7.4.2", "compileSdk": "24", "buildTools": "30.0.3" },
