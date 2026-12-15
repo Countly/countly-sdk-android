@@ -53,6 +53,11 @@ android {
   testOptions {
     unitTests.returnDefaultValues true
   }
+
+  lint {
+    // Versions are held back on purpose, so that the module fits old apps and build tools. Dependabot proposes newer ones.
+    disable 'GradleDependency', 'NewerVersionAvailable'
+  }
 }
 
 dependencies {
