@@ -67,8 +67,8 @@ dependencies {
   // Held at 1.55.0, the newest version that AGP 8.0 and older can dex: an app can raise it, but not lower it.
   implementation 'io.opentelemetry:opentelemetry-sdk:1.55.0'
 
-  // For CountlyOtelInterceptor, which only an app with OkHttp uses. The oldest version with everything it calls.
-  compileOnly 'com.squareup.okhttp3:okhttp:3.12.13'
+  // For CountlyOtelInterceptor, which only an app with OkHttp uses. What it calls is the same from OkHttp 3.11 on.
+  compileOnly 'com.squareup.okhttp3:okhttp:4.12.0'
 
   testImplementation 'junit:junit:4.13.2'
   testImplementation 'org.json:json:20250517'
