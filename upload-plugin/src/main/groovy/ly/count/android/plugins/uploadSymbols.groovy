@@ -63,8 +63,8 @@ class UploadSymbolsPlugin implements Plugin<Project> {
         } catch (IOException e) {
           throw new GradleException("uploadJavaSymbols: uploading ${file.name} to ${url} failed: ${e.message}", e)
         }
-        if (!response.isSuccessful()) {
-          String responseBody = !response.body.isEmpty() ? response.body : "no response body"
+        if (!response.successful) {
+          String responseBody = response.body.empty ? "no response body" : response.body
           throw new GradleException("uploadJavaSymbols: uploading ${file.name} to ${url} failed with HTTP ${response.statusCode}: ${responseBody}")
         }
         logger.debug("File upload successful")

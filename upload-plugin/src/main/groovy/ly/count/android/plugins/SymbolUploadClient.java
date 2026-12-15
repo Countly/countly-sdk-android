@@ -103,8 +103,7 @@ final class SymbolUploadClient {
           out.write(preamble);
           try (InputStream in = Files.newInputStream(symbolFile.toPath())) {
             byte[] buffer = new byte[BUFFER_SIZE];
-            int read;
-            while ((read = in.read(buffer)) != -1) {
+            for (int read = in.read(buffer); read != -1; read = in.read(buffer)) {
               out.write(buffer, 0, read);
             }
           }
@@ -146,12 +145,12 @@ final class SymbolUploadClient {
    * Builds the trailing CRLF after the file bytes, all text form fields, and the closing boundary.
    */
   private static byte[] buildFieldsAndClosing(String boundary, Map<String, String> fields) {
-    StringBuilder sb = new StringBuilder();
+    StringBuilder sb = new StringBuilder(256);
     sb.append(CRLF);
     for (Map.Entry<String, String> entry : fields.entrySet()) {
       String value = entry.getValue() != null ? entry.getValue() : "";
       sb.append("--").append(boundary).append(CRLF)
-          .append("Content-Disposition: form-data; name=\"").append(escapeQuoted(entry.getKey())).append("\"").append(CRLF)
+          .append("Content-Disposition: form-data; name=\"").append(escapeQuoted(entry.getKey())).append('"').append(CRLF)
           .append(CRLF)
           .append(value).append(CRLF);
     }
@@ -189,8 +188,7 @@ final class SymbolUploadClient {
     }
     try (InputStream in = stream; ByteArrayOutputStream out = new ByteArrayOutputStream()) {
       byte[] buffer = new byte[BUFFER_SIZE];
-      int read;
-      while ((read = in.read(buffer)) != -1) {
+      for (int read = in.read(buffer); read != -1; read = in.read(buffer)) {
         out.write(buffer, 0, read);
       }
       return new String(out.toByteArray(), StandardCharsets.UTF_8);

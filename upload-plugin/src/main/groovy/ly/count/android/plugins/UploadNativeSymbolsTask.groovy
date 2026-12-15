@@ -159,8 +159,8 @@ abstract class UploadNativeSymbolsTask extends DefaultTask {
     } catch (IOException e) {
       throw new GradleException("${name}: uploading ${archive.name} to ${url} failed: ${e.message}", e)
     }
-    if (!response.isSuccessful()) {
-      String detail = !response.body.isEmpty() ? response.body : 'no response body'
+    if (!response.successful) {
+      String detail = response.body.empty ? 'no response body' : response.body
       throw new GradleException("${name}: uploading ${archive.name} to ${url} failed with HTTP ${response.statusCode}: ${detail}")
     }
     logger.lifecycle("${name}: uploaded ${archive.length()} bytes of symbols for version ${versionName.get()} to ${base}")
