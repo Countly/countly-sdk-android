@@ -238,11 +238,11 @@ final class TelemetryEngine implements Delivery.Source {
         }
         MetricOptions given = options == null ? new MetricOptions() : options;
         String type = given.type == null ? "gauge" : given.type.toLowerCase(Locale.ROOT);
-        if (!type.equals("gauge") && !type.equals("counter")) {
+        if (!"gauge".equals(type) && !"counter".equals(type)) {
             OtelLog.w("[TelemetryEngine] recordMetric, [" + given.type + "] is not a metric type, ignoring the call");
             return;
         }
-        if (type.equals("counter") && value < 0) {
+        if ("counter".equals(type) && value < 0) {
             OtelLog.w("[TelemetryEngine] recordMetric, the counter [" + name + "] cannot go down, ignoring the call");
             return;
         }
@@ -590,7 +590,7 @@ final class TelemetryEngine implements Delivery.Source {
         Instrument(@NonNull Meter meter, @NonNull String name, @NonNull String type, @NonNull String unit, @NonNull String description) {
             this.type = type;
             this.unit = unit;
-            boolean counts = type.equals("counter");
+            boolean counts = "counter".equals(type);
             counter = counts ? meter.counterBuilder(name).ofDoubles().setUnit(unit).setDescription(description).build() : null;
             gauge = counts ? null : meter.gaugeBuilder(name).setUnit(unit).setDescription(description).build();
         }

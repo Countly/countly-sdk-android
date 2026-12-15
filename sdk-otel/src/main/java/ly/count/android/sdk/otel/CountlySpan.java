@@ -82,10 +82,10 @@ public class CountlySpan {
      */
     @NonNull public CountlySpan setStatus(@NonNull String code, @Nullable String message) {
         String name = code == null ? "" : code.toLowerCase(Locale.ROOT);
-        if (name.equals("ok")) {
+        if ("ok".equals(name)) {
             return guarded("setStatus", (recording, checks) -> recording.setStatus(StatusCode.OK));
         }
-        if (name.equals("error")) {
+        if ("error".equals(name)) {
             return guarded("setStatus", (recording, checks) -> recording.setStatus(StatusCode.ERROR, message == null ? "" : checks.cut(message)));
         }
         OtelLog.w("[CountlySpan] setStatus, [" + code + "] is not a status, ignoring the call");

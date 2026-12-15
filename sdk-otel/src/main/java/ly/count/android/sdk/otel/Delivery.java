@@ -108,7 +108,7 @@ final class Delivery {
      * @param timeoutMs how long to wait at most
      */
     void flushAndWait(long timeoutMs) {
-        if (Thread.currentThread() == workerThread) {
+        if (Thread.currentThread().equals(workerThread)) {
             return;
         }
         CountDownLatch done = new CountDownLatch(1);

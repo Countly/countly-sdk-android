@@ -132,7 +132,7 @@ public class CountlyOtelConfig {
             OtelLog.w("[CountlyOtelConfig] addResourceAttribute, the key or the value is missing, ignoring the attribute");
             return this;
         }
-        if (key.equals("device.id") || key.startsWith("telemetry.sdk.")) {
+        if ("device.id".equals(key) || key.startsWith("telemetry.sdk.")) {
             OtelLog.w("[CountlyOtelConfig] addResourceAttribute, [" + key + "] is set by the SDK, ignoring the attribute");
             return this;
         }
@@ -322,7 +322,7 @@ public class CountlyOtelConfig {
             all.put(APP_KEY_HEADER, appKey);
         }
         for (Map.Entry<String, String> header : headers.entrySet()) {
-            if (header.getKey().equalsIgnoreCase(APP_KEY_HEADER)) {
+            if (APP_KEY_HEADER.equalsIgnoreCase(header.getKey())) {
                 all.remove(APP_KEY_HEADER);
             }
             all.put(header.getKey(), header.getValue());

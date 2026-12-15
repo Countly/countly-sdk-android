@@ -88,7 +88,8 @@ final class AttributeRules {
         AttributesBuilder kept = Attributes.builder();
         int[] count = { 0 };
         attributes.forEach((key, value) -> {
-            if (count[0]++ < countLimit) {
+            count[0]++;
+            if (count[0] <= countLimit) {
                 putTyped(kept, key, value);
             }
         });
@@ -275,7 +276,7 @@ final class AttributeRules {
      * @return the text without the secrets of a URL, cut to the limit of the attribute
      */
     private @NonNull String text(@NonNull String key, @NonNull String value) {
-        if (key.equals("exception.stacktrace")) {
+        if ("exception.stacktrace".equals(key)) {
             return cut(value, LONG_TEXT_LIMIT);
         }
         return cut(URL_ATTRIBUTES.contains(key) ? redactUrl(value) : value);
