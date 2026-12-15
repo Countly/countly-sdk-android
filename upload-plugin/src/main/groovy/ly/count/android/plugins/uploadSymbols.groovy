@@ -1,6 +1,5 @@
 package ly.count.android.plugins
 
-import okhttp3.*
 import org.gradle.api.GradleException
 import org.gradle.api.Plugin
 import org.gradle.api.Project
@@ -46,41 +45,27 @@ class UploadSymbolsPlugin implements Plugin<Project> {
       }
 
       doLast {
-        String url = serverUrl
-        String path = "i/crash_symbols/upload_symbol"
-        // Ensure there is exactly one "/" between the base URL and the path
-        url = url.endsWith("/") ? url + path : url + "/" + path
+        String url = SymbolUploadClient.endpointUrl(serverUrl)
         logger.debug("uploadJavaSymbols, Version name:[ {} ], Upload symbol url:[ {} ], Mapping file path:[ {} ]", buildVersion, url, mappingFilePath)
         File file = new File(mappingFilePath)
         if (!file.exists()) {
           throw new GradleException("uploadJavaSymbols: mapping file not found at ${mappingFilePath}")
         }
-        RequestBody formBody = new MultipartBody.Builder()
-            .setType(MultipartBody.FORM)
-            .addFormDataPart("symbols", file.getName(),
-                RequestBody.create(MediaType.parse("text/plain"), file))
-            .addFormDataPart("platform", "android")
-            .addFormDataPart("app_key", appKey)
-            .addFormDataPart("build", buildVersion)
-            .addFormDataPart("note", noteJava)
-            .build()
-        Request request = new Request.Builder().url(url).post(formBody).build()
-
-        if (request.body() != null) {
-          logger.debug("uploadJavaSymbols, Generated request: {}", request.body().toString())
-        } else {
-          logger.error("uploadJavaSymbols, Request body is null which should not be the case")
-        }
-
-        OkHttpClient client = new OkHttpClient()
-        Response response = client.newCall(request).execute()
+        Map<String, String> fields = [
+            platform: "android",
+            app_key : appKey,
+            build   : buildVersion ?: "",
+            note    : noteJava,
+        ]
+        SymbolUploadClient.Result response
         try {
-          if (!response.isSuccessful()) {
-            String responseBody = response.body() != null ? response.body().string() : "no response body"
-            throw new GradleException("uploadJavaSymbols: uploading ${file.name} to ${url} failed with HTTP ${response.code()}: ${responseBody}")
-          }
-        } finally {
-          response.close()
+          response = SymbolUploadClient.upload(url, file, "text/plain", fields)
+        } catch (IOException e) {
+          throw new GradleException("uploadJavaSymbols: uploading ${file.name} to ${url} failed: ${e.message}", e)
+        }
+        if (!response.isSuccessful()) {
+          String responseBody = !response.body.isEmpty() ? response.body : "no response body"
+          throw new GradleException("uploadJavaSymbols: uploading ${file.name} to ${url} failed with HTTP ${response.statusCode}: ${responseBody}")
         }
         logger.debug("File upload successful")
       }
