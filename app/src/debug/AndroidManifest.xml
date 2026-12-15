@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-  <application>
+  <!-- Cleartext, so that debug builds can talk to a server on the developer's machine, such as http://10.0.2.2 -->
+  <application android:usesCleartextTraffic="true">
     <activity
         android:name="ly.count.android.demo.MultiInstanceHarness"
         android:exported="true"

@@ -177,6 +177,10 @@
         android:name=".ActivityExampleMultiInstance"
         android:label="@string/activity_name_multi_instance"
         android:configChanges="orientation|screenSize"/>
+
+    <activity
+        android:name=".ActivityExampleOpenTelemetry"
+        android:label="@string/activity_name_open_telemetry"/>
   </application>
 
 </manifest>

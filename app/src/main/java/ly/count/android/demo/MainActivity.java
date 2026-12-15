@@ -147,4 +147,8 @@ public class MainActivity extends AppCompatActivity {
     public void onClickButtonMultiInstance(View v) {
         startActivity(new Intent(this, ActivityExampleMultiInstance.class));
     }
+
+    public void onClickButtonOpenTelemetry(View v) {
+        startActivity(new Intent(this, ActivityExampleOpenTelemetry.class));
+    }
 }
