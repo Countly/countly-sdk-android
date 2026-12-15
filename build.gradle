@@ -35,7 +35,7 @@ allprojects {
   }
 }
 
-// What every published library module (:sdk, :sdk-native) promises integrators, in one place: 26.1.5
+// What every published library module (:sdk, :sdk-native, :sdk-hub) promises integrators, in one place: 26.1.5
 // shipped with AGP 9 defaults that silently raised what apps had to build with, and the fix landed in
 // one module but not the other. The contract is Java 8 bytecode, no Kotlin standard library in the POM,
 // and an explicitly declared compile floor; verifyConsumerContract fails `check` when any of it drifts.
