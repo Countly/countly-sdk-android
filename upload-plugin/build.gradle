@@ -36,7 +36,6 @@ repositories {
 dependencies {
   implementation gradleApi()
   implementation localGroovy()
-  implementation 'com.squareup.okhttp3:okhttp:5.5.1'
 
   testImplementation 'junit:junit:4.13.2'
 }
@@ -46,6 +45,11 @@ tasks.named('jacocoTestReport') {
   reports {
     xml.required = true
   }
+}
+
+// SymbolUploadClient is package-private; javadoc exits non-zero when given only non-public Java sources.
+tasks.named('javadoc') {
+  exclude 'ly/count/android/plugins/SymbolUploadClient.java'
 }
 
 apply plugin: "com.vanniktech.maven.publish"

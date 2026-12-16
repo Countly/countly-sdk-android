@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "coordinates": "ly.count.android:sdk-plugin",
-  "pomDependencies": ["com.squareup.okhttp3:okhttp:5.5.1:runtime"],
+  "pomDependencies": [],
   "moduleVariantAttributes": { "org.gradle.jvm.version": 8 },
   "maxClassFileMajor": 52
 }

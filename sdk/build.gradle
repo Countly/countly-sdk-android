@@ -69,7 +69,7 @@ android {
   }
 }
 
-def mockitoVersion = "5.23.0"
+def mockitoVersion = "5.25.0"
 def annotationVersion = "1.3.0"
 def lifecycleVersion = "2.3.1"
 

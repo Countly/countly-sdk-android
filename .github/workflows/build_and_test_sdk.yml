@@ -213,7 +213,7 @@ jobs:
           persist-credentials: false
 
       - name: Download the StrictMode records
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: strictmode-violations-shard-*
           path: strictmode-violations
@@ -236,7 +236,7 @@ jobs:
 
       # one directory per artifact, as every shard writes result files of the same name
       - name: Download the test results
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: unit-test-results-*
           path: test-results
@@ -307,14 +307,14 @@ jobs:
       # The report task reads every file below this directory, so the shards' .ec files merge into one report.
       - name: Download the coverage data
         if: ${{ !cancelled() }}
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: coverage-shard-*
           path: sdk/build/outputs/code_coverage/debugAndroidTest/connected
 
       - name: Download the Symbol Upload Plugin coverage report
         if: ${{ !cancelled() }}
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: coverage-upload-plugin
           path: upload-plugin/build/reports/jacoco/test
