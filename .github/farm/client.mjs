@@ -192,10 +192,14 @@ function junit(events, suite) {
     if (!cases.has(key)) cases.set(key, { class: e.class, method: e.method, status: 'passed', duration: 0, failures: [] });
     return cases.get(key);
   };
+  // A failure counts even when no case-finished follows it; a crash is never turned back into a result.
   for (const e of events) {
-    if (e.type === 'case-finished') Object.assign(at(e), { status: e.status, duration: Number(e.duration) || 0 });
-    else if (e.type === 'case-failed') at(e).failures.push(`${e.message || 'failed'} (${e.file || '?'}:${e.line || 0})`);
-    else if (e.type === 'case-crashed') Object.assign(at(e), { status: 'crashed' });
+    const c = e.type === 'case-finished' || e.type === 'case-failed' || e.type === 'case-crashed' ? at(e) : null;
+    if (e.type === 'case-finished') Object.assign(c, { status: c.status === 'crashed' ? 'crashed' : e.status, duration: Number(e.duration) || 0 });
+    else if (e.type === 'case-failed') {
+      c.failures.push(`${e.message || 'failed'} (${e.file || '?'}:${e.line || 0})`);
+      if (c.status !== 'crashed') c.status = 'failed';
+    } else if (e.type === 'case-crashed') c.status = 'crashed';
   }
   const list = [...cases.values()];
   const failures = list.filter((c) => c.status === 'failed').length;
@@ -228,13 +232,14 @@ async function ios(artifact, runner, junitFile) {
     } catch (e) {
       start = { status: 0, body: { error: e.message } };
     }
-    if ((start.status === 0 || transient(start.status)) && Date.now() < startEnd) {
+    if ((start.status === 0 || transient(start.status) || (start.status === 200 && !start.body)) && Date.now() < startEnd) {
       log(`the farm answered ${start.status || start.body.error}; handing the tests over again`);
       await sleep(RETRY_MS);
       continue;
     }
     break;
   }
+  if (start.status === 200 && !start.body) fail('the farm took the tests but answered without JSON');
   const already = start.status === 409 && /already handed over/.test((start.body && start.body.error) || '');
   if (start.status !== 200 && !already) fail(`the farm did not take the tests: ${(start.body && start.body.error) || start.status}`);
   log(already ? `the farm already has ${artifact}; following the results` : `handed the phone ${artifact} (${Math.round(start.body.size / 1024)} KB); following the results`);
@@ -251,7 +256,7 @@ async function ios(artifact, runner, junitFile) {
     } catch (e) {
       r = { status: 0, body: { error: e.message } };
     }
-    if (r.status === 0 || transient(r.status)) {
+    if (r.status === 0 || transient(r.status) || (r.status === 200 && !r.body)) {
       outageSince = outageSince || Date.now();
       if (Date.now() - outageSince > OUTAGE_MS) fail(`the farm has not answered for ${Math.round(OUTAGE_MS / 60e3)} minutes (${r.status || r.body.error})`);
       log(`the farm answered ${r.status || r.body.error}; following again from event ${after}`);
