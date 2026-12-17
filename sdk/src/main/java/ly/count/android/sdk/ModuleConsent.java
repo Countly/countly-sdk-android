@@ -42,7 +42,7 @@ public class ModuleConsent extends ModuleBase implements ConsentProvider {
     private final Map<String, String[]> groupedFeatures = new HashMap<>();
 
     //until then init itself acts on the requirement, also when a new value arrives while the modules finish
-    private boolean initFinished = false;
+    private boolean actsOnRequirementChanges = false;
 
     ModuleConsent(@NonNull final Countly cly, @NonNull final CountlyConfig config) {
         super(cly, config);
@@ -313,7 +313,7 @@ public class ModuleConsent extends ModuleBase implements ConsentProvider {
     @Override
     void initFinished(@NonNull final CountlyConfig config) {
         L.d("[ModuleConsent] initFinished, requiresConsent: [" + requiresConsent + "]");
-        initFinished = true;
+        actsOnRequirementChanges = true;
         if (requiresConsent) {
             //do appropriate action regarding the current consent state
 
@@ -358,7 +358,7 @@ public class ModuleConsent extends ModuleBase implements ConsentProvider {
             return;
         }
 
-        if (!initFinished) {
+        if (!actsOnRequirementChanges) {
             requiresConsent = nowRequired;
             return;
         }
