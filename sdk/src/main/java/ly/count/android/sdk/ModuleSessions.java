@@ -10,6 +10,8 @@ public class ModuleSessions extends ModuleBase {
     boolean manualSessionControlHybridModeEnabled = false;
     long prevSessionDurationStartTime_ = UtilsTime.monotonicTimeMs();
     boolean sessionRunning = false;
+    //false for a session the app began with "beginSession"
+    private boolean sessionBegunBySdk = false;
     final Sessions sessionInterface;
 
     @Nullable
@@ -79,6 +81,7 @@ public class ModuleSessions extends ModuleBase {
         //prepare metrics
         String preparedMetrics = deviceInfo.getMetrics(_cly.context_, metricOverride, L);
         sessionRunning = true;
+        sessionBegunBySdk = bySdk;
         prevSessionDurationStartTime_ = UtilsTime.monotonicTimeMs();
         if (userProfile != null) {
             userProfile.saveInternal();
@@ -151,7 +154,7 @@ public class ModuleSessions extends ModuleBase {
     }
 
     /**
-     * Ends the running session when consent and the behavior settings allow it, and stores the health check counters, as
+     * Ends the running session when consent allows it, and stores the health check counters, as
      * the end of a session can be the end of the run.
      *
      * @param checkConsent false when the sessions consent was just removed and the session still has to end
@@ -164,10 +167,7 @@ public class ModuleSessions extends ModuleBase {
             return;
         }
 
-        if (!configProvider.getSessionTrackingEnabled()) {
-            return;
-        }
-
+        //the session tracking setting is not checked: a session that runs when the server turns it off still ends normally
         if (!sessionIsRunning()) {
             L.w("[ModuleSessions] No session is running, this 'endSessionInternal' will be ignored");
             return;
@@ -219,6 +219,16 @@ public class ModuleSessions extends ModuleBase {
      */
     boolean automaticSessionTrackingEnabled() {
         return configProvider.getAutomaticSessionTrackingEnabled();
+    }
+
+    /**
+     * Whether the SDK ends the running session by itself, when the app leaves the foreground or the user changes. It does
+     * for a session it began, also after the server turned automatic session tracking off.
+     *
+     * @return true when the SDK and not the app ends the session
+     */
+    boolean sessionIsEndedBySdk() {
+        return automaticSessionTrackingEnabled() || (sessionRunning && sessionBegunBySdk);
     }
 
     /**

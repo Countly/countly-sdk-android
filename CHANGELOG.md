@@ -4,6 +4,7 @@
 * Mitigated an issue where the star rating dialog brought back the status and navigation bars when shown over a full screen activity. The dialog now keeps hidden the bars the activity hides.
 * Mitigated an issue where the dialog shown for a push with a picture while the app is in the foreground left out the push's text on a screen held sideways. The picture now takes at most half of the screen's height, and the dialog scrolls when its text does not fit.
 * Mitigated an issue where a consent requirement the server turned on or off in SDK behavior settings took effect only in part while the SDK was running. Turning it on now also ends the session and the running views, and lifting it starts a session.
+* Mitigated an issue where a running session did not end after the server turned session tracking or automatic session tracking off in SDK behavior settings. Once it was back on, the time in between was added to that session, also the time in the background.
 * Mitigated an issue where content and feedback widgets kept their size when the screen changed size without turning, as when a foldable folds or unfolds. They were cut off or covered only part of the screen.
 * Mitigated an issue where a content zone interval of 15 seconds, set with "setZoneTimerInterval" or in SDK behavior settings, was ignored. 15 seconds is the smallest valid interval.
 

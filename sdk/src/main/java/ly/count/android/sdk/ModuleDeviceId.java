@@ -204,8 +204,8 @@ public class ModuleDeviceId extends ModuleBase implements OpenUDIDProvider, Devi
             L.w("[ModuleDeviceId] changeDeviceIdWithoutMerge, the remote config module is gone, not clearing remote config");
         }
 
-        if (sessionsModule != null && sessionsModule.automaticSessionTrackingEnabled()) {
-            //if automatic session tracking is active, end the current session
+        if (sessionsModule != null && sessionsModule.sessionIsEndedBySdk()) {
+            //if automatic session tracking is active, or was when the session began, end the current session
             sessionsModule.endSessionInternal(); // this will check consent
         }
 
