@@ -611,6 +611,7 @@ public class CountlyConfig {
      * Supply list of SSL certificates (base64-encoded strings between "-----BEGIN CERTIFICATE-----" and "-----END CERTIFICATE-----" without end-of-line)
      * along with server URL starting with "https://". Countly will only accept connections to the server
      * if public key of SSL certificate provided by the server matches one provided to this method.
+     * With an "http://" server URL, which has no certificate to check, nothing is sent.
      *
      * @param certificates List of SSL public keys
      * @return Returns the same config object for convenient linking
@@ -625,6 +626,7 @@ public class CountlyConfig {
      * Supply list of SSL certificates (base64-encoded strings between "-----BEGIN CERTIFICATE-----" and "-----END CERTIFICATE-----" without end-of-line)
      * along with server URL starting with "https://". Countly will only accept connections to the server
      * if certificate provided by the server matches one provided to this method.
+     * With an "http://" server URL, which has no certificate to check, nothing is sent.
      *
      * @param certificates List of SSL certificates
      * @return Returns the same config object for convenient linking
