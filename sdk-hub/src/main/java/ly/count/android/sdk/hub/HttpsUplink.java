@@ -33,7 +33,7 @@ final class HttpsUplink implements HubUplink {
         "host", "connection", "keep-alive", "proxy-connection", "proxy-authorization", "proxy-authenticate",
         "te", "trailer", "transfer-encoding", "upgrade", "content-length"));
 
-    private static SSLSocketFactory platformSocketFactory = null;
+    private static SSLSocketFactory platformDefaultFactory = null;
 
     private final String serverUrl;
     private final SSLSocketFactory sslSocketFactory;
@@ -66,41 +66,74 @@ final class HttpsUplink implements HubUplink {
         HttpURLConnection connection = (HttpURLConnection) new URL(address).openConnection();
         boolean reusable = false;
         try {
-            if (connection instanceof HttpsURLConnection) {
-                ((HttpsURLConnection) connection).setSSLSocketFactory(sslSocketFactory != null ? sslSocketFactory : platformSocketFactory());
-            }
-            connection.setConnectTimeout(timeoutMillis);
-            connection.setReadTimeout(timeoutMillis);
-            connection.setUseCaches(false);
-            connection.setInstanceFollowRedirects(false);
-            connection.setDoInput(true);
-            connection.setRequestMethod(request.getMethod());
-            for (Map.Entry<String, String> header : request.getHeaders().entrySet()) {
-                if (!HOP_BY_HOP_HEADERS.contains(header.getKey().toLowerCase(Locale.ROOT))) {
-                    connection.setRequestProperty(header.getKey(), header.getValue());
-                }
-            }
-
-            byte[] body = request.getBody();
-            if (body != null && !"GET".equals(request.getMethod()) && !"HEAD".equals(request.getMethod())) {
-                connection.setDoOutput(true);
-                connection.setFixedLengthStreamingMode(body.length);
-                try (OutputStream out = connection.getOutputStream()) {
-                    out.write(body);
-                }
-            }
-
-            int status = connection.getResponseCode();
-            InputStream in = status >= HttpURLConnection.HTTP_BAD_REQUEST ? connection.getErrorStream() : connection.getInputStream();
-            byte[] responseBody = in == null ? new byte[0] : readFully(in);
-            Map<String, String> headers = responseHeaders(connection);
+            configure(connection, request);
+            writeBody(connection, request);
+            HubResponse response = readResponse(connection);
             reusable = true;
-            return new HubResponse(status, headers, responseBody);
+            return response;
         } finally {
             if (!reusable) {
                 connection.disconnect();
             }
         }
+    }
+
+    /**
+     * Sets a connection up for one request: its TLS settings, timeouts, no cache and no redirects, the
+     * method and the request headers without the hop-by-hop ones.
+     *
+     * @param connection the connection, not connected yet
+     * @param request the request
+     * @throws IOException if the platform has no TLS or the method is not valid
+     */
+    private void configure(@NonNull HttpURLConnection connection, @NonNull HubRequest request) throws IOException {
+        if (connection instanceof HttpsURLConnection) {
+            ((HttpsURLConnection) connection).setSSLSocketFactory(sslSocketFactory != null ? sslSocketFactory : platformSocketFactory());
+        }
+        connection.setConnectTimeout(timeoutMillis);
+        connection.setReadTimeout(timeoutMillis);
+        connection.setUseCaches(false);
+        connection.setInstanceFollowRedirects(false);
+        connection.setDoInput(true);
+        connection.setRequestMethod(request.getMethod());
+        for (Map.Entry<String, String> header : request.getHeaders().entrySet()) {
+            if (!HOP_BY_HOP_HEADERS.contains(header.getKey().toLowerCase(Locale.ROOT))) {
+                connection.setRequestProperty(header.getKey(), header.getValue());
+            }
+        }
+    }
+
+    /**
+     * Writes the request body, for a request whose method carries one.
+     *
+     * @param connection the configured connection
+     * @param request the request
+     * @throws IOException if the body cannot be written
+     */
+    private static void writeBody(@NonNull HttpURLConnection connection, @NonNull HubRequest request) throws IOException {
+        byte[] body = request.getBody();
+        if (body == null || "GET".equals(request.getMethod()) || "HEAD".equals(request.getMethod())) {
+            return;
+        }
+        connection.setDoOutput(true);
+        connection.setFixedLengthStreamingMode(body.length);
+        try (OutputStream out = connection.getOutputStream()) {
+            out.write(body);
+        }
+    }
+
+    /**
+     * Reads the status, the whole body and the headers of the response.
+     *
+     * @param connection the connection the request was sent on
+     * @return the response
+     * @throws IOException if no response could be read or it is larger than the limit
+     */
+    private @NonNull HubResponse readResponse(@NonNull HttpURLConnection connection) throws IOException {
+        int status = connection.getResponseCode();
+        InputStream in = status >= HttpURLConnection.HTTP_BAD_REQUEST ? connection.getErrorStream() : connection.getInputStream();
+        byte[] responseBody = in == null ? new byte[0] : readFully(in);
+        return new HubResponse(status, responseHeaders(connection), responseBody);
     }
 
     /**
@@ -113,16 +146,16 @@ final class HttpsUplink implements HubUplink {
      * @throws IOException if the platform has no TLS
      */
     private static synchronized @NonNull SSLSocketFactory platformSocketFactory() throws IOException {
-        if (platformSocketFactory == null) {
+        if (platformDefaultFactory == null) {
             try {
                 SSLContext context = SSLContext.getInstance("TLS");
                 context.init(null, null, null);
-                platformSocketFactory = context.getSocketFactory();
+                platformDefaultFactory = context.getSocketFactory();
             } catch (GeneralSecurityException e) {
                 throw new IOException("TLS is not available", e);
             }
         }
-        return platformSocketFactory;
+        return platformDefaultFactory;
     }
 
     /**
@@ -136,12 +169,13 @@ final class HttpsUplink implements HubUplink {
         try (InputStream stream = in) {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             byte[] buffer = new byte[8 * 1024];
-            int read;
-            while ((read = stream.read(buffer)) != -1) {
+            int read = stream.read(buffer);
+            while (read != -1) {
                 out.write(buffer, 0, read);
                 if (out.size() > maxResponseBytes) {
                     throw new IOException("The server response is larger than " + maxResponseBytes + " bytes");
                 }
+                read = stream.read(buffer);
             }
             return out.toByteArray();
         }

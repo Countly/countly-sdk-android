@@ -29,6 +29,7 @@ public final class HubRequest {
      * @param body the request body, or null when there is none; it is kept as it is, not copied
      * @param timeoutMillis how long the caller waits for the response
      */
+    @SuppressWarnings("PMD.ArrayIsStoredDirectly") // bodies can be megabytes, so they are kept, not copied
     public HubRequest(@NonNull String method, @NonNull String path, @Nullable String query, @NonNull Map<String, String> headers, @Nullable byte[] body, int timeoutMillis) {
         this.method = method;
         this.path = path;
@@ -84,6 +85,7 @@ public final class HubRequest {
     /**
      * @return the request body, or null when there is none; it must not be modified
      */
+    @SuppressWarnings("PMD.MethodReturnsInternalArray") // bodies can be megabytes, so they are handed out, not copied
     public @Nullable byte[] getBody() {
         return body;
     }

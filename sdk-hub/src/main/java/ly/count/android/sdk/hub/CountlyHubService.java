@@ -191,6 +191,7 @@ public abstract class CountlyHubService extends Service {
      * @param callback where the response goes once the request was admitted
      * @return the reply: an admission, a refusal or a failure
      */
+    @SuppressWarnings("PMD.GuardLogStatement") // warn() logs only while the hub's logging is on, and these messages are built only on refusals
     @NonNull Bundle handle(int callingUid, @Nullable Bundle request, @Nullable IHubCallback callback) {
         HubAllowedApp app = callerVerifier.resolve(callingUid);
         if (app == null) {
@@ -257,6 +258,7 @@ public abstract class CountlyHubService extends Service {
      * @param callingUid the caller's user id
      * @return the refusal
      */
+    @SuppressWarnings("PMD.GuardLogStatement") // warn() logs only while the hub's logging is on, and these messages are built only on refusals
     private @NonNull Bundle unknownCallerRefusal(int callingUid) {
         relay.stats.onUnknownCaller(callingUid);
         warn("Refused a request from uid " + callingUid + ", it is not an allowed app");
@@ -314,6 +316,7 @@ public abstract class CountlyHubService extends Service {
          * @param failure why there is no response, or null
          */
         @Override
+        @SuppressWarnings("PMD.GuardLogStatement") // warn() logs only while the hub's logging is on, and these messages are built only on refusals
         public void complete(@Nullable HubResponse response, @Nullable String failure) {
             if (failure != null) {
                 warn("Could not deliver a request from " + app.packageName + ", " + failure);

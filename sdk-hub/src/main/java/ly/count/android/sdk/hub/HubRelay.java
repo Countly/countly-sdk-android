@@ -5,6 +5,7 @@ import androidx.annotation.Nullable;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -34,7 +35,7 @@ final class HubRelay {
      */
     static final long DEFAULT_BACKGROUND_MAX_WAIT_MILLIS = 5_000;
 
-    private static final Charset UTF_8 = Charset.forName("UTF-8");
+    private static final Charset UTF_8 = StandardCharsets.UTF_8;
     private static final long MIN_BUDGET_MILLIS = 1_000;
     private static final long MAX_BUDGET_MILLIS = 600_000;
     private static final long REPLY_GRACE_MILLIS = 10_000;

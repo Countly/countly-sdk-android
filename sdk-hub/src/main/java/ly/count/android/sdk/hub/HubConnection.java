@@ -16,6 +16,7 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * The connection the SDK sends a request through when it uses the hub. It opens no socket: it
@@ -322,15 +323,14 @@ final class HubConnection extends HttpURLConnection {
         if (connected) {
             throw new IllegalStateException("Already connected");
         }
-        if (key == null) {
-            throw new NullPointerException("key is null");
-        }
+        Objects.requireNonNull(key, "key is null");
     }
 
     /**
      * @param key a header name
      * @return the values of the header whose name matches case-insensitively, or null
      */
+    @SuppressWarnings("PMD.ReturnEmptyCollectionRatherThanNull") // null tells an absent header from one set without a value
     private List<String> findRequestProperty(@NonNull String key) {
         for (Map.Entry<String, List<String>> property : requestProperties.entrySet()) {
             if (property.getKey().equalsIgnoreCase(key)) {

@@ -8,6 +8,8 @@ import androidx.annotation.NonNull;
  * later attempt, as it does for any server error.
  */
 final class HubRejection extends Exception {
+    private static final long serialVersionUID = 1L;
+
     final int status;
     final boolean finalRefusal;
 
@@ -18,6 +20,18 @@ final class HubRejection extends Exception {
      */
     HubRejection(int status, @NonNull String reason, boolean finalRefusal) {
         super(reason);
+        this.status = status;
+        this.finalRefusal = finalRefusal;
+    }
+
+    /**
+     * @param status the HTTP status the app receives
+     * @param reason why the request was refused, without any request data
+     * @param finalRefusal whether the request can never be accepted, by this hub or a later one
+     * @param cause the problem the refusal comes from
+     */
+    HubRejection(int status, @NonNull String reason, boolean finalRefusal, @NonNull Throwable cause) {
+        super(reason, cause);
         this.status = status;
         this.finalRefusal = finalRefusal;
     }

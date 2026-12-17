@@ -78,6 +78,7 @@ final class HubSignatures {
      * @param hex a SHA-256 digest as hex, with or without ':' separators and spaces
      * @return the 32 digest bytes, or null when the text is not such a digest
      */
+    @SuppressWarnings("PMD.ReturnEmptyCollectionRatherThanNull") // null means the text is not a SHA-256 digest
     static @Nullable byte[] parseHex(@NonNull String hex) {
         String digits = hex.replace(":", "").replace(" ", "").trim();
         if (digits.length() != 64) {

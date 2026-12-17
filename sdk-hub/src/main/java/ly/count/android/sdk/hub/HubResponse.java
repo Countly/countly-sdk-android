@@ -22,6 +22,7 @@ public final class HubResponse {
      * @param headers the response headers, with several values of one header joined by ", "
      * @param body the response body, empty when there is none; it is kept as it is, not copied
      */
+    @SuppressWarnings("PMD.ArrayIsStoredDirectly") // bodies can be megabytes, so they are kept, not copied
     public HubResponse(int status, @NonNull Map<String, String> headers, @NonNull byte[] body) {
         this.status = status;
         this.headers = Collections.unmodifiableMap(new LinkedHashMap<>(headers));
@@ -60,6 +61,7 @@ public final class HubResponse {
     /**
      * @return the response body, empty when there is none; it must not be modified
      */
+    @SuppressWarnings("PMD.MethodReturnsInternalArray") // bodies can be megabytes, so they are handed out, not copied
     public @NonNull byte[] getBody() {
         return body;
     }

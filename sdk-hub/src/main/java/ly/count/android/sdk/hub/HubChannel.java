@@ -103,19 +103,13 @@ final class HubChannel implements HubTransport {
      */
     private @Nullable Bundle submit(@NonNull ICountlyHub hub, @NonNull HubRequest request, @NonNull PendingResponse pending) throws IOException {
         Bundle bundle = HubBundles.requestToBundle(request);
-        Closeable body = HubBundles.putBody(bundle, request.getBody(), config.context.getCacheDir());
-        try {
+        try (Closeable body = HubBundles.putBody(bundle, request.getBody(), config.context.getCacheDir())) {
             return hub.submit(bundle, pending);
         } catch (DeadObjectException e) {
             onServiceDied(hub);
             throw new IOException("The hub process went away", e);
         } catch (RemoteException | RuntimeException e) {
             throw new IOException("The hub could not take the request", e);
-        } finally {
-            try {
-                body.close();
-            } catch (IOException ignored) {
-            }
         }
     }
 
@@ -149,7 +143,9 @@ final class HubChannel implements HubTransport {
             signalled = ready.await(config.bindTimeoutMillis, TimeUnit.MILLISECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new InterruptedIOException("Interrupted while waiting for the hub service");
+            InterruptedIOException interrupted = new InterruptedIOException("Interrupted while waiting for the hub service");
+            interrupted.initCause(e);
+            throw interrupted;
         }
         synchronized (lock) {
             if (service != null) {
@@ -310,7 +306,9 @@ final class HubChannel implements HubTransport {
                 answered = done.await(timeoutMillis, TimeUnit.MILLISECONDS);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
-                throw new InterruptedIOException("Interrupted while waiting for the hub's response");
+                InterruptedIOException interrupted = new InterruptedIOException("Interrupted while waiting for the hub's response");
+                interrupted.initCause(e);
+                throw interrupted;
             }
             if (!answered) {
                 throw new IOException("The hub did not answer within " + timeoutMillis + " ms");

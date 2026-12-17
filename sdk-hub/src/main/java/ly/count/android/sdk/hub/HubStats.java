@@ -11,16 +11,16 @@ import java.util.Map;
  */
 final class HubStats {
     private final Map<String, long[]> perApp = new LinkedHashMap<>();
-    private long unknownCallers = 0;
+    private long unknownCallerCount = 0;
     private String lastProblem = null;
 
-    private static final int DELIVERED = 0;
-    private static final int REFUSED = 1;
-    private static final int FAILED = 2;
-    private static final int BUSY = 3;
-    private static final int BYTES_UP = 4;
-    private static final int BYTES_DOWN = 5;
-    private static final int EXPIRED = 6;
+    private static final int DELIVERED_INDEX = 0;
+    private static final int REFUSED_INDEX = 1;
+    private static final int FAILED_INDEX = 2;
+    private static final int BUSY_INDEX = 3;
+    private static final int BYTES_UP_INDEX = 4;
+    private static final int BYTES_DOWN_INDEX = 5;
+    private static final int EXPIRED_INDEX = 6;
 
     /**
      * A request was sent to the server and answered.
@@ -31,9 +31,9 @@ final class HubStats {
      */
     synchronized void onDelivered(@NonNull String packageName, long bytesUp, long bytesDown) {
         long[] counters = countersOf(packageName);
-        counters[DELIVERED]++;
-        counters[BYTES_UP] += bytesUp;
-        counters[BYTES_DOWN] += bytesDown;
+        counters[DELIVERED_INDEX]++;
+        counters[BYTES_UP_INDEX] += bytesUp;
+        counters[BYTES_DOWN_INDEX] += bytesDown;
     }
 
     /**
@@ -43,7 +43,7 @@ final class HubStats {
      * @param reason why
      */
     synchronized void onRefused(@NonNull String packageName, @NonNull String reason) {
-        countersOf(packageName)[REFUSED]++;
+        countersOf(packageName)[REFUSED_INDEX]++;
         lastProblem = packageName + ": refused, " + reason;
     }
 
@@ -54,7 +54,7 @@ final class HubStats {
      * @param reason why
      */
     synchronized void onFailed(@NonNull String packageName, @NonNull String reason) {
-        countersOf(packageName)[FAILED]++;
+        countersOf(packageName)[FAILED_INDEX]++;
         lastProblem = packageName + ": failed, " + reason;
     }
 
@@ -65,7 +65,7 @@ final class HubStats {
      * @param packageName the app it came from
      */
     synchronized void onBusy(@NonNull String packageName) {
-        countersOf(packageName)[BUSY]++;
+        countersOf(packageName)[BUSY_INDEX]++;
         lastProblem = packageName + ": busy";
     }
 
@@ -75,7 +75,7 @@ final class HubStats {
      * @param packageName the app it came from
      */
     synchronized void onExpired(@NonNull String packageName) {
-        countersOf(packageName)[EXPIRED]++;
+        countersOf(packageName)[EXPIRED_INDEX]++;
         lastProblem = packageName + ": expired before it could be sent";
     }
 
@@ -85,7 +85,7 @@ final class HubStats {
      */
     synchronized long expired(@NonNull String packageName) {
         long[] counters = perApp.get(packageName);
-        return counters == null ? 0 : counters[EXPIRED];
+        return counters == null ? 0 : counters[EXPIRED_INDEX];
     }
 
     /**
@@ -94,7 +94,7 @@ final class HubStats {
      */
     synchronized long busy(@NonNull String packageName) {
         long[] counters = perApp.get(packageName);
-        return counters == null ? 0 : counters[BUSY];
+        return counters == null ? 0 : counters[BUSY_INDEX];
     }
 
     /**
@@ -103,7 +103,7 @@ final class HubStats {
      * @param uid the caller's user id
      */
     synchronized void onUnknownCaller(int uid) {
-        unknownCallers++;
+        unknownCallerCount++;
         lastProblem = "uid " + uid + ": not an allowed app";
     }
 
@@ -113,7 +113,7 @@ final class HubStats {
      */
     synchronized long delivered(@NonNull String packageName) {
         long[] counters = perApp.get(packageName);
-        return counters == null ? 0 : counters[DELIVERED];
+        return counters == null ? 0 : counters[DELIVERED_INDEX];
     }
 
     /**
@@ -122,7 +122,7 @@ final class HubStats {
      */
     synchronized long refused(@NonNull String packageName) {
         long[] counters = perApp.get(packageName);
-        return counters == null ? 0 : counters[REFUSED];
+        return counters == null ? 0 : counters[REFUSED_INDEX];
     }
 
     /**
@@ -131,14 +131,14 @@ final class HubStats {
      */
     synchronized long failed(@NonNull String packageName) {
         long[] counters = perApp.get(packageName);
-        return counters == null ? 0 : counters[FAILED];
+        return counters == null ? 0 : counters[FAILED_INDEX];
     }
 
     /**
      * @return how many calls came from callers that are not allowed apps
      */
     synchronized long unknownCallers() {
-        return unknownCallers;
+        return unknownCallerCount;
     }
 
     /**
@@ -150,10 +150,10 @@ final class HubStats {
         writer.println("Countly hub");
         for (Map.Entry<String, long[]> app : perApp.entrySet()) {
             long[] c = app.getValue();
-            writer.println("  " + app.getKey() + ": delivered=" + c[DELIVERED] + " refused=" + c[REFUSED] + " failed=" + c[FAILED]
-                + " busy=" + c[BUSY] + " expired=" + c[EXPIRED] + " bytesUp=" + c[BYTES_UP] + " bytesDown=" + c[BYTES_DOWN]);
+            writer.println("  " + app.getKey() + ": delivered=" + c[DELIVERED_INDEX] + " refused=" + c[REFUSED_INDEX] + " failed=" + c[FAILED_INDEX]
+                + " busy=" + c[BUSY_INDEX] + " expired=" + c[EXPIRED_INDEX] + " bytesUp=" + c[BYTES_UP_INDEX] + " bytesDown=" + c[BYTES_DOWN_INDEX]);
         }
-        writer.println("  unknown callers: " + unknownCallers);
+        writer.println("  unknown callers: " + unknownCallerCount);
         writer.println("  last problem: " + (lastProblem == null ? "none" : lastProblem));
     }
 

@@ -95,7 +95,7 @@ final class HubBundles {
      * could not be mapped; the request can be handed over again later
      */
     static @NonNull HubRequest requestFromBundle(@NonNull Bundle bundle, int maxBodyBytes) throws HubRejection, IOException {
-        bundle.setClassLoader(HubBundles.class.getClassLoader());
+        useOwnClassLoader(bundle);
         Object memory = parcelable(bundle, HubProtocol.KEY_BODY_MEMORY);
         Object file = parcelable(bundle, HubProtocol.KEY_BODY_FILE);
         try {
@@ -117,9 +117,9 @@ final class HubBundles {
             try {
                 body = readBody(bundle.getByteArray(HubProtocol.KEY_BODY), memory, file, HubProtocol.MAX_INLINE_BODY_ACCEPTED, maxBodyBytes);
             } catch (BodyTooLargeException e) {
-                throw new HubRejection(413, e.getMessage(), true);
+                throw new HubRejection(413, e.getMessage(), true, e);
             } catch (UnreadableBodyException e) {
-                throw new HubRejection(400, e.getMessage(), true);
+                throw new HubRejection(400, e.getMessage(), true, e);
             }
 
             int timeoutMillis = bundle.getInt(HubProtocol.KEY_TIMEOUT_MILLIS, DEFAULT_TIMEOUT_MILLIS);
@@ -168,8 +168,7 @@ final class HubBundles {
         Bundle bundle = new Bundle();
         bundle.putInt(HubProtocol.KEY_STATUS, response.getStatus());
         putHeaders(bundle, response.getHeaders());
-        Closeable release = putBody(bundle, response.getBody(), cacheDir);
-        return new Outgoing(bundle, release);
+        return new Outgoing(bundle, putBody(bundle, response.getBody(), cacheDir));
     }
 
     /**
@@ -202,7 +201,7 @@ final class HubBundles {
         if (bundle == null) {
             throw new IOException("The hub sent no reply");
         }
-        bundle.setClassLoader(HubBundles.class.getClassLoader());
+        useOwnClassLoader(bundle);
         Object memory = parcelable(bundle, HubProtocol.KEY_BODY_MEMORY);
         Object file = parcelable(bundle, HubProtocol.KEY_BODY_FILE);
         try {
@@ -246,7 +245,7 @@ final class HubBundles {
      * @return true when the body is carried outside the bundle
      */
     static boolean hasOutOfLineBody(@NonNull Bundle bundle) {
-        bundle.setClassLoader(HubBundles.class.getClassLoader());
+        useOwnClassLoader(bundle);
         return bundle.containsKey(HubProtocol.KEY_BODY_MEMORY) || bundle.containsKey(HubProtocol.KEY_BODY_FILE);
     }
 
@@ -257,7 +256,7 @@ final class HubBundles {
      * @param bundle the request bundle
      */
     static void closeBody(@NonNull Bundle bundle) {
-        bundle.setClassLoader(HubBundles.class.getClassLoader());
+        useOwnClassLoader(bundle);
         closeQuietly(parcelable(bundle, HubProtocol.KEY_BODY_MEMORY));
         closeQuietly(parcelable(bundle, HubProtocol.KEY_BODY_FILE));
     }
@@ -266,6 +265,8 @@ final class HubBundles {
      * A body is larger than the receiving side accepts.
      */
     private static final class BodyTooLargeException extends IOException {
+        private static final long serialVersionUID = 1L;
+
         /**
          * @param message what was too large
          */
@@ -278,6 +279,8 @@ final class HubBundles {
      * A body is carried by something that is not a readable regular file, which can never succeed.
      */
     private static final class UnreadableBodyException extends IOException {
+        private static final long serialVersionUID = 1L;
+
         /**
          * @param message what was wrong with the carrier
          */
@@ -375,6 +378,7 @@ final class HubBundles {
      * @return a read-only descriptor of the deleted file
      * @throws IOException if the file cannot be written
      */
+    @SuppressWarnings("PMD.AvoidFileStream") // java.nio.file needs Android 8; this path runs only below Android 8.1
     private static @NonNull ParcelFileDescriptor toUnlinkedFile(@NonNull byte[] body, @NonNull File cacheDir) throws IOException {
         File file = File.createTempFile("countly-hub-", ".body", cacheDir);
         try {
@@ -410,9 +414,10 @@ final class HubBundles {
         try (InputStream in = new ParcelFileDescriptor.AutoCloseInputStream(descriptor)) {
             ByteArrayOutputStream body = new ByteArrayOutputStream((int) declaredSize);
             byte[] buffer = new byte[16 * 1024];
-            int read;
-            while (body.size() < declaredSize && (read = in.read(buffer)) != -1) {
+            int read = body.size() < declaredSize ? in.read(buffer) : -1;
+            while (read != -1) {
                 body.write(buffer, 0, read);
+                read = body.size() < declaredSize ? in.read(buffer) : -1;
             }
             return body.toByteArray();
         }
@@ -426,6 +431,16 @@ final class HubBundles {
     @SuppressWarnings("deprecation")
     private static @Nullable Object parcelable(@NonNull Bundle bundle, @NonNull String key) {
         return bundle.getParcelable(key);
+    }
+
+    /**
+     * Makes a received bundle create its parcelable values with this library's class loader.
+     *
+     * @param bundle the bundle
+     */
+    @SuppressWarnings("PMD.UseProperClassLoader") // a bundle needs the class loader of the classes it holds, not the thread's
+    private static void useOwnClassLoader(@NonNull Bundle bundle) {
+        bundle.setClassLoader(HubBundles.class.getClassLoader());
     }
 
     /**

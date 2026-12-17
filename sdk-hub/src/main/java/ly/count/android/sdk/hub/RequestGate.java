@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.io.UnsupportedEncodingException;
 import java.net.URLDecoder;
 import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -41,8 +42,8 @@ import java.util.zip.GZIPInputStream;
  */
 final class RequestGate {
     private static final Set<String> METHODS = new HashSet<>(Arrays.asList("GET", "POST"));
-    private static final Charset UTF_8 = Charset.forName("UTF-8");
-    private static final Charset ISO_8859_1 = Charset.forName("ISO-8859-1");
+    private static final Charset UTF_8 = StandardCharsets.UTF_8;
+    private static final Charset ISO_8859_1 = StandardCharsets.ISO_8859_1;
     private static final String FORM_TYPE = "application/x-www-form-urlencoded";
     private static final Pattern MULTIPART_TYPE = Pattern.compile("(?i)multipart/form-data; boundary=([0-9a-f]+)");
     private static final Pattern STRICT_DISPOSITION = Pattern.compile("form-data; name=\"([^\"]*)\"(?:; filename=\"[^\r\n]*\")?");
@@ -135,7 +136,7 @@ final class RequestGate {
         String type = contentTypeOf(request);
         byte[] body = request.getBody();
         if (!isCompressed(request.getQuery(), body)) {
-            return checkAppKeys(app, path, request.getQuery(), type, body, body);
+            return checkAppKeys(app, path, request.getQuery(), type, body, null);
         }
         if (!FORM_TYPE.equalsIgnoreCase(type)) {
             return Decision.refuse(400, UNSUPPORTED_FORMAT, true);
@@ -157,12 +158,12 @@ final class RequestGate {
      * @param query the raw query, or null
      * @param type the content type of the body, trimmed, empty when there is none
      * @param body the body as the app sent it, or null
-     * @param readable the body as a server that reads compressed bodies reads it: the decoded body when
-     * the app compressed it, otherwise the body itself
+     * @param decoded the decoded body when the app compressed it, otherwise null
      * @return the decision, with the reason of a refusal never containing request data
      */
     private static @NonNull Decision checkAppKeys(@NonNull HubAllowedApp app, @NonNull String path, @Nullable String query, @NonNull String type, @Nullable byte[] body,
-        @Nullable byte[] readable) {
+        @Nullable byte[] decoded) {
+        byte[] readable = decoded != null ? decoded : body;
         List<String> appKeys;
         List<String> remainingRequests;
         try {
@@ -179,8 +180,8 @@ final class RequestGate {
         }
         if (FORM_TYPE.equalsIgnoreCase(type)) {
             appKeys.addAll(serverFormValues(body, APP_KEY));
-            if (readable != body) {
-                appKeys.addAll(serverFormValues(readable, APP_KEY));
+            if (decoded != null) {
+                appKeys.addAll(serverFormValues(decoded, APP_KEY));
             }
         }
         for (String appKey : appKeys) {
@@ -233,6 +234,7 @@ final class RequestGate {
      * encodings the SDK writes
      * @throws IllegalArgumentException if the query or body is malformed
      */
+    @SuppressWarnings("PMD.ReturnEmptyCollectionRatherThanNull") // null marks a body format the hub does not read; empty means no value
     private static @Nullable List<String> findValues(@Nullable String query, @Nullable byte[] body, @NonNull String type, @NonNull String name) {
         List<String> values = new ArrayList<>();
         collectFormValues(query, name, values);
@@ -349,7 +351,7 @@ final class RequestGate {
         boolean found = false;
         for (String line : headers.split("\r\n")) {
             int colon = line.indexOf(':');
-            if (colon < 0 || !line.substring(0, colon).trim().equalsIgnoreCase("Content-Disposition")) {
+            if (colon < 0 || !"Content-Disposition".equalsIgnoreCase(line.substring(0, colon).trim())) {
                 continue;
             }
             if (found) {
@@ -415,12 +417,13 @@ final class RequestGate {
         try (GZIPInputStream in = new GZIPInputStream(new ByteArrayInputStream(body))) {
             ByteArrayOutputStream decoded = new ByteArrayOutputStream();
             byte[] buffer = new byte[8 * 1024];
-            int read;
-            while ((read = in.read(buffer)) != -1) {
+            int read = in.read(buffer);
+            while (read != -1) {
                 if (decoded.size() + read > limit) {
                     throw new DecodedBodyTooLargeException();
                 }
                 decoded.write(buffer, 0, read);
+                read = in.read(buffer);
             }
             return decoded.toByteArray();
         }
@@ -430,6 +433,7 @@ final class RequestGate {
      * A compressed body decodes to more than the server reads.
      */
     private static final class DecodedBodyTooLargeException extends IOException {
+        private static final long serialVersionUID = 1L;
     }
 
     /**
