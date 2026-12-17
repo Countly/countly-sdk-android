@@ -313,7 +313,7 @@ def cmd_consumer(args):
             continue
         for pair in config["consumerPairs"]:
             try:
-                command = consumers.android_command(pair, gradlew, repository, artifact, plan.version, checkout_agp)
+                command = consumers.android_command(pair, gradlew, repository, artifact, plan.version, checkout_agp, published=config["publicBaseUrl"]["production"])
             except ValueError as error:
                 problems.append(str(error))
                 continue

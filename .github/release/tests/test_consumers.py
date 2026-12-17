@@ -24,6 +24,14 @@ class ConsumersTest(unittest.TestCase):
         for part in ["assembleDebug", "-PagpVersion=7.4.2", "-PconsumerCompileSdk=24", "-PconsumerBuildTools=30.0.3", "-PcountlyRepository=https://maven.test/", "-PcountlyDependency=ly.count.android:sdk:26.2.0", "-PcountlyProbe=sdk"]:
             self.assertIn(part, command)
 
+    def test_library_that_needs_a_released_one_gets_the_published_repository(self):
+        otel = plan_for_tag(self.config, "otel-26.3.0").artifacts[0]
+        command = android_command(FLOOR, "/repo/gradlew", "file:///staging", otel, "26.3.0", "9.3.2", ENVIRON, published="https://maven.example/")
+        for part in ["-PcountlyRepository=file:///staging", "-PcountlyPublishedRepository=https://maven.example/", "-PcountlyDependency=ly.count.android:sdk-otel:26.3.0", "-PcountlyProbe=otel"]:
+            self.assertIn(part, command)
+        without = android_command(FLOOR, "/repo/gradlew", "file:///staging", otel, "26.3.0", "9.3.2", ENVIRON)
+        self.assertFalse(any(part.startswith("-PcountlyPublishedRepository=") for part in without))
+
     def test_plugin_on_the_current_pair_uses_the_checkout_agp(self):
         plugin = plan_for_tag(self.config, "plugin-26.3.0").artifacts[0]
         command = android_command(CURRENT, "/repo/gradlew", "https://maven.test/", plugin, "26.3.0", "9.2.0")

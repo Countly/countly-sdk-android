@@ -30,9 +30,10 @@ def gradle_executable(pair, gradlew, environ=None):
     return path
 
 
-def android_command(pair, gradlew, repository, artifact, version, checkout_agp, environ=None):
+def android_command(pair, gradlew, repository, artifact, version, checkout_agp, environ=None, published=None):
     """Builds the consumer app with one AGP/Gradle pair against one artifact version: libraries are depended on, the
-    plugin is applied. A pair whose AGP is "{project}" uses the checkout's own AGP, which its Gradle wrapper supports."""
+    plugin is applied. A pair whose AGP is "{project}" uses the checkout's own AGP, which its Gradle wrapper supports.
+    A library may depend on one that is already released, which the app takes from the repository published names."""
     gradle = gradle_executable(pair, gradlew, environ)
     agp = checkout_agp if pair["agp"] == "{project}" else pair["agp"]
     command = [
@@ -42,4 +43,6 @@ def android_command(pair, gradlew, repository, artifact, version, checkout_agp, 
     ]
     if artifact.consumer_probe == "plugin":
         return command + [f"-PcountlyPluginVersion={version}", "-PcountlyProbe=none"]
+    if published:
+        command = command + [f"-PcountlyPublishedRepository={published}"]
     return command + [f"-PcountlyDependency={artifact.coordinates}:{version}", f"-PcountlyProbe={artifact.consumer_probe}"]
