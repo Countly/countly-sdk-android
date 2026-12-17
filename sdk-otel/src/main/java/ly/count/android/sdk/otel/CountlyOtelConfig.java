@@ -282,7 +282,8 @@ public class CountlyOtelConfig {
 
     /**
      * Adds a host whose requests carry the trace's ID in a "traceparent" header, when they go through a
-     * {@link CountlyOtelInterceptor}. No host gets it by default. A host also covers its subdomains.
+     * {@link CountlyOtelInterceptor}. No host gets it by default. A host also covers its subdomains. When such a host
+     * redirects a request, OkHttp sends the header on to the address it names, as it does with every header of the app.
      *
      * @param host a host name, such as "api.example.com"
      * @return this config
