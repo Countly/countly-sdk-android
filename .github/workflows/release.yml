@@ -251,5 +251,5 @@ jobs:
           title: New ${{ github.repository }} version ${{ github.event.release.tag_name }} published by ${{ github.actor }}
           description: |
             Release URL: ${{ github.event.release.html_url }}
-            Click [here](${{ github.server_url }}/${{ github.repository }}/blob/${{ github.event.release.tag_name }}/${{ startsWith(github.event.release.tag_name, 'native-') && 'sdk-native/CHANGELOG.md' || startsWith(github.event.release.tag_name, 'plugin-') && 'upload-plugin/CHANGELOG.md' || 'CHANGELOG.md' }}) to view the change log.
+            Click [here](${{ github.server_url }}/${{ github.repository }}/blob/${{ github.event.release.tag_name }}/${{ startsWith(github.event.release.tag_name, 'native-') && 'sdk-native/CHANGELOG.md' || startsWith(github.event.release.tag_name, 'plugin-') && 'upload-plugin/CHANGELOG.md' || startsWith(github.event.release.tag_name, 'otel-') && 'sdk-otel/CHANGELOG.md' || 'CHANGELOG.md' }}) to view the change log.
             `${{ needs.plan.outputs.notes || github.event.release.body }}`

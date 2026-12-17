@@ -13,7 +13,8 @@
     { "tag": "{version}", "branch": "staging", "artifacts": ["sdk"] },
     { "tag": "{version}-nw", "branch": "staging-nw", "artifacts": ["sdk-nw"] },
     { "tag": "native-{version}", "branch": "staging", "artifacts": ["sdk-native"] },
-    { "tag": "plugin-{version}", "branch": "staging", "artifacts": ["sdk-plugin", "sdk-plugin-marker"] }
+    { "tag": "plugin-{version}", "branch": "staging", "artifacts": ["sdk-plugin", "sdk-plugin-marker"] },
+    { "tag": "otel-{version}", "branch": "staging", "artifacts": ["sdk-otel"] }
   ],
   "artifacts": {
     "sdk": {
@@ -40,6 +41,12 @@
       "sbomFragment": "sdk-native/sbom-native-components.json", "nativeLibrariesFrom": "sdk-native/libs",
       "versionSources": [ { "file": "sdk-native/gradle.properties", "regex": "^VERSION_NAME=(.+)$" } ],
       "changelog": { "file": "sdk-native/CHANGELOG.md", "heading": "version" }
+    },
+    "sdk-otel": {
+      "group": "ly.count.android", "artifact": "sdk-otel", "packaging": "aar", "module": ":sdk-otel", "sbom": true,
+      "contract": ".github/release-contract/sdk-otel.json", "consumerProbe": "otel",
+      "versionSources": [ { "file": "sdk-otel/gradle.properties", "regex": "^VERSION_NAME=(.+)$" } ],
+      "changelog": { "file": "sdk-otel/CHANGELOG.md", "heading": "version" }
     },
     "sdk-plugin": {
       "group": "ly.count.android", "artifact": "sdk-plugin", "packaging": "jar", "module": ":upload-plugin", "sbom": true,

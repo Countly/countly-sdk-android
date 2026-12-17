@@ -108,6 +108,13 @@ android {
    */
 }
 
+// :sdk-otel names the published core SDK it needs; the demo runs it with the core of this checkout.
+configurations.configureEach {
+  resolutionStrategy.dependencySubstitution {
+    substitute module('ly.count.android:sdk') using project(':sdk')
+  }
+}
+
 dependencies {
   implementation fileTree(dir: 'libs', include: ['*.jar'])
   coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.5'
