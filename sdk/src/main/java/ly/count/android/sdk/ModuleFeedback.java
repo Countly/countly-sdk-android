@@ -128,7 +128,7 @@ public class ModuleFeedback extends ModuleBase {
             return;
         }
 
-        if (_cly.moduleFeedback != this) {
+        if (!this.equals(_cly.moduleFeedback)) {
             L.w("[ModuleFeedback] available feedback widget list can't be retrieved, the instance was stopped or halted since");
             L.trackLogCode("w101");
             devCallback.onFinished(null, "The instance was stopped or halted since");
