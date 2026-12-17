@@ -945,4 +945,28 @@ public class ModuleUserProfileTests {
     protected static void validateUserProfileRequest(Map<String, Object> predefined, Map<String, Object> custom) throws JSONException {
         validateUserProfileRequest(0, 1, predefined, custom);
     }
+
+    /**
+     * NaN and infinity are removed from custom properties and modifiers, so saving the profile does not throw and the
+     * other properties are sent
+     */
+    @Test
+    public void setProperties_nonFiniteNumbers() throws JSONException {
+        Countly countly = new Countly().init(TestUtils.createBaseConfig());
+
+        countly.userProfile().setProperties(TestUtils.map("score", Double.NaN, "ratio", Float.POSITIVE_INFINITY, "level", 5,
+            "scores", Arrays.asList(1.5d, Double.NaN), "ratios", new float[] { 2.5f, Float.NaN }));
+        countly.userProfile().incrementBy("coins", 3);
+        countly.userProfile().push("marks", "a");
+        countly.userProfile().save();
+
+        Assert.assertEquals(1, TestUtils.getCurrentRQ().length);
+        JSONObject custom = new JSONObject(TestUtils.getCurrentRQ()[0].get("user_details")).getJSONObject("custom");
+        Assert.assertEquals(5, custom.length());
+        Assert.assertEquals(5, custom.getInt("level"));
+        Assert.assertEquals("[1.5]", custom.getString("scores"));
+        Assert.assertEquals("[2.5]", custom.getString("ratios"));
+        Assert.assertEquals("{\"$inc\":3}", custom.getString("coins"));
+        Assert.assertEquals("{\"$push\":\"a\"}", custom.getString("marks"));
+    }
 }

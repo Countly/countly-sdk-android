@@ -136,6 +136,14 @@ public class ModuleEvents extends ModuleBase implements EventProvider {
     }
 
     public void recordEventInternal(@Nullable final String key, @Nullable Map<String, Object> segmentation, int count, final double sum, double dur, UtilsTime.Instant instant, final String eventIdOverride) {
+        if (!this.equals(_cly.moduleEvents)) {
+            //an interface the app kept from before a stop or a halt still reaches this module, and the event would be
+            //stored for the next run, under the consent of the run that ended
+            L.w("[ModuleEvents] recordEventInternal, the instance was stopped or halted since, the event is ignored. Key:[" + key + "]");
+            L.trackLogCode("w101");
+            return;
+        }
+
         //assert key != null;
         assert count >= 1;
         assert _cly.isInitialized();

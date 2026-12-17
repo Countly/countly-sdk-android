@@ -1487,4 +1487,101 @@ public class ModuleEventsTests {
         }
     }
      */
+
+    /**
+     * An event whose segmentation holds NaN or infinity is recorded without those values
+     * - the call does not throw, whether the event queue is empty or not
+     * - the rest of the segmentation, the sum and the duration are kept
+     */
+    @Test
+    public void recordEvent_nonFiniteNumbersInSegmentation() throws JSONException {
+        CountlyConfig countlyConfig = TestUtils.createBaseConfig();
+        countlyConfig.setEventQueueSizeToSend(2);
+        Countly countly = new Countly().init(countlyConfig);
+
+        for (int queued = 0; queued < 2; queued++) {
+            Map<String, Object> segmentation = TestUtils.map("item", "shoe", "price", queued == 0 ? "free" : Double.NaN, "prices", Arrays.asList(1.5d, Double.NaN), "sizes", new double[] { Double.POSITIVE_INFINITY, 42.5d });
+            countly.events().recordEvent("cart", segmentation, 1, 9.99d, 3.0d);
+        }
+
+        Assert.assertEquals(1, TestUtils.getCurrentRQ().length);
+        JSONArray events = new JSONArray(TestUtils.getCurrentRQ()[0].get("events"));
+        Assert.assertEquals(2, events.length());
+        for (int i = 0; i < events.length(); i++) {
+            JSONObject event = events.getJSONObject(i);
+            Assert.assertEquals("cart", event.getString("key"));
+            Assert.assertEquals(9.99d, event.getDouble("sum"), 0.0001d);
+            Assert.assertEquals(3.0d, event.getDouble("dur"), 0.0001d);
+            JSONObject segmentation = event.getJSONObject("segmentation");
+            Assert.assertEquals(i == 0 ? 4 : 3, segmentation.length());
+            Assert.assertEquals("shoe", segmentation.getString("item"));
+            Assert.assertEquals("[1.5]", segmentation.getString("prices"));
+            Assert.assertEquals("[42.5]", segmentation.getString("sizes"));
+        }
+    }
+
+    /**
+     * Calls through feature interfaces the app kept from before a stop or a halt are ignored
+     * - they neither throw nor record, so the next run, which requires consent and has none, sends nothing of them
+     */
+    @Test
+    public void callsThroughInterfacesOfAStoppedInstance_areIgnored() {
+        for (boolean halt : new boolean[] { false, true }) {
+            for (boolean nextRunStarted : new boolean[] { false, true }) {
+                String scenario = (halt ? "halt" : "stop") + ", next run started: " + nextRunStarted;
+                TestUtils.getCountlyStore().clear();
+                Countly countly = new Countly().init(TestUtils.createBaseConfig().enableManualSessionControl().setEventQueueSizeToSend(1));
+                ModuleEvents.Events events = countly.events();
+                ModuleViews.Views views = countly.views();
+                ModuleCrash.Crashes crashes = countly.crashes();
+                ModuleSessions.Sessions sessions = countly.sessions();
+                ModuleUserProfile.UserProfile userProfile = countly.userProfile();
+                ModuleAPM.Apm apm = countly.apm();
+                ModuleLocation.Location location = countly.location();
+                ModuleAttribution.Attribution attribution = countly.attribution();
+                ModuleFeedback.Feedback feedback = countly.feedback();
+                ModuleContent.Content contents = countly.contents();
+                if (halt) {
+                    countly.halt();
+                } else {
+                    countly.stop();
+                }
+                if (nextRunStarted) {
+                    countly.init(TestUtils.createBaseConfig().setRequiresConsent(true).disableHealthCheck());
+                }
+                int requestsBefore = TestUtils.getCurrentRQ().length;
+
+                events.recordEvent("late");
+                events.startEvent("late timed");
+                events.endEvent("late timed");
+                views.setGlobalViewSegmentation(TestUtils.map("late", "late"));
+                views.updateGlobalViewSegmentation(TestUtils.map("late", "late"));
+                views.startView("late view");
+                views.startAutoStoppedView("late auto stopped view");
+                views.stopAllViews(null);
+                crashes.recordHandledException(new Exception("late"));
+                sessions.beginSession();
+                userProfile.setProperty("late", "late");
+                userProfile.save();
+                apm.recordNetworkTrace("late", 200, 1, 1, 1, 2);
+                apm.startTrace("late");
+                apm.endTrace("late", null);
+                apm.cancelTrace("late");
+                apm.cancelAllTraces();
+                apm.startNetworkRequest("late", "1");
+                apm.endNetworkRequest("late", "1", 200, 1, 1);
+                location.setLocation("TR", "Istanbul", "41,29", null);
+                attribution.recordDirectAttribution("_special_test", "late");
+                contents.refreshContentZone();
+                contents.exitContentZone();
+                String[] feedbackError = { null };
+                feedback.getAvailableFeedbackWidgets((widgets, error) -> feedbackError[0] = error);
+
+                Assert.assertNotNull(scenario, feedbackError[0]);
+                Assert.assertEquals(scenario, requestsBefore, TestUtils.getCurrentRQ().length);
+                Assert.assertEquals(scenario, 0, TestUtils.getCountlyStore().getEventQueueSize());
+                countly.halt();
+            }
+        }
+    }
 }
