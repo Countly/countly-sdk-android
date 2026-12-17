@@ -73,6 +73,20 @@ public class BreadcrumbHelperTests {
     }
 
     /**
+     * "addBreadcrumb" after the limit was lowered, as the server can do while the SDK runs
+     * should remove every oldest breadcrumb over the new limit, not only one.
+     */
+    @Test
+    public void addBreadcrumb_limitLowered() {
+        BreadcrumbHelper breadcrumbHelper = new BreadcrumbHelper(5, new ModuleLog());
+        for (String breadcrumb : new String[] { "1", "2", "3", "4", "5" }) {
+            breadcrumbHelper.addBreadcrumb(breadcrumb, 10, 5);
+        }
+        breadcrumbHelper.addBreadcrumb("6", 10, 2);
+        Assert.assertEquals(list("5", "6"), breadcrumbHelper.getBreadcrumbs());
+    }
+
+    /**
      * "getBreadcrumbs"
      * should return a copy, so a crash report keeps its breadcrumbs while other threads add more, and reading it never
      * fails.
