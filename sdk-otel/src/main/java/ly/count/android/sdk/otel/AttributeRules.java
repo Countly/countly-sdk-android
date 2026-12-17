@@ -88,6 +88,11 @@ final class AttributeRules {
         return builder.build();
     }
 
+    /** @return the most attributes a span, an event, a log or a metric value keeps */
+    int countLimit() {
+        return countLimit;
+    }
+
     /**
      * Keeps the first attributes up to the count limit. Spans and logs are limited by OpenTelemetry, which also counts
      * what it drops; metrics have no such limit there.
@@ -404,7 +409,7 @@ final class AttributeRules {
      * @param value its value, of the key's type
      */
     @SuppressWarnings("unchecked")
-    private static <T> void putTyped(@NonNull AttributesBuilder builder, @NonNull AttributeKey<T> key, @NonNull Object value) {
+    static <T> void putTyped(@NonNull AttributesBuilder builder, @NonNull AttributeKey<T> key, @NonNull Object value) {
         builder.put(key, (T) value);
     }
 }

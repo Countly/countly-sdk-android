@@ -226,10 +226,11 @@ final class TelemetryEngine implements Delivery.Source {
         hasRecorded = true;
         int removals = consentRemovals.get();
         SpanOptions given = options == null ? new SpanOptions() : options;
+        Attributes attributes = rules.toAttributes(given.attributes);
         SpanBuilder builder = tracer.spanBuilder(rules.cut(name))
             .setParent(parentOf(given))
             .setSpanKind(kindOf(given.kind))
-            .setAllAttributes(rules.toAttributes(given.attributes));
+            .setAllAttributes(attributes);
         long startMs = TimeUnit.NANOSECONDS.toMillis(clock.now());
         if (given.startTimeMs != null) {
             if (given.startTimeMs > 0) {
@@ -239,7 +240,7 @@ final class TelemetryEngine implements Delivery.Source {
                 OtelLog.w("[TelemetryEngine] startSpan, the start time [" + given.startTimeMs + "] is invalid, using the current time");
             }
         }
-        return new CountlySpan(builder.startSpan(), rules, startMs, data -> queue(data, removals));
+        return new CountlySpan(builder.startSpan(), rules, startMs, attributes, data -> queue(data, removals));
     }
 
     /**

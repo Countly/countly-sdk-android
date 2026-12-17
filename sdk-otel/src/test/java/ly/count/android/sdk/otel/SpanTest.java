@@ -322,6 +322,24 @@ public class SpanTest {
         assertTrue(harness.warnings("").isEmpty());
     }
 
+    @Test public void aSecondValueReplacesTheFirstAlsoWithAnotherType() throws Exception {
+        TelemetryEngine engine = harness.start();
+        engine.startSpan("a", new SpanOptions().addAttribute("price", 3).addAttribute("kept", "yes"))
+            .setAttribute("price", 3.5).setAttribute("state", true).setAttribute("state", "open").end();
+        engine.startSpan("b", null).setAttribute("price", 3).setAttribute("price", 3.5).setAttribute("price", 4).end();
+        harness.flush(engine);
+        Span first = harness.spans().get(0);
+        Map<String, Object> expected = new HashMap<>();
+        expected.put("price", 3.5);
+        expected.put("kept", "yes");
+        expected.put("state", "open");
+        assertEquals(expected, Otlp.map(first.getAttributesList()));
+        assertEquals("each name once", 3, first.getAttributesCount());
+        assertEquals("nothing was dropped", 0, first.getDroppedAttributesCount());
+        assertEquals(1, harness.spans().get(1).getAttributesCount());
+        assertEquals(4L, Otlp.map(harness.spans().get(1).getAttributesList()).get("price"));
+    }
+
     @Test public void theSecretsOfAFailedRequestAreTakenOutOfItsError() throws Exception {
         TelemetryEngine engine = harness.start();
         engine.startSpan("a", null).recordException(new IOException("https://a.example/p?token=abc")).end();

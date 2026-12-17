@@ -2,6 +2,7 @@ package ly.count.android.sdk.otel;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.api.trace.SpanContext;
 import io.opentelemetry.api.trace.StatusCode;
@@ -36,6 +37,7 @@ public class CountlySpan {
     @Nullable private final EndListener endListener;
     private final long startTimeMs;
     private final AtomicBoolean ended = new AtomicBoolean(false);
+    private final LatestTypes latestTypes = new LatestTypes();
 
     /** Creates a span that records nothing. */
     private CountlySpan() {
@@ -49,13 +51,15 @@ public class CountlySpan {
      * @param span the OpenTelemetry span
      * @param rules checks the attributes
      * @param startTimeMs when the span started, in milliseconds since 1970
+     * @param attributes what it was started with
      * @param endListener receives it once it has ended, unless it is left out by sampling
      */
-    CountlySpan(@NonNull Span span, @NonNull AttributeRules rules, long startTimeMs, @NonNull EndListener endListener) {
+    CountlySpan(@NonNull Span span, @NonNull AttributeRules rules, long startTimeMs, @NonNull Attributes attributes, @NonNull EndListener endListener) {
         this.span = span;
         this.rules = rules;
         this.startTimeMs = startTimeMs;
         this.endListener = endListener;
+        latestTypes.add(attributes, rules);
     }
 
     /** @return the context of an entry that belongs to this span */
@@ -71,7 +75,7 @@ public class CountlySpan {
      * @return this span
      */
     @NonNull public CountlySpan setAttribute(@NonNull String key, @NonNull Object value) {
-        return guarded("setAttribute", (recording, checks) -> recording.setAllAttributes(checks.toAttributes(key, value)));
+        return guarded("setAttribute", (recording, checks) -> set(recording, checks, checks.toAttributes(key, value)));
     }
 
     /**
@@ -81,7 +85,19 @@ public class CountlySpan {
      * @return this span
      */
     @NonNull public CountlySpan setAttributes(@Nullable Map<String, ?> attributes) {
-        return guarded("setAttributes", (recording, checks) -> recording.setAllAttributes(checks.toAttributes(attributes)));
+        return guarded("setAttributes", (recording, checks) -> set(recording, checks, checks.toAttributes(attributes)));
+    }
+
+    /**
+     * Sets checked attributes.
+     *
+     * @param recording the OpenTelemetry span
+     * @param checks the rules they were checked with
+     * @param attributes the attributes
+     */
+    private void set(@NonNull Span recording, @NonNull AttributeRules checks, @NonNull Attributes attributes) {
+        latestTypes.add(attributes, checks);
+        recording.setAllAttributes(attributes);
     }
 
     /**
@@ -233,7 +249,7 @@ public class CountlySpan {
         guarded("end", (recording, checks) -> {
             ending.end(recording);
             if (recording instanceof ReadableSpan && endListener != null) {
-                endListener.onEnd(((ReadableSpan) recording).toSpanData());
+                endListener.onEnd(latestTypes.only(((ReadableSpan) recording).toSpanData()));
             }
         });
     }
