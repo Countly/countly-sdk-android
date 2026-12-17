@@ -229,10 +229,25 @@ final class Harness extends ExternalResource implements TelemetryHost, OtlpTrans
     @Override protected void after() {
         Logger.getLogger("io.opentelemetry").removeHandler(openTelemetryLog);
         assertEquals("OpenTelemetry's own log goes to the device log, past the SDK's logging switch", Collections.emptyList(), openTelemetryLines);
+        onSend = null;
         for (TelemetryEngine engine : engines) {
             engine.shutdown();
         }
+        awaitDeliveryThreads();
         OtelLog.setSink(OtelLog.COUNTLY);
+    }
+
+    /** Waits for the threads of stopped engines, whose last lines would reach the log of the next test. */
+    private static void awaitDeliveryThreads() {
+        for (Thread thread : Thread.getAllStackTraces().keySet()) {
+            if ("CountlyOtel".equals(thread.getName())) {
+                try {
+                    thread.join(DEADLINE_MS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }
     }
 
     /** Waits until consent was asked for a number of times more, which every run of the delivery does. */
