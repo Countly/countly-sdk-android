@@ -268,6 +268,14 @@ public class ModuleConsent extends ModuleBase implements ConsentProvider {
 
         featureConsentValues.putAll(consentUpdateMap);
 
+        if (!isConsentGiven && consentThatWillChange.contains(Countly.CountlyFeatureNames.apm)) {
+            if (changeSource == ConsentChangeSource.DeviceIDChangedNotMerged) {
+                _cly.apmConsentHistory.onUserChanged();
+            } else {
+                _cly.apmConsentHistory.onRemoved();
+            }
+        }
+
         if (isConsentGiven && !consentThatWillChange.isEmpty()) {
             L.releaseConsentedLogLines();
         }
