@@ -38,6 +38,9 @@ final class OtelLog {
 
     private static volatile Sink sink = COUNTLY;
 
+    /** Set while a line that telemetry caused is being logged on the thread. */
+    private static final ThreadLocal<Boolean> ownLine = new ThreadLocal<>();
+
     /** Not used: every method is static. */
     private OtelLog() {
     }
@@ -49,6 +52,38 @@ final class OtelLog {
      */
     static void setSink(@NonNull Sink newSink) {
         sink = newSink;
+    }
+
+    /**
+     * Marks what is logged on this thread as caused by telemetry, until {@link #endOwnLines(boolean)}.
+     *
+     * @return what to hand to that call
+     */
+    static boolean beginOwnLines() {
+        boolean isFirst = !isOwnLine();
+        ownLine.set(true);
+        return isFirst;
+    }
+
+    /**
+     * Ends what {@link #beginOwnLines()} began, unless it began inside another such part.
+     *
+     * @param isFirst what that call returned
+     */
+    static void endOwnLines(boolean isFirst) {
+        if (isFirst) {
+            ownLine.remove();
+        }
+    }
+
+    /**
+     * Tells a log listener's call to telemetry from the app's other calls. A listener that records every line it gets would
+     * record the lines about its own records, without an end.
+     *
+     * @return true while a line that telemetry caused is being logged on this thread
+     */
+    static boolean isOwnLine() {
+        return ownLine.get() != null;
     }
 
     /**
@@ -94,10 +129,13 @@ final class OtelLog {
      * @param message the line
      */
     private static void log(char level, @NonNull String message) {
+        boolean isFirst = beginOwnLines();
         try {
             sink.log(level, message);
         } catch (Throwable ignored) {
             // nothing is left to report it to
+        } finally {
+            endOwnLines(isFirst);
         }
     }
 }

@@ -152,7 +152,7 @@ public class CountlyOtel {
     }
 
     /**
-     * Records a log.
+     * Records a log. A log listener of the Countly SDK can call it, and the lines telemetry logs itself are left out then.
      *
      * @param body the text
      * @param options its severity, span and attributes, or null
@@ -262,9 +262,13 @@ public class CountlyOtel {
 
     /**
      * @param call the public call, for the log
-     * @return the running engine, or null after a warning when there is none
+     * @return the running engine, or null when there is none or when a log listener makes the call for one of telemetry's
+     * own lines
      */
     private static @Nullable TelemetryEngine runningFor(@NonNull String call) {
+        if (OtelLog.isOwnLine()) {
+            return null;
+        }
         TelemetryEngine running = engine;
         if (running == null) {
             OtelLog.w("[CountlyOtel] " + call + ", telemetry does not run, ignoring the call");
