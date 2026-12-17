@@ -1,12 +1,6 @@
 package ly.count.android.plugins
 
 import groovy.io.FileType
-import okhttp3.MediaType
-import okhttp3.MultipartBody
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody
-import okhttp3.Response
 import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
 import org.gradle.api.file.DirectoryProperty
@@ -148,29 +142,27 @@ abstract class UploadNativeSymbolsTask extends DefaultTask {
     (version ==~ /\d+\.\d+\+cly/) ? version : '0.1+bpd'
   }
 
+  /** Streams the symbol archive and metadata fields to Countly's symbol upload endpoint. */
   private void upload(File archive, String toolVersion) {
     String base = server.get()
-    String url = (base.endsWith('/') ? base : base + '/') + 'i/crash_symbols/upload_symbol'
-    RequestBody body = new MultipartBody.Builder()
-        .setType(MultipartBody.FORM)
-        .addFormDataPart('symbols', archive.name, RequestBody.create(MediaType.parse('application/gzip'), archive))
-        .addFormDataPart('platform', 'android_native')
-        .addFormDataPart('app_key', appKey.get())
-        .addFormDataPart('build', versionName.get())
-        .addFormDataPart('note', note.get())
-        .addFormDataPart('sym_tool_ver', toolVersion)
-        .build()
-    Request request = new Request.Builder().url(url).post(body).build()
-
-    Response response = new OkHttpClient().newCall(request).execute()
+    String url = SymbolUploadClient.endpointUrl(base)
+    Map<String, String> fields = [
+        platform    : 'android_native',
+        app_key     : appKey.get(),
+        build       : versionName.get(),
+        note        : note.get(),
+        sym_tool_ver: toolVersion,
+    ]
+    SymbolUploadClient.Result response
     try {
-      String responseBody = response.body()?.string()
-      if (response.code() != 200) {
-        throw new GradleException("${name}: uploading ${archive.name} to ${url} failed with HTTP ${response.code()}: ${responseBody}")
-      }
-      logger.lifecycle("${name}: uploaded ${archive.length()} bytes of symbols for version ${versionName.get()} to ${base}")
-    } finally {
-      response.close()
+      response = SymbolUploadClient.upload(url, archive, 'application/gzip', fields)
+    } catch (IOException e) {
+      throw new GradleException("${name}: uploading ${archive.name} to ${url} failed: ${e.message}", e)
     }
+    if (!response.successful) {
+      String detail = response.body.empty ? 'no response body' : response.body
+      throw new GradleException("${name}: uploading ${archive.name} to ${url} failed with HTTP ${response.statusCode}: ${detail}")
+    }
+    logger.lifecycle("${name}: uploaded ${archive.length()} bytes of symbols for version ${versionName.get()} to ${base}")
   }
 }
