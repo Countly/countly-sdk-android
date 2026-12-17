@@ -189,8 +189,11 @@ def cmd_stage(args):
         if not source.is_file():
             problems.append(f"no SBOM at {artifact.module_dir}/build/reports/cyclonedx-direct/bom.json")
             continue
-        placed = sbom.place_sbom(source, staging, artifact, plan.version, timestamp, config["publicBaseUrl"][args.target], fragment)
-        lines.append(f"- SBOM of {artifact.coordinates}: {len(json.loads(placed.read_bytes()).get('components', []))} components")
+        pom = staging / artifact.folder(plan.version) / f"{artifact.base_name(plan.version)}.pom"
+        declared = contract.pom_dependencies(pom.read_bytes()) if pom.is_file() else []
+        placed = json.loads(sbom.place_sbom(source, staging, artifact, plan.version, timestamp, config["publicBaseUrl"][args.target], fragment, declared).read_bytes())
+        problems += sbom.unnamed_projects(placed)
+        lines.append(f"- SBOM of {artifact.coordinates}: {len(placed.get('components', []))} components")
     problems += layout.check_staging(staging, plan)
     if not problems:
         data = manifest_module.build_manifest(staging, plan.tag, args.commit)
