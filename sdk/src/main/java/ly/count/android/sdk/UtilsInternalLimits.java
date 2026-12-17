@@ -2,6 +2,7 @@ package ly.count.android.sdk;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import java.lang.reflect.Array;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
@@ -173,11 +174,17 @@ public class UtilsInternalLimits {
 
             if (value instanceof String) {
                 value = truncateValueSize((String) value, limitsConfig.maxValueSize, L, tag);
+            } else {
+                value = withoutNonFiniteNumbers(value);
+                if (value != entry.getValue()) {
+                    L.w(tag + ": [UtilsSdkInternalLimits] truncateSegmentationKeysValues, removing NaN or infinity from the value, key:[" + entry.getKey() + "]");
+                    L.trackLogCode("w206");
+                }
             }
             if (!truncatedKey.equals(entry.getKey())) {
                 iterator.remove(); // Removes the current entry from the original map
                 gonnaReplace.put(truncatedKey, value); // Store the new entry to be replaced later
-            } else if (value instanceof String && !value.equals(entry.getValue())) {
+            } else if (value != entry.getValue() && !value.equals(entry.getValue())) {
                 segmentation.put(truncatedKey, value); // Update value directly
             }
         }
@@ -358,6 +365,13 @@ public class UtilsInternalLimits {
                     }
                 }
                 gonnaReplace.put(key, jsonArray);
+            } else {
+                Object finiteValue = withoutNonFiniteNumbers(value);
+                if (finiteValue != value) {
+                    removedKeys.append("from_array key:[").append(key).append("] NaN or infinity ,");
+                    L.trackLogCode("w206");
+                    gonnaReplace.put(key, finiteValue);
+                }
             }
         }
         String removedKeysStr = removedKeys.toString();
@@ -406,7 +420,49 @@ public class UtilsInternalLimits {
     }
 
     private static boolean isSupportedDataTypeBasic(@Nullable Object value) {
-        return value instanceof String || value instanceof Integer || value instanceof Double || value instanceof Boolean || value instanceof Float || value instanceof Long;
+        return (value instanceof String || value instanceof Integer || value instanceof Double || value instanceof Boolean || value instanceof Float || value instanceof Long) && !isNonFiniteNumber(value);
+    }
+
+    /**
+     * @param value to check
+     * @return true for NaN and infinity. They have no JSON form, and one of them makes the JSON text of everything around it null
+     */
+    private static boolean isNonFiniteNumber(@Nullable Object value) {
+        if (!(value instanceof Double || value instanceof Float)) {
+            return false;
+        }
+        double number = ((Number) value).doubleValue();
+        return Double.isNaN(number) || Double.isInfinite(number);
+    }
+
+    /**
+     * Removes NaN and infinity from a list, a JSONArray or an array
+     *
+     * @param value any value of a supported data type
+     * @return the value itself when it holds none of them, otherwise a list of its other elements
+     */
+    static @NonNull Object withoutNonFiniteNumbers(@NonNull Object value) {
+        List<Object> elements = new ArrayList<>();
+        if (value instanceof List) {
+            elements.addAll((List<?>) value);
+        } else if (value instanceof JSONArray) {
+            for (int i = 0; i < ((JSONArray) value).length(); i++) {
+                elements.add(((JSONArray) value).opt(i));
+            }
+        } else if (value.getClass().isArray()) {
+            for (int i = 0; i < Array.getLength(value); i++) {
+                elements.add(Array.get(value, i));
+            }
+        }
+
+        boolean removedAny = false;
+        for (Iterator<Object> it = elements.iterator(); it.hasNext(); ) {
+            if (isNonFiniteNumber(it.next())) {
+                it.remove();
+                removedAny = true;
+            }
+        }
+        return removedAny ? elements : value;
     }
 
     /**

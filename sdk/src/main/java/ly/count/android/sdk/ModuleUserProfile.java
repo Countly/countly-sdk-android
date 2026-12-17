@@ -324,7 +324,12 @@ public class ModuleUserProfile extends ModuleBase {
 
                 String truncatedKey = UtilsInternalLimits.truncateKeyLength(key, _cly.sdkInternalLimits_.maxKeyLength, _cly.L, "[ModuleUserProfile] setPropertiesInternal");
                 if (UtilsInternalLimits.isSupportedDataType(value)) {
-                    dataCustomFields.put(truncatedKey, value);
+                    Object finiteValue = UtilsInternalLimits.withoutNonFiniteNumbers(value);
+                    if (finiteValue != value) {
+                        L.w("[ModuleUserProfile] setPropertiesInternal, removed NaN or infinity from the value of key: [" + key + "]");
+                        healthTracker.recordLogCode("w206");
+                    }
+                    dataCustomFields.put(truncatedKey, finiteValue);
                 } else {
                     L.w("[ModuleUserProfile] setPropertiesInternal, provided an unsupported type for key: [" + key + "], value: [" + value + "], type: [" + value.getClass().getSimpleName() + "], omitting call");
                     healthTracker.recordLogCode("w700");

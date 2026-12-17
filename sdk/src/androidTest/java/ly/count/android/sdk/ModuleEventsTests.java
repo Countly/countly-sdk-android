@@ -1487,4 +1487,36 @@ public class ModuleEventsTests {
         }
     }
      */
+
+    /**
+     * An event whose segmentation holds NaN or infinity is recorded without those values
+     * - the call does not throw, whether the event queue is empty or not
+     * - the rest of the segmentation, the sum and the duration are kept
+     */
+    @Test
+    public void recordEvent_nonFiniteNumbersInSegmentation() throws JSONException {
+        CountlyConfig countlyConfig = TestUtils.createBaseConfig();
+        countlyConfig.setEventQueueSizeToSend(2);
+        Countly countly = new Countly().init(countlyConfig);
+
+        for (int queued = 0; queued < 2; queued++) {
+            Map<String, Object> segmentation = TestUtils.map("item", "shoe", "price", queued == 0 ? "free" : Double.NaN, "prices", Arrays.asList(1.5d, Double.NaN), "sizes", new double[] { Double.POSITIVE_INFINITY, 42.5d });
+            countly.events().recordEvent("cart", segmentation, 1, 9.99d, 3.0d);
+        }
+
+        Assert.assertEquals(1, TestUtils.getCurrentRQ().length);
+        JSONArray events = new JSONArray(TestUtils.getCurrentRQ()[0].get("events"));
+        Assert.assertEquals(2, events.length());
+        for (int i = 0; i < events.length(); i++) {
+            JSONObject event = events.getJSONObject(i);
+            Assert.assertEquals("cart", event.getString("key"));
+            Assert.assertEquals(9.99d, event.getDouble("sum"), 0.0001d);
+            Assert.assertEquals(3.0d, event.getDouble("dur"), 0.0001d);
+            JSONObject segmentation = event.getJSONObject("segmentation");
+            Assert.assertEquals(i == 0 ? 4 : 3, segmentation.length());
+            Assert.assertEquals("shoe", segmentation.getString("item"));
+            Assert.assertEquals("[1.5]", segmentation.getString("prices"));
+            Assert.assertEquals("[42.5]", segmentation.getString("sizes"));
+        }
+    }
 }
