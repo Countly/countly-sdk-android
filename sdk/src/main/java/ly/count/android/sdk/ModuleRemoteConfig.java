@@ -28,6 +28,9 @@ public class ModuleRemoteConfig extends ModuleBase {
     private volatile boolean halted = false;
     // dedicated lock for remote config
     private final Object remoteConfigLock = new Object();
+    //how often the device ID changed, guarded by remoteConfigLock. A download compares it with the value it started with,
+    //which also notices an ID that was changed and changed back, where comparing the IDs would not
+    private int deviceIdChangeCount = 0;
 
     //if set to true, it will automatically download remote configs on module startup
     boolean automaticDownloadTriggersEnabled;
@@ -99,6 +102,10 @@ public class ModuleRemoteConfig extends ModuleBase {
             final boolean networkingIsEnabled = cp.configProvider_.getNetworkingEnabled();
             final String requestedForAppKey = baseInfoProvider.getAppKey();
             final String requestedFromServerUrl = baseInfoProvider.getServerURL();
+            final int requestedAtDeviceIdChangeCount;
+            synchronized (remoteConfigLock) {
+                requestedAtDeviceIdChangeCount = deviceIdChangeCount;
+            }
 
             iRGenerator.CreateImmediateRequestMaker().doWork(requestData, "/o/sdk", cp, false, networkingIsEnabled, checkResponse -> {
                 L.d("[ModuleRemoteConfig] Processing remote config received response, received response is null:[" + (checkResponse == null) + "]");
@@ -125,8 +132,14 @@ public class ModuleRemoteConfig extends ModuleBase {
 
                 try {
                     boolean clearOldValues = keysExcept == null && keysOnly == null;
-                    if (!mergeCheckResponseIntoCurrentValues(clearOldValues, newRC)) {
-                        error = "The instance was stopped before the remote config response arrived";
+                    synchronized (remoteConfigLock) {
+                        if (requestedAtDeviceIdChangeCount != deviceIdChangeCount) {
+                            L.d("[ModuleRemoteConfig] the device ID changed before the remote config response arrived, dropping it");
+                            error = "The device ID changed before the remote config response arrived";
+                            newRC = null;
+                        } else if (!mergeCheckResponseIntoCurrentValues(clearOldValues, newRC)) {
+                            error = "The instance was stopped before the remote config response arrived";
+                        }
                     }
                 } catch (Exception ex) {
                     L.e("[ModuleRemoteConfig] updateRemoteConfigValues - execute, Encountered internal issue while trying to download remote config information from the server, [" + ex.toString() + "]");
@@ -394,7 +407,10 @@ public class ModuleRemoteConfig extends ModuleBase {
     void clearAndDownloadAfterIdChange() {
         L.v("[RemoteConfig] Clearing remote config values and preparing to download after ID update");
 
-        CacheOrClearRCValuesIfNeeded();
+        synchronized (remoteConfigLock) {
+            deviceIdChangeCount++;
+            CacheOrClearRCValuesIfNeeded();
+        }
 
         if (automaticDownloadTriggersEnabled && consentProvider.getConsent(Countly.CountlyFeatureNames.remoteConfig)) {
             updateRemoteConfigAfterIdChange = true;
