@@ -99,7 +99,10 @@ public class AttributeRulesTest {
             { "https://a.example/cb#access_token=abc&state=1", "https://a.example/cb#access_token=REDACTED&state=1" },
             { "https://a.example/p?app_key=a&api_key=b&apikey=c&password=d&secret=e&client_secret=f&sig=g&auth_token=h", "https://a.example/p?app_key=REDACTED&api_key=REDACTED&apikey=REDACTED&password=REDACTED&secret=REDACTED&client_secret=REDACTED&sig=REDACTED&auth_token=REDACTED" },
             { "https://s3.example/o?X-Amz-Signature=abc&X-Amz-Date=1", "https://s3.example/o?X-Amz-Signature=REDACTED&X-Amz-Date=1" },
-            { "token=abc&q=1", "token=REDACTED&q=1" },
+            { "/p?user_access_token=a&access-token=b&x-api-key=c&new_password=d&passcode=e&SAMLResponse=f&jwt=g&id_token_hint=h&auth%5Fkey=i",
+                "/p?user_access_token=REDACTED&access-token=REDACTED&x-api-key=REDACTED&new_password=REDACTED&passcode=REDACTED&SAMLResponse=REDACTED&jwt=REDACTED&id_token_hint=REDACTED&auth%5Fkey=REDACTED" },
+            { "/p?monkey=1&tokens=2&author=3&100%=4&token=&token", "/p?monkey=1&tokens=2&author=3&100%=4&token=&token" },
+            { "https://a.example/tokens/a?q=$1", "https://a.example/tokens/a?q=$1" },
             { "https://a.example/p?monkey=1&design=2&mail=me@b.example", "https://a.example/p?monkey=1&design=2&mail=me@b.example" },
         };
         for (String[] pair : cases) {
@@ -111,5 +114,30 @@ public class AttributeRulesTest {
             assertEquals("/p?token=REDACTED", wide.toAttributes(key, "/p?token=abc").get(AttributeKey.stringKey(key)));
         }
         assertEquals("/p?token=abc", wide.toAttributes("note", "/p?token=abc").get(AttributeKey.stringKey("note")));
+        assertEquals("token=REDACTED&q=1", wide.toAttributes("url.query", "token=abc&q=1").get(AttributeKey.stringKey("url.query")));
+    }
+
+    @Test public void secretsAreTakenOutOfEveryUrlInAText() {
+        String[][] cases = {
+            { "GET https://ann:pass@a.example/a?token=abc failed (/b?page=2&sig=abc).", "GET https://REDACTED@a.example/a?token=REDACTED failed (/b?page=2&sig=REDACTED)." },
+            { "no URL here, a@b.c wrote: token=abc", "no URL here, a@b.c wrote: token=abc" },
+            { "costs $1 \\ at https://a.example/?q=$2", "costs $1 \\ at https://a.example/?q=$2" },
+            { "", "" },
+        };
+        for (String[] pair : cases) {
+            assertEquals(pair[1], AttributeRules.redactText(pair[0]));
+        }
+        AttributeRules wide = new AttributeRules(10, 1000);
+        for (String key : Arrays.asList("exception.message", "exception.stacktrace")) {
+            assertEquals("at https://a.example/?token=REDACTED", wide.toAttributes(key, "at https://a.example/?token=abc").get(AttributeKey.stringKey(key)));
+        }
+        assertEquals("", wide.message(null));
+        char[] many = new char[200_000];
+        Arrays.fill(many, '?');
+        long start = System.nanoTime();
+        AttributeRules.redactText(new String(many));
+        Arrays.fill(many, 'a');
+        AttributeRules.redactText(new String(many) + "#");
+        assertTrue("a long text takes no long time", System.nanoTime() - start < 2_000_000_000L);
     }
 }

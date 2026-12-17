@@ -53,7 +53,7 @@ final class ErrorLogger implements Thread.UncaughtExceptionHandler {
             TelemetryEngine running = engine.get();
             if (installed && running != null && running.isActive()) {
                 String message = exception.getMessage();
-                running.emitLog(message == null || message.isEmpty() ? exception.getClass().getName() : message, new LogOptions()
+                running.emitLog(message == null || message.isEmpty() ? exception.getClass().getName() : AttributeRules.redactText(message), new LogOptions()
                     .setSeverity("fatal")
                     .addAttributes(CountlySpan.describe(exception))
                     .addAttribute("thread.name", thread.getName()));

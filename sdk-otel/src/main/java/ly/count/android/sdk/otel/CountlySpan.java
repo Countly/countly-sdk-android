@@ -86,7 +86,7 @@ public class CountlySpan {
             return guarded("setStatus", (recording, checks) -> recording.setStatus(StatusCode.OK));
         }
         if ("error".equals(name)) {
-            return guarded("setStatus", (recording, checks) -> recording.setStatus(StatusCode.ERROR, message == null ? "" : checks.cut(message)));
+            return guarded("setStatus", (recording, checks) -> recording.setStatus(StatusCode.ERROR, checks.message(message)));
         }
         OtelLog.w("[CountlySpan] setStatus, [" + code + "] is not a status, ignoring the call");
         return this;
@@ -150,7 +150,7 @@ public class CountlySpan {
         }
         return guarded("recordException", (recording, checks) -> {
             recording.addEvent("exception", checks.toAttributes(describe(exception)));
-            recording.setStatus(StatusCode.ERROR, exception.getMessage() == null ? "" : checks.cut(exception.getMessage()));
+            recording.setStatus(StatusCode.ERROR, checks.message(exception.getMessage()));
         });
     }
 

@@ -5,11 +5,14 @@ import androidx.annotation.Nullable;
 import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.api.common.AttributesBuilder;
+import java.io.UnsupportedEncodingException;
+import java.net.URLDecoder;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -17,7 +20,7 @@ import java.util.regex.Pattern;
 
 /**
  * Turns the values the app passes into OpenTelemetry attributes: drops the types telemetry cannot carry, cuts long text,
- * and takes secrets out of the attributes that hold a URL.
+ * and takes secrets out of URLs, also out of those in an error's text.
  */
 final class AttributeRules {
 
@@ -26,14 +29,26 @@ final class AttributeRules {
 
     static final String REDACTED = "REDACTED";
 
-    private static final Set<String> URL_ATTRIBUTES = new HashSet<>(Arrays.asList("url.full", "url.query", "url.original", "http.url", "http.target"));
+    private static final Set<String> URL_ATTRIBUTES = new HashSet<>(Arrays.asList("url.full", "url.original", "http.url", "http.target"));
+    private static final Set<String> ERROR_ATTRIBUTES = new HashSet<>(Arrays.asList("exception.message", "exception.stacktrace"));
 
-    private static final Pattern SECRET_PARAMETER = Pattern.compile(
-        "(^|[?&;#])((?:app_?key|api_?key|key|[a-z]*_?token|password|passwd|pwd|secret|client_?secret|sig|signature|authorization"
-            + "|AWSAccessKeyId|X-Amz-(?:Signature|Credential|Security-Token)|X-Goog-(?:Signature|Credential))=)[^&;#]*",
-        Pattern.CASE_INSENSITIVE);
+    /** The names of parameters that hold a secret, in lower case and without dashes, underscores, dots and spaces. */
+    private static final Set<String> SECRET_NAMES = new HashSet<>(Arrays.asList("auth", "authorization", "session", "sid", "key", "sig", "code", "otp",
+        "pass", "samlresponse", "samlrequest"));
 
-    private static final Pattern USER_INFO = Pattern.compile("^([a-z][a-z0-9+.-]*://)[^/?#]*@", Pattern.CASE_INSENSITIVE);
+    /** How such names end, as in reset_token and x-api-key. */
+    private static final String[] SECRET_ENDS = { "token", "secret", "password", "passwd", "pwd", "passcode", "passphrase", "apikey", "appkey",
+        "accesskey", "accesskeyid", "privatekey", "secretkey", "authkey", "signature", "credential", "credentials", "jwt", "sessionid", "tokenhint" };
+
+    private static final Pattern NAME_SEPARATORS = Pattern.compile("[-_. \\t]");
+
+    /** A parameter with its name and its value. */
+    private static final Pattern PARAMETER = Pattern.compile("([^=?&;#]+)=([^?&;#]+)");
+
+    private static final Pattern USER_INFO = Pattern.compile("^([^/?#]*://)[^/?#]*@");
+
+    /** A part of a text that can be a URL: it has no spaces, quotes or brackets. */
+    private static final Pattern WORD = Pattern.compile("[^\\s\"'`<>()\\[\\]{}|]+");
 
     private final int countLimit;
     private final int textLimit;
@@ -118,15 +133,93 @@ final class AttributeRules {
     }
 
     /**
+     * @param message what went wrong, or null
+     * @return it without the secrets of the URLs in it, cut to the text limit, or an empty text
+     */
+    @NonNull String message(@Nullable String message) {
+        return message == null ? "" : cut(redactText(message));
+    }
+
+    /**
      * Takes the credentials and the secret query and fragment parameters out of a URL.
      *
-     * @param url a URL, or only its query
+     * @param url a URL, or one without its start
      * @return the URL with "REDACTED" in their place
      */
     @NonNull static String redactUrl(@NonNull String url) {
-        Matcher userInfo = USER_INFO.matcher(url);
-        String withoutUser = userInfo.find() ? userInfo.replaceFirst("$1" + REDACTED + "@") : url;
-        return SECRET_PARAMETER.matcher(withoutUser).replaceAll("$1$2" + REDACTED);
+        String withoutUser = USER_INFO.matcher(url).replaceFirst("$1" + REDACTED + "@");
+        for (int i = 0; i < withoutUser.length(); i++) {
+            if (withoutUser.charAt(i) == '?' || withoutUser.charAt(i) == '#') {
+                return withoutUser.substring(0, i) + redactQuery(withoutUser.substring(i));
+            }
+        }
+        return withoutUser;
+    }
+
+    /**
+     * Takes the secret parameters out of a query or a fragment, which can have an OAuth answer's tokens.
+     *
+     * @param query the query
+     * @return it with "REDACTED" in place of their values
+     */
+    @NonNull static String redactQuery(@NonNull String query) {
+        Matcher parameter = PARAMETER.matcher(query);
+        StringBuffer redacted = new StringBuffer();
+        while (parameter.find()) {
+            String kept = isSecret(parameter.group(1)) ? parameter.group(1) + "=" + REDACTED : parameter.group();
+            parameter.appendReplacement(redacted, Matcher.quoteReplacement(kept));
+        }
+        return parameter.appendTail(redacted).toString();
+    }
+
+    /**
+     * Takes the secrets out of every URL in a text, such as an error's message.
+     *
+     * @param text the text
+     * @return it with "REDACTED" in their place
+     */
+    @NonNull static String redactText(@NonNull String text) {
+        if (!hasUrlMark(text)) {
+            return text;
+        }
+        Matcher word = WORD.matcher(text);
+        StringBuffer redacted = new StringBuffer();
+        while (word.find()) {
+            String found = word.group();
+            word.appendReplacement(redacted, Matcher.quoteReplacement(hasUrlMark(found) ? redactUrl(found) : found));
+        }
+        return word.appendTail(redacted).toString();
+    }
+
+    /**
+     * @param text a text
+     * @return true when it has a character that comes before or after the secrets of a URL
+     */
+    private static boolean hasUrlMark(@NonNull String text) {
+        return text.indexOf('?') >= 0 || text.indexOf('#') >= 0 || text.indexOf('@') >= 0;
+    }
+
+    /**
+     * @param parameter the name of a URL's parameter
+     * @return true when its value usually is a secret
+     */
+    private static boolean isSecret(@NonNull String parameter) {
+        String name = parameter;
+        try {
+            name = URLDecoder.decode(parameter, "UTF-8");
+        } catch (IllegalArgumentException | UnsupportedEncodingException notEncoded) {
+            // the name is read as it is
+        }
+        name = NAME_SEPARATORS.matcher(name).replaceAll("").toLowerCase(Locale.ROOT);
+        if (SECRET_NAMES.contains(name)) {
+            return true;
+        }
+        for (String end : SECRET_ENDS) {
+            if (name.endsWith(end)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -273,13 +366,18 @@ final class AttributeRules {
     /**
      * @param key the attribute's name
      * @param value its text
-     * @return the text without the secrets of a URL, cut to the limit of the attribute
+     * @return the text without the secrets of URLs, cut to the limit of the attribute
      */
     private @NonNull String text(@NonNull String key, @NonNull String value) {
-        if ("exception.stacktrace".equals(key)) {
-            return cut(value, LONG_TEXT_LIMIT);
+        String safe = value;
+        if (URL_ATTRIBUTES.contains(key)) {
+            safe = redactUrl(value);
+        } else if ("url.query".equals(key)) {
+            safe = redactQuery(value);
+        } else if (ERROR_ATTRIBUTES.contains(key)) {
+            safe = redactText(value);
         }
-        return cut(URL_ATTRIBUTES.contains(key) ? redactUrl(value) : value);
+        return cut(safe, "exception.stacktrace".equals(key) ? LONG_TEXT_LIMIT : textLimit);
     }
 
     /**
