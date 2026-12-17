@@ -474,11 +474,15 @@ public class ConnectionQueueIntegrationTests {
      * Opens a connection and tells whether the SDK refused to
      */
     private static boolean refused(Callable<URLConnection> connection) throws Exception {
+        //the SDK tags the sockets of its own request threads, this one opens them on the test thread
+        int previousSocketTag = UtilsNetworking.tagSocketsOfThread();
         try {
             connection.call();
             return false;
         } catch (IOException e) {
             return true;
+        } finally {
+            UtilsNetworking.restoreSocketTag(previousSocketTag);
         }
     }
 
