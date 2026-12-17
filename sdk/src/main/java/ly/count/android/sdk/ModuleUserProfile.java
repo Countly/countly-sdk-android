@@ -325,7 +325,7 @@ public class ModuleUserProfile extends ModuleBase {
                 String truncatedKey = UtilsInternalLimits.truncateKeyLength(key, _cly.sdkInternalLimits_.maxKeyLength, _cly.L, "[ModuleUserProfile] setPropertiesInternal");
                 if (UtilsInternalLimits.isSupportedDataType(value)) {
                     Object finiteValue = UtilsInternalLimits.withoutNonFiniteNumbers(value);
-                    if (finiteValue != value) {
+                    if (!finiteValue.equals(value)) {
                         L.w("[ModuleUserProfile] setPropertiesInternal, removed NaN or infinity from the value of key: [" + key + "]");
                         healthTracker.recordLogCode("w206");
                     }

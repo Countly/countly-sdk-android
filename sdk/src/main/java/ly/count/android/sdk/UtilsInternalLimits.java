@@ -176,7 +176,7 @@ public class UtilsInternalLimits {
                 value = truncateValueSize((String) value, limitsConfig.maxValueSize, L, tag);
             } else {
                 value = withoutNonFiniteNumbers(value);
-                if (value != entry.getValue()) {
+                if (!value.equals(entry.getValue())) {
                     L.w(tag + ": [UtilsSdkInternalLimits] truncateSegmentationKeysValues, removing NaN or infinity from the value, key:[" + entry.getKey() + "]");
                     L.trackLogCode("w206");
                 }
@@ -184,7 +184,7 @@ public class UtilsInternalLimits {
             if (!truncatedKey.equals(entry.getKey())) {
                 iterator.remove(); // Removes the current entry from the original map
                 gonnaReplace.put(truncatedKey, value); // Store the new entry to be replaced later
-            } else if (value != entry.getValue() && !value.equals(entry.getValue())) {
+            } else if (!value.equals(entry.getValue())) {
                 segmentation.put(truncatedKey, value); // Update value directly
             }
         }
@@ -367,7 +367,7 @@ public class UtilsInternalLimits {
                 gonnaReplace.put(key, jsonArray);
             } else {
                 Object finiteValue = withoutNonFiniteNumbers(value);
-                if (finiteValue != value) {
+                if (!finiteValue.equals(value)) {
                     removedKeys.append("from_array key:[").append(key).append("] NaN or infinity ,");
                     L.trackLogCode("w206");
                     gonnaReplace.put(key, finiteValue);
