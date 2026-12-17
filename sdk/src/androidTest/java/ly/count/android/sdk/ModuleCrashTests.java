@@ -1614,4 +1614,41 @@ public class ModuleCrashTests {
             Thread.setDefaultUncaughtExceptionHandler(originalHandler);
         }
     }
+
+    /**
+     * The server turning crash recording off while the SDK runs also stops the automatic reports
+     * - an uncaught exception is not recorded, and still reaches the handler that was installed before the SDK's
+     * - it is recorded again once the server turns crash recording back on
+     */
+    @Test
+    public void fatalCrash_isNotRecordedWhileTheServerTurnsCrashReportingOff() throws JSONException {
+        Thread.UncaughtExceptionHandler originalHandler = Thread.getDefaultUncaughtExceptionHandler();
+
+        try {
+            List<String> delegated = new ArrayList<>();
+            Thread.setDefaultUncaughtExceptionHandler((thread, throwable) -> delegated.add(throwable.getMessage()));
+
+            CountlyConfig countlyConfig = TestUtils.createBaseConfig();
+            countlyConfig.metricProviderOverride = mmp;
+            countlyConfig.immediateRequestGenerator = ModuleConfigurationTests.createIRGForSpecificResponse(new ServerConfigBuilder().build());
+            Countly countly = new Countly().init(countlyConfig);
+            Thread.UncaughtExceptionHandler sdkHandler = Thread.getDefaultUncaughtExceptionHandler();
+
+            countly.moduleConfiguration.immediateRequestGenerator = ModuleConfigurationTests.createIRGForSpecificResponse(new ServerConfigBuilder().crashReporting(false).build());
+            countly.moduleConfiguration.fetchConfigFromServer(countlyConfig);
+            sdkHandler.uncaughtException(Thread.currentThread(), new Exception("while off"));
+            TestUtils.assertRQSize(0);
+            Assert.assertEquals(0, TestUtils.getCountlyStore().takeAutomaticCrashCount());
+
+            countly.moduleConfiguration.immediateRequestGenerator = ModuleConfigurationTests.createIRGForSpecificResponse(new ServerConfigBuilder().crashReporting(true).build());
+            countly.moduleConfiguration.fetchConfigFromServer(countlyConfig);
+            Exception exception = new Exception("while on");
+            sdkHandler.uncaughtException(Thread.currentThread(), exception);
+            validateCrash(extractStackTrace(exception), "", true, false, TestUtils.map(), 0, new HashMap<>(), new ArrayList<>());
+
+            Assert.assertEquals(Arrays.asList("while off", "while on"), delegated);
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(originalHandler);
+        }
+    }
 }
