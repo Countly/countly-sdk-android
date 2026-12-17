@@ -1,6 +1,10 @@
 package ly.count.android.sdk;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
 import org.junit.After;
 import org.junit.Assert;
 import org.junit.Before;
@@ -114,5 +118,55 @@ public class ModuleDeviceIdTests {
         }*/
 
         return true;
+    }
+
+    /**
+     * Requests recorded in temporary ID mode get the real ID when the mode ends
+     * - the ID is percent-encoded in them, so "+", "&", "=" and a space arrive as they were given
+     * - they carry the same ID as the requests recorded after the change
+     */
+    @Test
+    public void exitTemporaryIdMode_encodesTheIdInStoredRequests() {
+        for (String realId : new String[] { "jane+doe@example.com", "R&D=team 7", "Jörg#1?" }) {
+            TestUtils.getCountlyStore().clear();
+            Countly countly = new Countly().init(TestUtils.createBaseConfig((String) null).enableTemporaryDeviceIdMode());
+            countly.attribution().recordDirectAttribution("_special_test", "before");
+
+            countly.deviceId().setID(realId);
+            countly.attribution().recordDirectAttribution("_special_test", "after");
+
+            validateAttributionRequests(realId);
+            countly.halt();
+        }
+    }
+
+    /**
+     * Requests a previous run left in temporary ID mode get the real ID given at the next init, percent-encoded
+     */
+    @Test
+    public void initWithRealId_encodesTheIdInRequestsLeftInTemporaryIdMode() {
+        Countly countly = new Countly().init(TestUtils.createBaseConfig((String) null).enableTemporaryDeviceIdMode());
+        countly.attribution().recordDirectAttribution("_special_test", "before");
+
+        String realId = "jane+doe@example.com";
+        Countly nextRun = new Countly().init(TestUtils.createBaseConfig(realId));
+        nextRun.attribution().recordDirectAttribution("_special_test", "after");
+
+        validateAttributionRequests(realId);
+    }
+
+    /**
+     * Checks that the one request recorded before the ID was known and the one recorded after it both carry the ID
+     */
+    private void validateAttributionRequests(String expectedId) {
+        Map<String, String>[] requests = TestUtils.getCurrentRQ("attribution_data");
+        List<String> recorded = new ArrayList<>();
+        for (Map<String, String> request : requests) {
+            if (request != null) {
+                Assert.assertEquals(expectedId, request.get("device_id"));
+                recorded.add(request.get("attribution_data"));
+            }
+        }
+        Assert.assertEquals(Arrays.asList("before", "after"), recorded);
     }
 }
