@@ -216,4 +216,15 @@ public class DeliveryTest {
         harness.awaitSent(1);
         assertEquals(Arrays.asList(Arrays.asList("s0", "s1", "s2")), requests());
     }
+
+    @Test public void anEndingProcessSendsTheLogsFirst() throws Exception {
+        TelemetryEngine engine = harness.start();
+        engine.startSpan("a", null).end();
+        engine.recordMetric("b", 1, null);
+        engine.emitLog("the crash", null);
+        engine.flushLogsFirstAndWait(5_000);
+        List<Signal> order = new ArrayList<>();
+        harness.sent().forEach(request -> order.add(request.signal));
+        assertEquals(Arrays.asList(Signal.LOGS, Signal.TRACES, Signal.METRICS), order);
+    }
 }

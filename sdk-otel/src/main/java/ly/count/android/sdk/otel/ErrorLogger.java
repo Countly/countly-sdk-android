@@ -57,7 +57,7 @@ final class ErrorLogger implements Thread.UncaughtExceptionHandler {
                     .setSeverity("fatal")
                     .addAttributes(CountlySpan.describe(exception))
                     .addAttribute("thread.name", thread.getName()));
-                running.flushAndWait(SEND_TIMEOUT_MS);
+                running.flushLogsFirstAndWait(SEND_TIMEOUT_MS);
             }
         } catch (Throwable failure) {
             // nothing may keep the exception from the next handler, or the process would live on without the thread
