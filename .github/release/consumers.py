@@ -32,13 +32,17 @@ def gradle_executable(pair, gradlew, environ=None):
 
 def android_command(pair, gradlew, repository, artifact, version, checkout_agp, environ=None):
     """Builds the consumer app with one AGP/Gradle pair against one artifact version: libraries are depended on, the
-    plugin is applied. A pair whose AGP is "{project}" uses the checkout's own AGP, which its Gradle wrapper supports."""
+    plugin is applied. A pair whose AGP is "{project}" uses the checkout's own AGP, which its Gradle wrapper supports.
+    A pair whose compileSdk is lower than the artifact declares as its floor builds with that floor instead."""
     gradle = gradle_executable(pair, gradlew, environ)
     agp = checkout_agp if pair["agp"] == "{project}" else pair["agp"]
+    compile_sdk = pair["compileSdk"]
+    if artifact.consumer_min_compile_sdk and int(artifact.consumer_min_compile_sdk) > int(compile_sdk):
+        compile_sdk = artifact.consumer_min_compile_sdk
     command = [
         gradle, "-p", ANDROID_PROJECT, *FLAGS, "assembleDebug",
         f"-PcountlyRepository={repository}", f"-PagpVersion={agp}",
-        f"-PconsumerCompileSdk={pair['compileSdk']}", f"-PconsumerBuildTools={pair['buildTools']}",
+        f"-PconsumerCompileSdk={compile_sdk}", f"-PconsumerBuildTools={pair['buildTools']}",
     ]
     if artifact.consumer_probe == "plugin":
         return command + [f"-PcountlyPluginVersion={version}", "-PcountlyProbe=none"]
