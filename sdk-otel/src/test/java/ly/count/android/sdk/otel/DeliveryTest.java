@@ -69,7 +69,9 @@ public class DeliveryTest {
 
     @Test public void aFullQueueDropsItsOldestEntries() throws Exception {
         TelemetryEngine engine = harness.start(Harness.manualConfig().setMaxQueueSize(3));
+        harness.networking = false;
         record(engine, 0, 5);
+        harness.networking = true;
         harness.flush(engine);
         assertEquals(Arrays.asList(Arrays.asList("s2", "s3", "s4")), requests());
         assertEquals(1, harness.warnings("dropped the 2 oldest spans").size());
@@ -206,5 +208,12 @@ public class DeliveryTest {
             counted += metric.getSum().getDataPoints(0).getAsDouble();
         }
         assertEquals(threads * each, counted, 0);
+    }
+
+    @Test public void aFullQueueThatIsSmallerThanABatchIsSentAtOnce() throws Exception {
+        TelemetryEngine engine = harness.start(Harness.manualConfig().setMaxQueueSize(3));
+        record(engine, 0, 3);
+        harness.awaitSent(1);
+        assertEquals(Arrays.asList(Arrays.asList("s0", "s1", "s2")), requests());
     }
 }

@@ -158,7 +158,8 @@ final class TelemetryEngine implements Delivery.Source {
         spans = new SignalQueue<>(Signal.TRACES, config.maxQueueSize, OtlpJson::traces);
         metrics = new SignalQueue<>(Signal.METRICS, config.maxQueueSize, OtlpJson::metrics);
         logs = new SignalQueue<>(Signal.LOGS, config.maxQueueSize, OtlpJson::logs);
-        delivery = new Delivery(transport, this, config.maxBatchSize, config.scheduledDelayMillis, spans, metrics, logs);
+        // a full queue has to be sent too, also when it holds less than a batch
+        delivery = new Delivery(transport, this, Math.min(config.maxBatchSize, config.maxQueueSize), config.scheduledDelayMillis, spans, metrics, logs);
 
         int attributeCountLimit = config.attributeCountLimit;
         tracer = SdkTracerProvider.builder()
