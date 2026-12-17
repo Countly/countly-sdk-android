@@ -349,6 +349,17 @@ public class ModuleViews extends ModuleBase implements ViewIdProvider {
     }
 
     void stopViewWithIDInternal(@Nullable String viewID, @Nullable Map<String, Object> customViewSegmentation) {
+        stopViewWithIDInternal(viewID, customViewSegmentation, false);
+    }
+
+    /**
+     * Records the end of a view and forgets it, unless it only stops because the app goes to the background
+     *
+     * @param viewID the view to stop, any ID the host was given for it
+     * @param customViewSegmentation segmentation to add to the end event, set 'null' if none should be added
+     * @param willStartAgain true to keep the view, so that it starts again when the app comes back to the foreground
+     */
+    private void stopViewWithIDInternal(@Nullable String viewID, @Nullable Map<String, Object> customViewSegmentation, boolean willStartAgain) {
         if (viewID == null || viewID.isEmpty()) {
             L.w("[ModuleViews] stopViewWithIDInternal, Trying to record view with null or empty view ID, ignoring request");
             healthTracker.recordLogCode("w700", "views");
@@ -385,7 +396,7 @@ public class ModuleViews extends ModuleBase implements ViewIdProvider {
 
         recordViewEndEvent(vd, customViewSegmentation, "stopViewWithIDInternal");
 
-        if (!vd.willStartAgain) {
+        if (!willStartAgain) {
             viewDataMap.remove(vd.viewID);
             forgetRestartedView(vd.viewID);
         }
@@ -611,7 +622,7 @@ public class ModuleViews extends ModuleBase implements ViewIdProvider {
         for (Map.Entry<String, ViewData> entry : viewDataMap.entrySet()) {
             ViewData vd = entry.getValue();
             vd.willStartAgain = true;
-            stopViewWithIDInternal(vd.viewID, null);
+            stopViewWithIDInternal(vd.viewID, null, true);
         }
     }
 
