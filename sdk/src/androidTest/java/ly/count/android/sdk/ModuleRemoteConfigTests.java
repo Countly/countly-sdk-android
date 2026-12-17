@@ -1,7 +1,12 @@
 package ly.count.android.sdk;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 import ly.count.android.sdk.internal.RemoteConfigHelper;
 import ly.count.android.sdk.internal.RemoteConfigValueStore;
 import org.json.JSONArray;
@@ -633,4 +638,74 @@ public class ModuleRemoteConfigTests {
         Assert.assertTrue("nothing may land in the erased store, found:[" + stored + "]", stored == null || stored.isEmpty());
     }
 
+    /**
+     * A download whose response arrives after the device ID changed belongs to the previous user
+     * - with and without merge, nothing is stored and the callbacks get an error without the values
+     * - also when the ID was changed back meanwhile, as the stored values were cleared for the users in between
+     * - a download started after the change is stored as usual
+     */
+    @Test
+    public void downloadResponseAfterDeviceIdChange_isDroppedAndReportedAsError() throws JSONException {
+        Map<String, Consumer<Countly>> idChanges = new LinkedHashMap<>();
+        idChanges.put("without merge", countly -> countly.deviceId().changeWithoutMerge("bob"));
+        idChanges.put("with merge", countly -> countly.deviceId().changeWithMerge("bob"));
+        idChanges.put("and back", countly -> {
+            countly.deviceId().changeWithoutMerge("bob");
+            countly.deviceId().changeWithoutMerge("alice");
+        });
+        idChanges.put("to temporary ID mode", countly -> countly.deviceId().enableTemporaryIdMode());
+
+        for (Map.Entry<String, Consumer<Countly>> idChange : idChanges.entrySet()) {
+            countlyStore.clear();
+            List<ImmediateRequestMaker.InternalImmediateRequestCallback> pending = new ArrayList<>();
+            CountlyConfig config = new CountlyConfig(TestUtils.getContext(), "appkey", "http://test.count.ly").setDeviceId("alice").setLoggingEnabled(true);
+            config.immediateRequestGenerator = createIRGThatHoldsDownloads(pending);
+            List<String> globalResults = new ArrayList<>();
+            config.RemoteConfigRegisterGlobalCallback((rResult, rError, fullValueUpdate, downloadedValues) -> globalResults.add(rResult + " " + downloadedValues));
+            Countly countly = new Countly().init(config);
+
+            final RequestResult[] result = { null };
+            final String[] error = { null };
+            countly.remoteConfig().downloadAllKeys((rResult, rError, fullValueUpdate, downloadedValues) -> {
+                result[0] = rResult;
+                error[0] = rError;
+            });
+            Assert.assertEquals(idChange.getKey(), 1, pending.size());
+
+            idChange.getValue().accept(countly);
+            pending.get(0).callback(new JSONObject("{\"plan\":\"premium\"}"));
+
+            Assert.assertEquals(idChange.getKey(), RequestResult.Error, result[0]);
+            Assert.assertNotNull(idChange.getKey(), error[0]);
+            Assert.assertEquals(idChange.getKey(), Collections.singletonList("Error null"), globalResults);
+            Assert.assertNull(idChange.getKey(), countly.remoteConfig().getValue("plan").value);
+
+            if (!countly.deviceId().getID().equals(DeviceId.temporaryCountlyDeviceId)) {
+                countly.remoteConfig().downloadAllKeys(null);
+                pending.get(1).callback(new JSONObject("{\"plan\":\"free\"}"));
+                Assert.assertEquals(idChange.getKey(), "free", countly.remoteConfig().getValue("plan").value);
+                Assert.assertTrue(idChange.getKey(), countly.remoteConfig().getValue("plan").isCurrentUsersData);
+            }
+        }
+    }
+
+    /**
+     * Creates a generator that keeps the callbacks of remote config downloads instead of answering them
+     */
+    private static ImmediateRequestGenerator createIRGThatHoldsDownloads(List<ImmediateRequestMaker.InternalImmediateRequestCallback> pending) {
+        return new ImmediateRequestGenerator() {
+            @Override public ImmediateRequestI CreateImmediateRequestMaker() {
+                return (requestData, customEndpoint, cp, requestShouldBeDelayed, networkingIsEnabled, callback, log) -> {
+                    if (requestData.contains("method=rc")) {
+                        pending.add(callback);
+                    }
+                };
+            }
+
+            @Override public ImmediateRequestI CreatePreflightRequestMaker() {
+                return (requestData, customEndpoint, cp, requestShouldBeDelayed, networkingIsEnabled, callback, log) -> {
+                };
+            }
+        };
+    }
 }
