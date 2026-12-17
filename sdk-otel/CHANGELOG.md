@@ -3,6 +3,7 @@
 * "CountlyOtel.init(CountlyOtelConfig)" starts it, and "startSpan", "recordMetric", "emitLog" and "reportTrace" of "CountlyOtel" record with it.
 * It sends to the Countly server, or to another OTLP/HTTP address set with "setEndpoint(String)".
 * It needs the "apm" consent when consent is required. Removing the consent drops what was not sent yet.
+* It follows the SDK behavior settings: with tracking turned off it records nothing, and with networking turned off it sends nothing. In temporary device ID mode it waits and then sends with the new device ID.
 * "setAutoInstrument(true)" records screen changes, uncaught exceptions, and memory, CPU, storage and battery metrics. It is off by default.
 * "CountlyOtelInterceptor" records the requests of the OkHttpClient it is added to. Requests made with HttpURLConnection are not traced automatically.
 * It declares OpenTelemetry 1.55.0, which Android Gradle Plugin 7.4 can build. With 8.1 or later, an app can raise it: `implementation 'io.opentelemetry:opentelemetry-sdk:1.69.0'`.
