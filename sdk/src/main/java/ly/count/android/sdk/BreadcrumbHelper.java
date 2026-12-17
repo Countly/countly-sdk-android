@@ -1,6 +1,7 @@
 package ly.count.android.sdk;
 
 import androidx.annotation.NonNull;
+import java.util.ArrayList;
 import java.util.LinkedList;
 import java.util.List;
 
@@ -29,20 +30,29 @@ public class BreadcrumbHelper {
 
         String truncatedBreadcrumb = UtilsInternalLimits.truncateValueSize(breadcrumb, valueSize, L, "[BreadcrumbHelper] addBreadcrumb");
 
-        if (logs.size() >= maxBreadcrumbs) {
-            L.d("[BreadcrumbHelper] addBreadcrumb, Breadcrumb amount limit exceeded, deleting the oldest one");
-            logs.removeFirst();
-        }
-        logs.add(truncatedBreadcrumb);
+        synchronized (logs) {
+            if (logs.size() >= maxBreadcrumbs) {
+                L.d("[BreadcrumbHelper] addBreadcrumb, Breadcrumb amount limit exceeded, deleting the oldest one");
+                logs.removeFirst();
+            }
+            logs.add(truncatedBreadcrumb);
 
-        assert logs.size() <= maxBreadcrumbs;
+            assert logs.size() <= maxBreadcrumbs;
+        }
     }
 
+    /**
+     * @return a copy of the breadcrumbs, as a crash is reported while other threads may add more
+     */
     protected @NonNull List<String> getBreadcrumbs() {
-        return logs;
+        synchronized (logs) {
+            return new ArrayList<>(logs);
+        }
     }
 
     protected void clearBreadcrumbs() {
-        logs.clear();
+        synchronized (logs) {
+            logs.clear();
+        }
     }
 }

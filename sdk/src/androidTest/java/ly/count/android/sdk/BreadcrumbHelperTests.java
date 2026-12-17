@@ -4,9 +4,13 @@ import androidx.test.ext.junit.runners.AndroidJUnit4;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.Assert;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+
+import static org.mockito.Mockito.mock;
 
 @RunWith(AndroidJUnit4.class)
 public class BreadcrumbHelperTests {
@@ -66,6 +70,50 @@ public class BreadcrumbHelperTests {
         Assert.assertEquals(list("Tes", "Dog"), breadcrumbHelper.getBreadcrumbs());
         breadcrumbHelper.addBreadcrumb("Geralt", 3, 2);
         Assert.assertEquals(list("Dog", "Ger"), breadcrumbHelper.getBreadcrumbs());
+    }
+
+    /**
+     * "getBreadcrumbs"
+     * should return a copy, so a crash report keeps its breadcrumbs while other threads add more, and reading it never
+     * fails.
+     */
+    @Test
+    public void getBreadcrumbs_whileOtherThreadsAdd() throws InterruptedException {
+        BreadcrumbHelper breadcrumbHelper = new BreadcrumbHelper(100, mock(ModuleLog.class));
+        for (int i = 0; i < 100; i++) {
+            breadcrumbHelper.addBreadcrumb("step", 10, 100);
+        }
+        AtomicBoolean adding = new AtomicBoolean(true);
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        List<Thread> threads = new ArrayList<>();
+        for (int i = 0; i < 3; i++) {
+            Thread thread = new Thread(() -> {
+                try {
+                    while (adding.get()) {
+                        breadcrumbHelper.addBreadcrumb("step", 10, 100);
+                    }
+                } catch (Throwable t) {
+                    failure.set(t);
+                }
+            });
+            threads.add(thread);
+            thread.start();
+        }
+
+        try {
+            for (int i = 0; i < 2000; i++) {
+                for (String breadcrumb : breadcrumbHelper.getBreadcrumbs()) {
+                    Assert.assertEquals("step", breadcrumb);
+                }
+            }
+        } finally {
+            adding.set(false);
+            for (Thread thread : threads) {
+                thread.join();
+            }
+        }
+        Assert.assertNull(failure.get());
+        Assert.assertEquals(100, breadcrumbHelper.getBreadcrumbs().size());
     }
 
     /**
