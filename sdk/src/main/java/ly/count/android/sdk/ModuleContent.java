@@ -602,7 +602,11 @@ public class ModuleContent extends ModuleBase {
     private void exitContentZoneInternal() {
         shouldFetchContents = false;
         contentZoneWanted.set(false);
-        countlyTimer.stopTimer(L);
+        CountlyTimer timer = countlyTimer;
+        if (timer != null) {
+            //null after a halt, when an interface the app kept still reaches this module
+            timer.stopTimer(L);
+        }
         waitForDelay = 0;
         if (contentOverlay != null) {
             contentOverlay.destroy();

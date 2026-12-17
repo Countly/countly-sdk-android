@@ -802,10 +802,8 @@ public class ModuleViews extends ModuleBase implements ViewIdProvider {
 
     @Override
     void halt() {
-        if (automaticViewSegmentation != null) {
-            automaticViewSegmentation.clear();
-            automaticViewSegmentation = null;
-        }
+        //emptied, not null: an interface the app kept still reaches this module
+        automaticViewSegmentation.clear();
         autoTrackingActivityExceptions = null;
         automaticViewActivity = null;
     }

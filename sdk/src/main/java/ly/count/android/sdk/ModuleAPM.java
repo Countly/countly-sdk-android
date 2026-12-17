@@ -412,8 +412,9 @@ public class ModuleAPM extends ModuleBase {
 
     @Override
     void halt() {
-        codeTraces = null;
-        networkTraces = null;
+        //emptied, not null: an interface the app kept still reaches this module
+        codeTraces.clear();
+        networkTraces.clear();
     }
 
     /**
