@@ -72,6 +72,9 @@ public class ConnectionProcessor implements Runnable {
 
     public PerformanceCounterCollector pcc;
 
+    //set by the queue that creates this processor, see refuseServerPinsCanNotCheck
+    boolean pinningConfigured = false;
+
     /** Set when this processor has to stop, see {@link ConnectionQueue#claimStorage(String)}; checked before each request. */
     AtomicBoolean stopRequested;
 
@@ -139,6 +142,7 @@ public class ConnectionProcessor implements Runnable {
         approximateDateSize += urlStr.length();
 
         final URL url = new URL(urlStr);
+        refuseServerPinsCanNotCheck(url);
         final HttpURLConnection conn;
 
         long pccTsOpenURLConnection = 0L;
@@ -288,6 +292,7 @@ public class ConnectionProcessor implements Runnable {
     synchronized public @NonNull URLConnection urlConnectionForPreflightRequest(@NonNull String preflightData) throws IOException {
         long approxSize = preflightData.length();
         URL url = new URL(preflightData);
+        refuseServerPinsCanNotCheck(url);
 
         long tOpen = pcc != null ? UtilsTime.getNanoTime() : 0;
         HttpURLConnection conn = (HttpURLConnection) url.openConnection();
@@ -777,7 +782,9 @@ public class ConnectionProcessor implements Runnable {
 
     /** Bare GET for a connection test probe: this instance's SSL factory and headers, no cache, redirects not followed. */
     synchronized @NonNull HttpURLConnection urlConnectionForProbe(@NonNull String url, int timeoutMs) throws IOException {
-        HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+        URL probeUrl = new URL(url);
+        refuseServerPinsCanNotCheck(probeUrl);
+        HttpURLConnection conn = (HttpURLConnection) probeUrl.openConnection();
         applySslSocketFactory(conn);
 
         conn.setRequestMethod("GET");
@@ -791,6 +798,19 @@ public class ConnectionProcessor implements Runnable {
         addCustomRequestHeaders(conn);
 
         return conn;
+    }
+
+    /**
+     * Keeps data from going to a server whose certificate can not be checked: with certificate or public key pinning
+     * configured, only https connections are opened
+     *
+     * @param url where the connection would go
+     * @throws IOException when pinning is configured and the URL is not https
+     */
+    private void refuseServerPinsCanNotCheck(@NonNull URL url) throws IOException {
+        if (pinningConfigured && !"https".equalsIgnoreCase(url.getProtocol())) {
+            throw new IOException("certificate or public key pinning is configured, which needs an https URL");
+        }
     }
 
     /**
