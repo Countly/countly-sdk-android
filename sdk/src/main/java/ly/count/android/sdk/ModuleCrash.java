@@ -305,6 +305,11 @@ public class ModuleCrash extends ModuleBase {
      */
     private void recordUnhandledCrash(@NonNull Throwable e) {
         L.d("[ModuleCrash] Uncaught crash handler triggered");
+        if (!configProvider.getCrashReportingEnabled()) {
+            L.d("[ModuleCrash] recordUnhandledCrash, Crash reporting is disabled in the server configuration");
+            return;
+        }
+
         if (consentProvider.getConsent(Countly.CountlyFeatureNames.crashes) && configProvider.getAutomaticCrashReportingEnabled()) {
             healthTracker.stopRecordingForCrash();
             String stackTrace = prepareStackTrace(e);
