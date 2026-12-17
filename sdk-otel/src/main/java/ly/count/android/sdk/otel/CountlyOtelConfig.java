@@ -4,13 +4,15 @@ import android.app.Application;
 import android.content.Context;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import java.net.URI;
+import java.net.IDN;
+import java.net.URL;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Pattern;
 import javax.net.ssl.SSLSocketFactory;
 
 /**
@@ -26,6 +28,8 @@ public class CountlyOtelConfig {
 
     private static final List<String> HEADERS_OF_THE_BODY = Collections.unmodifiableList(java.util.Arrays.asList(
         "content-type", "content-encoding", "content-length", "transfer-encoding", "host"));
+
+    private static final Pattern HAS_SPACE = Pattern.compile("\\s");
 
     @Nullable final Application application;
     @Nullable final String appKey;
@@ -317,8 +321,8 @@ public class CountlyOtelConfig {
     /** @return the headers of every request, with the app key when the request goes to the server of the server URL */
     @NonNull Map<String, String> requestHeaders() {
         Map<String, String> all = new HashMap<>();
-        URI server = httpAddress(serverURL);
-        URI target = httpAddress(baseEndpoint());
+        URL server = httpAddress(serverURL);
+        URL target = httpAddress(baseEndpoint());
         if (server != null && target != null && isSameOrigin(server, target)) {
             all.put(APP_KEY_HEADER, appKey);
         }
@@ -352,28 +356,36 @@ public class CountlyOtelConfig {
      * @param url an address
      * @return it parsed, or null when it is not an http or https address with a host and without a query
      */
-    @Nullable static URI httpAddress(@Nullable String url) {
+    @Nullable static URL httpAddress(@Nullable String url) {
         if (url == null) {
             return null;
         }
         try {
-            URI uri = new URI(url);
-            boolean http = "http".equalsIgnoreCase(uri.getScheme()) || "https".equalsIgnoreCase(uri.getScheme());
-            return http && uri.getHost() != null && uri.getRawQuery() == null && uri.getRawFragment() == null ? uri : null;
+            // not a URI, which knows no host with an underscore or with letters outside ASCII
+            URL address = new URL(url);
+            boolean http = "http".equalsIgnoreCase(address.getProtocol()) || "https".equalsIgnoreCase(address.getProtocol());
+            boolean isPlain = address.getQuery() == null && address.getRef() == null && !HAS_SPACE.matcher(url).find();
+            return http && isPlain && !hostOf(address).isEmpty() && address.getPort() <= 65_535 ? address : null;
         } catch (Exception e) {
             return null;
         }
     }
 
     /**
-     * @param uri an http or https address
-     * @return its port, the scheme's own when it names none
+     * @param address an http or https address
+     * @return its host as it is on the network: in ASCII, and an IPv6 address without its brackets
      */
-    static int portOf(@NonNull URI uri) {
-        if (uri.getPort() != -1) {
-            return uri.getPort();
-        }
-        return "https".equalsIgnoreCase(uri.getScheme()) ? 443 : 80;
+    static @NonNull String hostOf(@NonNull URL address) {
+        String host = address.getHost();
+        return host.startsWith("[") ? host.substring(1, host.length() - 1) : IDN.toASCII(host, IDN.ALLOW_UNASSIGNED);
+    }
+
+    /**
+     * @param address an http or https address
+     * @return its port, the protocol's own when it names none
+     */
+    static int portOf(@NonNull URL address) {
+        return address.getPort() != -1 ? address.getPort() : address.getDefaultPort();
     }
 
     /**
@@ -381,8 +393,8 @@ public class CountlyOtelConfig {
      * @param other another address
      * @return true when scheme, host and port are the same
      */
-    private static boolean isSameOrigin(@NonNull URI one, @NonNull URI other) {
-        return one.getScheme().equalsIgnoreCase(other.getScheme()) && one.getHost().equalsIgnoreCase(other.getHost()) && portOf(one) == portOf(other);
+    private static boolean isSameOrigin(@NonNull URL one, @NonNull URL other) {
+        return one.getProtocol().equalsIgnoreCase(other.getProtocol()) && hostOf(one).equalsIgnoreCase(hostOf(other)) && portOf(one) == portOf(other);
     }
 
     /**

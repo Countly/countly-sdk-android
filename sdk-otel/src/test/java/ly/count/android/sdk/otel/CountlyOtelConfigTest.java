@@ -103,7 +103,7 @@ public class CountlyOtelConfigTest {
         for (String key : new String[] { null, "", "  ", "a\nb" }) {
             assertEquals("the app key is missing or invalid", new CountlyOtelConfig(app, key, "https://c.example").startProblem());
         }
-        for (String url : new String[] { null, "", "c.example", "ftp://c.example", "https://", "https://c.example?app_key=1" }) {
+        for (String url : new String[] { null, "", "c.example", "ftp://c.example", "https://", "https://c.example?app_key=1", "https://c.example#a", "https://c example", "https://c.example:99999" }) {
             assertEquals("the server URL is missing or invalid", new CountlyOtelConfig(app, "k", url).startProblem());
         }
         for (String url : new String[] { "", "collector:4318", "file:///tmp" }) {
@@ -125,5 +125,16 @@ public class CountlyOtelConfigTest {
         assertTrue(Harness.config().setEndpoint("https://countly.example:8443/v2").requestHeaders().isEmpty());
         assertEquals(Collections.singletonMap("x-countly-app-key", "other-key"),
             Harness.config().addHeader("x-countly-app-key", "other-key").requestHeaders());
+    }
+
+    @Test public void aServerCanHaveAnyHostTheNetworkKnows() {
+        Application app = new Application();
+        String[][] hosts = { { "http://my_server:8080", "my_server" }, { "https://m\u00fcnchen.example", "xn--mnchen-3ya.example" }, { "http://[::1]:8080", "::1" } };
+        for (String[] host : hosts) {
+            CountlyOtelConfig config = new CountlyOtelConfig(app, "k", host[0]);
+            assertNull(host[0], config.startProblem());
+            assertEquals(host[1], CountlyOtelConfig.hostOf(CountlyOtelConfig.httpAddress(host[0])));
+            assertEquals("k", config.requestHeaders().get("X-Countly-App-Key"));
+        }
     }
 }

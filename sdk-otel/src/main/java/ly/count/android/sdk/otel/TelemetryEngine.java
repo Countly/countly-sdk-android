@@ -40,7 +40,7 @@ import io.opentelemetry.sdk.trace.SdkTracerProvider;
 import io.opentelemetry.sdk.trace.SpanLimits;
 import io.opentelemetry.sdk.trace.SpanProcessor;
 import io.opentelemetry.sdk.trace.data.SpanData;
-import java.net.URI;
+import java.net.URL;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -78,8 +78,8 @@ final class TelemetryEngine implements Delivery.Source {
         void read(@NonNull TelemetryEngine engine);
     }
 
-    @Nullable private final URI endpoint;
-    @Nullable private final URI server;
+    @Nullable private final URL endpoint;
+    @Nullable private final URL server;
     @NonNull private final List<String> propagationTargets;
     @NonNull private final TelemetryHost host;
     @NonNull private final Clock clock;
@@ -564,11 +564,11 @@ final class TelemetryEngine implements Delivery.Source {
      * @param path its path
      * @return true when the request goes to that path of the server, or below it
      */
-    private static boolean isUnder(@Nullable URI base, @NonNull String below, @NonNull String requestHost, int port, @NonNull String path) {
-        if (base == null || !base.getHost().equalsIgnoreCase(requestHost) || CountlyOtelConfig.portOf(base) != port) {
+    private static boolean isUnder(@Nullable URL base, @NonNull String below, @NonNull String requestHost, int port, @NonNull String path) {
+        if (base == null || !CountlyOtelConfig.hostOf(base).equalsIgnoreCase(requestHost) || CountlyOtelConfig.portOf(base) != port) {
             return false;
         }
-        String start = (base.getPath() == null ? "" : base.getPath()) + below;
+        String start = base.getPath() + below;
         return path.equals(start) || path.startsWith(start + "/");
     }
 
