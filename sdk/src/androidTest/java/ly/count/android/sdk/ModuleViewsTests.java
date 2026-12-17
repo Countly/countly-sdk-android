@@ -7,6 +7,7 @@ import androidx.annotation.NonNull;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -834,6 +835,58 @@ public class ModuleViewsTests {
         }
         Assert.assertEquals(new HashSet<>(Arrays.asList("regularView", activity.getClass().getName())), running);
         Assert.assertEquals(activity.getClass().getName(), countly.moduleViews.currentViewName);
+    }
+
+    /**
+     * A view the app stops while the app is in the background stays stopped when the app comes back
+     * - stopped by its name, by its ID, and by an ID from before an earlier background and foreground cycle
+     * - a view the app did not stop starts again
+     * - the ID of the stopped view resolves to nothing any more
+     */
+    @Test
+    public void viewStoppedInTheBackground_doesNotStartAgain() throws JSONException {
+        for (String stoppedBy : new String[] { "name", "ID", "ID from an earlier cycle" }) {
+            TestUtils.getCountlyStore().clear();
+            CountlyConfig config = TestUtils.createViewCountlyConfig(false, false, false, TestUtils.incrementalViewIdGenerator(), null);
+            config.setEventQueueSizeToSend(1);
+            Countly countly = new Countly().init(config);
+            Activity activity = mock(Activity.class);
+
+            countly.dispatchActivityStarted(activity);
+            countly.views().startView("kept");
+            String viewID = countly.views().startView("stopped");
+            if (stoppedBy.equals("ID from an earlier cycle")) {
+                countly.dispatchActivityStopped(activity);
+                countly.dispatchActivityStarted(activity);
+            }
+            int startsBefore = startCount("stopped");
+
+            countly.dispatchActivityStopped(activity);
+            if (stoppedBy.equals("name")) {
+                countly.views().stopViewWithName("stopped");
+            } else {
+                countly.views().stopViewWithID(viewID);
+            }
+            int keptStartsBefore = startCount("kept");
+            countly.dispatchActivityStarted(activity);
+
+            Assert.assertEquals(stoppedBy, startsBefore, startCount("stopped"));
+            Assert.assertEquals(stoppedBy, keptStartsBefore + 1, startCount("kept"));
+            Assert.assertEquals(stoppedBy, 1, countly.moduleViews.viewDataMap.size());
+            Assert.assertEquals(stoppedBy, "kept", countly.moduleViews.viewDataMap.values().iterator().next().viewName);
+
+            int recordedBefore = viewTimeline().size();
+            countly.views().stopViewWithID(viewID);
+            Assert.assertEquals(stoppedBy, recordedBefore, viewTimeline().size());
+            countly.halt();
+        }
+    }
+
+    /**
+     * Counts how often a view was started, read from the recorded view events
+     */
+    private int startCount(String viewName) throws JSONException {
+        return Collections.frequency(viewTimeline(), "+" + viewName);
     }
 
     /**
