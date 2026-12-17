@@ -1,13 +1,20 @@
 package ly.count.android.sdk;
 
+import android.app.Activity;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
+import org.json.JSONException;
 import org.junit.After;
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.mockito.Mockito;
+
+import static org.mockito.Mockito.mock;
 
 @RunWith(AndroidJUnit4.class)
 public class ModuleSessionsTests {
@@ -244,4 +251,123 @@ public class ModuleSessionsTests {
 
     //TODO add tests that make sure that init time consent is handled correctly
     //todo react to receiving consent and removing consent
+
+    /**
+     * A session that runs when the server turns session tracking off still ends normally, and a new one begins once
+     * tracking is back on
+     * - nothing is sent for the time in between
+     */
+    @Test
+    public void serverTurnsSessionTrackingOffWhileASessionRuns() throws JSONException {
+        validateSessionsAroundASettingTurnedOff(new ServerConfigBuilder().sessionTracking(false));
+    }
+
+    /**
+     * A session the SDK began by itself still ends when the app leaves the foreground after the server turned automatic
+     * session tracking off, and the next one begins once it is back on
+     */
+    @Test
+    public void serverTurnsAutomaticSessionTrackingOffWhileASessionRuns() throws JSONException {
+        validateSessionsAroundASettingTurnedOff(new ServerConfigBuilder().automaticSessionTracking(false));
+    }
+
+    /**
+     * Runs the app to the background and back with a setting turned off, then once more with it back on
+     *
+     * @param turnedOff the settings the server answers with while the first session runs
+     */
+    private void validateSessionsAroundASettingTurnedOff(ServerConfigBuilder turnedOff) throws JSONException {
+        Countly countly = initWithSettings(TestUtils.createBaseConfig());
+        Activity activity = mock(Activity.class);
+        countly.dispatchActivityStarted(activity);
+        answerSettings(countly, turnedOff);
+        countly.dispatchActivityStopped(activity);
+        Assert.assertFalse(countly.moduleSessions.sessionIsRunning());
+
+        countly.dispatchActivityStarted(activity);
+        countly.dispatchActivityStopped(activity);
+        Assert.assertEquals(Arrays.asList("begin", "end"), sessionRequests());
+
+        answerSettings(countly, new ServerConfigBuilder());
+        countly.dispatchActivityStarted(activity);
+        countly.dispatchActivityStopped(activity);
+        Assert.assertEquals(Arrays.asList("begin", "end", "begin", "end"), sessionRequests());
+        countly.halt();
+    }
+
+    /**
+     * A session the app began itself follows the app's calls only: it ends with "endSession", also while session tracking
+     * is off, and not when the app leaves the foreground
+     */
+    @Test
+    public void serverTurnsSessionTrackingOffWhileAManualSessionRuns() throws JSONException {
+        Countly countly = initWithSettings(TestUtils.createBaseConfig().enableManualSessionControl());
+        Activity activity = mock(Activity.class);
+        countly.dispatchActivityStarted(activity);
+        countly.sessions().beginSession();
+        answerSettings(countly, new ServerConfigBuilder().sessionTracking(false));
+        countly.dispatchActivityStopped(activity);
+        Assert.assertTrue(countly.moduleSessions.sessionIsRunning());
+
+        countly.sessions().endSession();
+        countly.sessions().beginSession();
+        Assert.assertFalse(countly.moduleSessions.sessionIsRunning());
+        Assert.assertEquals(Arrays.asList("begin", "end"), sessionRequests());
+        countly.halt();
+    }
+
+    /**
+     * A device ID change without merge ends the session the SDK began by itself under the old ID, also after the server
+     * turned automatic session tracking off
+     */
+    @Test
+    public void deviceIdChangeEndsTheSessionBegunBeforeAutomaticTrackingWasTurnedOff() throws JSONException {
+        Countly countly = initWithSettings(TestUtils.createBaseConfig("alice"));
+        countly.dispatchActivityStarted(mock(Activity.class));
+        answerSettings(countly, new ServerConfigBuilder().automaticSessionTracking(false));
+
+        countly.deviceId().changeWithoutMerge("bob");
+
+        Assert.assertFalse(countly.moduleSessions.sessionIsRunning());
+        Assert.assertEquals(Arrays.asList("begin", "end"), sessionRequests());
+        for (Map<String, String> request : TestUtils.getCurrentRQ()) {
+            if (request.containsKey("end_session")) {
+                Assert.assertEquals("alice", request.get("device_id"));
+            }
+        }
+        countly.halt();
+    }
+
+    /**
+     * Starts an instance whose first behavior settings answer is empty
+     */
+    private static Countly initWithSettings(CountlyConfig config) throws JSONException {
+        config.disableHealthCheck().immediateRequestGenerator = ModuleConfigurationTests.createIRGForSpecificResponse(new ServerConfigBuilder().build());
+        return new Countly().init(config);
+    }
+
+    /**
+     * Lets the SDK fetch the behavior settings again and get the given ones
+     */
+    private static void answerSettings(Countly countly, ServerConfigBuilder settings) throws JSONException {
+        countly.moduleConfiguration.immediateRequestGenerator = ModuleConfigurationTests.createIRGForSpecificResponse(settings.build());
+        countly.moduleConfiguration.fetchConfigFromServer(countly.config_);
+    }
+
+    /**
+     * Lists the queued session requests in their order, "begin", "update" or "end"
+     */
+    private static List<String> sessionRequests() {
+        List<String> requests = new ArrayList<>();
+        for (Map<String, String> request : TestUtils.getCurrentRQ()) {
+            if (request.containsKey("begin_session")) {
+                requests.add("begin");
+            } else if (request.containsKey("end_session")) {
+                requests.add("end");
+            } else if (request.containsKey("session_duration")) {
+                requests.add("update");
+            }
+        }
+        return requests;
+    }
 }
