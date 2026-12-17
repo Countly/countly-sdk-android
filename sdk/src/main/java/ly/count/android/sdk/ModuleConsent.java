@@ -41,6 +41,9 @@ public class ModuleConsent extends ModuleBase implements ConsentProvider {
     final Map<String, Boolean> featureConsentValues = new HashMap<>();
     private final Map<String, String[]> groupedFeatures = new HashMap<>();
 
+    //until then init itself acts on the requirement, also when a new value arrives while the modules finish
+    private boolean initFinished = false;
+
     ModuleConsent(@NonNull final Countly cly, @NonNull final CountlyConfig config) {
         super(cly, config);
         consentProvider = this;
@@ -310,6 +313,7 @@ public class ModuleConsent extends ModuleBase implements ConsentProvider {
     @Override
     void initFinished(@NonNull final CountlyConfig config) {
         L.d("[ModuleConsent] initFinished, requiresConsent: [" + requiresConsent + "]");
+        initFinished = true;
         if (requiresConsent) {
             //do appropriate action regarding the current consent state
 
@@ -337,10 +341,47 @@ public class ModuleConsent extends ModuleBase implements ConsentProvider {
         //moduleConfiguration in between; keep the current value rather than crashing on a dying instance.
         ModuleConfiguration configurationModule = _cly.moduleConfiguration;
         if (configurationModule != null) {
-            requiresConsent = configurationModule.currentVRequiresConsent;
+            applyConsentRequirement(configurationModule.currentVRequiresConsent);
         } else {
             L.w("[ModuleConsent] onSdkConfigurationChanged, the configuration module is gone, keeping the current requiresConsent value");
         }
+    }
+
+    /**
+     * Applies a consent requirement the server changed. While the SDK runs, turning it on acts like removing the consent
+     * of every feature that has none, and lifting it acts like giving it. The consents the app gave stay as they are.
+     *
+     * @param nowRequired true when consent is required from now on
+     */
+    private void applyConsentRequirement(final boolean nowRequired) {
+        if (nowRequired == requiresConsent) {
+            return;
+        }
+
+        if (!initFinished) {
+            requiresConsent = nowRequired;
+            return;
+        }
+
+        L.i("[ModuleConsent] applyConsentRequirement, the server changed the consent requirement to: [" + nowRequired + "]");
+        List<String> changedFeatures = new ArrayList<>();
+        for (String featureName : validFeatureNames) {
+            if (!getConsentTrue(featureName)) {
+                changedFeatures.add(featureName);
+            }
+        }
+
+        for (ModuleBase module : _cly.modules) {
+            module.consentWillChange(changedFeatures, !nowRequired);
+        }
+
+        requiresConsent = nowRequired;
+
+        for (ModuleBase module : _cly.modules) {
+            module.onConsentChanged(changedFeatures, !nowRequired, ConsentChangeSource.ChangeConsentCall);
+        }
+
+        sendConsentStateInternal();
     }
 
     @Override
