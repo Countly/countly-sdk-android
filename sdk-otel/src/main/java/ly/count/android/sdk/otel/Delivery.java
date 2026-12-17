@@ -18,10 +18,20 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 final class Delivery {
 
+    /** What may happen to the waiting entries now. */
+    enum Permission {
+        /** They may be sent. */
+        SEND,
+        /** They have to wait, because the server turned requests off or the device has no ID yet. */
+        WAIT,
+        /** They may not be sent any more. */
+        DROP
+    }
+
     /** What the delivery asks the engine. */
     interface Source {
-        /** @return true while telemetry may be sent; asked again before every request */
-        boolean mayDeliver();
+        /** @return what may happen to the waiting entries; asked again before every request */
+        @NonNull Permission permission();
 
         /**
          * Puts the metrics recorded since the last call into their queue.
@@ -91,7 +101,7 @@ final class Delivery {
         if (waitingInQueue >= maxBatchSize && !waiting && fullBatchAsked.compareAndSet(false, true)) {
             execute(() -> {
                 fullBatchAsked.set(false);
-                deliver();
+                deliver(queues);
             });
         }
         setTimer(scheduledDelayMs);
@@ -99,22 +109,23 @@ final class Delivery {
 
     /** Sends everything now, without waiting for the caller. A wait the server asked for still counts. */
     void flush() {
-        execute(this::flushOnWorker);
+        execute(() -> flushOnWorker(null));
     }
 
     /**
      * Sends everything now and waits for it, for a process that is about to end.
      *
      * @param timeoutMs how long to wait at most
+     * @param first the queue to send before the others, as the time may not be enough for all, or null
      */
-    void flushAndWait(long timeoutMs) {
+    void flushAndWait(long timeoutMs, @Nullable SignalQueue<?> first) {
         if (Thread.currentThread().equals(workerThread)) {
             return;
         }
         CountDownLatch done = new CountDownLatch(1);
         boolean started = execute(() -> {
             try {
-                flushOnWorker();
+                flushOnWorker(first);
             } finally {
                 done.countDown();
             }
@@ -150,7 +161,7 @@ final class Delivery {
     void shutdown() {
         execute(() -> {
             try {
-                flushOnWorker();
+                flushOnWorker(null);
             } finally {
                 source.discard();
                 worker.shutdownNow();
@@ -159,13 +170,20 @@ final class Delivery {
         stopped = true;
     }
 
-    /** Collects the metrics and sends everything, without the wait after a failure unless the server asked for it. */
-    private void flushOnWorker() {
-        source.collectMetrics(true);
+    /**
+     * Collects the metrics and sends everything, without the wait after a failure unless the server asked for it.
+     *
+     * @param first the queue to send before the metrics are collected, or null
+     */
+    private void flushOnWorker(@Nullable SignalQueue<?> first) {
         if (!serverAskedToWait) {
             waiting = false;
         }
-        deliver();
+        if (first != null) {
+            deliver(Collections.singletonList(first));
+        }
+        source.collectMetrics(true);
+        deliver(queues);
     }
 
     /**
@@ -181,28 +199,33 @@ final class Delivery {
             worker.schedule(() -> runSafely(() -> {
                 timerSet.set(false);
                 source.collectMetrics(false);
-                deliver();
+                deliver(queues);
             }), delayMs, TimeUnit.MILLISECONDS);
         } catch (RejectedExecutionException e) {
             OtelLog.d("[Delivery] setTimer, telemetry is shut down");
         }
     }
 
-    /** Sends the queues' entries until they are empty or a request has to wait. */
-    private void deliver() {
-        if (!source.mayDeliver()) {
-            source.discard();
-            return;
-        }
-        long waitNanos = notBeforeNanos - System.nanoTime();
-        if (waiting && waitNanos > 0) {
-            setTimer(Math.min(scheduledDelayMs, TimeUnit.NANOSECONDS.toMillis(waitNanos) + 1));
-            return;
-        }
-        for (SignalQueue<?> queue : queues) {
-            if (!deliver(queue)) {
-                break;
+    /**
+     * Sends the entries of queues until they are empty or a request has to wait.
+     *
+     * @param toSend the queues, in this order
+     */
+    private void deliver(@NonNull List<SignalQueue<?>> toSend) {
+        Permission permission = source.permission();
+        if (permission == Permission.SEND) {
+            long waitNanos = notBeforeNanos - System.nanoTime();
+            if (waiting && waitNanos > 0) {
+                setTimer(Math.min(scheduledDelayMs, TimeUnit.NANOSECONDS.toMillis(waitNanos) + 1));
+                return;
             }
+            for (SignalQueue<?> queue : toSend) {
+                if (!deliver(queue)) {
+                    break;
+                }
+            }
+        } else if (permission == Permission.DROP) {
+            source.discard();
         }
         if (source.awaitsMetrics() || hasWaitingEntries()) {
             setTimer(scheduledDelayMs);
@@ -225,8 +248,12 @@ final class Delivery {
             if (batch.entries.isEmpty()) {
                 return true;
             }
-            if (!source.mayDeliver()) {
-                source.discard();
+            Permission permission = source.permission();
+            if (permission != Permission.SEND) {
+                queue.putBack(batch);
+                if (permission == Permission.DROP) {
+                    source.discard();
+                }
                 return false;
             }
             byte[] body;

@@ -11,7 +11,9 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 import ly.count.android.sdk.Countly;
+import ly.count.android.sdk.CountlyConfig;
 import ly.count.android.sdk.DeviceIdType;
 import mockwebserver3.MockResponse;
 import mockwebserver3.MockWebServer;
@@ -185,6 +187,8 @@ public class CountlyOtelTest extends DeviceTest {
         Countly.sharedInstance().deviceId().enableTemporaryIdMode();
         assertEquals(DeviceIdType.TEMPORARY_ID, Countly.sharedInstance().deviceId().getType());
         CountlyOtel.startSpan("d").end();
+        flush();
+        assertTrue("nothing is sent in temporary device ID mode", server.entries(Signal.TRACES).isEmpty());
         Countly.sharedInstance().deviceId().setID("device-4");
         CountlyOtel.startSpan("e").end();
         flush();
@@ -193,7 +197,7 @@ public class CountlyOtelTest extends DeviceTest {
         for (TestServer.Entry span : server.entries(Signal.TRACES)) {
             seen.add(span.name() + "@" + span.resource.get("device.id"));
         }
-        assertEquals(Arrays.asList("a@device-1", "b@device-2", "c@device-3", "d@null", "e@device-4"), seen);
+        assertEquals(Arrays.asList("a@device-1", "b@device-2", "c@device-3", "d@device-4", "e@device-4"), seen);
     }
 
     @Test public void aNewUserStartsWithoutConsent() throws Exception {
@@ -204,6 +208,53 @@ public class CountlyOtelTest extends DeviceTest {
         assertFalse(CountlyOtel.isActive());
         flush();
         assertTrue(server.entries(Signal.TRACES).isEmpty());
+    }
+
+    /** A config with the SDK behavior settings the server would send. */
+    private CountlyConfig configWithSettings(String settings) {
+        return countlyConfig().disableSDKBehaviorSettingsUpdates().setSDKBehaviorSettings("{\"v\":1,\"t\":1,\"c\":" + settings + "}");
+    }
+
+    @Test public void trackingTurnedOffByTheServerStopsTelemetry() throws Exception {
+        Countly.sharedInstance().init(configWithSettings("{\"tracking\":false}"));
+        startManualTelemetry(otelConfig());
+        assertFalse(CountlyOtel.isActive());
+        recordAll("off");
+        flush();
+        assertEquals(0, server.entries(Signal.TRACES).size() + server.entries(Signal.METRICS).size() + server.entries(Signal.LOGS).size());
+    }
+
+    @Test public void networkingTurnedOffByTheServerHoldsTelemetry() throws Exception {
+        Countly.sharedInstance().init(configWithSettings("{\"networking\":false}"));
+        startManualTelemetry(otelConfig());
+        assertTrue(CountlyOtel.isActive());
+        recordAll("waits");
+        flush();
+        assertEquals(0, server.entries(Signal.TRACES).size() + server.entries(Signal.METRICS).size() + server.entries(Signal.LOGS).size());
+    }
+
+    @Test public void aLogListenerCanRecordTheLinesOfTheSdk() throws Exception {
+        AtomicInteger lines = new AtomicInteger();
+        OtelLog.setSink(OtelLog.COUNTLY);
+        Countly.sharedInstance().init(countlyConfig().setRequiresConsent(true).setConsentEnabled(new String[] { Countly.CountlyFeatureNames.apm }).setLogListener((message, level) -> {
+            lines.incrementAndGet();
+            CountlyOtel.emitLog(message);
+        }));
+        startManualTelemetry(otelConfig());
+        Countly.sharedInstance().events().recordEvent("an event");
+        CountlyOtel.startSpan("one").end();
+        int before = lines.get();
+        flush();
+        server.await(Signal.TRACES, 1);
+        List<TestServer.Entry> logs = server.await(Signal.LOGS, 1);
+        for (TestServer.Entry log : logs) {
+            String line = log.json.getJSONObject("body").getString("stringValue");
+            assertFalse(line, line.contains("[Delivery]") || line.contains("[TelemetryEngine]"));
+        }
+        flush();
+        flush();
+        assertTrue("the lines about the sending cause no more of them: " + (lines.get() - before), lines.get() - before < 50);
+        assertEquals("nothing new waits", logs.size(), server.entries(Signal.LOGS).size());
     }
 
     @Test public void aHaltedSdkStopsTelemetry() throws Exception {

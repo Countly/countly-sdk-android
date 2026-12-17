@@ -1,6 +1,7 @@
 package ly.count.android.sdk.otel;
 
 import io.opentelemetry.proto.trace.v1.ResourceSpans;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -91,24 +92,108 @@ public class ConsentAndIdentityTest {
         assertEquals(1, harness.sent().size());
     }
 
+    /** The name of every span that arrived, with the device ID it came with, in order. */
+    private List<String> owners() throws Exception {
+        List<String> seen = new ArrayList<>();
+        for (Harness.Sent request : harness.sent()) {
+            if (request.signal == Signal.TRACES) {
+                for (ResourceSpans resource : Otlp.traces(request.body).getResourceSpansList()) {
+                    Object id = Otlp.map(resource.getResource().getAttributesList()).get("device.id");
+                    resource.getScopeSpans(0).getSpansList().forEach(span -> seen.add(span.getName() + "@" + id));
+                }
+            }
+        }
+        return seen;
+    }
+
     @Test public void entriesKeepTheDeviceIdTheyWereRecordedWith() throws Exception {
         TelemetryEngine engine = harness.start();
         engine.startSpan("a", null).end();
         CountlySpan across = engine.startSpan("across", null);
         harness.deviceId = "device-2";
         across.end();
-        harness.deviceId = null;
-        engine.startSpan("temporary", null).end();
         harness.deviceId = "device-1";
         engine.startSpan("back", null).end();
         harness.flush(engine);
+        assertEquals(Arrays.asList("a@device-1", "back@device-1", "across@device-2"), owners());
+    }
 
-        List<String> seen = new ArrayList<>();
-        for (ResourceSpans resource : Otlp.traces(harness.sent().get(0).body).getResourceSpansList()) {
-            Object id = Otlp.map(resource.getResource().getAttributesList()).get("device.id");
-            resource.getScopeSpans(0).getSpansList().forEach(span -> seen.add(span.getName() + "@" + id));
+    @Test public void temporaryModeHoldsEverythingAndItsEndGivesTheId() throws Exception {
+        TelemetryEngine engine = harness.start();
+        engine.startSpan("before", null).end();
+        harness.deviceId = null;
+        recordAll(engine, "temporary");
+        harness.flush(engine);
+        assertTrue("nothing is sent in this mode, also not what was recorded before it", harness.sent().isEmpty());
+
+        harness.deviceId = "device-2";
+        harness.flush(engine);
+        assertEquals(Arrays.asList("before@device-1", "temporary@device-2"), owners());
+        assertEquals("temporary", harness.onlyLog().getBody().getStringValue());
+        assertEquals("temporary", harness.metrics().get(0).getName());
+        for (Harness.Sent request : harness.sent()) {
+            assertTrue(request.signal + " has the ID", new String(request.body, StandardCharsets.UTF_8).contains("device-2"));
         }
-        assertEquals(Arrays.asList("a@device-1", "back@device-1", "across@device-2", "temporary@null"), seen);
+
+        harness.deviceId = null;
+        engine.startSpan("again", null).end();
+        harness.deviceId = "device-3";
+        harness.flush(engine);
+        assertEquals(Arrays.asList("before@device-1", "temporary@device-2", "again@device-3"), owners());
+    }
+
+    @Test public void theEndOfTemporaryModeIsNoticedByTheTimer() throws Exception {
+        harness.deviceId = null;
+        TelemetryEngine engine = harness.start(Harness.config().setScheduledDelayMillis(20));
+        engine.startSpan("temporary", null).end();
+        harness.awaitConsentChecks(3);
+        assertTrue(harness.sent().isEmpty());
+        harness.deviceId = "device-1";
+        harness.awaitSent(1);
+        assertEquals(Arrays.asList("temporary@device-1"), owners());
+    }
+
+    @Test public void trackingTurnedOffByTheServerRecordsAndKeepsNothing() throws Exception {
+        TelemetryEngine engine = harness.start();
+        recordAll(engine, "before");
+        harness.tracking = false;
+        assertFalse(engine.isActive());
+        recordAll(engine, "off");
+        harness.flush(engine);
+        harness.tracking = true;
+        harness.flush(engine);
+        assertTrue(harness.sent().isEmpty());
+        recordAll(engine, "on");
+        harness.flush(engine);
+        assertEquals("on", harness.onlySpan().getName());
+    }
+
+    @Test public void networkingTurnedOffByTheServerHoldsEverything() throws Exception {
+        TelemetryEngine engine = harness.start(Harness.config().setScheduledDelayMillis(20));
+        harness.networking = false;
+        assertTrue(engine.isActive());
+        recordAll(engine, "waits");
+        harness.flush(engine);
+        harness.awaitConsentChecks(3);
+        assertTrue(harness.sent().isEmpty());
+        harness.networking = true;
+        harness.awaitSent(3);
+        assertEquals("waits", harness.onlySpan().getName());
+        assertEquals("waits", harness.onlyLog().getBody().getStringValue());
+        assertEquals(1, harness.metrics().size());
+    }
+
+    @Test public void aSpanThatRanWhenTheConsentWasRemovedIsNotSent() throws Exception {
+        TelemetryEngine engine = harness.start();
+        CountlySpan open = engine.startSpan("of the first user", null);
+        harness.consent = false;
+        assertFalse(engine.isActive());
+        harness.deviceId = "device-2";
+        harness.consent = true;
+        open.end();
+        engine.startSpan("of the second user", null).end();
+        harness.flush(engine);
+        assertEquals(Arrays.asList("of the second user@device-2"), owners());
     }
 
     @Test public void nothingIsRecordedAfterShutdown() throws Exception {

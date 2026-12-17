@@ -321,4 +321,31 @@ public class SpanTest {
         assertEquals("INFO", harness.onlyLog().getSeverityText());
         assertTrue(harness.warnings("").isEmpty());
     }
+
+    @Test public void theSecretsOfAFailedRequestAreTakenOutOfItsError() throws Exception {
+        TelemetryEngine engine = harness.start();
+        engine.startSpan("a", null).recordException(new IOException("https://a.example/p?token=abc")).end();
+        engine.startSpan("b", null).setStatus("error", "https://a.example/p?token=abc").end();
+        harness.flush(engine);
+        for (Span span : harness.spans()) {
+            assertEquals("https://a.example/p?token=REDACTED", span.getStatus().getMessage());
+            assertFalse(span.toString().contains("abc"));
+        }
+    }
+
+    @Test public void aSpanIsSentOnceHoweverOftenItIsEnded() throws Exception {
+        TelemetryEngine engine = harness.start();
+        CountlySpan span = engine.startSpan("a", null);
+        Thread[] threads = new Thread[8];
+        for (int i = 0; i < threads.length; i++) {
+            threads[i] = new Thread(span::end);
+            threads[i].start();
+        }
+        for (Thread thread : threads) {
+            thread.join();
+        }
+        span.end(Harness.NOW_MS + 5);
+        harness.flush(engine);
+        assertEquals(1, harness.spans().size());
+    }
 }

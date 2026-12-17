@@ -6,12 +6,15 @@ import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.api.trace.SpanContext;
 import io.opentelemetry.api.trace.StatusCode;
 import io.opentelemetry.context.Context;
+import io.opentelemetry.sdk.trace.ReadableSpan;
+import io.opentelemetry.sdk.trace.data.SpanData;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * A measured piece of work, from {@link CountlyOtel#startSpan(String)}. It is sent once it has ended. A span can be used
@@ -19,22 +22,40 @@ import java.util.concurrent.TimeUnit;
  */
 public class CountlySpan {
 
+    /** Receives a span once it has ended. */
+    interface EndListener {
+        /** @param span what was recorded */
+        void onEnd(@NonNull SpanData span);
+    }
+
     /** The span of a call that was ignored. It records nothing. */
-    static final CountlySpan NONE = new CountlySpan(null, null, 0);
+    static final CountlySpan NONE = new CountlySpan();
 
     @Nullable private final Span span;
     @Nullable private final AttributeRules rules;
+    @Nullable private final EndListener endListener;
     private final long startTimeMs;
+    private final AtomicBoolean ended = new AtomicBoolean(false);
+
+    /** Creates a span that records nothing. */
+    private CountlySpan() {
+        span = null;
+        rules = null;
+        endListener = null;
+        startTimeMs = 0;
+    }
 
     /**
-     * @param span the OpenTelemetry span, or null for a span that records nothing
-     * @param rules checks the attributes, null only without a span
+     * @param span the OpenTelemetry span
+     * @param rules checks the attributes
      * @param startTimeMs when the span started, in milliseconds since 1970
+     * @param endListener receives it once it has ended, unless it is left out by sampling
      */
-    CountlySpan(@Nullable Span span, @Nullable AttributeRules rules, long startTimeMs) {
+    CountlySpan(@NonNull Span span, @NonNull AttributeRules rules, long startTimeMs, @NonNull EndListener endListener) {
         this.span = span;
         this.rules = rules;
         this.startTimeMs = startTimeMs;
+        this.endListener = endListener;
     }
 
     /** @return the context of an entry that belongs to this span */
@@ -177,7 +198,7 @@ public class CountlySpan {
 
     /** Ends the span now. */
     public void end() {
-        guarded("end", (recording, checks) -> recording.end());
+        end(Span::end);
     }
 
     /**
@@ -191,7 +212,30 @@ public class CountlySpan {
             end();
             return;
         }
-        guarded("end", (recording, checks) -> recording.end(endTimeMs, TimeUnit.MILLISECONDS));
+        end(recording -> recording.end(endTimeMs, TimeUnit.MILLISECONDS));
+    }
+
+    /** Ends an OpenTelemetry span. */
+    private interface Ending {
+        /** @param recording the span */
+        void end(@NonNull Span recording);
+    }
+
+    /**
+     * Ends the span once and hands it on.
+     *
+     * @param ending ends it
+     */
+    private void end(@NonNull Ending ending) {
+        if (!ended.compareAndSet(false, true)) {
+            return;
+        }
+        guarded("end", (recording, checks) -> {
+            ending.end(recording);
+            if (recording instanceof ReadableSpan && endListener != null) {
+                endListener.onEnd(((ReadableSpan) recording).toSpanData());
+            }
+        });
     }
 
     /**

@@ -3,6 +3,14 @@
 // ./gradlew check fails when the AAR no longer matches it. A change here needs a line in sdk-otel/CHANGELOG.md that tells
 // integrators what changed.
 
+public final class ly.count.android.sdk.OtelCoreState {
+  public final boolean hasApmConsent;
+  public final boolean isNetworkingEnabled;
+  public final boolean isTrackingEnabled;
+  public final java.lang.String deviceId;
+  public static ly.count.android.sdk.OtelCoreState of(ly.count.android.sdk.Countly);
+}
+
 public final class ly.count.android.sdk.otel.BuildConfig {
   public ly.count.android.sdk.otel.BuildConfig();
   public static final boolean DEBUG;

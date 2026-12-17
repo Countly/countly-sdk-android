@@ -1,39 +1,52 @@
 package ly.count.android.sdk.otel;
 
-import androidx.annotation.Nullable;
+import androidx.annotation.NonNull;
 import ly.count.android.sdk.Countly;
 import ly.count.android.sdk.DeviceIdType;
 import ly.count.android.sdk.ModuleDeviceId;
+import ly.count.android.sdk.OtelCoreState;
 
 /**
- * Reads consent and the device ID from the default Countly instance. Never call it while holding one of this module's
- * locks: the calls take the Countly instance's lock, and app code that holds that lock may be calling this module.
+ * Reads the state of the default Countly instance. Never call it while holding one of this module's locks: the calls take
+ * the Countly instance's lock, and app code that holds that lock may be calling this module.
  */
 final class CountlyIdentity implements TelemetryHost {
 
-    @Override public boolean isConsentGiven() {
+    @NonNull @Override public HostState state() {
+        Countly countly = Countly.sharedInstance();
         try {
-            Countly countly = Countly.sharedInstance();
-            return countly.isInitialized() && countly.consent().getConsent(Countly.CountlyFeatureNames.apm);
+            OtelCoreState state = OtelCoreState.of(countly);
+            return state == null ? HostState.NONE
+                : new HostState(state.isTrackingEnabled && state.hasApmConsent, state.isNetworkingEnabled, state.deviceId);
+        } catch (LinkageError e) {
+            return publicState(countly);
         } catch (Throwable t) {
-            // a halt between the two calls ends here: without a running SDK there is no consent
-            return false;
+            return HostState.NONE;
         }
     }
 
-    @Nullable @Override public String getDeviceId() {
+    /**
+     * Reads the state with public calls only, for a Countly SDK whose inner parts changed after this version.
+     *
+     * @param countly the instance
+     * @return its state, which cannot tell what the server turned off
+     */
+    private static @NonNull HostState publicState(@NonNull Countly countly) {
+        boolean isFirst = OtelLog.beginOwnLines();
         try {
-            Countly countly = Countly.sharedInstance();
-            if (!countly.isInitialized()) {
-                return null;
-            }
-            ModuleDeviceId.DeviceId deviceId = countly.deviceId();
-            // the instance's own lock, so that the mode cannot change between the two reads and pass on the placeholder ID
             synchronized (countly) {
-                return deviceId.getType() == DeviceIdType.TEMPORARY_ID ? null : deviceId.getID();
+                if (!countly.isInitialized()) {
+                    return HostState.NONE;
+                }
+                ModuleDeviceId.DeviceId deviceId = countly.deviceId();
+                return new HostState(countly.consent().getConsent(Countly.CountlyFeatureNames.apm), true,
+                    deviceId.getType() == DeviceIdType.TEMPORARY_ID ? null : deviceId.getID());
             }
         } catch (Throwable t) {
-            return null;
+            // a halt between two of the calls ends here: without a running SDK there is no consent
+            return HostState.NONE;
+        } finally {
+            OtelLog.endOwnLines(isFirst);
         }
     }
 }

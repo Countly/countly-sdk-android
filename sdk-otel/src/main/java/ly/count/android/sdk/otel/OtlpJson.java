@@ -95,10 +95,11 @@ final class OtlpJson {
         @NonNull String items, @NonNull Writer<T> writer) throws JSONException {
         Map<Resource, JSONArray> byResource = new LinkedHashMap<>();
         for (StampedData<T> entry : entries) {
-            JSONArray ofResource = byResource.get(entry.resource);
+            Resource resource = entry.stamp.resource();
+            JSONArray ofResource = byResource.get(resource);
             if (ofResource == null) {
                 ofResource = new JSONArray();
-                byResource.put(entry.resource, ofResource);
+                byResource.put(resource, ofResource);
             }
             ofResource.put(writer.write(entry.data));
         }

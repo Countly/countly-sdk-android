@@ -34,11 +34,8 @@ import io.opentelemetry.sdk.metrics.data.MetricData;
 import io.opentelemetry.sdk.metrics.export.CollectionRegistration;
 import io.opentelemetry.sdk.metrics.export.MetricReader;
 import io.opentelemetry.sdk.resources.Resource;
-import io.opentelemetry.sdk.trace.ReadWriteSpan;
-import io.opentelemetry.sdk.trace.ReadableSpan;
 import io.opentelemetry.sdk.trace.SdkTracerProvider;
 import io.opentelemetry.sdk.trace.SpanLimits;
-import io.opentelemetry.sdk.trace.SpanProcessor;
 import io.opentelemetry.sdk.trace.data.SpanData;
 import java.net.URL;
 import java.util.ArrayList;
@@ -47,6 +44,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
 
 /**
@@ -99,12 +97,17 @@ final class TelemetryEngine implements Delivery.Source {
     private volatile boolean foreground = false;
     private volatile boolean stopped = false;
     private volatile boolean hasRecorded = false;
-    @NonNull private volatile StampedData<String> deviceResource;
+    /** Counts the times the consent was found removed, so that a span that ran then is told from later ones. */
+    private final AtomicInteger consentRemovals = new AtomicInteger();
+
+    private final Object stampLock = new Object();
+    // guarded by stampLock
+    @NonNull private Stamp stamp = new Stamp();
 
     private final Object metricsLock = new Object();
     // guarded by metricsLock
     private final Map<String, Instrument> instruments = new HashMap<>();
-    @Nullable private Resource metricsResource = null;
+    @Nullable private Stamp metricsStamp = null;
     private volatile boolean uncollectedMetrics = false;
     // used only on the delivery's thread
     private long lastCollectionNanos;
@@ -139,7 +142,6 @@ final class TelemetryEngine implements Delivery.Source {
         resource.put("telemetry.sdk.name", SDK_NAME);
         resource.put("telemetry.sdk.language", "java");
         resourceAttributes = resource.build();
-        deviceResource = new StampedData<>("", Resource.create(resourceAttributes));
 
         spans = new SignalQueue<>(Signal.TRACES, config.maxQueueSize, OtlpJson::traces);
         metrics = new SignalQueue<>(Signal.METRICS, config.maxQueueSize, OtlpJson::metrics);
@@ -155,7 +157,6 @@ final class TelemetryEngine implements Delivery.Source {
                 .setMaxNumberOfAttributes(attributeCountLimit)
                 .setMaxNumberOfAttributesPerEvent(attributeCountLimit)
                 .build())
-            .addSpanProcessor(new QueueingSpanProcessor())
             .build()
             .get(SDK_NAME);
         meter = SdkMeterProvider.builder()
@@ -177,14 +178,20 @@ final class TelemetryEngine implements Delivery.Source {
      * @return true while telemetry runs with consent
      */
     boolean isActive() {
+        return activeState() != null;
+    }
+
+    /** @return the Countly SDK's state when a signal may be recorded now, else null, see {@link #isActive()} */
+    private @Nullable HostState activeState() {
         if (stopped) {
-            return false;
+            return null;
         }
-        if (host.isConsentGiven()) {
-            return true;
+        HostState state = host.state();
+        if (state.mayRecord) {
+            return state;
         }
         discard();
-        return false;
+        return null;
     }
 
     /**
@@ -203,6 +210,8 @@ final class TelemetryEngine implements Delivery.Source {
             OtelLog.d("[TelemetryEngine] startSpan, telemetry is off or has no consent, ignoring the call");
             return CountlySpan.NONE;
         }
+        hasRecorded = true;
+        int removals = consentRemovals.get();
         SpanOptions given = options == null ? new SpanOptions() : options;
         SpanBuilder builder = tracer.spanBuilder(rules.cut(name))
             .setParent(parentOf(given))
@@ -217,7 +226,23 @@ final class TelemetryEngine implements Delivery.Source {
                 OtelLog.w("[TelemetryEngine] startSpan, the start time [" + given.startTimeMs + "] is invalid, using the current time");
             }
         }
-        return new CountlySpan(builder.startSpan(), rules, startMs);
+        return new CountlySpan(builder.startSpan(), rules, startMs, data -> queue(data, removals));
+    }
+
+    /**
+     * Queues an ended span, unless the consent it was started with was removed since.
+     *
+     * @param span the span
+     * @param removals how often the consent had been removed when it was started
+     */
+    private void queue(@NonNull SpanData span, int removals) {
+        HostState state = activeState();
+        if (state == null || removals != consentRemovals.get()) {
+            OtelLog.d("[TelemetryEngine] queue, telemetry is off or the consent was removed while the span ran, dropping it");
+            return;
+        }
+        hasRecorded = true;
+        delivery.onRecorded(spans.add(new StampedData<>(span, stampOf(state.deviceId))));
     }
 
     /**
@@ -246,14 +271,15 @@ final class TelemetryEngine implements Delivery.Source {
             OtelLog.w("[TelemetryEngine] recordMetric, the counter [" + name + "] cannot go down, ignoring the call");
             return;
         }
-        if (!isActive()) {
+        HostState state = activeState();
+        if (state == null) {
             OtelLog.d("[TelemetryEngine] recordMetric, telemetry is off or has no consent, ignoring the call");
             return;
         }
         Attributes attributes = rules.cut(rules.toAttributes(given.attributes));
         String unit = given.unit == null ? "" : given.unit;
         String description = given.description == null ? "" : rules.cut(given.description);
-        String problem = record(name, type, unit, description, value, attributes, currentResource());
+        String problem = record(name, type, unit, description, value, attributes, stampOf(state.deviceId));
         // logged without the lock, because a log listener is app code
         if (problem != null) {
             OtelLog.w("[TelemetryEngine] recordMetric, " + problem);
@@ -268,7 +294,7 @@ final class TelemetryEngine implements Delivery.Source {
      * @return why it was ignored, or null when it was recorded
      */
     private @Nullable String record(@NonNull String name, @NonNull String type, @NonNull String unit, @NonNull String description,
-        double value, @NonNull Attributes attributes, @NonNull Resource resource) {
+        double value, @NonNull Attributes attributes, @NonNull Stamp valueStamp) {
         synchronized (metricsLock) {
             Instrument instrument = instruments.get(name);
             if (instrument == null) {
@@ -281,10 +307,10 @@ final class TelemetryEngine implements Delivery.Source {
             if (!instrument.type.equals(type) || !instrument.unit.equals(unit)) {
                 return "[" + name + "] is a " + instrument.type + " in [" + instrument.unit + "], ignoring a " + type + " in [" + unit + "]";
             }
-            if (uncollectedMetrics && !resource.equals(metricsResource)) {
+            if (uncollectedMetrics && valueStamp != metricsStamp) {
                 queueMetrics();
             }
-            metricsResource = resource;
+            metricsStamp = valueStamp;
             instrument.record(value, attributes);
             uncollectedMetrics = true;
             hasRecorded = true;
@@ -358,7 +384,16 @@ final class TelemetryEngine implements Delivery.Source {
      * @param timeoutMs how long to wait at most
      */
     void flushAndWait(long timeoutMs) {
-        delivery.flushAndWait(timeoutMs);
+        delivery.flushAndWait(timeoutMs, null);
+    }
+
+    /**
+     * Sends everything recorded so far and waits for it, the logs first. For a process that ends with an error.
+     *
+     * @param timeoutMs how long to wait at most
+     */
+    void flushLogsFirstAndWait(long timeoutMs) {
+        delivery.flushAndWait(timeoutMs, logs);
     }
 
     /** Sends what is left and ends telemetry. Spans that end later are not recorded. */
@@ -416,8 +451,17 @@ final class TelemetryEngine implements Delivery.Source {
         return false;
     }
 
-    @Override public boolean mayDeliver() {
-        return host.isConsentGiven();
+    @Override @NonNull public Delivery.Permission permission() {
+        HostState state = host.state();
+        if (!state.mayRecord) {
+            return Delivery.Permission.DROP;
+        }
+        if (state.deviceId == null) {
+            return Delivery.Permission.WAIT;
+        }
+        // gives the ID that ended the temporary device ID mode to what was recorded in it
+        stampOf(state.deviceId);
+        return state.mayRequest ? Delivery.Permission.SEND : Delivery.Permission.WAIT;
     }
 
     @Override public boolean awaitsMetrics() {
@@ -445,6 +489,7 @@ final class TelemetryEngine implements Delivery.Source {
             return;
         }
         hasRecorded = false;
+        consentRemovals.incrementAndGet();
         synchronized (metricsLock) {
             metricReader.collect();
             uncollectedMetrics = false;
@@ -458,27 +503,32 @@ final class TelemetryEngine implements Delivery.Source {
     /** Moves the recorded metrics into their queue. Called with the metrics lock. */
     private void queueMetrics() {
         for (MetricData metric : metricReader.collect()) {
-            if (!metric.isEmpty() && metricsResource != null) {
-                metrics.add(new StampedData<>(metric, metricsResource));
+            if (!metric.isEmpty() && metricsStamp != null) {
+                metrics.add(new StampedData<>(metric, metricsStamp));
             }
         }
         uncollectedMetrics = false;
     }
 
-    /** @return the resource with the current device ID. Never call it with a lock, see {@link CountlyIdentity}. */
-    private @NonNull Resource currentResource() {
-        String deviceId = host.getDeviceId();
-        String id = deviceId == null ? "" : deviceId;
-        StampedData<String> known = deviceResource;
-        if (!known.data.equals(id)) {
-            AttributesBuilder attributes = resourceAttributes.toBuilder();
-            if (!id.isEmpty()) {
-                attributes.put("device.id", id);
+    /**
+     * Gives the stamp for what is recorded now. The first ID after a time without one also becomes that of everything
+     * recorded in between.
+     *
+     * @param deviceId the current device ID, or null when there is none
+     * @return its stamp
+     */
+    private @NonNull Stamp stampOf(@Nullable String deviceId) {
+        synchronized (stampLock) {
+            if (!stamp.isOf(deviceId)) {
+                if (stamp.hasDeviceId()) {
+                    stamp = new Stamp();
+                }
+                if (deviceId != null) {
+                    stamp.setDeviceId(deviceId, Resource.create(resourceAttributes.toBuilder().put("device.id", deviceId).build()));
+                }
             }
-            known = new StampedData<>(id, Resource.create(attributes.build()));
-            deviceResource = known;
+            return stamp;
         }
-        return known.resource;
     }
 
     /**
@@ -635,34 +685,15 @@ final class TelemetryEngine implements Delivery.Source {
         }
     }
 
-    /** Queues ended spans. */
-    private final class QueueingSpanProcessor implements SpanProcessor {
-
-        @Override public void onStart(@NonNull Context parentContext, @NonNull ReadWriteSpan span) {
-        }
-
-        @Override public boolean isStartRequired() {
-            return false;
-        }
-
-        @Override public void onEnd(@NonNull ReadableSpan span) {
-            if (isActive()) {
-                hasRecorded = true;
-                delivery.onRecorded(spans.add(new StampedData<>(span.toSpanData(), currentResource())));
-            }
-        }
-
-        @Override public boolean isEndRequired() {
-            return true;
-        }
-    }
-
     /** Queues logs. */
     private final class QueueingLogProcessor implements LogRecordProcessor {
 
         @Override public void onEmit(@NonNull Context context, @NonNull ReadWriteLogRecord logRecord) {
-            hasRecorded = true;
-            delivery.onRecorded(logs.add(new StampedData<>(logRecord.toLogRecordData(), currentResource())));
+            HostState state = activeState();
+            if (state != null) {
+                hasRecorded = true;
+                delivery.onRecorded(logs.add(new StampedData<>(logRecord.toLogRecordData(), stampOf(state.deviceId))));
+            }
         }
     }
 }

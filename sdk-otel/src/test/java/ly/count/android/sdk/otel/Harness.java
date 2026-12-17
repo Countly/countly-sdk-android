@@ -44,6 +44,10 @@ final class Harness extends ExternalResource implements TelemetryHost, OtlpTrans
     }
 
     volatile boolean consent = true;
+    /** What the server can turn off. */
+    volatile boolean tracking = true;
+    volatile boolean networking = true;
+    /** Null in temporary device ID mode. */
     volatile String deviceId = "device-1";
     volatile long nowMs = NOW_MS;
     /** Runs while the server has a request and has not answered it. */
@@ -241,13 +245,10 @@ final class Harness extends ExternalResource implements TelemetryHost, OtlpTrans
         }
     }
 
-    @Override public boolean isConsentGiven() {
+    @Override public HostState state() {
+        HostState state = new HostState(consent && tracking, networking, deviceId);
         consentChecks.incrementAndGet();
-        return consent;
-    }
-
-    @Override public String getDeviceId() {
-        return deviceId;
+        return state;
     }
 
     @Override public TransportResult send(Signal signal, byte[] body) {
