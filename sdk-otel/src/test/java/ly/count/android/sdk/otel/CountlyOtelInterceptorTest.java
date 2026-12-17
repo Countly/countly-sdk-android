@@ -3,6 +3,7 @@ package ly.count.android.sdk.otel;
 import android.app.Application;
 import io.opentelemetry.proto.trace.v1.Span;
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -135,6 +136,40 @@ public class CountlyOtelInterceptorTest {
         assertEquals(0, span.getStatus().getCodeValue());
         assertEquals(0, span.getEventsCount());
         assertEquals("cancelled", Otlp.map(span.getAttributesList()).get("error.type"));
+    }
+
+    @Test public void aRequestThatTakesLongerThanTheCallTimeoutIsAnError() throws Exception {
+        server.enqueue(new MockResponse.Builder().onResponseStart(SocketEffect.Stall.INSTANCE).build());
+        try {
+            client.newBuilder().callTimeout(300, TimeUnit.MILLISECONDS).build().newCall(request("/slow")).execute();
+            fail("the app has to see the failure");
+        } catch (InterruptedIOException e) {
+            assertEquals("timeout", e.getMessage());
+        }
+        Span span = span();
+        assertEquals(2, span.getStatus().getCodeValue());
+        assertEquals("java.io.InterruptedIOException", Otlp.map(span.getAttributesList()).get("error.type"));
+        assertEquals("timeout", Otlp.map(span.getEvents(0).getAttributesList()).get("exception.message"));
+    }
+
+    @Test public void aRequestTheAppCancelsBeforeTheCallTimeoutIsNotAnError() throws Exception {
+        server.enqueue(new MockResponse.Builder().onResponseStart(SocketEffect.Stall.INSTANCE).build());
+        Call call = client.newBuilder().callTimeout(60, TimeUnit.SECONDS).build().newCall(request("/slow"));
+        new Thread(() -> {
+            try {
+                server.takeRequest(5, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            call.cancel();
+        }).start();
+        try {
+            call.execute();
+            fail("the app has to see the failure");
+        } catch (IOException expected) {
+            assertEquals("cancelled", Otlp.map(span().getAttributesList()).get("error.type"));
+        }
+        assertEquals(0, harness.onlySpan().getStatus().getCodeValue());
     }
 
     @Test public void aTaggedRequestBelongsToItsSpan() throws Exception {

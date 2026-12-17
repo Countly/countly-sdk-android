@@ -3,6 +3,8 @@ package ly.count.android.sdk.otel;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import java.io.IOException;
+import java.io.InterruptedIOException;
+import okhttp3.Call;
 import okhttp3.HttpUrl;
 import okhttp3.Interceptor;
 import okhttp3.Request;
@@ -49,6 +51,7 @@ public class CountlyOtelInterceptor implements Interceptor {
     @Override public @NonNull Response intercept(@NonNull Chain chain) throws IOException {
         Request request = chain.request();
         CountlySpan span = CountlySpan.NONE;
+        long startNanos = System.nanoTime();
         try {
             TelemetryEngine engine = engineSource.get();
             if (engine != null && engine.isActive() && !isCountlyRequest(engine, request.url())) {
@@ -63,7 +66,7 @@ public class CountlyOtelInterceptor implements Interceptor {
             finish(span, response.code());
             return response;
         } catch (IOException | RuntimeException | Error e) {
-            finish(span, e, chain.call().isCanceled());
+            finish(span, e, chain.call(), System.nanoTime() - startNanos);
             throw e;
         }
     }
@@ -126,14 +129,37 @@ public class CountlyOtelInterceptor implements Interceptor {
      *
      * @param span the span
      * @param failure why it got none
-     * @param cancelled true when the app cancelled it
+     * @param call the request's call
+     * @param durationNanos how long it ran
      */
-    private static void finish(@NonNull CountlySpan span, @Nullable Throwable failure, boolean cancelled) {
-        if (cancelled) {
-            span.setAttribute("error.type", "cancelled");
-        } else if (failure != null) {
+    private static void finish(@NonNull CountlySpan span, @NonNull Throwable failure, @NonNull Call call, long durationNanos) {
+        if (!call.isCanceled()) {
             span.setAttribute("error.type", failure.getClass().getName()).recordException(failure);
+        } else if (isTimedOut(call, durationNanos)) {
+            InterruptedIOException timeout = new InterruptedIOException("timeout");
+            timeout.initCause(failure);
+            span.setAttribute("error.type", timeout.getClass().getName()).recordException(timeout);
+        } else {
+            span.setAttribute("error.type", "cancelled");
         }
         span.end();
+    }
+
+    /**
+     * Tells a call that OkHttp cancelled at its call timeout from one the app cancelled. OkHttp says it only after its
+     * interceptors, so the time has to: the timeout started before them, which is why a little less than all of it counts.
+     *
+     * @param call a cancelled call
+     * @param durationNanos how long the request ran
+     * @return true when the timeout ended it
+     */
+    private static boolean isTimedOut(@NonNull Call call, long durationNanos) {
+        try {
+            long timeoutNanos = call.timeout().timeoutNanos();
+            return timeoutNanos > 0 && durationNanos >= timeoutNanos - timeoutNanos / 10;
+        } catch (LinkageError olderOkHttp) {
+            // a call has a timeout since OkHttp 3.12
+            return false;
+        }
     }
 }
