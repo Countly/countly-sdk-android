@@ -77,7 +77,7 @@ public class CountlyOtelInterceptorTest {
         assertEquals("the request itself keeps its secrets", "/orders?token=abc&page=2", server.takeRequest().getTarget());
 
         Span span = span();
-        assertEquals("GET", span.getName());
+        assertEquals("GET /orders", span.getName());
         assertEquals(Span.SpanKind.SPAN_KIND_CLIENT, span.getKind());
         assertEquals(0, span.getStatus().getCodeValue());
         Map<String, Object> expected = new HashMap<>();
@@ -87,6 +87,21 @@ public class CountlyOtelInterceptorTest {
         expected.put("server.address", server.getHostName());
         expected.put("server.port", (long) server.getPort());
         assertEquals(expected, Otlp.map(span.getAttributesList()));
+    }
+
+    @Test public void aRequestIsNamedByItsKindAndNotByItsRecord() throws Exception {
+        server.enqueue(new MockResponse.Builder().code(200).build());
+        client.newCall(request("/orders/7841/items?page=2")).execute().close();
+        assertEquals("GET /orders/{id}/items", span().getName());
+
+        String[][] named = {
+            { "/", "/" }, { "/v2/cart/", "/v2/cart/" }, { "/users/3f2504e0-4f89-11d3-9a0c-0305e82c3301", "/users/{id}" },
+            { "/o/5f3a9c21d4", "/o/{id}" }, { "/deadbeef", "/deadbeef" }, { "/t/eyJhbGciOiJIUzI1NiJ9", "/t/{id}" },
+            { "/assets/checkout-page-v12.min.js", "/assets/checkout-page-v12.min.js" }, { "/products/garden-furniture-sale", "/products/garden-furniture-sale" }
+        };
+        for (String[] one : named) {
+            assertEquals(one[0], one[1], CountlyOtelInterceptor.pathTemplate(one[0]));
+        }
     }
 
     @Test public void anHttpErrorIsAnError() throws Exception {

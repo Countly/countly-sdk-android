@@ -4,6 +4,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import java.io.IOException;
 import java.io.InterruptedIOException;
+import java.util.regex.Pattern;
 import okhttp3.Call;
 import okhttp3.HttpUrl;
 import okhttp3.Interceptor;
@@ -17,8 +18,8 @@ import okhttp3.Response;
  * OkHttpClient client = new OkHttpClient.Builder().addInterceptor(new CountlyOtelInterceptor()).build();
  * </pre>
  *
- * <p>The span has the method, the address without its secrets, and the status or the error. It ends when the response's
- * headers have arrived. Requests to the Countly server are left out. To make it part of another span, tag the request:
+ * <p>The span is named by the method and the path, such as "GET /orders/{id}", and has the address without its secrets and
+ * the status or the error. It ends when the response's headers have arrived. Requests to the Countly server are left out. To make it part of another span, tag the request:
  * {@code new Request.Builder().url(url).tag(CountlySpan.class, span)}.
  *
  * <p>Only requests of clients that have the interceptor are recorded. Requests made with HttpURLConnection, with another
@@ -35,6 +36,13 @@ public class CountlyOtelInterceptor implements Interceptor {
         /** @return the running engine, or null */
         @Nullable TelemetryEngine get();
     }
+
+    private static final Pattern NUMBER = Pattern.compile("[0-9]+");
+    private static final Pattern UUID = Pattern.compile("[0-9a-fA-F]{8}-[0-9a-fA-F-]{27}");
+    private static final Pattern KEY = Pattern.compile("[A-Za-z0-9_~%.-]{16,}");
+    private static final Pattern FILE = Pattern.compile("\\.[A-Za-z]{1,5}$");
+    private static final Pattern HEX = Pattern.compile("[0-9a-fA-F]{8,}");
+    private static final Pattern DIGIT = Pattern.compile("[0-9]");
 
     @NonNull private final EngineSource engineSource;
 
@@ -87,13 +95,39 @@ public class CountlyOtelInterceptor implements Interceptor {
      */
     private static @NonNull CountlySpan startSpan(@NonNull TelemetryEngine engine, @NonNull Request request) {
         HttpUrl url = request.url();
-        return engine.startSpan(request.method(), new SpanOptions()
+        return engine.startSpan(request.method() + " " + pathTemplate(url.encodedPath()), new SpanOptions()
             .setKind("client")
             .setParent(request.tag(CountlySpan.class))
             .addAttribute("http.request.method", request.method())
             .addAttribute("url.full", url.toString())
             .addAttribute("server.address", url.host())
             .addAttribute("server.port", url.port()));
+    }
+
+    /**
+     * A path that is the same for every record of a kind: numbers, UUIDs and long keys in it become "{id}".
+     *
+     * @param path the path of a request's address
+     * @return the path to name a span with
+     */
+    static @NonNull String pathTemplate(@NonNull String path) {
+        StringBuilder template = new StringBuilder();
+        for (String part : path.split("/", -1)) {
+            template.append('/').append(isId(part) ? "{id}" : part);
+        }
+        return template.substring(1);
+    }
+
+    /**
+     * @param part a part of a path
+     * @return true when it names one record and not a kind of records
+     */
+    private static boolean isId(@NonNull String part) {
+        if (NUMBER.matcher(part).matches() || UUID.matcher(part).matches()) {
+            return true;
+        }
+        boolean isKey = KEY.matcher(part).matches() && !FILE.matcher(part).find();
+        return (isKey || HEX.matcher(part).matches()) && DIGIT.matcher(part).find();
     }
 
     /**
