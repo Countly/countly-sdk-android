@@ -5,8 +5,8 @@ import androidx.annotation.Nullable;
 import io.opentelemetry.sdk.resources.Resource;
 
 /**
- * The resource of everything that is recorded under one device ID. What is recorded without one, as in temporary device ID
- * mode, shares a stamp too, and gets the ID that ends the mode.
+ * The resource of everything that is recorded under one device ID and one consent. What is recorded without an ID, as in
+ * temporary device ID mode, shares a stamp too, and gets the ID that ends the mode.
  */
 final class Stamp {
 
@@ -25,7 +25,13 @@ final class Stamp {
         }
     }
 
+    @NonNull final ConsentPeriod period;
     @Nullable private volatile Identity identity = null;
+
+    /** @param period the consent it is recorded with */
+    Stamp(@NonNull ConsentPeriod period) {
+        this.period = period;
+    }
 
     /** @return true once it has a device ID */
     boolean hasDeviceId() {

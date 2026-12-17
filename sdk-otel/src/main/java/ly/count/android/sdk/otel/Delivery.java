@@ -238,7 +238,7 @@ final class Delivery {
      * @param queue the queue
      * @return false when sending has to stop for now
      */
-    private <T> boolean deliver(@NonNull SignalQueue<T> queue) {
+    private <T extends StampedData<?>> boolean deliver(@NonNull SignalQueue<T> queue) {
         long dropped = queue.takeDroppedCount();
         if (dropped > 0) {
             OtelLog.w("[Delivery] deliver, dropped the " + dropped + " oldest " + queue.signal.entries + ", as more than the queue holds were waiting");

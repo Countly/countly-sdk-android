@@ -47,6 +47,9 @@ final class Harness extends ExternalResource implements TelemetryHost, OtlpTrans
     /** What the server can turn off. */
     volatile boolean tracking = true;
     volatile boolean networking = true;
+    /** False for a Countly SDK that does not tell how the consent ended. */
+    volatile boolean countsConsent = true;
+    private HostState.ConsentCounts consentCounts = new HostState.ConsentCounts(0, 0, 0);
     /** Null in temporary device ID mode. */
     volatile String deviceId = "device-1";
     volatile long nowMs = NOW_MS;
@@ -260,8 +263,21 @@ final class Harness extends ExternalResource implements TelemetryHost, OtlpTrans
         }
     }
 
-    @Override public HostState state() {
-        HostState state = new HostState(consent && tracking, networking, deviceId);
+    /** Removes the consent as the app does. */
+    synchronized void removeConsent() {
+        consent = false;
+        consentCounts = new HostState.ConsentCounts(consentCounts.removals + 1, consentCounts.userChanges, consentCounts.removalsAtUserChange);
+    }
+
+    /** Changes the device ID without merge, which takes the consent. */
+    synchronized void changeUser(String newDeviceId) {
+        consentCounts = new HostState.ConsentCounts(consentCounts.removals, consentCounts.userChanges + 1, consentCounts.removals);
+        consent = false;
+        deviceId = newDeviceId;
+    }
+
+    @Override public synchronized HostState state() {
+        HostState state = new HostState(tracking, consent, networking, deviceId, countsConsent ? consentCounts : null);
         consentChecks.incrementAndGet();
         return state;
     }

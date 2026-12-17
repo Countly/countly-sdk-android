@@ -44,7 +44,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Pattern;
 
@@ -61,6 +60,9 @@ final class TelemetryEngine implements Delivery.Source {
 
     /** How far apart the metrics are collected, unless the app flushes or goes to the background. */
     static final long METRIC_INTERVAL_MS = 60_000;
+
+    /** How often the Countly SDK's state is read in a row when other threads change it meanwhile. */
+    private static final int MOST_READS = 5;
 
     /** The most metric names of one run: each keeps memory until the process ends. */
     static final int MOST_METRICS = 1000;
@@ -108,12 +110,12 @@ final class TelemetryEngine implements Delivery.Source {
     private final AtomicReference<Place> place = new AtomicReference<>(Place.BACKGROUND);
     private volatile boolean stopped = false;
     private volatile boolean hasRecorded = false;
-    /** Counts the times the consent was found removed, so that a span that ran then is told from later ones. */
-    private final AtomicInteger consentRemovals = new AtomicInteger();
 
     private final Object stampLock = new Object();
     // guarded by stampLock
-    @NonNull private Stamp stamp = new Stamp();
+    @NonNull private ConsentPeriod period = new ConsentPeriod();
+    @NonNull private Stamp stamp = new Stamp(period);
+    @Nullable private HostState.ConsentCounts seenCounts = null;
 
     private final Object metricsLock = new Object();
     // guarded by metricsLock
@@ -196,15 +198,98 @@ final class TelemetryEngine implements Delivery.Source {
 
     /** @return the Countly SDK's state when a signal may be recorded now, else null, see {@link #isActive()} */
     private @Nullable HostState activeState() {
-        if (stopped) {
-            return null;
+        HostState state = stopped ? null : currentState();
+        return state != null && state.mayRecord() ? state : null;
+    }
+
+    /** @return the Countly SDK's state, after what it means for the recorded data was done, or null while it keeps changing */
+    private @Nullable HostState currentState() {
+        for (int tries = 0; tries < MOST_READS; tries++) {
+            HostState state = host.state();
+            if (follow(state)) {
+                return state;
+            }
         }
-        HostState state = host.state();
-        if (state.mayRecord) {
-            return state;
-        }
-        discard();
         return null;
+    }
+
+    /**
+     * Ends the consent period when the consent ended since the last look. When the app removed the consent, what was recorded
+     * with it is dropped. When a new user ended it, the earlier user still allows it, so it is kept.
+     *
+     * @param state the Countly SDK's state
+     * @return false when another thread already followed a newer state, so that this one has to be read again
+     */
+    private boolean follow(@NonNull HostState state) {
+        if (!state.isRunning) {
+            discard();
+            return true;
+        }
+        boolean isWithdrawn = false;
+        synchronized (stampLock) {
+            HostState.ConsentCounts counts = state.consentCounts;
+            HostState.ConsentCounts seen = seenCounts;
+            if (counts != null && seen != null) {
+                if (counts.isBefore(seen)) {
+                    return false;
+                }
+                if (counts.userChanges != seen.userChanges) {
+                    isWithdrawn = endPeriod(counts.removalsAtUserChange != seen.removals);
+                } else if (counts.removals != seen.removals) {
+                    isWithdrawn = endPeriod(true);
+                }
+            }
+            seenCounts = counts;
+            if (!state.hasConsent && period.hasRecords()) {
+                isWithdrawn |= endPeriod(true);
+            }
+        }
+        if (isWithdrawn) {
+            dropWithdrawn();
+        }
+        return true;
+    }
+
+    /**
+     * Starts a new consent period. Called with the stamp lock.
+     *
+     * @param isWithdrawn true when nothing of the one before may be sent any more
+     * @return true when there is something of it to drop
+     */
+    private boolean endPeriod(boolean isWithdrawn) {
+        ConsentPeriod ended = period;
+        period = new ConsentPeriod();
+        stamp = new Stamp(period);
+        if (isWithdrawn) {
+            ended.withdraw();
+        }
+        return isWithdrawn && ended.hasRecords();
+    }
+
+    /** Frees what was recorded with a consent that was withdrawn. The queues would never give it out. */
+    private void dropWithdrawn() {
+        synchronized (metricsLock) {
+            if (metricsStamp != null && metricsStamp.period.isWithdrawn()) {
+                metricReader.collect();
+                uncollectedMetrics = false;
+            }
+        }
+        spans.removeWithdrawn();
+        metrics.removeWithdrawn();
+        logs.removeWithdrawn();
+        OtelLog.d("[TelemetryEngine] dropWithdrawn, dropped what was waiting to be sent");
+    }
+
+    /**
+     * @param deviceId the current device ID, or null when there is none
+     * @return the stamp for something that is recorded now
+     */
+    private @NonNull Stamp recordingStamp(@Nullable String deviceId) {
+        synchronized (stampLock) {
+            hasRecorded = true;
+            period.onRecord();
+            return stampOf(deviceId);
+        }
     }
 
     /**
@@ -219,12 +304,12 @@ final class TelemetryEngine implements Delivery.Source {
             OtelLog.w("[TelemetryEngine] startSpan, the name is missing, ignoring the call");
             return CountlySpan.NONE;
         }
-        if (!isActive()) {
+        HostState state = activeState();
+        if (state == null) {
             OtelLog.d("[TelemetryEngine] startSpan, telemetry is off or has no consent, ignoring the call");
             return CountlySpan.NONE;
         }
-        hasRecorded = true;
-        int removals = consentRemovals.get();
+        ConsentPeriod startedIn = recordingStamp(state.deviceId).period;
         SpanOptions given = options == null ? new SpanOptions() : options;
         Attributes attributes = rules.toAttributes(given.attributes);
         SpanBuilder builder = tracer.spanBuilder(rules.cut(name))
@@ -240,23 +325,23 @@ final class TelemetryEngine implements Delivery.Source {
                 OtelLog.w("[TelemetryEngine] startSpan, the start time [" + given.startTimeMs + "] is invalid, using the current time");
             }
         }
-        return new CountlySpan(builder.startSpan(), rules, startMs, attributes, data -> queue(data, removals));
+        return new CountlySpan(builder.startSpan(), rules, startMs, attributes, data -> queue(data, startedIn));
     }
 
     /**
-     * Queues an ended span, unless the consent it was started with was removed since.
+     * Queues an ended span, unless the consent it was started with has ended since.
      *
      * @param span the span
-     * @param removals how often the consent had been removed when it was started
+     * @param startedIn the consent period it was started in
      */
-    private void queue(@NonNull SpanData span, int removals) {
+    private void queue(@NonNull SpanData span, @NonNull ConsentPeriod startedIn) {
         HostState state = activeState();
-        if (state == null || removals != consentRemovals.get()) {
-            OtelLog.d("[TelemetryEngine] queue, telemetry is off or the consent was removed while the span ran, dropping it");
+        Stamp ownStamp = state == null ? null : recordingStamp(state.deviceId);
+        if (ownStamp == null || ownStamp.period != startedIn) {
+            OtelLog.d("[TelemetryEngine] queue, telemetry is off or the consent ended while the span ran, dropping it");
             return;
         }
-        hasRecorded = true;
-        delivery.onRecorded(spans.add(new StampedData<>(span, stampOf(state.deviceId))));
+        delivery.onRecorded(spans.add(new StampedData<>(span, ownStamp)));
     }
 
     /**
@@ -293,7 +378,7 @@ final class TelemetryEngine implements Delivery.Source {
         Attributes attributes = rules.cut(rules.toAttributes(given.attributes));
         String unit = given.unit == null ? "" : given.unit;
         String description = given.description == null ? "" : rules.cut(given.description);
-        String problem = record(name, type, unit, description, value, attributes, stampOf(state.deviceId));
+        String problem = record(name, type, unit, description, value, attributes, recordingStamp(state.deviceId));
         // logged without the lock, because a log listener is app code
         if (problem != null) {
             OtelLog.w("[TelemetryEngine] recordMetric, " + problem);
@@ -327,7 +412,6 @@ final class TelemetryEngine implements Delivery.Source {
             metricsStamp = valueStamp;
             instrument.record(value, attributes);
             uncollectedMetrics = true;
-            hasRecorded = true;
             return null;
         }
     }
@@ -475,11 +559,11 @@ final class TelemetryEngine implements Delivery.Source {
     }
 
     @Override @NonNull public Delivery.Permission permission() {
-        HostState state = host.state();
-        if (!state.mayRecord) {
+        HostState state = currentState();
+        if (state != null && !state.isRunning) {
             return Delivery.Permission.DROP;
         }
-        if (state.deviceId == null) {
+        if (state == null || state.deviceId == null) {
             return Delivery.Permission.WAIT;
         }
         // gives the ID that ended the temporary device ID mode to what was recorded in it
@@ -526,7 +610,9 @@ final class TelemetryEngine implements Delivery.Source {
             return;
         }
         hasRecorded = false;
-        consentRemovals.incrementAndGet();
+        synchronized (stampLock) {
+            endPeriod(true);
+        }
         synchronized (metricsLock) {
             metricReader.collect();
             uncollectedMetrics = false;
@@ -549,7 +635,7 @@ final class TelemetryEngine implements Delivery.Source {
 
     /**
      * Gives the stamp for what is recorded now. The first ID after a time without one also becomes that of everything
-     * recorded in between.
+     * recorded in between. Never call the host with the stamp lock, see {@link CountlyIdentity}.
      *
      * @param deviceId the current device ID, or null when there is none
      * @return its stamp
@@ -558,7 +644,7 @@ final class TelemetryEngine implements Delivery.Source {
         synchronized (stampLock) {
             if (!stamp.isOf(deviceId)) {
                 if (stamp.hasDeviceId()) {
-                    stamp = new Stamp();
+                    stamp = new Stamp(period);
                 }
                 if (deviceId != null) {
                     stamp.setDeviceId(deviceId, Resource.create(resourceAttributes.toBuilder().put("device.id", deviceId).build()));
@@ -728,8 +814,7 @@ final class TelemetryEngine implements Delivery.Source {
         @Override public void onEmit(@NonNull Context context, @NonNull ReadWriteLogRecord logRecord) {
             HostState state = activeState();
             if (state != null) {
-                hasRecorded = true;
-                delivery.onRecorded(logs.add(new StampedData<>(logRecord.toLogRecordData(), stampOf(state.deviceId))));
+                delivery.onRecorded(logs.add(new StampedData<>(logRecord.toLogRecordData(), recordingStamp(state.deviceId))));
             }
         }
     }

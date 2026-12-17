@@ -19,18 +19,27 @@ public final class OtelCoreState {
     public final boolean hasApmConsent;
     /** The device ID, null in temporary device ID mode. */
     @Nullable public final String deviceId;
+    /**
+     * How often the app removed the "apm" consent, how often a new user took it, and how often it had been removed at the last
+     * of those user changes. Null with a Countly SDK that does not count them.
+     */
+    @Nullable public final int[] consentCounts;
+
+    private static volatile boolean isCounted = true;
 
     /**
      * @param isTrackingEnabled see the field
      * @param isNetworkingEnabled see the field
      * @param hasApmConsent see the field
      * @param deviceId see the field
+     * @param consentCounts see the field
      */
-    private OtelCoreState(boolean isTrackingEnabled, boolean isNetworkingEnabled, boolean hasApmConsent, @Nullable String deviceId) {
+    private OtelCoreState(boolean isTrackingEnabled, boolean isNetworkingEnabled, boolean hasApmConsent, @Nullable String deviceId, @Nullable int[] consentCounts) {
         this.isTrackingEnabled = isTrackingEnabled;
         this.isNetworkingEnabled = isNetworkingEnabled;
         this.hasApmConsent = hasApmConsent;
         this.deviceId = deviceId;
+        this.consentCounts = consentCounts;
     }
 
     /**
@@ -48,7 +57,22 @@ public final class OtelCoreState {
                 return null;
             }
             return new OtelCoreState(configuration.getTrackingEnabled(), configuration.getNetworkingEnabled(),
-                consent.getConsentSilently(Countly.CountlyFeatureNames.apm), deviceId.isTemporaryIdEnabled() ? null : deviceId.getDeviceId());
+                consent.getConsentSilently(Countly.CountlyFeatureNames.apm), deviceId.isTemporaryIdEnabled() ? null : deviceId.getDeviceId(),
+                isCounted ? countsOf(countly) : null);
+        }
+    }
+
+    /**
+     * @param countly the instance
+     * @return its consent counts, or null when the app has a Countly SDK without them
+     */
+    @Nullable private static int[] countsOf(@NonNull Countly countly) {
+        try {
+            ApmConsentHistory history = countly.apmConsentHistory;
+            return new int[] { history.removals, history.userChanges, history.removalsAtUserChange };
+        } catch (LinkageError olderCore) {
+            isCounted = false;
+            return null;
         }
     }
 }

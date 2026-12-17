@@ -16,8 +16,12 @@ final class CountlyIdentity implements TelemetryHost {
         Countly countly = Countly.sharedInstance();
         try {
             OtelCoreState state = OtelCoreState.of(countly);
-            return state == null ? HostState.NONE
-                : new HostState(state.isTrackingEnabled && state.hasApmConsent, state.isNetworkingEnabled, state.deviceId);
+            if (state == null) {
+                return HostState.NONE;
+            }
+            int[] counts = state.consentCounts;
+            return new HostState(state.isTrackingEnabled, state.hasApmConsent, state.isNetworkingEnabled, state.deviceId,
+                counts == null ? null : new HostState.ConsentCounts(counts[0], counts[1], counts[2]));
         } catch (LinkageError e) {
             return publicState(countly);
         } catch (Throwable t) {
@@ -39,8 +43,8 @@ final class CountlyIdentity implements TelemetryHost {
                     return HostState.NONE;
                 }
                 ModuleDeviceId.DeviceId deviceId = countly.deviceId();
-                return new HostState(countly.consent().getConsent(Countly.CountlyFeatureNames.apm), true,
-                    deviceId.getType() == DeviceIdType.TEMPORARY_ID ? null : deviceId.getID());
+                return new HostState(true, countly.consent().getConsent(Countly.CountlyFeatureNames.apm), true,
+                    deviceId.getType() == DeviceIdType.TEMPORARY_ID ? null : deviceId.getID(), null);
             }
         } catch (Throwable t) {
             // a halt between two of the calls ends here: without a running SDK there is no consent

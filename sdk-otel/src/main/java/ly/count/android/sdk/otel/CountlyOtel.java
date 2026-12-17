@@ -21,7 +21,8 @@ import java.util.Map;
  *
  * <p>Telemetry belongs to the default Countly instance, {@code Countly.sharedInstance()}: it carries that instance's device
  * ID, and it is recorded and sent only while that instance is initialized and, when consent is required, has the "apm"
- * consent. Without it the calls below are ignored, and removing it throws away what was not sent yet.
+ * consent. Without it the calls below are ignored, and removing it throws away what was not sent yet. What an earlier user
+ * allowed is still sent under that user's device ID after {@code changeWithoutMerge}.
  *
  * <p>The methods can be called from any thread and never throw. What waits to be sent is kept in memory only, so what a
  * process recorded without a connection is lost when it ends.

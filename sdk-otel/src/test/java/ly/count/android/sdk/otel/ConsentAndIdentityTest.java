@@ -196,6 +196,98 @@ public class ConsentAndIdentityTest {
         assertEquals(Arrays.asList("of the second user@device-2"), owners());
     }
 
+    @Test public void whatTheEarlierUserAllowedIsStillSent() throws Exception {
+        TelemetryEngine engine = harness.start();
+        recordAll(engine, "first");
+        CountlySpan open = engine.startSpan("running", null);
+        harness.changeUser("device-2");
+        assertFalse(engine.isActive());
+        open.end();
+        recordAll(engine, "not allowed");
+        harness.flush(engine);
+        assertEquals(Arrays.asList("first@device-1"), owners());
+        assertEquals("first", harness.onlyLog().getBody().getStringValue());
+        assertEquals(1, harness.metrics().size());
+
+        harness.consent = true;
+        recordAll(engine, "second");
+        harness.flush(engine);
+        assertEquals(Arrays.asList("first@device-1", "second@device-2"), owners());
+    }
+
+    @Test public void aRemovalDropsOnlyWhatItsUserAllowed() throws Exception {
+        TelemetryEngine engine = harness.start();
+        recordAll(engine, "first");
+        harness.changeUser("device-2");
+        harness.consent = true;
+        recordAll(engine, "second");
+        harness.removeConsent();
+        harness.flush(engine);
+        assertEquals(Arrays.asList("first@device-1"), owners());
+        assertEquals(1, harness.metrics().size());
+    }
+
+    @Test public void aRemovalBeforeTheUserChangeStillDrops() throws Exception {
+        TelemetryEngine engine = harness.start();
+        recordAll(engine, "first");
+        harness.removeConsent();
+        harness.changeUser("device-2");
+        harness.consent = true;
+        recordAll(engine, "second");
+        harness.flush(engine);
+        assertEquals(Arrays.asList("second@device-2"), owners());
+        assertEquals("second", harness.onlyLog().getBody().getStringValue());
+        assertEquals(1, harness.metrics().size());
+    }
+
+    @Test public void aRemovalIsNoticedAlsoWhenTheConsentIsGivenAgainAtOnce() throws Exception {
+        TelemetryEngine engine = harness.start();
+        recordAll(engine, "before");
+        CountlySpan open = engine.startSpan("running", null);
+        harness.removeConsent();
+        harness.consent = true;
+        open.end();
+        harness.flush(engine);
+        assertTrue(harness.sent().isEmpty());
+        recordAll(engine, "after");
+        harness.flush(engine);
+        assertEquals(Arrays.asList("after@device-1"), owners());
+    }
+
+    @Test public void theEarlierUsersDataSurvivesAFailedRequest() throws Exception {
+        TelemetryEngine engine = harness.start();
+        harness.answer(Harness.retry(0));
+        engine.startSpan("first", null).end();
+        harness.flush(engine);
+        harness.changeUser("device-2");
+        harness.flush(engine);
+        assertEquals("the failed one and the one that arrived", Arrays.asList("first@device-1", "first@device-1"), owners());
+    }
+
+    @Test public void theServersSwitchAlsoStopsTheEarlierUsersData() throws Exception {
+        TelemetryEngine engine = harness.start();
+        engine.startSpan("first", null).end();
+        harness.changeUser("device-2");
+        assertFalse(engine.isActive());
+        harness.tracking = false;
+        harness.flush(engine);
+        harness.tracking = true;
+        harness.flush(engine);
+        assertTrue(harness.sent().isEmpty());
+    }
+
+    @Test public void aSdkThatDoesNotTellHowTheConsentEndedDropsAtAUserChange() throws Exception {
+        harness.countsConsent = false;
+        TelemetryEngine engine = harness.start();
+        engine.startSpan("first", null).end();
+        harness.changeUser("device-2");
+        harness.flush(engine);
+        harness.consent = true;
+        engine.startSpan("second", null).end();
+        harness.flush(engine);
+        assertEquals(Arrays.asList("second@device-2"), owners());
+    }
+
     @Test public void nothingIsRecordedAfterShutdown() throws Exception {
         TelemetryEngine engine = harness.start();
         CountlySpan open = engine.startSpan("open", null);

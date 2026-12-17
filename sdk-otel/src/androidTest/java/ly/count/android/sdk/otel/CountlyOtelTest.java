@@ -200,14 +200,50 @@ public class CountlyOtelTest extends DeviceTest {
         assertEquals(Arrays.asList("a@device-1", "b@device-2", "c@device-3", "d@device-4", "e@device-4"), seen);
     }
 
-    @Test public void aNewUserStartsWithoutConsent() throws Exception {
-        Countly.sharedInstance().init(countlyConfig().setRequiresConsent(true).setConsentEnabled(new String[] { Countly.CountlyFeatureNames.apm }));
+    @Test public void aNewUserStartsWithoutConsentAndTheEarlierOnesDataIsSent() throws Exception {
+        String[] apm = { Countly.CountlyFeatureNames.apm };
+        Countly.sharedInstance().init(countlyConfig().setRequiresConsent(true).setConsentEnabled(apm));
         startManualTelemetry(otelConfig());
-        CountlyOtel.startSpan("old user").end();
+        CountlyOtel.startSpan("first").end();
         Countly.sharedInstance().deviceId().changeWithoutMerge("device-2");
         assertFalse(CountlyOtel.isActive());
+        CountlyOtel.startSpan("not allowed").end();
         flush();
-        assertTrue(server.entries(Signal.TRACES).isEmpty());
+        assertEquals(Collections.singletonList("first"), spanNames());
+        assertEquals("device-1", server.entries(Signal.TRACES).get(0).resource.get("device.id"));
+
+        Countly.sharedInstance().consent().giveConsent(apm);
+        CountlyOtel.startSpan("second").end();
+        Countly.sharedInstance().consent().removeConsent(apm);
+        Countly.sharedInstance().deviceId().changeWithoutMerge("device-3");
+        Countly.sharedInstance().consent().giveConsent(apm);
+        CountlyOtel.startSpan("third").end();
+        flush();
+        assertEquals("the second user withdrew before the change", Arrays.asList("first", "third"), spanNames());
+    }
+
+    @Test public void aRemovedConsentDropsWhatWaitsAlsoWhenGivenAgainAtOnce() throws Exception {
+        String[] apm = { Countly.CountlyFeatureNames.apm };
+        Countly.sharedInstance().init(countlyConfig().setRequiresConsent(true).setConsentEnabled(apm));
+        startManualTelemetry(otelConfig());
+        recordAll("before");
+        Countly.sharedInstance().consent().removeConsentAll();
+        Countly.sharedInstance().consent().giveConsentAll();
+        recordAll("after");
+        flush();
+        assertEquals(Collections.singletonList("after"), spanNames());
+        assertEquals(1, server.entries(Signal.LOGS).size());
+    }
+
+    @Test public void whatWasRecordedBeforeAHaltIsNotSentByTheNextStart() throws Exception {
+        startCountly();
+        startManualTelemetry(otelConfig());
+        CountlyOtel.startSpan("before").end();
+        Countly.sharedInstance().halt();
+        startCountly();
+        CountlyOtel.startSpan("after").end();
+        flush();
+        assertEquals(Collections.singletonList("after"), spanNames());
     }
 
     /** A config with the SDK behavior settings the server would send. */

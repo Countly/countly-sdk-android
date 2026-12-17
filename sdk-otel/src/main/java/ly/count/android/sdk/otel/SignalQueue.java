@@ -3,15 +3,16 @@ package ly.count.android.sdk.otel;
 import androidx.annotation.NonNull;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.List;
 
 /**
  * The entries of one signal that wait to be sent, oldest first. When it is full, the oldest entry makes room for the new
- * one.
+ * one. Entries whose consent was withdrawn are never given out.
  *
  * @param <T> the entries' type
  */
-final class SignalQueue<T> {
+final class SignalQueue<T extends StampedData<?>> {
 
     /** Turns entries into the body of a request. */
     interface Encoder<T> {
@@ -42,7 +43,7 @@ final class SignalQueue<T> {
     }
 
     /** Entries taken out to be sent, with what {@link #putBack(Batch)} needs to know. */
-    static final class Batch<T> {
+    static final class Batch<T extends StampedData<?>> {
         @NonNull final List<T> entries;
         private final int clears;
 
@@ -77,7 +78,10 @@ final class SignalQueue<T> {
     @NonNull synchronized Batch<T> take(int count) {
         List<T> taken = new ArrayList<>(Math.min(count, entries.size()));
         while (taken.size() < count && !entries.isEmpty()) {
-            taken.add(entries.pollFirst());
+            T entry = entries.pollFirst();
+            if (!entry.stamp.period.isWithdrawn()) {
+                taken.add(entry);
+            }
         }
         return new Batch<>(taken, clears);
     }
@@ -93,9 +97,21 @@ final class SignalQueue<T> {
             return;
         }
         for (int i = batch.entries.size() - 1; i >= 0; i--) {
-            entries.addFirst(batch.entries.get(i));
+            T entry = batch.entries.get(i);
+            if (!entry.stamp.period.isWithdrawn()) {
+                entries.addFirst(entry);
+            }
         }
         dropOverflow();
+    }
+
+    /** Throws the entries away whose consent was withdrawn. */
+    synchronized void removeWithdrawn() {
+        for (Iterator<T> all = entries.iterator(); all.hasNext(); ) {
+            if (all.next().stamp.period.isWithdrawn()) {
+                all.remove();
+            }
+        }
     }
 
     /** Throws the waiting entries away. */

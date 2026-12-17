@@ -2,7 +2,7 @@
 * First release (Experimental!). Add it as `ly.count.android:sdk-otel` next to the Android SDK to record OpenTelemetry traces, metrics and logs.
 * "CountlyOtel.init(CountlyOtelConfig)" starts it, and "startSpan", "recordMetric", "emitLog" and "reportTrace" of "CountlyOtel" record with it.
 * It sends to the Countly server, or to another OTLP/HTTP address set with "setEndpoint(String)".
-* It needs the "apm" consent when consent is required. Removing the consent drops what was not sent yet.
+* It needs the "apm" consent when consent is required. Removing the consent drops what was not sent yet. After a device ID change without merge, what the earlier user allowed is still sent under their device ID, with an SDK later than 26.8.1.
 * It follows the SDK behavior settings: with tracking turned off it records nothing, and with networking turned off it sends nothing. In temporary device ID mode it waits and then sends with the new device ID.
 * "setAutoInstrument(true)" records screen changes, uncaught exceptions, and memory, CPU, storage and battery metrics. It is off by default.
 * "CountlyOtelInterceptor" records the requests of the OkHttpClient it is added to. Requests made with HttpURLConnection are not traced automatically.
