@@ -31,15 +31,15 @@ final class DeviceMetrics implements TelemetryEngine.DeviceMetricsReader {
         this.application = application;
     }
 
-    @Override public void read(@NonNull TelemetryEngine engine) {
-        if (!AppWatcher.isAppVisible()) {
-            engine.setForeground(false);
-            return;
+    @Override public boolean read(@NonNull TelemetryEngine engine, boolean hasSeenScreen) {
+        if (!hasSeenScreen && !AppWatcher.isAppVisible()) {
+            return false;
         }
         readMemory(engine);
         readCpu(engine);
         readStorage(engine);
         readBattery(engine);
+        return true;
     }
 
     /**

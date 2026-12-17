@@ -35,7 +35,6 @@ final class AppWatcher implements Application.ActivityLifecycleCallbacks {
     @NonNull private WeakReference<Activity> shown = new WeakReference<>(null);
     @Nullable private String shownName = null;
     private boolean recreating = false;
-    private boolean inForeground = false;
 
     /**
      * @param application the app
@@ -51,7 +50,7 @@ final class AppWatcher implements Application.ActivityLifecycleCallbacks {
     /** Starts watching. An app that already shows a screen counts as being in the foreground. */
     void start() {
         if (isAppVisible()) {
-            enterForeground();
+            engine.assumeForeground();
         }
         application.registerActivityLifecycleCallbacks(this);
     }
@@ -75,7 +74,7 @@ final class AppWatcher implements Application.ActivityLifecycleCallbacks {
     @Override public void onActivityStarted(@NonNull Activity activity) {
         startedAtMs.put(activity, System.currentTimeMillis());
         started.add(activity);
-        enterForeground();
+        engine.setForeground(true);
     }
 
     @Override public void onActivityResumed(@NonNull Activity activity) {
@@ -101,7 +100,6 @@ final class AppWatcher implements Application.ActivityLifecycleCallbacks {
         if (activity.isChangingConfigurations()) {
             recreating = true;
         } else if (started.isEmpty()) {
-            inForeground = false;
             engine.setForeground(false);
         }
     }
@@ -112,14 +110,6 @@ final class AppWatcher implements Application.ActivityLifecycleCallbacks {
     @Override public void onActivityDestroyed(@NonNull Activity activity) {
         createdAtMs.remove(activity);
         startedAtMs.remove(activity);
-    }
-
-    /** Tells the engine once that the app entered the foreground. */
-    private void enterForeground() {
-        if (!inForeground) {
-            inForeground = true;
-            engine.setForeground(true);
-        }
     }
 
     /**

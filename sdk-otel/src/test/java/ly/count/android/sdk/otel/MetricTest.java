@@ -162,7 +162,10 @@ public class MetricTest {
 
     @Test public void deviceMetricsAreReadOnlyInTheForeground() throws Exception {
         TelemetryEngine engine = harness.start();
-        engine.setDeviceMetrics(reader -> reader.recordMetric("device.memory.total", 1, null));
+        engine.setDeviceMetrics((reader, hasSeenScreen) -> {
+            reader.recordMetric("device.memory.total", 1, null);
+            return true;
+        });
         harness.flush(engine);
         assertTrue(harness.sent().isEmpty());
         engine.setForeground(true);
@@ -172,5 +175,53 @@ public class MetricTest {
         harness.flush(engine);
         assertEquals(1, harness.sent().size());
         assertFalse(engine.awaitsMetrics());
+    }
+
+    /** A reader that records one metric each time. */
+    private static boolean readOne(TelemetryEngine engine, boolean hasSeenScreen) {
+        engine.recordMetric("device.memory.total", 1, null);
+        return true;
+    }
+
+    @Test public void deviceMetricsStartWithAConsentThatComesLater() throws Exception {
+        harness.consent = false;
+        TelemetryEngine engine = harness.start(Harness.config().setScheduledDelayMillis(20));
+        engine.setDeviceMetrics(MetricTest::readOne);
+        engine.setForeground(true);
+        harness.awaitConsentChecks(5);
+        harness.consent = true;
+        harness.awaitSent(1);
+        assertEquals("device.memory.total", harness.metrics().get(0).getName());
+    }
+
+    @Test public void aWrongGuessAboutTheForegroundEndsWithTheFirstReading() throws Exception {
+        TelemetryEngine engine = harness.start();
+        boolean[] isVisible = { false };
+        engine.setDeviceMetrics((receiver, hasSeenScreen) -> (hasSeenScreen || isVisible[0]) && readOne(receiver, hasSeenScreen));
+        engine.assumeForeground();
+        harness.flush(engine);
+        assertFalse("the timer stops", engine.awaitsMetrics());
+        assertTrue(harness.sent().isEmpty());
+
+        engine.setForeground(true);
+        harness.flush(engine);
+        assertTrue("a screen that opened is no guess", engine.awaitsMetrics());
+        assertFalse(harness.metrics().isEmpty());
+
+        engine.setForeground(false);
+        harness.flush(engine);
+        assertFalse(engine.awaitsMetrics());
+    }
+
+    @Test public void aFailingReaderDoesNotKeepTheRestFromBeingSent() throws Exception {
+        TelemetryEngine engine = harness.start();
+        engine.setDeviceMetrics((receiver, hasSeenScreen) -> {
+            throw new SecurityException("not allowed");
+        });
+        engine.setForeground(true);
+        engine.emitLog("a", null);
+        harness.flush(engine);
+        assertEquals("a", harness.onlyLog().getBody().getStringValue());
+        assertFalse(harness.warnings("readDeviceMetrics, failed").isEmpty());
     }
 }

@@ -45,6 +45,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Pattern;
 
 /**
@@ -72,8 +73,18 @@ final class TelemetryEngine implements Delivery.Source {
          * Records one reading of every metric the device offers.
          *
          * @param engine receives them
+         * @param hasSeenScreen false when the app is only assumed to be in the foreground
+         * @return false when that assumption was wrong, so nothing was read
          */
-        void read(@NonNull TelemetryEngine engine);
+        boolean read(@NonNull TelemetryEngine engine, boolean hasSeenScreen);
+    }
+
+    /** Where the app is. */
+    private enum Place {
+        BACKGROUND,
+        /** In the foreground as far as Android tells, although no screen was seen to open. */
+        ASSUMED_FOREGROUND,
+        FOREGROUND
     }
 
     @Nullable private final URL endpoint;
@@ -94,7 +105,7 @@ final class TelemetryEngine implements Delivery.Source {
     @NonNull private final Delivery delivery;
 
     @Nullable private volatile DeviceMetricsReader deviceMetrics = null;
-    private volatile boolean foreground = false;
+    private final AtomicReference<Place> place = new AtomicReference<>(Place.BACKGROUND);
     private volatile boolean stopped = false;
     private volatile boolean hasRecorded = false;
     /** Counts the times the consent was found removed, so that a span that ran then is told from later ones. */
@@ -111,6 +122,7 @@ final class TelemetryEngine implements Delivery.Source {
     private volatile boolean uncollectedMetrics = false;
     // used only on the delivery's thread
     private long lastCollectionNanos;
+    private boolean missedDeviceReading = false;
 
     /**
      * @param config a config without a {@link CountlyOtelConfig#startProblem()}
@@ -419,8 +431,17 @@ final class TelemetryEngine implements Delivery.Source {
      * @param foreground true when the app has a visible screen
      */
     void setForeground(boolean foreground) {
-        this.foreground = foreground;
-        delivery.flush();
+        Place before = place.getAndSet(foreground ? Place.FOREGROUND : Place.BACKGROUND);
+        if (!foreground || before != Place.FOREGROUND) {
+            delivery.flush();
+        }
+    }
+
+    /** Takes the app for being in the foreground until a screen or a reading of the device metrics tells better. */
+    void assumeForeground() {
+        if (place.compareAndSet(Place.BACKGROUND, Place.ASSUMED_FOREGROUND)) {
+            delivery.flush();
+        }
     }
 
     /**
@@ -465,22 +486,36 @@ final class TelemetryEngine implements Delivery.Source {
     }
 
     @Override public boolean awaitsMetrics() {
-        return uncollectedMetrics || (foreground && deviceMetrics != null);
+        return uncollectedMetrics || (place.get() != Place.BACKGROUND && deviceMetrics != null);
     }
 
     @Override public void collectMetrics(boolean now) {
-        if (!now && clock.nanoTime() - lastCollectionNanos < metricIntervalNanos) {
+        if (!now && !missedDeviceReading && clock.nanoTime() - lastCollectionNanos < metricIntervalNanos) {
             return;
         }
         lastCollectionNanos = clock.nanoTime();
-        DeviceMetricsReader reader = deviceMetrics;
-        if (reader != null && foreground && host.isConsentGiven()) {
-            reader.read(this);
-        }
+        readDeviceMetrics();
         synchronized (metricsLock) {
             if (uncollectedMetrics) {
                 queueMetrics();
             }
+        }
+    }
+
+    /** Reads the device metrics while the app is in the foreground. A reading the consent did not allow is made up for soon. */
+    private void readDeviceMetrics() {
+        DeviceMetricsReader reader = deviceMetrics;
+        Place now = place.get();
+        missedDeviceReading = reader != null && now != Place.BACKGROUND && !isActive();
+        if (reader == null || now == Place.BACKGROUND || missedDeviceReading) {
+            return;
+        }
+        try {
+            if (!reader.read(this, now == Place.FOREGROUND)) {
+                place.compareAndSet(Place.ASSUMED_FOREGROUND, Place.BACKGROUND);
+            }
+        } catch (Throwable t) {
+            OtelLog.e("[TelemetryEngine] readDeviceMetrics, failed: " + t);
         }
     }
 
