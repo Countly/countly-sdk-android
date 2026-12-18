@@ -514,7 +514,8 @@ public class ModuleAPM extends ModuleBase {
         if (config.apm.trackAppStartTime && !config.apm.appLoadedManualTrigger && _cly.lifeCycleAtleastStarted()) {
             L.d("[ModuleAPM] SDK detects that the app is in the foreground. Recording automatic app start duration");
             long currentTimestamp = System.currentTimeMillis();
-            recordAutomaticAppStart(currentTimestamp);
+            //an init in the foreground: the first screen is shown already, so the background start check does not apply
+            recordAppStart(currentTimestamp);
         }
     }
 

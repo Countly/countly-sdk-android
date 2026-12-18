@@ -256,6 +256,26 @@ public class scAP_AppPerfomanceMonit {
         countly.halt();
     }
 
+    /**
+     * An init in the foreground more than a minute after the SDK was loaded, as after a login screen, records the app
+     * start as it did before the background cutoff.
+     */
+    @Test
+    public void AP_212_appStart_lateInitInTheForeground() {
+        long processStart = Countly.applicationStart;
+        try {
+            Countly.applicationStart = System.currentTimeMillis() - 75_000;
+            CountlyConfig config = createAPMConfig();
+            config.apm.enableAppStartTimeTracking();
+            config.lifecycleObserver = () -> true;
+            Countly countly = new Countly().init(config);
+            Assert.assertEquals(1, apmRequests("app_start").size());
+            countly.halt();
+        } finally {
+            Countly.applicationStart = processStart;
+        }
+    }
+
     /** The queued APM requests whose trace has the given name. */
     private List<String> apmRequests(String traceName) {
         List<String> found = new ArrayList<>();
