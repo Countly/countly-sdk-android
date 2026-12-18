@@ -30,6 +30,7 @@ public class ModuleAPM extends ModuleBase {
 
     boolean useManualAppLoadedTrigger;
     long appStartTimestamp;
+    final boolean appStartGivenByApp;
     boolean trackForegroundBackground;
 
     boolean appStartRecorded = false;
@@ -49,6 +50,7 @@ public class ModuleAPM extends ModuleBase {
 
         activitiesOpen = 0;
         appStartRecorded = appStartRecordedInProcess.get();
+        appStartGivenByApp = config.apm.appStartTimestampOverride != null;
 
         useManualAppLoadedTrigger = config.apm.appLoadedManualTrigger;
         if (config.apm.appStartTimestampOverride != null) {
@@ -389,7 +391,7 @@ public class ModuleAPM extends ModuleBase {
      * @param appLoadedTimestamp when the first screen was shown, ms since epoch
      */
     private void recordAutomaticAppStart(long appLoadedTimestamp) {
-        if (_cly.config_.apm.appStartTimestampOverride == null && appLoadedTimestamp - appStartTimestamp > automaticAppStartLimitMs) {
+        if (!appStartGivenByApp && appLoadedTimestamp - appStartTimestamp > automaticAppStartLimitMs) {
             L.d("[ModuleAPM] recordAutomaticAppStart, the first screen came [" + (appLoadedTimestamp - appStartTimestamp) + "] ms after the process started, so the process started in the background, not recording an app start");
             return;
         }
