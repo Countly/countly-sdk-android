@@ -84,6 +84,25 @@ public class BehaviorSettingsChangeTests {
         Assert.assertFalse(UtilsListingFilters.applyEventFilter("blocked_event", countly.moduleConfiguration));
     }
 
+    /**
+     * In explicit storage mode a change of the health check counters is written by the next cache write, also when
+     * nothing else changed, so a failed request is still reported after the process ends.
+     */
+    @Test
+    public void explicitStorage_healthCheckCountersAreWrittenByTheNextCacheWrite() {
+        CountlyConfig config = TestUtils.createBaseConfig().enableExplicitStorageMode();
+        countly = new Countly().init(config);
+        countly.requestQueue().esWriteCachesToPersistence();
+
+        HealthTracker tracker = countly.config_.healthTracker;
+        tracker.logFailedNetworkRequest(503, "unavailable");
+        tracker.saveState();
+        countly.requestQueue().esWriteCachesToPersistence();
+
+        String stored = new CountlyStore(TestUtils.getContext(), mock(ModuleLog.class)).getHealthCheckCounterState();
+        Assert.assertTrue("stored state: " + stored, stored.contains("503"));
+    }
+
     /** Initialises an instance whose behavior settings fetches are answered with the given response. */
     private Countly initWithResponse(@NonNull ServerConfigBuilder builder) throws JSONException {
         response[0] = builder.build();

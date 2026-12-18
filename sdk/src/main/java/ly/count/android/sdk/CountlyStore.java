@@ -1178,6 +1178,7 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
         if (explicitStorageModeEnabled) {
             L.v("[CountlyStore] Writing health check state to cache");
             esHealthCheckCache = counterState;
+            esDirtyFlag = true;
         } else {
             L.v("[CountlyStore] Writing health check state to preferences");
             SharedPreferences.Editor editor = preferences_.edit().putString(PREFERENCE_HEALTH_CHECK_STATE, counterState);

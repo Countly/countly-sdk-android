@@ -9,6 +9,7 @@
 * Mitigated an issue where an SDK behavior settings answer that arrived while the app changed the device ID without merge could start log gathering for the new user. The answer now applies before or after the change, as one step.
 * Mitigated an issue where an event, user property or segmentation filter changed in SDK behavior settings could, for a moment, be read with the type of the filter before it. An allowed event could then be blocked, or a blocked one recorded.
 * Mitigated an issue where log gathering with a batch size above 100 dropped long log lines before they were sent. A batch is now also sent when its lines reach 64 KB.
+* Mitigated an issue where, in explicit storage mode, health check counters were written only together with a change of the request or event queue, so they could be lost when the app closed.
 
 ## 26.8.1
 * Added content triggers. While the content zone is entered, an event, view, session, user property, handled exception or consent change that starts a journey or campaign with content now requests that content immediately. Turn them off with "disableAutoContentTriggers()" on the content config.
