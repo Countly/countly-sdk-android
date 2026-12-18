@@ -573,4 +573,50 @@ public class ConnectionQueueTests {
             otherInstance.shutdownExecutors();
         }
     }
+
+    /**
+     * The request on its way is followed through a rewrite of the queue: replaced, its sender removes the new form;
+     * erased, its sender removes nothing, so no other request goes with it.
+     */
+    @Test
+    public void rewriteWhileARequestIsOnItsWay_theSenderRemovesWhatTheQueueHoldsForIt() {
+        CountlyStore store = new CountlyStore(TestUtils.getContext(), mock(ModuleLog.class));
+        store.clear();
+        ConnectionQueue queue = new ConnectionQueue();
+        queue.setStorageProvider(store);
+
+        store.addRequest("app_key=old&n=1", false);
+        store.addRequest("app_key=old&n=2", false);
+        String[] sent = queue.storedRequestsToSend();
+        Assert.assertEquals("app_key=old&n=1", sent[0]);
+        Assert.assertTrue(queue.rewriteStoredRequests(requests -> {
+            java.util.List<String> replaced = new java.util.ArrayList<>();
+            for (String request : requests) {
+                replaced.add(request.replace("app_key=old", "app_key=new"));
+            }
+            return replaced;
+        }));
+        queue.removeSentRequest(sent[0]);
+        Assert.assertArrayEquals(new String[] { "app_key=new&n=2" }, store.getRequests());
+
+        store.clear();
+        store.addRequest("app_key=old&n=1", false);
+        store.addRequest("app_key=new&n=2", false);
+        sent = queue.storedRequestsToSend();
+        Assert.assertTrue(queue.rewriteStoredRequests(requests -> {
+            java.util.List<String> kept = new java.util.ArrayList<>();
+            for (String request : requests) {
+                if (request.contains("app_key=new")) {
+                    kept.add(request);
+                }
+            }
+            return kept;
+        }));
+        store.addRequest("app_key=old&n=1", false);
+        queue.removeSentRequest(sent[0]);
+        Assert.assertArrayEquals(new String[] { "app_key=new&n=2", "app_key=old&n=1" }, store.getRequests());
+
+        Assert.assertFalse(queue.rewriteStoredRequests(requests -> null));
+        store.clear();
+    }
 }
