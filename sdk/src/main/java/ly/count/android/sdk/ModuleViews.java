@@ -377,12 +377,7 @@ public class ModuleViews extends ModuleBase implements ViewIdProvider {
             return;
         }
 
-        if (configProvider.getViewTrackingEnabled()) {
-            recordViewEndEvent(vd, customViewSegmentation, "stopViewWithIDInternal");
-        } else {
-            //ended without an event, so the view does not stay open and count the time until view tracking is back on
-            L.d("[ModuleViews] stopViewWithIDInternal, View tracking is disabled, the view ends without an event, view name:[" + vd.viewName + "]");
-        }
+        recordViewEndEvent(vd, customViewSegmentation, "stopViewWithIDInternal");
 
         if (!vd.willStartAgain) {
             viewDataMap.remove(vd.viewID);
@@ -391,6 +386,12 @@ public class ModuleViews extends ModuleBase implements ViewIdProvider {
     }
 
     void recordViewEndEvent(ViewData vd, @Nullable Map<String, Object> customViewSegmentation, String viewRecordingSource) {
+        if (!configProvider.getViewTrackingEnabled()) {
+            //the view still ends, so it is not left open to count the time until view tracking is back on
+            L.d("[ModuleViews] " + viewRecordingSource + ", View tracking is disabled, the view ends without an event, view name:[" + vd.viewName + "]");
+            return;
+        }
+
         long lastElapsedDurationSeconds = 0;
         //we sanity check the time component and print error in case of problem
         if (vd.viewStartTimeSeconds < 0) {
