@@ -63,4 +63,33 @@ public class CustomHeaderRuntimeTests {
         Assert.assertEquals("TwoOverride", urlConnection.getRequestProperty("X-Second"));
         Assert.assertEquals("Three", urlConnection.getRequestProperty("X-Third"));
     }
+
+    /**
+     * Headers and forced HTTP POST end with the run that set them: after a halt, the next init sends only what its
+     * own config gives, the headers the config set and the ones added while the SDK ran included.
+     */
+    @Test
+    public void halt_nextInitTakesHeadersAndForcedPostFromItsOwnConfig() throws Exception {
+        mCountly.halt();
+        Map<String, String> configHeaders = new HashMap<>();
+        configHeaders.put("X-Config", "fromConfig");
+        mCountly.init(new CountlyConfig(TestUtils.getContext(), "appkey", "http://test.count.ly").setDeviceId("1234")
+            .addCustomNetworkRequestHeaders(configHeaders).setHttpPostForced(true));
+        Map<String, String> runtimeHeaders = new HashMap<>();
+        runtimeHeaders.put("X-Runtime", "fromRuntime");
+        mCountly.requestQueue().addCustomNetworkRequestHeaders(runtimeHeaders);
+
+        Assert.assertEquals("fromConfig", mCountly.requestHeaderCustomValues.get("X-Config"));
+        Assert.assertEquals("fromRuntime", mCountly.requestHeaderCustomValues.get("X-Runtime"));
+        Assert.assertTrue(mCountly.connectionQueue_.requestInfoProvider.isHttpPostForced());
+
+        mCountly.halt();
+        mCountly.init(new CountlyConfig(TestUtils.getContext(), "appkey", "http://test.count.ly").setDeviceId("1234"));
+
+        Assert.assertFalse(mCountly.connectionQueue_.requestInfoProvider.isHttpPostForced());
+        URLConnection after = mCountly.connectionQueue_.createConnectionProcessor().urlConnectionForServerRequest("a=b", null);
+        Assert.assertNull(after.getRequestProperty("X-Config"));
+        Assert.assertNull(after.getRequestProperty("X-Runtime"));
+        mCountly.halt();
+    }
 }

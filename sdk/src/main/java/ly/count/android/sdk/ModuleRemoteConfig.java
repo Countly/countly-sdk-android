@@ -32,6 +32,9 @@ public class ModuleRemoteConfig extends ModuleBase {
     //if set to true, it will automatically download remote configs on module startup
     boolean automaticDownloadTriggersEnabled;
 
+    //an init that leaves temporary ID mode starts its download before this module's initFinished
+    private boolean automaticDownloadStarted = false;
+
     // if set to true we should add 'oi=1' to our RC download call
     boolean autoEnrollEnabled;
 
@@ -427,6 +430,7 @@ public class ModuleRemoteConfig extends ModuleBase {
 
         if (automaticDownloadTriggersEnabled && consentProvider.getConsent(Countly.CountlyFeatureNames.remoteConfig)) {
             L.d("[RemoteConfig] Automatically updating remote config values");
+            automaticDownloadStarted = true;
             updateRemoteConfigValues(null, null, null);
         } else {
             L.v("[RemoteConfig] Automatic RC update trigger skipped");
@@ -457,7 +461,9 @@ public class ModuleRemoteConfig extends ModuleBase {
     @Override
     public void initFinished(@NonNull CountlyConfig config) {
         //update remote config_ values if automatic update is enabled and we are not in temporary id mode
-        if (!deviceIdProvider.isTemporaryIdEnabled()) {
+        if (automaticDownloadStarted) {
+            L.d("[RemoteConfig] initFinished, an automatic download already started during init, not starting another");
+        } else if (!deviceIdProvider.isTemporaryIdEnabled()) {
             RCAutomaticDownloadTrigger(false);
         }
     }

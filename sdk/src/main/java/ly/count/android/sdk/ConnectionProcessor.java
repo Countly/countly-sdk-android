@@ -78,6 +78,9 @@ public class ConnectionProcessor implements Runnable {
     /** Set by the queue that builds this processor, so that each request goes to the server URL in use when it is sent. */
     BaseInfoProvider baseInfoProvider;
 
+    /** Set by the queue that builds this processor, so that a request it sends is removed as the queue holds it after a rewrite. */
+    @Nullable ConnectionQueue queue;
+
     private enum RequestResult {
         OK,         // success
         RETRY       // retry MAX_RETRIES_BEFORE_SLEEP before switching to SLEEP
@@ -431,7 +434,7 @@ public class ConnectionProcessor implements Runnable {
 
             //------------------------
             // get stored requests
-            final String[] storedRequests = storageProvider_.getRequests();
+            final String[] storedRequests = queue != null ? queue.storedRequestsToSend() : storageProvider_.getRequests();
             int storedRequestCount = storedRequests == null ? 0 : storedRequests.length;
 
             String msg = "[Connection Processor] Starting to run, there are [" + storedRequestCount + "] requests stored";
@@ -654,7 +657,7 @@ public class ConnectionProcessor implements Runnable {
                         }
                         // successfully submitted event data to Count.ly server, so remove
                         // this one from the stored events collection
-                        storageProvider_.removeRequest(originalRequest);
+                        removeSentRequest(originalRequest);
 
                         if (configProvider_.getBOMEnabled() && backoff(setupServerRequestTime, storedRequestCount - 1, requestData)) {
                             backoffCallback_.run();
@@ -723,7 +726,7 @@ public class ConnectionProcessor implements Runnable {
                 }
 
                 //remove stored data
-                storageProvider_.removeRequest(originalRequest);
+                removeSentRequest(originalRequest);
             }
 
             if (pcc != null) {
@@ -733,6 +736,21 @@ public class ConnectionProcessor implements Runnable {
         L.setOwnTransportWork(false);
         long wholeQueueTime = UtilsTime.getNanoTime() - wholeQueueStart;
         L.v("[ConnectionProcessor] run, TIMING Whole queue took:[" + wholeQueueTime / 1000000.0d + "] ms");
+    }
+
+    /**
+     * Removes a request this processor took from the queue, through the queue when there is one, which knows what a
+     * rewrite since then made of it.
+     *
+     * @param originalRequest the request as it was taken from the queue
+     */
+    private void removeSentRequest(@NonNull String originalRequest) {
+        ConnectionQueue requestQueue = queue;
+        if (requestQueue != null) {
+            requestQueue.removeSentRequest(originalRequest);
+        } else {
+            storageProvider_.removeRequest(originalRequest);
+        }
     }
 
     /**

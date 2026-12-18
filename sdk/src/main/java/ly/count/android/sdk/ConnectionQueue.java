@@ -76,6 +76,11 @@ class ConnectionQueue implements RequestQueueProvider {
     public PerformanceCounterCollector pcc;
 
     private Map<String, String> requestHeaderCustomValues;
+
+    //the stored request a processor of this queue sends, and what the queue holds for it after a rewrite, null when a
+    //rewrite removed it; guarded by the store, see rewriteStoredRequests
+    @Nullable private String requestOnItsWay = null;
+    @Nullable private String requestOnItsWayStoredAs = null;
     Map<String, String> metricOverride = null;
 
     protected ModuleLog L;
@@ -1106,7 +1111,77 @@ class ConnectionQueue implements RequestQueueProvider {
         cp.pcc = pcc;
         cp.stopRequested = processorStop_;
         cp.baseInfoProvider = baseInfoProvider;
+        cp.queue = this;
         return cp;
+    }
+
+    /**
+     * Reads the stored requests for a processor that sends the first of them, and notes that one as on its way, so a
+     * rewrite of the queue before its answer can follow it.
+     *
+     * @return the stored requests, oldest first
+     */
+    @Nullable String[] storedRequestsToSend() {
+        final StorageProvider store = storageProvider;
+        synchronized (store) {
+            String[] storedRequests = store.getRequests();
+            requestOnItsWay = storedRequests != null && storedRequests.length > 0 ? storedRequests[0] : null;
+            requestOnItsWayStoredAs = requestOnItsWay;
+            return storedRequests;
+        }
+    }
+
+    /**
+     * Removes a request a processor took from the queue, as the queue holds it now: a rewrite since then may have
+     * changed it, or removed it already.
+     *
+     * @param request the request as the processor took it from the queue
+     */
+    void removeSentRequest(@NonNull String request) {
+        final StorageProvider store = storageProvider;
+        synchronized (store) {
+            String storedAs = request;
+            if (request.equals(requestOnItsWay)) {
+                storedAs = requestOnItsWayStoredAs;
+                requestOnItsWay = null;
+                requestOnItsWayStoredAs = null;
+            }
+            if (storedAs != null) {
+                store.removeRequest(storedAs);
+            }
+        }
+    }
+
+    /**
+     * {@inheritDoc}
+     * <p>
+     * The store's methods lock on the store, so holding it keeps the read and the write together: a request a
+     * processor removes, or a new one, can not come in between. The request on its way is followed to what the rewrite
+     * stores for it.
+     */
+    @Override
+    public boolean rewriteStoredRequests(@NonNull StoredRequestsRewrite rewrite) {
+        final StorageProvider store = storageProvider;
+        synchronized (store) {
+            String[] storedRequests = store.getRequests();
+            if (storedRequests == null) {
+                storedRequests = new String[0];
+            }
+            List<String> rewritten = rewrite.rewrite(storedRequests);
+            if (rewritten == null) {
+                return false;
+            }
+            store.replaceRequestList(rewritten);
+            if (requestOnItsWayStoredAs != null) {
+                int index = Arrays.asList(storedRequests).indexOf(requestOnItsWayStoredAs);
+                if (rewritten.size() == storedRequests.length && index >= 0) {
+                    requestOnItsWayStoredAs = rewritten.get(index);
+                } else if (!rewritten.contains(requestOnItsWayStoredAs)) {
+                    requestOnItsWayStoredAs = null;
+                }
+            }
+            return true;
+        }
     }
 
     /** @return the SSL socket factory this queue's requests go through, null for the platform default */

@@ -87,6 +87,19 @@ public class ModuleDeviceId extends ModuleBase implements OpenUDIDProvider, Devi
         }
     }
 
+    /**
+     * Puts the device ID in place of the temporary one in the stored requests, as one step against the requests sent
+     * and recorded meanwhile: the store's methods lock on the store, so holding it keeps the read and the write together.
+     *
+     * @param targetDeviceId the device ID to put in
+     */
+    private void replaceTempIDWithRealIDinQueue(@NonNull String targetDeviceId) {
+        final StorageProvider store = storageProvider;
+        synchronized (store) {
+            replaceTempIDWithRealIDinRQ(targetDeviceId);
+        }
+    }
+
     void exitTemporaryIdMode(@NonNull String deviceId) {
         L.d("[ModuleDeviceId] Calling exitTemporaryIdMode");
 
@@ -122,7 +135,7 @@ public class ModuleDeviceId extends ModuleBase implements OpenUDIDProvider, Devi
         }
 
         //update stored request for ID change to use this new ID
-        replaceTempIDWithRealIDinRQ(deviceId);
+        replaceTempIDWithRealIDinQueue(deviceId);
 
         //update remote config_ values if automatic update is enabled
         if (remoteConfigModule != null) {
@@ -328,7 +341,7 @@ public class ModuleDeviceId extends ModuleBase implements OpenUDIDProvider, Devi
             String storedDevId = getDeviceId();
 
             if (storedDevId != null && !storedDevId.isEmpty()) {
-                replaceTempIDWithRealIDinRQ(storedDevId);
+                replaceTempIDWithRealIDinQueue(storedDevId);
             } else {
                 L.w("[ModuleDeviceId, initFinished] Can't cleanup RQ, device ID is either null or empty [" + storedDevId + "]");
             }
