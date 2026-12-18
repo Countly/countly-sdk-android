@@ -377,12 +377,6 @@ public class ModuleViews extends ModuleBase implements ViewIdProvider {
             return;
         }
 
-        if (!configProvider.getViewTrackingEnabled()) {
-            // stopallviews
-            L.d("[ModuleViews] stopViewWithIDInternal, View tracking is disabled, ignoring call, it will not be stopped view name:[" + vd.viewName + "]");
-            return;
-        }
-
         recordViewEndEvent(vd, customViewSegmentation, "stopViewWithIDInternal");
 
         if (!vd.willStartAgain) {
@@ -392,6 +386,13 @@ public class ModuleViews extends ModuleBase implements ViewIdProvider {
     }
 
     void recordViewEndEvent(ViewData vd, @Nullable Map<String, Object> customViewSegmentation, String viewRecordingSource) {
+        if (!configProvider.getViewTrackingEnabled()) {
+            //its time so far is not counted later either: an end recorded once view tracking is back on carries none of it
+            L.d("[ModuleViews] " + viewRecordingSource + ", View tracking is disabled, no end event is recorded, view name:[" + vd.viewName + "]");
+            vd.viewStartTimeSeconds = 0;
+            return;
+        }
+
         long lastElapsedDurationSeconds = 0;
         //we sanity check the time component and print error in case of problem
         if (vd.viewStartTimeSeconds < 0) {
