@@ -102,13 +102,4 @@ interface RequestQueueProvider {
      * @return the requests stored now, or null when the rewrite gave null and nothing was written
      */
     @Nullable List<String> rewriteStoredRequests(@NonNull StoredRequestsRewrite rewrite);
-
-    /** Gives the requests to store in place of the stored ones. */
-    interface StoredRequestsRewrite {
-        /**
-         * @param storedRequests the requests the queue holds, oldest first
-         * @return the requests to store instead, or null to keep the stored ones
-         */
-        @Nullable List<String> rewrite(@NonNull String[] storedRequests);
-    }
 }
