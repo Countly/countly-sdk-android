@@ -64,6 +64,59 @@ public class BehaviorSettingsChangeTests {
     }
 
     /**
+     * A view the background stopped while view tracking was off is not ended later with a duration that covers the
+     * time view tracking was off and the app was in the background.
+     */
+    @Test
+    public void viewTrackingOffInTheBackground_aLaterStopDoesNotCountTheGap() throws Exception {
+        response[0] = new ServerConfigBuilder().defaults().build();
+        CountlyConfig config = TestUtils.createBaseConfig(TestUtils.getContext()).setTrackOrientationChanges(false).enableManualSessionControl();
+        config.immediateRequestGenerator = new ImmediateRequestGenerator() {
+            @Override public ImmediateRequestI CreateImmediateRequestMaker() {
+                return (requestData, customEndpoint, cp, requestShouldBeDelayed, networkingIsEnabled, callback, log) -> {
+                    try {
+                        callback.callback("/o/sdk".equals(customEndpoint) && requestData.contains("method=sc") ? new JSONObject(response[0]) : null);
+                    } catch (JSONException e) {
+                        throw new IllegalStateException(e);
+                    }
+                };
+            }
+
+            @Override public ImmediateRequestI CreatePreflightRequestMaker() {
+                return (requestData, customEndpoint, cp, requestShouldBeDelayed, networkingIsEnabled, callback, log) -> {
+                };
+            }
+        };
+        countly = new Countly().init(config);
+        android.app.Activity activity = mock(android.app.Activity.class);
+        countly.onStart(activity);
+        String viewId = countly.views().startView("gap_view");
+
+        pushResponse(new ServerConfigBuilder().defaults().viewTracking(false));
+        countly.onStop();
+        Thread.sleep(2500);
+        pushResponse(new ServerConfigBuilder().defaults().viewTracking(true));
+        countly.views().stopViewWithID(viewId);
+
+        for (Event event : TestUtils.getCountlyStore().getEventList()) {
+            if (ModuleViews.VIEW_EVENT_KEY.equals(event.key) && event.segmentation != null && "gap_view".equals(event.segmentation.get("name"))) {
+                Assert.assertTrue("an end counted the gap: dur=" + event.dur, event.dur < 2);
+            }
+        }
+        for (Map<String, String> request : TestUtils.getCurrentRQ()) {
+            if (request != null && request.containsKey("events")) {
+                org.json.JSONArray events = new org.json.JSONArray(request.get("events"));
+                for (int a = 0; a < events.length(); a++) {
+                    JSONObject event = events.getJSONObject(a);
+                    if ("gap_view".equals(event.optJSONObject("segmentation") == null ? null : event.getJSONObject("segmentation").optString("name"))) {
+                        Assert.assertTrue("an end counted the gap: " + event, event.optDouble("dur", 0) < 2);
+                    }
+                }
+            }
+        }
+    }
+
+    /**
      * A listing filter the server changes is replaced whole: a thread that read the filter before the change keeps a
      * list and a type that belong together, and never the new list with the old type.
      */

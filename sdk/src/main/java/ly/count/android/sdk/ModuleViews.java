@@ -387,8 +387,9 @@ public class ModuleViews extends ModuleBase implements ViewIdProvider {
 
     void recordViewEndEvent(ViewData vd, @Nullable Map<String, Object> customViewSegmentation, String viewRecordingSource) {
         if (!configProvider.getViewTrackingEnabled()) {
-            //the view still ends, so it is not left open to count the time until view tracking is back on
-            L.d("[ModuleViews] " + viewRecordingSource + ", View tracking is disabled, the view ends without an event, view name:[" + vd.viewName + "]");
+            //its time so far is not counted later either: an end recorded once view tracking is back on carries none of it
+            L.d("[ModuleViews] " + viewRecordingSource + ", View tracking is disabled, no end event is recorded, view name:[" + vd.viewName + "]");
+            vd.viewStartTimeSeconds = 0;
             return;
         }
 
