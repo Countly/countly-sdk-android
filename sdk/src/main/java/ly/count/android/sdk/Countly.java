@@ -1682,6 +1682,9 @@ public class Countly {
 
         // Reset configuration values that may have been changed during runtime
         loggingForcedOffForProduction = false;
+        //the next init takes the headers and forced POST from its own config
+        requestHeaderCustomValues = null;
+        isHttpPostForced = false;
         EVENT_QUEUE_SIZE_THRESHOLD = EVENT_QUEUE_SIZE_THRESHOLD_DEFAULT;
 
         COUNTLY_SDK_VERSION_STRING = DEFAULT_COUNTLY_SDK_VERSION_STRING;
