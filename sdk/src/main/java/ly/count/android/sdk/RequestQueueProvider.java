@@ -2,6 +2,7 @@ package ly.count.android.sdk;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import java.util.List;
 import java.util.Map;
 
 interface RequestQueueProvider {
@@ -92,4 +93,22 @@ interface RequestQueueProvider {
     String prepareFetchContents(int portraitWidth, int portraitHeight, int landscapeWidth, int landscapeHeight, String[] categories, String language, String deviceType, @Nullable String contentId);
 
     void registerInternalGlobalRequestCallbackAction(Runnable runnable);
+
+    /**
+     * Replaces the stored requests with what the rewrite gives for them, as one step against the requests sent and
+     * recorded meanwhile.
+     *
+     * @param rewrite gives the requests to store in place of the stored ones
+     * @return the requests stored now, or null when the rewrite gave null and nothing was written
+     */
+    @Nullable List<String> rewriteStoredRequests(@NonNull StoredRequestsRewrite rewrite);
+
+    /** Gives the requests to store in place of the stored ones. */
+    interface StoredRequestsRewrite {
+        /**
+         * @param storedRequests the requests the queue holds, oldest first
+         * @return the requests to store instead, or null to keep the stored ones
+         */
+        @Nullable List<String> rewrite(@NonNull String[] storedRequests);
+    }
 }

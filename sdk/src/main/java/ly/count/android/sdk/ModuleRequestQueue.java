@@ -223,9 +223,9 @@ public class ModuleRequestQueue extends ModuleBase implements BaseInfoProvider {
     synchronized public void requestQueueOverwriteAppKeysInternal() {
         L.i("[ModuleRequestQueue] Calling requestQueueOverwriteAppKeys");
 
-        List<String> filteredRequests = requestQueueReplaceWithAppKey(storageProvider.getRequests(), baseInfoProvider.getAppKey());
+        final String appKey = baseInfoProvider.getAppKey();
+        List<String> filteredRequests = requestQueueProvider.rewriteStoredRequests(storedRequests -> requestQueueReplaceWithAppKey(storedRequests, appKey));
         if (filteredRequests != null) {
-            storageProvider.replaceRequestList(filteredRequests);
             attemptToSendStoredRequestsInternal();
         }
     }
@@ -236,8 +236,8 @@ public class ModuleRequestQueue extends ModuleBase implements BaseInfoProvider {
     synchronized public void requestQueueEraseAppKeysRequestsInternal() {
         L.i("[ModuleRequestQueue] Calling requestQueueEraseAppKeysRequests");
 
-        List<String> filteredRequests = requestQueueRemoveWithoutAppKey(storageProvider.getRequests(), baseInfoProvider.getAppKey());
-        storageProvider.replaceRequestList(filteredRequests);
+        final String appKey = baseInfoProvider.getAppKey();
+        requestQueueProvider.rewriteStoredRequests(storedRequests -> requestQueueRemoveWithoutAppKey(storedRequests, appKey));
         attemptToSendStoredRequestsInternal();
     }
 

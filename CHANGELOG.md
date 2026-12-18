@@ -8,6 +8,7 @@
 * Mitigated an issue where custom request headers and forced HTTP POST stayed in use after "halt()" or "stop()". The next initialization now takes both from its own config.
 * Mitigated an issue where "disableSDKLoggingInProduction()" did not turn off console logging that the app turned on with "setLoggingEnabled" before initialization.
 * Mitigated an issue where an initialization that ended temporary device ID mode downloaded the remote config values twice with automatic triggers, and called the download callbacks twice.
+* Mitigated an issue where a request could be sent twice when "overwriteAppKeys()" or "eraseWrongAppKeyRequests()" ran, or temporary device ID mode ended, while requests were being sent. With "overwriteAppKeys()", the second copy went to the app of the new key.
 
 ## 26.8.1
 * Added content triggers. While the content zone is entered, an event, view, session, user property, handled exception or consent change that starts a journey or campaign with content now requests that content immediately. Turn them off with "disableAutoContentTriggers()" on the content config.

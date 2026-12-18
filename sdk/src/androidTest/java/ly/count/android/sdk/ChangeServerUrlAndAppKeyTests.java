@@ -2,6 +2,7 @@ package ly.count.android.sdk;
 
 import android.app.Activity;
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import java.io.IOException;
 import java.net.URL;
@@ -540,6 +541,107 @@ public class ChangeServerUrlAndAppKeyTests {
         Assert.assertEquals(1, server.matching("in_flight").size());
     }
 
+    /**
+     * "overwriteAppKeys" while a request is on its way: the old app takes it, and the copy the overwrite stored under
+     * the new key is removed with the answer, so the new app does not get it again.
+     */
+    @Test
+    public void overwriteAppKeysWhileARequestIsOnItsWay_sendsItOnce() throws Exception {
+        TestServer server = startServer(200);
+        Countly countly = new Countly().init(config(server.url).enableManualSessionControl());
+        Assert.assertTrue(waitForProcessorToFinish(countly));
+        Assert.assertTrue(waitForEmptyQueue());
+
+        server.close();
+        addMarker(countly, "in_flight");
+        countly.requestQueue().attemptToSendStoredRequests();
+        Assert.assertTrue(server.waitFor("in_flight"));
+        countly.requestQueue().changeAppKey(NEW_APP_KEY);
+        countly.requestQueue().overwriteAppKeys();
+        server.gate.countDown();
+
+        Assert.assertTrue(waitForProcessorToFinish(countly));
+        Assert.assertTrue(waitForEmptyQueue());
+        Assert.assertEquals(1, server.matching("in_flight").size());
+        Assert.assertEquals(1, server.matching("app_key=" + TestUtils.commonAppKey + "&", "in_flight").size());
+        countly.halt();
+    }
+
+    /**
+     * The answer to a request on its way arrives while "overwriteAppKeys" rewrites the queue: the request is not
+     * written back after its removal, so it is sent once.
+     */
+    @Test
+    public void overwriteAppKeysWhileTheAnswerArrives_sendsItOnce() throws Exception {
+        TestServer server = startServer(200);
+        final Countly[] instance = { null };
+        StoreWithWriteHook store = new StoreWithWriteHook(() -> {
+            server.gate.countDown();
+            try {
+                waitUntil(() -> server.matching("in_flight").size() == 1 && countlyFinishedSending(instance[0]), 2_000);
+            } catch (Exception ignored) {
+                //the rewrite goes on either way
+            }
+        });
+        CountlyConfig config = config(server.url).enableManualSessionControl();
+        config.setCountlyStore(store);
+        instance[0] = new Countly().init(config);
+        Countly countly = instance[0];
+        Assert.assertTrue(waitForProcessorToFinish(countly));
+        Assert.assertTrue(waitForEmptyQueue());
+
+        server.close();
+        addMarker(countly, "in_flight");
+        countly.requestQueue().attemptToSendStoredRequests();
+        Assert.assertTrue(server.waitFor("in_flight"));
+        countly.requestQueue().changeAppKey(NEW_APP_KEY);
+        store.armHook();
+        countly.requestQueue().overwriteAppKeys();
+
+        Assert.assertTrue(waitForProcessorToFinish(countly));
+        Assert.assertTrue(waitForEmptyQueue());
+        Assert.assertEquals(1, server.matching("in_flight").size());
+        countly.halt();
+    }
+
+    /** True when the instance has no request queue processor running. */
+    private static boolean countlyFinishedSending(@Nullable Countly countly) {
+        if (countly == null) {
+            return false;
+        }
+        Future<?> future = countly.connectionQueue_.getConnectionProcessorFuture();
+        return future == null || future.isDone();
+    }
+
+    /**
+     * A store that runs a hook once, when armed, before the next replacement of the request queue is written. The
+     * replacement is not synchronized here, so the hook runs outside the store's lock unless the caller holds it.
+     */
+    private static class StoreWithWriteHook extends CountlyStore {
+        private final Runnable hook;
+        private volatile boolean armed = false;
+
+        /** A store over the default storage that runs the hook when armed. */
+        StoreWithWriteHook(@NonNull Runnable hook) {
+            super(TestUtils.getContext(), mock(ModuleLog.class));
+            this.hook = hook;
+        }
+
+        /** Runs the hook before the next replacement of the request queue. */
+        void armHook() {
+            armed = true;
+        }
+
+        @Override
+        public void replaceRequestList(@NonNull List<String> newRequests) {
+            if (armed) {
+                armed = false;
+                hook.run();
+            }
+            super.replaceRequestList(newRequests);
+        }
+    }
+
     /** The base config for the given server, with orientation tracking off and the immediate requests captured. */
     private CountlyConfig config(@NonNull String serverUrl) {
         CountlyConfig config = TestUtils.createBaseConfig().setServerURL(serverUrl).setTrackOrientationChanges(false);
@@ -612,11 +714,16 @@ public class ChangeServerUrlAndAppKeyTests {
 
     /** Waits up to 30 seconds for the condition to hold. */
     private static boolean waitUntil(@NonNull Callable<Boolean> condition) throws Exception {
-        for (int i = 0; i < 300; i++) {
+        return waitUntil(condition, 30_000);
+    }
+
+    /** Waits up to the given time for the condition to hold. */
+    private static boolean waitUntil(@NonNull Callable<Boolean> condition, long timeoutMs) throws Exception {
+        for (long waited = 0; waited < timeoutMs; waited += 50) {
             if (condition.call()) {
                 return true;
             }
-            Thread.sleep(100);
+            Thread.sleep(50);
         }
         return false;
     }
