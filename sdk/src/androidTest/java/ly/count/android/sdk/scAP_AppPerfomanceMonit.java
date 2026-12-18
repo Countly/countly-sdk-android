@@ -210,6 +210,33 @@ public class scAP_AppPerfomanceMonit {
         }
     }
 
+    /**
+     * A trace name or a custom metric key with a quote or a backslash is escaped, so the server gets valid JSON with
+     * the name and the key as the app gave them.
+     */
+    @Test
+    public void AP_210_traceNamesAndMetricKeys_areEscaped() throws JSONException {
+        Countly countly = new Countly().init(createAPMConfig());
+        String traceName = "say \"hi\" \\ now";
+        countly.apm().startTrace(traceName);
+        Map<String, Integer> metrics = new HashMap<>();
+        metrics.put("q\"k", 5);
+        countly.apm().endTrace(traceName, metrics);
+        countly.apm().recordNetworkTrace("/path\"x", 200, 10, 20, 1_000L, 2_000L);
+
+        List<JSONObject> traces = new ArrayList<>();
+        for (Map<String, String> request : TestUtils.getCurrentRQ()) {
+            if (request != null && request.containsKey("apm")) {
+                traces.add(new JSONObject(request.get("apm")));
+            }
+        }
+        Assert.assertEquals(2, traces.size());
+        Assert.assertEquals(traceName, traces.get(0).getString("name"));
+        Assert.assertEquals(5, traces.get(0).getJSONObject("apm_metrics").getInt("q\"k"));
+        Assert.assertEquals("/path\"x", traces.get(1).getString("name"));
+        countly.halt();
+    }
+
     /** The queued APM requests whose trace has the given name. */
     private List<String> apmRequests(String traceName) {
         List<String> found = new ArrayList<>();

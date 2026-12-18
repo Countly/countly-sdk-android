@@ -8,6 +8,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import org.json.JSONObject;
 
 public class ModuleAPM extends ModuleBase {
 
@@ -154,9 +155,9 @@ public class ModuleAPM extends ModuleBase {
             String key = entry.getKey();
             Integer value = entry.getValue();
 
-            ret.append(",\"");
-            ret.append(key);
-            ret.append("\":");
+            ret.append(',');
+            ret.append(JSONObject.quote(key));
+            ret.append(':');
             ret.append(value);
         }
 

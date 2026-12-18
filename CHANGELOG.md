@@ -8,6 +8,7 @@
 * Mitigated an issue where an initialization after "halt()" or "stop()" recorded a second app start, measured from the start of the process. The app start is now recorded once per process.
 * Mitigated an issue where an app whose process the system started in the background, for a push, a broadcast or a job, recorded an app start that included the time until the user opened the app. No automatic app start is recorded when the first screen comes more than a minute after the process started, unless "setAppStartTimestampOverride" gave the start.
 * Mitigated an issue where, with several activities started before initialization, foreground and background tracking recorded the foreground time when the first of them stopped, while the app was still in the foreground, and nothing for the rest of the run.
+* Mitigated an issue where a quote or a backslash in a trace name or a custom metric key made the performance monitoring request invalid, so the server could not read the trace.
 
 ## 26.8.1
 * Added content triggers. While the content zone is entered, an event, view, session, user property, handled exception or consent change that starts a journey or campaign with content now requests that content immediately. Turn them off with "disableAutoContentTriggers()" on the content config.

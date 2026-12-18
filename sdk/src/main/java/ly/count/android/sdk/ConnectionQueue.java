@@ -725,7 +725,7 @@ class ConnectionQueue implements RequestQueueProvider {
         // &apm={"type":"device","name":"forLoopProfiling_1","apm_metrics":{"duration": 10, "memory": 200}, "stz": 1584698900, "etz": 1584699900}
         // &timestamp=1584698900&count=1
 
-        String apmData = "{\"type\":\"device\",\"name\":\"" + key + "\", \"apm_metrics\":{\"duration\": " + durationMs + customMetrics + "}, \"stz\": " + startMs + ", \"etz\": " + endMs + "}";
+        String apmData = "{\"type\":\"device\",\"name\":" + JSONObject.quote(key) + ", \"apm_metrics\":{\"duration\": " + durationMs + customMetrics + "}, \"stz\": " + startMs + ", \"etz\": " + endMs + "}";
 
         final String data = prepareCommonRequestData()
             + "&count=1"
@@ -753,7 +753,7 @@ class ConnectionQueue implements RequestQueueProvider {
         // &timestamp=1584698900&count=1
 
         String apmMetrics = "{\"response_time\": " + responseTimeMs + ", \"response_payload_size\":" + responsePayloadSize + ", \"response_code\":" + responseCode + ", \"request_payload_size\":" + requestPayloadSize + "}";
-        String apmData = "{\"type\":\"network\",\"name\":\"" + networkTraceKey + "\", \"apm_metrics\":" + apmMetrics + ", \"stz\": " + startMs + ", \"etz\": " + endMs + "}";
+        String apmData = "{\"type\":\"network\",\"name\":" + JSONObject.quote(networkTraceKey) + ", \"apm_metrics\":" + apmMetrics + ", \"stz\": " + startMs + ", \"etz\": " + endMs + "}";
 
         final String data = prepareCommonRequestData()
             + "&count=1"
