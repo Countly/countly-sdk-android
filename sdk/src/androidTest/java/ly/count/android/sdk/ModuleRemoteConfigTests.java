@@ -592,49 +592,6 @@ public class ModuleRemoteConfigTests {
     }
 
     /**
-     * A partial download given no key at all is a download of every value: the answer replaces every stored value, as
-     * the callback's full update says.
-     */
-    @Test
-    public void partialDownloadWithNoKeys_replacesEveryValue() throws JSONException {
-        final JSONObject answer = new JSONObject("{\"c\":3}");
-        CountlyConfig config = new CountlyConfig(TestUtils.getContext(), "appkey", "http://test.count.ly").setDeviceId("1234").setLoggingEnabled(true);
-        config.immediateRequestGenerator = new ImmediateRequestGenerator() {
-            @Override public ImmediateRequestI CreateImmediateRequestMaker() {
-                return (requestData, customEndpoint, cp, requestShouldBeDelayed, networkingIsEnabled, callback, log) -> {
-                    if (requestData.contains("method=rc")) {
-                        callback.callback(answer);
-                    }
-                };
-            }
-
-            @Override public ImmediateRequestI CreatePreflightRequestMaker() {
-                return (requestData, customEndpoint, cp, requestShouldBeDelayed, networkingIsEnabled, callback, log) -> {
-                };
-            }
-        };
-        Countly countly = new Countly().init(config);
-
-        for (int a = 0; a < 2; a++) {
-            String[] rcArr = { rcEStr("a", 123), rcEStr("b", "fg") };
-            countlyStore.setRemoteConfigValues(RemoteConfigValueStore.dataFromString(rcArrIntoJSON(rcArr), false, new ModuleLog()).dataToString());
-            final Boolean[] fullUpdate = { null };
-            RCDownloadCallback callback = (rResult, rError, fullValueUpdate, downloadedValues) -> fullUpdate[0] = fullValueUpdate;
-            if (a == 0) {
-                countly.remoteConfig().downloadSpecificKeys(new String[] {}, callback);
-            } else {
-                countly.remoteConfig().downloadOmittingKeys(new String[] {}, callback);
-            }
-
-            Assert.assertEquals(Boolean.TRUE, fullUpdate[0]);
-            Map<String, RCData> values = countly.remoteConfig().getValues();
-            Assert.assertEquals(values.toString(), 1, values.size());
-            Assert.assertEquals(3, values.get("c").value);
-        }
-        countly.halt();
-    }
-
-    /**
      * A download whose response arrives after halt() belongs to the user the instance had, and halt() erased the store.
      * The response is dropped and the caller is told, so nothing lands in the store the next init reads.
      */
@@ -676,4 +633,46 @@ public class ModuleRemoteConfigTests {
         Assert.assertTrue("nothing may land in the erased store, found:[" + stored + "]", stored == null || stored.isEmpty());
     }
 
+    /**
+     * A partial download given no key at all is a download of every value: the answer replaces every stored value, as
+     * the callback's full update says.
+     */
+    @Test
+    public void partialDownloadWithNoKeys_replacesEveryValue() throws JSONException {
+        final JSONObject answer = new JSONObject("{\"c\":3}");
+        CountlyConfig config = new CountlyConfig(TestUtils.getContext(), "appkey", "http://test.count.ly").setDeviceId("1234").setLoggingEnabled(true);
+        config.immediateRequestGenerator = new ImmediateRequestGenerator() {
+            @Override public ImmediateRequestI CreateImmediateRequestMaker() {
+                return (requestData, customEndpoint, cp, requestShouldBeDelayed, networkingIsEnabled, callback, log) -> {
+                    if (requestData.contains("method=rc")) {
+                        callback.callback(answer);
+                    }
+                };
+            }
+
+            @Override public ImmediateRequestI CreatePreflightRequestMaker() {
+                return (requestData, customEndpoint, cp, requestShouldBeDelayed, networkingIsEnabled, callback, log) -> {
+                };
+            }
+        };
+        Countly countly = new Countly().init(config);
+
+        for (int a = 0; a < 2; a++) {
+            String[] rcArr = { rcEStr("a", 123), rcEStr("b", "fg") };
+            countlyStore.setRemoteConfigValues(RemoteConfigValueStore.dataFromString(rcArrIntoJSON(rcArr), false, new ModuleLog()).dataToString());
+            final Boolean[] fullUpdate = { null };
+            RCDownloadCallback callback = (rResult, rError, fullValueUpdate, downloadedValues) -> fullUpdate[0] = fullValueUpdate;
+            if (a == 0) {
+                countly.remoteConfig().downloadSpecificKeys(new String[] {}, callback);
+            } else {
+                countly.remoteConfig().downloadOmittingKeys(new String[] {}, callback);
+            }
+
+            Assert.assertEquals(Boolean.TRUE, fullUpdate[0]);
+            Map<String, RCData> values = countly.remoteConfig().getValues();
+            Assert.assertEquals(values.toString(), 1, values.size());
+            Assert.assertEquals(3, values.get("c").value);
+        }
+        countly.halt();
+    }
 }
