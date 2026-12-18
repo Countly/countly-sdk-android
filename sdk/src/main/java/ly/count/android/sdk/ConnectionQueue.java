@@ -1160,7 +1160,7 @@ class ConnectionQueue implements RequestQueueProvider {
      * stores for it.
      */
     @Override
-    public @Nullable List<String> rewriteStoredRequests(@NonNull StoredRequestsRewrite rewrite) {
+    public boolean rewriteStoredRequests(@NonNull StoredRequestsRewrite rewrite) {
         final StorageProvider store = storageProvider;
         synchronized (store) {
             String[] storedRequests = store.getRequests();
@@ -1169,7 +1169,7 @@ class ConnectionQueue implements RequestQueueProvider {
             }
             List<String> rewritten = rewrite.rewrite(storedRequests);
             if (rewritten == null) {
-                return null;
+                return false;
             }
             store.replaceRequestList(rewritten);
             if (requestOnItsWayStoredAs != null) {
@@ -1180,7 +1180,7 @@ class ConnectionQueue implements RequestQueueProvider {
                     requestOnItsWayStoredAs = null;
                 }
             }
-            return rewritten;
+            return true;
         }
     }
 

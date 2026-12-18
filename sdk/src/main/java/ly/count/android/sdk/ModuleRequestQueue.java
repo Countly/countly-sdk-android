@@ -224,8 +224,7 @@ public class ModuleRequestQueue extends ModuleBase implements BaseInfoProvider {
         L.i("[ModuleRequestQueue] Calling requestQueueOverwriteAppKeys");
 
         final String appKey = baseInfoProvider.getAppKey();
-        List<String> filteredRequests = requestQueueProvider.rewriteStoredRequests(storedRequests -> requestQueueReplaceWithAppKey(storedRequests, appKey));
-        if (filteredRequests != null) {
+        if (requestQueueProvider.rewriteStoredRequests(storedRequests -> requestQueueReplaceWithAppKey(storedRequests, appKey))) {
             attemptToSendStoredRequestsInternal();
         }
     }

@@ -2,7 +2,6 @@ package ly.count.android.sdk;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import java.util.List;
 import java.util.Map;
 
 interface RequestQueueProvider {
@@ -99,7 +98,7 @@ interface RequestQueueProvider {
      * recorded meanwhile.
      *
      * @param rewrite gives the requests to store in place of the stored ones
-     * @return the requests stored now, or null when the rewrite gave null and nothing was written
+     * @return true when the rewritten requests were stored, false when the rewrite gave null and nothing was written
      */
-    @Nullable List<String> rewriteStoredRequests(@NonNull StoredRequestsRewrite rewrite);
+    boolean rewriteStoredRequests(@NonNull StoredRequestsRewrite rewrite);
 }
