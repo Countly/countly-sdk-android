@@ -642,6 +642,30 @@ public class ChangeServerUrlAndAppKeyTests {
         }
     }
 
+    /**
+     * Forced HTTP POST still applies to the requests the stopped run sends after "stop()": the session end its
+     * teardown queues goes out as POST.
+     */
+    @Test
+    public void forcedPost_appliesToRequestsSentAfterStop() throws Exception {
+        TestServer server = startServer(200);
+        Countly countly = new Countly().init(config(server.url).enableManualSessionControl().setHttpPostForced(true));
+        Assert.assertTrue(waitForProcessorToFinish(countly));
+        Assert.assertTrue(waitForEmptyQueue());
+
+        server.close();
+        countly.sessions().beginSession();
+        Assert.assertTrue(server.waitFor("begin_session=1"));
+        countly.stop();
+        server.gate.countDown();
+
+        Assert.assertTrue(server.waitFor("end_session=1"));
+        Assert.assertTrue(waitForEmptyQueue());
+        for (String request : server.methods) {
+            Assert.assertTrue("sent without POST: " + request.substring(0, Math.min(120, request.length())), request.startsWith("POST "));
+        }
+    }
+
     /** The base config for the given server, with orientation tracking off and the immediate requests captured. */
     private CountlyConfig config(@NonNull String serverUrl) {
         CountlyConfig config = TestUtils.createBaseConfig().setServerURL(serverUrl).setTrackOrientationChanges(false);
@@ -755,6 +779,7 @@ public class ChangeServerUrlAndAppKeyTests {
     private static class TestServer {
         final MockWebServer server = new MockWebServer();
         final List<String> received = new CopyOnWriteArrayList<>();
+        final List<String> methods = new CopyOnWriteArrayList<>();
         final String url;
         volatile CountDownLatch gate = new CountDownLatch(0);
 
@@ -762,6 +787,7 @@ public class ChangeServerUrlAndAppKeyTests {
         TestServer(final int responseCode) throws IOException {
             server.setDispatcher(new Dispatcher() {
                 @NonNull @Override public MockResponse dispatch(@NonNull RecordedRequest request) throws InterruptedException {
+                    methods.add(request.getMethod() + " " + request.getPath());
                     received.add(request.getPath() + " " + request.getBody().readUtf8());
                     gate.await(30, TimeUnit.SECONDS);
                     return new MockResponse().setResponseCode(responseCode).setHeader("Content-Type", "application/json")
