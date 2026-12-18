@@ -76,6 +76,7 @@ public class Utils {
                     } else {
                         quoted.append(c);
                     }
+                    break;
             }
         }
         quoted.append('"');
