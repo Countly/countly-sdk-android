@@ -142,7 +142,7 @@ public class BehaviorSettingsChangeTests {
      * nothing else changed, so a failed request is still reported after the process ends.
      */
     @Test
-    public void explicitStorage_healthCheckCountersAreWrittenByTheNextCacheWrite() {
+    public void explicitStorage_healthCheckCountersAreWrittenByTheNextCacheWrite() throws InterruptedException {
         CountlyConfig config = TestUtils.createBaseConfig().enableExplicitStorageMode();
         //no answer ever comes, so a health check answer can not change the counters between the two writes
         config.immediateRequestGenerator = new ImmediateRequestGenerator() {
@@ -157,15 +157,27 @@ public class BehaviorSettingsChangeTests {
             }
         };
         countly = new Countly().init(config);
-        countly.requestQueue().esWriteCachesToPersistence();
+        writeCachesOnWorkerThread(countly);
 
         HealthTracker tracker = countly.config_.healthTracker;
         tracker.logFailedNetworkRequest(503, "unavailable");
         tracker.saveState();
-        countly.requestQueue().esWriteCachesToPersistence();
+        writeCachesOnWorkerThread(countly);
 
         String stored = new CountlyStore(TestUtils.getContext(), mock(ModuleLog.class)).getHealthCheckCounterState();
         Assert.assertTrue("stored state: " + stored, stored.contains("503"));
+    }
+
+    /**
+     * Writes the explicit storage caches from a worker thread, as an app should, so the test thread does no disk I/O.
+     *
+     * @param countly the instance whose caches are written
+     */
+    private static void writeCachesOnWorkerThread(@NonNull Countly countly) throws InterruptedException {
+        Thread writer = new Thread(() -> countly.requestQueue().esWriteCachesToPersistence());
+        writer.start();
+        writer.join(5000);
+        Assert.assertFalse("the cache write did not finish", writer.isAlive());
     }
 
     /** Initialises an instance whose behavior settings fetches are answered with the given response. */
