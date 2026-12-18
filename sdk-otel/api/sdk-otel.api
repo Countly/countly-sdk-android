@@ -48,6 +48,7 @@ public class ly.count.android.sdk.otel.CountlyOtelConfig {
   public ly.count.android.sdk.otel.CountlyOtelConfig setEnabled(boolean);
   public ly.count.android.sdk.otel.CountlyOtelConfig setEndpoint(java.lang.String);
   public ly.count.android.sdk.otel.CountlyOtelConfig setInstrumentScreens(boolean);
+  public ly.count.android.sdk.otel.CountlyOtelConfig setKeepSlowerThanMillis(int);
   public ly.count.android.sdk.otel.CountlyOtelConfig setMaxBatchSize(int);
   public ly.count.android.sdk.otel.CountlyOtelConfig setMaxQueueSize(int);
   public ly.count.android.sdk.otel.CountlyOtelConfig setSampleRate(double);

@@ -7,6 +7,7 @@ import io.opentelemetry.api.common.Value;
 import io.opentelemetry.api.trace.SpanContext;
 import io.opentelemetry.api.trace.SpanKind;
 import io.opentelemetry.api.trace.StatusCode;
+import io.opentelemetry.api.trace.TraceState;
 import io.opentelemetry.sdk.logs.data.LogRecordData;
 import io.opentelemetry.sdk.metrics.data.DoublePointData;
 import io.opentelemetry.sdk.metrics.data.MetricData;
@@ -116,6 +117,16 @@ final class OtlpJson {
     }
 
     /**
+     * @param state a trace state
+     * @return it as the W3C tracestate header writes it, empty when it has no entry
+     */
+    private static @NonNull String w3c(@NonNull TraceState state) {
+        StringBuilder text = new StringBuilder();
+        state.forEach((key, value) -> text.append(text.length() == 0 ? "" : ",").append(key).append('=').append(value));
+        return text.toString();
+    }
+
+    /**
      * @param span a span
      * @return it as a Span message
      */
@@ -136,6 +147,10 @@ final class OtlpJson {
             flags |= KNOWS_IF_PARENT_IS_REMOTE | (parent.isRemote() ? PARENT_IS_REMOTE : 0);
         }
         json.put("flags", flags);
+        String traceState = w3c(span.getSpanContext().getTraceState());
+        if (!traceState.isEmpty()) {
+            json.put("traceState", traceState);
+        }
         putDropped(json, "droppedAttributesCount", span.getTotalAttributeCount() - span.getAttributes().size());
         if (!span.getEvents().isEmpty()) {
             JSONArray events = new JSONArray();

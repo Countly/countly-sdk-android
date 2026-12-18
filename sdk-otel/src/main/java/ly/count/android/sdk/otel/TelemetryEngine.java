@@ -98,6 +98,8 @@ final class TelemetryEngine implements Delivery.Source {
     @NonNull private final AttributeRules rules;
     @NonNull private final Attributes resourceAttributes;
     @NonNull private final Tracer tracer;
+    /** The traces outside the sampled share, while they wait for their decision; null when every trace is kept. */
+    @Nullable private final TraceHold hold;
     @NonNull private final Meter meter;
     @NonNull private final Logger logger;
     @NonNull private final CollectingReader metricReader = new CollectingReader();
@@ -164,6 +166,7 @@ final class TelemetryEngine implements Delivery.Source {
         delivery = new Delivery(transport, this, Math.min(config.maxBatchSize, config.maxQueueSize), config.scheduledDelayMillis, spans, metrics, logs);
 
         int attributeCountLimit = config.attributeCountLimit;
+        hold = config.sampleRate < 1 ? new TraceHold(config.keepSlowerThanMillis, clock, this::queue) : null;
         tracer = SdkTracerProvider.builder()
             .setClock(clock)
             .setIdGenerator(new RandomIds())
@@ -325,7 +328,28 @@ final class TelemetryEngine implements Delivery.Source {
                 OtelLog.w("[TelemetryEngine] startSpan, the start time [" + given.startTimeMs + "] is invalid, using the current time");
             }
         }
-        return new CountlySpan(builder.startSpan(), rules, startMs, attributes, data -> queue(data, startedIn));
+        return new CountlySpan(builder.startSpan(), rules, startMs, attributes, data -> ended(data, startedIn));
+    }
+
+    /**
+     * Takes an ended span: one outside the sampled share waits for the decision about its trace, the others are queued.
+     *
+     * @param span the span
+     * @param startedIn the consent period it was started in
+     */
+    private void ended(@NonNull SpanData span, @NonNull ConsentPeriod startedIn) {
+        if (hold != null && !span.getSpanContext().isSampled()) {
+            hold.add(span, startedIn);
+        } else {
+            queue(span, startedIn);
+        }
+    }
+
+    /** Judges every trace held outside the sampled share as it stands, so that the ones that went wrong are sent too. */
+    private void decideHeld() {
+        if (hold != null) {
+            hold.decideAll();
+        }
     }
 
     /**
@@ -473,6 +497,7 @@ final class TelemetryEngine implements Delivery.Source {
 
     /** Sends everything recorded so far, in the background. */
     void flush() {
+        decideHeld();
         delivery.flush();
     }
 
@@ -482,6 +507,7 @@ final class TelemetryEngine implements Delivery.Source {
      * @param timeoutMs how long to wait at most
      */
     void flushAndWait(long timeoutMs) {
+        decideHeld();
         delivery.flushAndWait(timeoutMs, null);
     }
 
@@ -491,11 +517,13 @@ final class TelemetryEngine implements Delivery.Source {
      * @param timeoutMs how long to wait at most
      */
     void flushLogsFirstAndWait(long timeoutMs) {
+        decideHeld();
         delivery.flushAndWait(timeoutMs, logs);
     }
 
     /** Sends what is left and ends telemetry. Spans that end later are not recorded. */
     void shutdown() {
+        decideHeld();
         delivery.shutdown();
         stopped = true;
     }
@@ -518,6 +546,9 @@ final class TelemetryEngine implements Delivery.Source {
      */
     void setForeground(boolean foreground) {
         Place before = place.getAndSet(foreground ? Place.FOREGROUND : Place.BACKGROUND);
+        if (!foreground) {
+            decideHeld();
+        }
         if (!foreground || before != Place.FOREGROUND) {
             delivery.flush();
         }

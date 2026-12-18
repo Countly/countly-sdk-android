@@ -39,6 +39,7 @@ public class CountlyOtelConfig {
     @Nullable String serviceName = null;
     boolean enabled = true;
     double sampleRate = 1.0;
+    int keepSlowerThanMillis = 3_000;
     int maxQueueSize = 2048;
     int maxBatchSize = 512;
     int scheduledDelayMillis = 5_000;
@@ -107,8 +108,10 @@ public class CountlyOtelConfig {
     }
 
     /**
-     * Sets the share of traces that is recorded, from 0 (none) to 1 (all, the default). The trace ID decides, so every
-     * span of a trace is kept or left out together. Metrics and logs are not sampled.
+     * Sets the share of traces that is sent, from 0 (none) to 1 (all, the default). The trace ID decides, so every
+     * span of a trace is kept or left out together. Below 1, a trace outside the share is still sent when one of its
+     * spans failed, recorded an exception or took longer than {@link #setKeepSlowerThanMillis(int)}. Metrics and logs are
+     * not sampled.
      *
      * @param sampleRate a value from 0 to 1
      * @return this config
@@ -119,6 +122,20 @@ public class CountlyOtelConfig {
             return this;
         }
         this.sampleRate = sampleRate;
+        return this;
+    }
+
+    /**
+     * Sets how long a span of a trace outside the sampled share may take before the trace is sent anyway. The default is
+     * 3000 ms. It applies only with a sample rate below 1.
+     *
+     * @param keepSlowerThanMillis a value above 0, in milliseconds
+     * @return this config
+     */
+    public CountlyOtelConfig setKeepSlowerThanMillis(int keepSlowerThanMillis) {
+        if (isPositive("setKeepSlowerThanMillis", keepSlowerThanMillis)) {
+            this.keepSlowerThanMillis = keepSlowerThanMillis;
+        }
         return this;
     }
 

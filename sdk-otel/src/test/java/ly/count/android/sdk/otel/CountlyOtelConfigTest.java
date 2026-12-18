@@ -22,6 +22,7 @@ public class CountlyOtelConfigTest {
         assertEquals(Collections.singletonMap("X-Countly-App-Key", "app-key"), config.requestHeaders());
         assertTrue(config.enabled);
         assertEquals(1.0, config.sampleRate, 0);
+        assertEquals(3000, config.keepSlowerThanMillis);
         assertEquals(2048, config.maxQueueSize);
         assertEquals(512, config.maxBatchSize);
         assertEquals(5000, config.scheduledDelayMillis);
@@ -38,12 +39,13 @@ public class CountlyOtelConfigTest {
     }
 
     @Test public void validValuesAreKept() {
-        CountlyOtelConfig config = Harness.config().setSampleRate(0).setMaxQueueSize(1).setMaxBatchSize(2).setScheduledDelayMillis(3)
+        CountlyOtelConfig config = Harness.config().setSampleRate(0).setKeepSlowerThanMillis(6).setMaxQueueSize(1).setMaxBatchSize(2).setScheduledDelayMillis(3)
             .setAttributeCountLimit(4).setAttributeValueLengthLimit(5).setServiceName("shop").setEnabled(false).setAutoInstrument(true)
             .setInstrumentScreens(false).setCaptureErrors(false).setDeviceMetrics(false).addTracePropagationTarget("API.Example.com")
             .addResourceAttribute("deployment.environment.name", "staging").addHeader("X-Tenant", "a b");
 
         assertEquals(0.0, config.sampleRate, 0);
+        assertEquals(6, config.keepSlowerThanMillis);
         assertEquals(1.0, Harness.config().setSampleRate(0.5).setSampleRate(1).sampleRate, 0);
         assertEquals(1, config.maxQueueSize);
         assertEquals(2, config.maxBatchSize);
@@ -69,13 +71,17 @@ public class CountlyOtelConfigTest {
         assertEquals(0.25, config.sampleRate, 0);
         assertEquals(3, harness.warnings("setSampleRate").size());
 
+        config.setKeepSlowerThanMillis(0).setKeepSlowerThanMillis(-1);
+        assertEquals(3000, config.keepSlowerThanMillis);
+        assertEquals(2, harness.warnings("setKeepSlowerThanMillis").size());
+
         config.setMaxQueueSize(0).setMaxBatchSize(-1).setScheduledDelayMillis(0).setAttributeCountLimit(0).setAttributeValueLengthLimit(-5);
         assertEquals(2048, config.maxQueueSize);
         assertEquals(512, config.maxBatchSize);
         assertEquals(5000, config.scheduledDelayMillis);
         assertEquals(128, config.attributeCountLimit);
         assertEquals(1024, config.attributeValueLengthLimit);
-        assertEquals(5, harness.warnings("is not above 0").size());
+        assertEquals("two of setKeepSlowerThanMillis, five of the others", 7, harness.warnings("is not above 0").size());
 
         config.setServiceName(null).setServiceName(" ");
         assertNull(config.serviceName);

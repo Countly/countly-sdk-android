@@ -273,6 +273,42 @@ public class SpanTest {
         }
         assertTrue("about half of 1000 traces: " + spansOfTrace.size(), spansOfTrace.size() > 400 && spansOfTrace.size() < 600);
         assertEquals("a trace is kept whole", Collections.singleton(2), new java.util.HashSet<>(spansOfTrace.values()));
+        for (Span span : harness.spans()) {
+            assertEquals("a span in the share stands for 2", "ot=th:8", span.getTraceState());
+        }
+    }
+
+    @Test public void aTraceThatWentWrongIsSentOutsideTheShare() throws Exception {
+        TelemetryEngine engine = harness.start(Harness.manualConfig().setSampleRate(0).setKeepSlowerThanMillis(1000));
+        CountlySpan failed = engine.startSpan("failed", null);
+        engine.startSpan("failed child", new SpanOptions().setParent(failed)).end();
+        failed.setStatus("error").end();
+        engine.startSpan("threw", null).recordException(new IllegalStateException("out of stock")).end();
+        engine.startSpan("slow", new SpanOptions().setStartTimeMs(Harness.NOW_MS - 1500)).end();
+        engine.startSpan("fine", null).end();
+        CountlySpan running = engine.startSpan("running", null);
+        assertTrue("other systems are told that the trace is not recorded", running.traceparent().endsWith("-00"));
+        engine.startSpan("failed under a running span", new SpanOptions().setParent(running)).setStatus("error").end();
+        harness.flush(engine);
+        running.end();
+        harness.flush(engine);
+        List<String> names = new java.util.ArrayList<>();
+        for (Span span : harness.spans()) {
+            names.add(span.getName());
+            assertEquals(span.getName() + " stands for itself", "ot=th:0", span.getTraceState());
+            assertEquals(span.getName() + " is sampled", 1, span.getFlags() & 1);
+        }
+        Collections.sort(names);
+        assertEquals(Arrays.asList("failed", "failed child", "failed under a running span", "running", "slow", "threw"), names);
+
+        TelemetryEngine all = harness.start(Harness.manualConfig());
+        all.startSpan("at 1", null).end();
+        harness.flush(all);
+        for (Span span : harness.spans()) {
+            if (span.getName().equals("at 1")) {
+                assertEquals("no trace state when every trace is sent", "", span.getTraceState());
+            }
+        }
     }
 
     @Test public void aFinishedTraceBecomesASpan() throws Exception {
