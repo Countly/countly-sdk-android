@@ -39,6 +39,8 @@ android {
   compileOptions {
     sourceCompatibility JavaVersion.VERSION_17
     targetCompatibility JavaVersion.VERSION_17
+    // :sdk-otel needs it on Android versions below 8.0
+    coreLibraryDesugaringEnabled true
   }
 
   signingConfigs {
@@ -106,10 +108,19 @@ android {
    */
 }
 
+// :sdk-otel names the published core SDK it needs; the demo runs it with the core of this checkout.
+configurations.configureEach {
+  resolutionStrategy.dependencySubstitution {
+    substitute module('ly.count.android:sdk') using project(':sdk')
+  }
+}
+
 dependencies {
   implementation fileTree(dir: 'libs', include: ['*.jar'])
+  coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.5'
 
   implementation project(':sdk')
+  implementation project(':sdk-otel')
   //implementation 'ly.count.android:sdk:21.11.0'
   //implementation 'ly.count.android:sdk-plugin:21.11.0'
 
@@ -123,6 +134,9 @@ dependencies {
   implementation 'androidx.constraintlayout:constraintlayout:2.2.2'
   implementation 'androidx.annotation:annotation:1.10.0'
   implementation 'androidx.core:core-ktx:1.17.0'
+
+  //for the traced HTTP requests of the OpenTelemetry example
+  implementation 'com.squareup.okhttp3:okhttp:4.12.0'
 
   //required for the install referrer
   implementation 'com.android.installreferrer:installreferrer:2.2'

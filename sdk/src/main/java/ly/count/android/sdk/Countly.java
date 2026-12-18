@@ -270,6 +270,8 @@ public class Countly {
     ModuleContent moduleContent = null;
     ModuleConnectionTest moduleConnectionTest = null;
 
+    final ApmConsentHistory apmConsentHistory = new ApmConsentHistory();
+
     //reference to countly store
     CountlyStore countlyStore;
 
@@ -1597,6 +1599,7 @@ public class Countly {
         }
 
         sdkIsInitialised = false;
+        apmConsentHistory.onRemoved();
         L.SetListener(null);
 
         //shut the timer down without waiting; the drain happens in the caller's epilogue, after this monitor

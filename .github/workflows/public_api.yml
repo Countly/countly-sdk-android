@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       # Each module is paired with the changelog that records its breaking changes.
-      API_MODULES: ":sdk=CHANGELOG.md,:sdk-native=sdk-native/CHANGELOG.md"
+      API_MODULES: ":sdk=CHANGELOG.md,:sdk-native=sdk-native/CHANGELOG.md,:sdk-otel=sdk-otel/CHANGELOG.md"
     steps:
       - name: Checkout SDK code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -80,7 +80,7 @@ jobs:
               exit 1
             fi
             python3 .github/scripts/public_api.py --root-package ly.count.android.sdk --root-package ly.count.android.sdk.messaging \
-              --root-package ly.count.android.sdknative \
+              --root-package ly.count.android.sdknative --root-package ly.count.android.sdk.otel \
               --signatures "$RUNNER_TEMP/api" --module-dir "${module#:}" "$RUNNER_TEMP/check.log" > "$RUNNER_TEMP/module.txt"
             if [ -s "$RUNNER_TEMP/module.txt" ]; then
               cat "$RUNNER_TEMP/module.txt" >> "$RUNNER_TEMP/breaking.txt"
@@ -95,7 +95,7 @@ jobs:
           ./gradlew --init-script .github/scripts/public-api.init.gradle -DapiModules="$(IFS=,; echo "${modules[*]}")" \
             -DapiDir="$RUNNER_TEMP/api-head" "${modules[@]/%/:metalavaGenerateSignatureRelease}"
           python3 .github/scripts/public_api.py --root-package ly.count.android.sdk --root-package ly.count.android.sdk.messaging \
-            --root-package ly.count.android.sdknative --signatures "$RUNNER_TEMP/api" --added "$RUNNER_TEMP/api-head" > "$RUNNER_TEMP/added.txt"
+            --root-package ly.count.android.sdknative --root-package ly.count.android.sdk.otel --signatures "$RUNNER_TEMP/api" --added "$RUNNER_TEMP/api-head" > "$RUNNER_TEMP/added.txt"
 
       - name: Report the public API changes
         id: report

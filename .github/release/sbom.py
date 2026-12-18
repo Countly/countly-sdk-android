@@ -9,11 +9,18 @@ from urllib.parse import quote
 from layout import write_checksums
 
 
-def purl(artifact, version, public_base_url):
-    """Package URL of a published Countly artifact, naming the Countly repository."""
-    kind = "aar" if artifact.packaging == "aar" else "jar"
+PROJECT_MARK = "?project_path="
+
+
+def package_url(group, name, version, kind, public_base_url):
+    """Package URL of a published Countly library, naming the Countly repository."""
     repository = quote(public_base_url.rstrip("/"), safe="")
-    return f"pkg:maven/{artifact.group}/{artifact.artifact}@{version}?repository_url={repository}&type={kind}"
+    return f"pkg:maven/{group}/{name}@{version}?repository_url={repository}&type={kind}"
+
+
+def purl(artifact, version, public_base_url):
+    """Package URL of a published Countly artifact."""
+    return package_url(artifact.group, artifact.artifact, version, "aar" if artifact.packaging == "aar" else "jar", public_base_url)
 
 
 def normalize(bom, artifact, version, timestamp, public_base_url):
@@ -28,6 +35,32 @@ def normalize(bom, artifact, version, timestamp, public_base_url):
         if old_ref is not None and dependency.get("ref") == old_ref:
             dependency["ref"] = ref
     return bom
+
+
+def name_projects(bom, dependencies, public_base_url):
+    """Gives each module of this repository the library was built with the coordinates the library's POM declares for it.
+
+    dependencies are the POM's, as group:artifact:version:scope. A module the POM does not declare keeps its name.
+    """
+    declared = {name: (group, version) for group, name, version, _ in (entry.split(":") for entry in dependencies)}
+    references = {}
+    for component in bom.get("components", []):
+        if PROJECT_MARK not in component.get("purl", "") or component["name"] not in declared:
+            continue
+        group, version = declared[component["name"]]
+        ref = package_url(group, component["name"], version, "aar", public_base_url)
+        references[component["bom-ref"]] = ref
+        component.update({"bom-ref": ref, "group": group, "version": version, "purl": ref})
+    for dependency in bom.get("dependencies", []):
+        dependency["ref"] = references.get(dependency["ref"], dependency["ref"])
+        if "dependsOn" in dependency:
+            dependency["dependsOn"] = [references.get(ref, ref) for ref in dependency["dependsOn"]]
+    return bom
+
+
+def unnamed_projects(bom):
+    """Problems for the modules of this repository that are still listed under the name they have only here."""
+    return [f"the SBOM lists {component['purl']}, which is published nowhere; the POM declares no such library" for component in bom.get("components", []) if PROJECT_MARK in component.get("purl", "")]
 
 
 def merge_fragment(bom, fragment):
@@ -73,9 +106,10 @@ def check_fragment(fragment, git):
     return problems
 
 
-def place_sbom(bom_path, staging_dir, artifact, version, timestamp, public_base_url, fragment=None):
+def place_sbom(bom_path, staging_dir, artifact, version, timestamp, public_base_url, fragment=None, dependencies=()):
     """Writes the published SBOM and its checksums into the staging folder and returns its path."""
     bom = normalize(json.loads(Path(bom_path).read_text(encoding="utf-8")), artifact, version, timestamp, public_base_url)
+    name_projects(bom, dependencies, public_base_url)
     if fragment is not None:
         merge_fragment(bom, fragment)
     target = Path(staging_dir) / artifact.folder(version) / f"{artifact.base_name(version)}-cyclonedx.json"

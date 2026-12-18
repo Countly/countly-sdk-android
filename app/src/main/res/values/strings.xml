@@ -71,4 +71,5 @@
   <string name="activity_name_location">Location</string>
   <string name="activity_name_sessions">Sessions</string>
   <string name="activity_name_multi_instance">Multiple Instances</string>
+  <string name="activity_name_open_telemetry">OpenTelemetry examples</string>
 </resources>

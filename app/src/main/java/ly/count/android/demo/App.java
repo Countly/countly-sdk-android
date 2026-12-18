@@ -32,6 +32,8 @@ import ly.count.android.sdk.ModuleLog;
 import ly.count.android.sdk.WebViewDisplayOption;
 import ly.count.android.sdk.messaging.CountlyConfigPush;
 import ly.count.android.sdk.messaging.CountlyPush;
+import ly.count.android.sdk.otel.CountlyOtel;
+import ly.count.android.sdk.otel.CountlyOtelConfig;
 
 import static ly.count.android.sdk.messaging.CountlyPush.COUNTLY_BROADCAST_PERMISSION_POSTFIX;
 
@@ -254,6 +256,11 @@ public class App extends Application {
 
         Countly.sharedInstance().init(config);
         //Log.i(demoTag, "After calling init. This should return 'true', the value is:" + Countly.sharedInstance().isInitialized());
+
+        // OpenTelemetry traces, metrics and logs, see ActivityExampleOpenTelemetry
+        CountlyOtel.init(new CountlyOtelConfig(this, COUNTLY_APP_KEY, COUNTLY_SERVER_URL)
+            .setAutoInstrument(true)
+            .addResourceAttribute("deployment.environment.name", BuildConfig.DEBUG ? "debug" : "release"));
 
         //--- PUSH NOTIFICATIONS SETUP ----//
         List<String> allowedClassNames = new ArrayList<>();

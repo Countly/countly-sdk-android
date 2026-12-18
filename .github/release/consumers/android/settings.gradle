@@ -1,4 +1,6 @@
 def countlyRepository = gradle.startParameter.projectProperties['countlyRepository']
+// Where earlier releases are, for a library that depends on an already published one.
+def countlyPublishedRepository = gradle.startParameter.projectProperties['countlyPublishedRepository']
 
 dependencyResolutionManagement {
   repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
@@ -6,6 +8,11 @@ dependencyResolutionManagement {
     exclusiveContent {
       forRepository {
         maven { url = countlyRepository }
+      }
+      if (countlyPublishedRepository != null) {
+        forRepository {
+          maven { url = countlyPublishedRepository }
+        }
       }
       filter { includeGroupByRegex 'ly\\.count\\..*' }
     }

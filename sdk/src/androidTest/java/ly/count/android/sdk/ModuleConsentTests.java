@@ -251,6 +251,56 @@ public class ModuleConsentTests {
         TestUtils.verifyLocationValuesInRQMockValues(cc.locationCountyCode, cc.locationCity, cc.locationLocation, cc.locationIpAddress, rqp);
     }
 
+    /** Asserts how often the app removed the performance monitoring consent, how often a new user took it, and the removals before that. */
+    private static void assertApmConsentHistory(Countly countly, int removals, int userChanges, int removalsAtUserChange) {
+        Assert.assertEquals(removals, countly.apmConsentHistory.removals);
+        Assert.assertEquals(userChanges, countly.apmConsentHistory.userChanges);
+        Assert.assertEquals(removalsAtUserChange, countly.apmConsentHistory.removalsAtUserChange);
+    }
+
+    /**
+     * The history of the performance monitoring consent tells a removal by the app from a device ID change without merge,
+     * counts only real changes of that consent, and goes on after a halt
+     */
+    @Test
+    public void apmConsentHistory_tellsRemovalsFromUserChanges() {
+        String[] apm = { Countly.CountlyFeatureNames.apm };
+        Countly mCountly = new Countly().init(TestUtils.createConsentCountlyConfig(true, apm, null).setDeviceId("first"));
+        assertApmConsentHistory(mCountly, 0, 0, 0);
+
+        mCountly.consent().removeConsent(new String[] { Countly.CountlyFeatureNames.events });
+        mCountly.consent().giveConsentAll();
+        assertApmConsentHistory(mCountly, 0, 0, 0);
+
+        mCountly.consent().removeConsent(apm);
+        mCountly.consent().removeConsentAll();
+        assertApmConsentHistory(mCountly, 1, 0, 0);
+
+        mCountly.deviceId().changeWithoutMerge("second");
+        assertApmConsentHistory(mCountly, 1, 0, 0);
+
+        mCountly.consent().giveConsent(apm);
+        mCountly.deviceId().changeWithMerge("third");
+        assertApmConsentHistory(mCountly, 1, 0, 0);
+
+        mCountly.deviceId().changeWithoutMerge("fourth");
+        assertApmConsentHistory(mCountly, 1, 1, 1);
+
+        mCountly.halt();
+        assertApmConsentHistory(mCountly, 2, 1, 1);
+    }
+
+    /**
+     * Without required consent a device ID change takes no consent
+     */
+    @Test
+    public void apmConsentHistory_staysWithoutRequiredConsent() {
+        Countly mCountly = new Countly().init(TestUtils.createConsentCountlyConfig(false, null, null).setDeviceId("first"));
+        mCountly.consent().removeConsentAll();
+        mCountly.deviceId().changeWithoutMerge("second");
+        assertApmConsentHistory(mCountly, 0, 0, 0);
+    }
+
     protected static void validateConsentRequest(String deviceId, int idx, boolean[] consents) {
         Map<String, Object> consentsMap =
             TestUtils.map("sessions", consents[0], "crashes", consents[1], "users", consents[2], "push", consents[3], "feedback", consents[4], "scrolls", consents[5], "remote-config", consents[6], "attribution", consents[7], "clicks", consents[8], "location", consents[9], "star-rating",

@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 from plan import plan_for_tag
-from sbom import check_fragment, merge_fragment, normalize, place_sbom
+from sbom import check_fragment, merge_fragment, name_projects, normalize, place_sbom, unnamed_projects
 from tests.support import android_config
 
 PLUGIN_BOM = {
@@ -53,6 +53,21 @@ class SbomTest(unittest.TestCase):
         self.assertEqual(bom["metadata"]["timestamp"], "2026-10-27T10:15:00+03:00")
         self.assertNotIn("serialNumber", bom)
         self.assertEqual(bom["dependencies"][0]["ref"], ref)
+
+    def test_a_module_of_this_repository_gets_the_coordinates_the_pom_declares(self):
+        project = "pkg:maven/checkout/sdk@unspecified?project_path=%3Asdk"
+        annotation = "pkg:maven/androidx.annotation/annotation@1.3.0?type=jar"
+        bom = {
+            "components": [{"bom-ref": project, "group": "checkout", "name": "sdk", "version": "unspecified", "purl": project}, {"bom-ref": annotation, "name": "annotation", "purl": annotation}],
+            "dependencies": [{"ref": "library", "dependsOn": [project, annotation]}, {"ref": project, "dependsOn": [annotation]}, {"ref": annotation}],
+        }
+        self.assertEqual(len(unnamed_projects(bom)), 1)
+        name_projects(bom, ["androidx.annotation:annotation:1.3.0:runtime", "ly.count.android:sdk:26.8.1:runtime"], "https://maven.countly.com/")
+        ref = "pkg:maven/ly.count.android/sdk@26.8.1?repository_url=https%3A%2F%2Fmaven.countly.com&type=aar"
+        self.assertEqual(bom["components"][0], {"bom-ref": ref, "group": "ly.count.android", "name": "sdk", "version": "26.8.1", "purl": ref})
+        self.assertEqual(bom["components"][1]["purl"], annotation)
+        self.assertEqual(bom["dependencies"], [{"ref": "library", "dependsOn": [ref, annotation]}, {"ref": ref, "dependsOn": [annotation]}, {"ref": annotation}])
+        self.assertEqual(unnamed_projects(bom), [])
 
     def test_fragment_is_merged(self):
         native = plan_for_tag(self.config, "native-26.3.0").artifacts[0]

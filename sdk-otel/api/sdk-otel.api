@@ -1,0 +1,107 @@
+// Public API of :sdk-otel: the public and protected classes and members of its release AAR, as javap prints them.
+// Classes in a package named internal are left out. ./gradlew :sdk-otel:apiDump writes this file, and
+// ./gradlew check fails when the AAR no longer matches it. A change here needs a line in sdk-otel/CHANGELOG.md that tells
+// integrators what changed.
+
+public final class ly.count.android.sdk.OtelCoreState {
+  public final boolean hasApmConsent;
+  public final boolean isNetworkingEnabled;
+  public final boolean isTrackingEnabled;
+  public final int[] consentCounts;
+  public final java.lang.String deviceId;
+  public static ly.count.android.sdk.OtelCoreState of(ly.count.android.sdk.Countly);
+}
+
+public final class ly.count.android.sdk.otel.BuildConfig {
+  public ly.count.android.sdk.otel.BuildConfig();
+  public static final boolean DEBUG;
+  public static final java.lang.String BUILD_TYPE;
+  public static final java.lang.String LIBRARY_PACKAGE_NAME;
+  public static final java.lang.String SDK_VERSION;
+}
+
+public class ly.count.android.sdk.otel.CountlyOtel {
+  public static boolean isActive();
+  public static boolean isInitialized();
+  public static ly.count.android.sdk.otel.CountlySpan startSpan(java.lang.String);
+  public static ly.count.android.sdk.otel.CountlySpan startSpan(java.lang.String, ly.count.android.sdk.otel.SpanOptions);
+  public static synchronized void init(ly.count.android.sdk.otel.CountlyOtelConfig);
+  public static synchronized void shutdown();
+  public static void emitLog(java.lang.String);
+  public static void emitLog(java.lang.String, ly.count.android.sdk.otel.LogOptions);
+  public static void flush();
+  public static void recordMetric(java.lang.String, double);
+  public static void recordMetric(java.lang.String, double, ly.count.android.sdk.otel.MetricOptions);
+  public static void reportTrace(java.lang.String, java.lang.String, long, long, java.util.Map<java.lang.String, java.lang.Integer>, java.util.Map<java.lang.String, java.lang.String>);
+}
+
+public class ly.count.android.sdk.otel.CountlyOtelConfig {
+  public ly.count.android.sdk.otel.CountlyOtelConfig addHeader(java.lang.String, java.lang.String);
+  public ly.count.android.sdk.otel.CountlyOtelConfig addResourceAttribute(java.lang.String, java.lang.String);
+  public ly.count.android.sdk.otel.CountlyOtelConfig addTracePropagationTarget(java.lang.String);
+  public ly.count.android.sdk.otel.CountlyOtelConfig setAttributeCountLimit(int);
+  public ly.count.android.sdk.otel.CountlyOtelConfig setAttributeValueLengthLimit(int);
+  public ly.count.android.sdk.otel.CountlyOtelConfig setAutoInstrument(boolean);
+  public ly.count.android.sdk.otel.CountlyOtelConfig setCaptureErrors(boolean);
+  public ly.count.android.sdk.otel.CountlyOtelConfig setCustomSSLSocketFactory(javax.net.ssl.SSLSocketFactory);
+  public ly.count.android.sdk.otel.CountlyOtelConfig setDeviceMetrics(boolean);
+  public ly.count.android.sdk.otel.CountlyOtelConfig setEnabled(boolean);
+  public ly.count.android.sdk.otel.CountlyOtelConfig setEndpoint(java.lang.String);
+  public ly.count.android.sdk.otel.CountlyOtelConfig setInstrumentScreens(boolean);
+  public ly.count.android.sdk.otel.CountlyOtelConfig setKeepSlowerThanMillis(int);
+  public ly.count.android.sdk.otel.CountlyOtelConfig setMaxBatchSize(int);
+  public ly.count.android.sdk.otel.CountlyOtelConfig setMaxQueueSize(int);
+  public ly.count.android.sdk.otel.CountlyOtelConfig setSampleRate(double);
+  public ly.count.android.sdk.otel.CountlyOtelConfig setScheduledDelayMillis(int);
+  public ly.count.android.sdk.otel.CountlyOtelConfig setServiceName(java.lang.String);
+  public ly.count.android.sdk.otel.CountlyOtelConfig(android.content.Context, java.lang.String, java.lang.String);
+}
+
+public class ly.count.android.sdk.otel.CountlyOtelInterceptor implements okhttp3.Interceptor {
+  public ly.count.android.sdk.otel.CountlyOtelInterceptor();
+  public okhttp3.Response intercept(okhttp3.Interceptor$Chain) throws java.io.IOException;
+}
+
+public class ly.count.android.sdk.otel.CountlySpan {
+  public java.lang.String getSpanId();
+  public java.lang.String getTraceId();
+  public java.lang.String traceparent();
+  public ly.count.android.sdk.otel.CountlySpan addEvent(java.lang.String);
+  public ly.count.android.sdk.otel.CountlySpan addEvent(java.lang.String, java.util.Map<java.lang.String, ?>);
+  public ly.count.android.sdk.otel.CountlySpan addEvent(java.lang.String, java.util.Map<java.lang.String, ?>, long);
+  public ly.count.android.sdk.otel.CountlySpan recordException(java.lang.Throwable);
+  public ly.count.android.sdk.otel.CountlySpan setAttribute(java.lang.String, java.lang.Object);
+  public ly.count.android.sdk.otel.CountlySpan setAttributes(java.util.Map<java.lang.String, ?>);
+  public ly.count.android.sdk.otel.CountlySpan setStatus(java.lang.String);
+  public ly.count.android.sdk.otel.CountlySpan setStatus(java.lang.String, java.lang.String);
+  public void end();
+  public void end(long);
+}
+
+public class ly.count.android.sdk.otel.LogOptions {
+  public ly.count.android.sdk.otel.LogOptions addAttribute(java.lang.String, java.lang.Object);
+  public ly.count.android.sdk.otel.LogOptions addAttributes(java.util.Map<java.lang.String, ?>);
+  public ly.count.android.sdk.otel.LogOptions setSeverity(java.lang.String);
+  public ly.count.android.sdk.otel.LogOptions setSeverityNumber(int);
+  public ly.count.android.sdk.otel.LogOptions setSpan(ly.count.android.sdk.otel.CountlySpan);
+  public ly.count.android.sdk.otel.LogOptions();
+}
+
+public class ly.count.android.sdk.otel.MetricOptions {
+  public ly.count.android.sdk.otel.MetricOptions addAttribute(java.lang.String, java.lang.Object);
+  public ly.count.android.sdk.otel.MetricOptions addAttributes(java.util.Map<java.lang.String, ?>);
+  public ly.count.android.sdk.otel.MetricOptions setDescription(java.lang.String);
+  public ly.count.android.sdk.otel.MetricOptions setType(java.lang.String);
+  public ly.count.android.sdk.otel.MetricOptions setUnit(java.lang.String);
+  public ly.count.android.sdk.otel.MetricOptions();
+}
+
+public class ly.count.android.sdk.otel.SpanOptions {
+  public ly.count.android.sdk.otel.SpanOptions addAttribute(java.lang.String, java.lang.Object);
+  public ly.count.android.sdk.otel.SpanOptions addAttributes(java.util.Map<java.lang.String, ?>);
+  public ly.count.android.sdk.otel.SpanOptions setKind(java.lang.String);
+  public ly.count.android.sdk.otel.SpanOptions setParent(ly.count.android.sdk.otel.CountlySpan);
+  public ly.count.android.sdk.otel.SpanOptions setRemoteParent(java.lang.String, java.lang.String);
+  public ly.count.android.sdk.otel.SpanOptions setStartTimeMs(long);
+  public ly.count.android.sdk.otel.SpanOptions();
+}

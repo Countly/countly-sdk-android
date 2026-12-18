@@ -1,4 +1,6 @@
 ## XX.XX.XX
+* Added OpenTelemetry traces, metrics and logs as a separate library, `ly.count.android:sdk-otel`, with its own [CHANGELOG](sdk-otel/CHANGELOG.md). Nothing changes for an app that does not add it.
+
 * Mitigated an issue where full screen content and feedback widgets were shifted toward the display cutout, or pushed against it, on devices with a cutout on the left or top of the screen.
 * Mitigated an issue where content and feedback widgets could leave a thin strip uncovered at the right or bottom edge of the screen, or of the safe area when they are shown in the safe area.
 * Mitigated an issue where the star rating dialog brought back the status and navigation bars when shown over a full screen activity. The dialog now keeps hidden the bars the activity hides.
