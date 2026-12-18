@@ -675,4 +675,5 @@ public class ModuleRemoteConfigTests {
         String stored = countlyStore.getRemoteConfigValues();
         Assert.assertTrue("nothing may land in the erased store, found:[" + stored + "]", stored == null || stored.isEmpty());
     }
+
 }
