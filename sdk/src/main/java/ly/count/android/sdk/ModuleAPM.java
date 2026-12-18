@@ -33,6 +33,9 @@ public class ModuleAPM extends ModuleBase {
 
     boolean appStartRecorded = false;
 
+    //the app start belongs to the process: an instance initialised after one was recorded does not record another
+    static volatile boolean appStartRecordedInProcess = false;
+
     ModuleAPM(Countly cly, CountlyConfig config) {
         super(cly, config);
         L.v("[ModuleAPM] Initialising");
@@ -41,6 +44,7 @@ public class ModuleAPM extends ModuleBase {
         networkTraces = new HashMap<>();
 
         activitiesOpen = 0;
+        appStartRecorded = appStartRecordedInProcess;
 
         useManualAppLoadedTrigger = config.apm.appLoadedManualTrigger;
         if (config.apm.appStartTimestampOverride != null) {
@@ -370,6 +374,7 @@ public class ModuleAPM extends ModuleBase {
 
         requestQueueProvider.sendAPMAppStart(durationMs, appStartTimestamp, appLoadedTimestamp);
         appStartRecorded = true;
+        appStartRecordedInProcess = true;
     }
 
     void calculateAppRunningTimes(int previousCount, int newCount) {

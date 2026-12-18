@@ -1,8 +1,15 @@
 package ly.count.android.sdk;
 
 import android.app.Activity;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import org.json.JSONException;
+import org.json.JSONObject;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import org.junit.Assert;
+import org.junit.Assume;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -27,6 +34,8 @@ public class scAP_AppPerfomanceMonit {
     public void setUp() {
         countlyStore = new CountlyStore(TestUtils.getContext(), mock(ModuleLog.class));
         countlyStore.clear();
+        //every test starts as a new process, whose app start nothing has recorded yet
+        ModuleAPM.appStartRecordedInProcess = false;
 
         act = mock(TestUtils.Activity2.class);
         act2 = mock(TestUtils.Activity3.class);
@@ -105,6 +114,42 @@ public class scAP_AppPerfomanceMonit {
         countly.apm().setAppIsLoaded();
 
         Assert.assertEquals(2, req.length);
+    }
+
+    /**
+     * The app start belongs to the process: an instance initialised again after a halt does not record a second one.
+     */
+    @Test
+    public void AP_207_appStart_aLaterInitDoesNotRecordAnother() {
+        CountlyConfig config = createAPMConfig();
+        config.apm.appStartTimestampOverride = System.currentTimeMillis() - 5_000;
+        config.apm.enableAppStartTimeTracking();
+        config.lifecycleObserver = () -> true;
+        Countly countly = new Countly().init(config);
+        Assert.assertEquals(1, apmRequests("app_start").size());
+
+        countly.halt();
+        CountlyConfig laterConfig = createAPMConfig();
+        laterConfig.apm.appStartTimestampOverride = System.currentTimeMillis() - 5_000;
+        laterConfig.apm.enableAppStartTimeTracking();
+        laterConfig.lifecycleObserver = () -> true;
+        Countly later = new Countly().init(laterConfig);
+        later.onStart(act);
+
+        Assert.assertEquals(0, apmRequests("app_start").size());
+        later.halt();
+    }
+
+    /** The queued APM requests whose trace has the given name. */
+    private List<String> apmRequests(String traceName) {
+        List<String> found = new ArrayList<>();
+        for (String request : countlyStore.getRequests()) {
+            String apm = TestUtils.getParamValueFromRequest(request, "apm");
+            if (apm != null && apm.contains("%22name%22%3A%22" + traceName + "%22")) {
+                found.add(request);
+            }
+        }
+        return found;
     }
 
     @Test
