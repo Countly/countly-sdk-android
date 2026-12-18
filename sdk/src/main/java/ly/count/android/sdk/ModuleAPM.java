@@ -498,16 +498,16 @@ public class ModuleAPM extends ModuleBase {
 
     @Override
     void initFinished(@NonNull CountlyConfig config) {
-        if (_cly.lifeCycleAtleastStarted()) {
-            L.d("[ModuleAPM] SDK detects that the app is in the foreground. Increasing the activity counter.");
-
-            activitiesOpen++;
+        //every activity started before init counts, so the app leaves the foreground with the stop of the last of them
+        activitiesOpen = _cly.getActivityCount();
+        if (activitiesOpen > 0) {
+            L.d("[ModuleAPM] SDK detects that the app is in the foreground with [" + activitiesOpen + "] activities started.");
         }
 
-        if (trackForegroundBackground && _cly.lifeCycleAtleastStarted()) {
+        if (trackForegroundBackground && activitiesOpen > 0) {
             L.d("[ModuleAPM] SDK detects that the app is in the foreground. Starting to track foreground time");
 
-            calculateAppRunningTimes(activitiesOpen - 1, activitiesOpen);
+            calculateAppRunningTimes(0, 1);
         }
 
         if (config.apm.trackAppStartTime && !config.apm.appLoadedManualTrigger && _cly.lifeCycleAtleastStarted()) {

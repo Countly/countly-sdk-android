@@ -176,6 +176,40 @@ public class scAP_AppPerfomanceMonit {
         }
     }
 
+    /**
+     * With two activities started before init, the app leaves the foreground with the stop of the second: the stop of
+     * the first, while the app is still in front, records no foreground time.
+     */
+    @Test
+    public void AP_209_foregroundTime_twoActivitiesStartedBeforeInit() {
+        CountlyLifecycleDispatcher dispatcher = CountlyLifecycleDispatcher.getInstance();
+        Assume.assumeTrue("the count is exact only when the provider registered the dispatcher", dispatcher.hasExactActivityCount());
+        dispatcher.resetForTests();
+        //the test runner reports the app as in the background, which would leave the started activities uncounted
+        Countly.lifecycleStateOverrideForTests = null;
+        Countly countly = null;
+        try {
+            dispatcher.onActivityStarted(act);
+            dispatcher.onActivityStarted(act2);
+            CountlyConfig config = createAPMConfig();
+            config.setApplication(TestUtils.getApplication());
+            config.apm.enableForegroundBackgroundTracking();
+            countly = new Countly().init(config);
+            Assert.assertEquals(2, countly.getActivityCount());
+
+            dispatcher.onActivityStopped(act);
+            Assert.assertEquals(0, apmRequests("app_in_foreground").size());
+
+            dispatcher.onActivityStopped(act2);
+            Assert.assertEquals(1, apmRequests("app_in_foreground").size());
+        } finally {
+            if (countly != null) {
+                countly.halt();
+            }
+            dispatcher.resetForTests();
+        }
+    }
+
     /** The queued APM requests whose trace has the given name. */
     private List<String> apmRequests(String traceName) {
         List<String> found = new ArrayList<>();
