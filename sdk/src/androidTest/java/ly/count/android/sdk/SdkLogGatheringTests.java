@@ -784,6 +784,44 @@ public class SdkLogGatheringTests {
     }
 
     /**
+     * An answer and an app key change the app makes on another thread go one after the other: the answer is stored
+     * while the key it was requested for is still the current one, never after the change.
+     */
+    @Test
+    public void behaviorSettings_answerAndAppKeyChange_doNotInterleave() throws Exception {
+        final List<ImmediateRequestMaker.InternalImmediateRequestCallback> heldAnswers = new CopyOnWriteArrayList<>();
+        final Thread[] change = { null };
+        final boolean[] armed = { false };
+        final String[] keyWhenStored = { null };
+        CountlyConfig config = TestUtils.createConsentCountlyConfig(false, null, null, acceptingRequestQueue(new CopyOnWriteArrayList<>())).setLoggingEnabled(false);
+        config.immediateRequestGenerator = createHeldIRG(heldAnswers);
+        config.setLogListener((message, level) -> {
+            if (armed[0] && message.contains("Retrieved configuration response")) {
+                change[0] = new Thread(() -> countly.requestQueue().changeAppKey("review_other_key"));
+                change[0].start();
+                try {
+                    change[0].join(1000);
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                }
+            } else if (armed[0] && message.contains("saveAndStoreDownloadedConfig")) {
+                armed[0] = false;
+                keyWhenStored[0] = countly.moduleRequestQueue.appKey;
+            }
+        });
+        countly = new Countly().init(config);
+        Assert.assertEquals(1, heldAnswers.size());
+        String requestedForKey = countly.moduleRequestQueue.appKey;
+
+        armed[0] = true;
+        heldAnswers.get(0).callback(new JSONObject(gatheringResponse(false).build()));
+        change[0].join(5000);
+
+        Assert.assertEquals(requestedForKey, keyWhenStored[0]);
+        Assert.assertEquals("review_other_key", countly.moduleRequestQueue.appKey);
+    }
+
+    /**
      * Long lines gathered with a batch size above the default go out in smaller batches before the buffer's character
      * ceiling would drop them, so every line arrives and none is counted as dropped.
      */

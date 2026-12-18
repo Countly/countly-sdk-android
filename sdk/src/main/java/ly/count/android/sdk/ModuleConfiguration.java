@@ -927,27 +927,28 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
                 return;
             }
 
-            if (!Objects.equals(requestedForAppKey, baseInfo.getAppKey()) || !Objects.equals(requestedFromServerUrl, baseInfo.getServerURL())) {
-                L.d("[ModuleConfiguration] fetchConfigFromServer, the app key or the server URL changed since the request, its answer is ignored");
-                return;
-            }
-
-            L.d("[ModuleConfiguration] Retrieved configuration response: [" + checkResponse + "]");
-
-            //read only here, from a live response, and stripped before the config is cached
-            long fetchLatencyMs = (System.nanoTime() - fetchStartNs) / 1_000_000L;
-            boolean connectionTestArmed = extractConnectionTestFlag(checkResponse);
-            boolean gzipAccepted = extractGzipFlag(checkResponse);
-            if (requestCompressionEnabled) {
-                gzipAcceptingServerUrl.set(gzipAccepted ? requestedFromServerUrl : null);
-                if (gzipAccepted && requestCompressionBlocked.compareAndSet(true, false)) {
-                    L.i("[ModuleConfiguration] fetchConfigFromServer, a behavior settings answer says that the server reads compressed bodies, requests are compressed again");
-                }
-                L.d("[ModuleConfiguration] fetchConfigFromServer, the server " + (gzipAccepted ? "reads" : "does not say it reads") + " compressed request bodies");
-            }
-
-            //the app's calls hold the instance, so a device ID change can not come between this check and the answer applied
+            //the app's calls hold the instance, so a device ID, app key or server URL change can not come between these
+            //checks and the answer applied
             synchronized (_cly) {
+                if (!Objects.equals(requestedForAppKey, baseInfo.getAppKey()) || !Objects.equals(requestedFromServerUrl, baseInfo.getServerURL())) {
+                    L.d("[ModuleConfiguration] fetchConfigFromServer, the app key or the server URL changed since the request, its answer is ignored");
+                    return;
+                }
+
+                L.d("[ModuleConfiguration] Retrieved configuration response: [" + checkResponse + "]");
+
+                //read only here, from a live response, and stripped before the config is cached
+                long fetchLatencyMs = (System.nanoTime() - fetchStartNs) / 1_000_000L;
+                boolean connectionTestArmed = extractConnectionTestFlag(checkResponse);
+                boolean gzipAccepted = extractGzipFlag(checkResponse);
+                if (requestCompressionEnabled) {
+                    gzipAcceptingServerUrl.set(gzipAccepted ? requestedFromServerUrl : null);
+                    if (gzipAccepted && requestCompressionBlocked.compareAndSet(true, false)) {
+                        L.i("[ModuleConfiguration] fetchConfigFromServer, a behavior settings answer says that the server reads compressed bodies, requests are compressed again");
+                    }
+                    L.d("[ModuleConfiguration] fetchConfigFromServer, the server " + (gzipAccepted ? "reads" : "does not say it reads") + " compressed request bodies");
+                }
+
                 //a gather is armed for the device the request was made for, not for whoever the device ID is by now
                 final boolean sameDevice = Objects.equals(requestedForDeviceId, deviceIdProvider.getDeviceId());
                 if (!sameDevice) {
