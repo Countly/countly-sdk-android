@@ -8,6 +8,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class ModuleAPM extends ModuleBase {
 
@@ -25,13 +26,21 @@ public class ModuleAPM extends ModuleBase {
 
     long lastScreenSwitchTime = -1;// UtilsTime.monotonicTimeMs() of when the app last changed from foreground to background
 
-    int activitiesOpen;
+    //whether foreground time is being counted, so a second report of the same change does nothing
+    boolean appInForeground = false;
 
     boolean useManualAppLoadedTrigger;
     long appStartTimestamp;
+    final boolean appStartGivenByApp;
     boolean trackForegroundBackground;
 
     boolean appStartRecorded = false;
+
+    //the app start belongs to the process: an instance initialised after one was recorded does not record another
+    static final AtomicBoolean appStartRecordedInProcess = new AtomicBoolean(false);
+
+    //a first screen later than this after the process started means the process started in the background
+    static final long automaticAppStartLimitMs = 60_000;
 
     ModuleAPM(Countly cly, CountlyConfig config) {
         super(cly, config);
@@ -40,7 +49,8 @@ public class ModuleAPM extends ModuleBase {
         codeTraces = new HashMap<>();
         networkTraces = new HashMap<>();
 
-        activitiesOpen = 0;
+        appStartRecorded = appStartRecordedInProcess.get();
+        appStartGivenByApp = config.apm.appStartTimestampOverride != null;
 
         useManualAppLoadedTrigger = config.apm.appLoadedManualTrigger;
         if (config.apm.appStartTimestampOverride != null) {
@@ -147,9 +157,9 @@ public class ModuleAPM extends ModuleBase {
             String key = entry.getKey();
             Integer value = entry.getValue();
 
-            ret.append(",\"");
-            ret.append(key);
-            ret.append("\":");
+            ret.append(',');
+            ret.append(Utils.jsonQuote(key));
+            ret.append(':');
             ret.append(value);
         }
 
@@ -370,15 +380,43 @@ public class ModuleAPM extends ModuleBase {
 
         requestQueueProvider.sendAPMAppStart(durationMs, appStartTimestamp, appLoadedTimestamp);
         appStartRecorded = true;
+        appStartRecordedInProcess.set(true);
     }
 
-    void calculateAppRunningTimes(int previousCount, int newCount) {
-        boolean goingToBackground = previousCount == 1 && newCount == 0;
-        boolean goingToForeground = previousCount == 0 && newCount == 1;
+    /**
+     * Records the app start at the first screen, unless that screen came so long after the process started that the
+     * system started the process in the background, for a push, a broadcast or a job. The time until the user opened
+     * the app is not an app start. A start the app gave with setAppStartTimestampOverride is always recorded.
+     *
+     * @param appLoadedTimestamp when the first screen was shown, ms since epoch
+     */
+    private void recordAutomaticAppStart(long appLoadedTimestamp) {
+        if (!appStartGivenByApp && appLoadedTimestamp - appStartTimestamp > automaticAppStartLimitMs) {
+            L.d("[ModuleAPM] recordAutomaticAppStart, the first screen came [" + (appLoadedTimestamp - appStartTimestamp) + "] ms after the process started, so the process started in the background, not recording an app start");
+            return;
+        }
+        recordAppStart(appLoadedTimestamp);
+    }
 
-        L.v("[ModuleAPM] calculateAppRunningTimes, going toBG[" + goingToBackground + "] going toFG[" + goingToForeground + "] | [" + previousCount + "][" + newCount + "]");
+    /**
+     * Starts counting foreground time when the app comes to the foreground, once: init and the first activity start
+     * can both report the same change.
+     */
+    private void appEnteredForeground() {
+        if (!trackForegroundBackground || appInForeground) {
+            return;
+        }
+        appInForeground = true;
+        doForegroundBackgroundCalculations(false, true);
+    }
 
-        doForegroundBackgroundCalculations(goingToBackground, goingToForeground);
+    /** Records the foreground time when the app leaves the foreground, once. */
+    private void appEnteredBackground() {
+        if (!trackForegroundBackground || !appInForeground) {
+            return;
+        }
+        appInForeground = false;
+        doForegroundBackgroundCalculations(true, false);
     }
 
     void doForegroundBackgroundCalculations(boolean goingToBackground, boolean goingToForeground) {
@@ -428,19 +466,18 @@ public class ModuleAPM extends ModuleBase {
 
     @Override
     void onActivityStarted(Activity activity, int updatedActivityCount) {
-        L.d("[Apm] Calling 'onActivityStarted', [" + activitiesOpen + "] -> [" + (activitiesOpen + 1) + "]");
+        L.d("[Apm] Calling 'onActivityStarted', [" + updatedActivityCount + "] activities started");
 
         long currentTimestamp = System.currentTimeMillis();
 
-        if (trackForegroundBackground) {
-            calculateAppRunningTimes(activitiesOpen, activitiesOpen + 1);
+        if (updatedActivityCount == 1) {
+            appEnteredForeground();
         }
-        activitiesOpen++;
 
         if (!hasFirstOnResumeHappened) {
             hasFirstOnResumeHappened = true;
             if (!useManualAppLoadedTrigger) {
-                recordAppStart(currentTimestamp);
+                recordAutomaticAppStart(currentTimestamp);
             }
         }
     }
@@ -448,16 +485,15 @@ public class ModuleAPM extends ModuleBase {
     /**
      * used for background / foreground time recording
      *
-     * @param activity
+     * @param updatedActivityCount the activities still started after this stop
      */
     @Override
-    void callbackOnActivityStopped(Activity activity) {
-        L.d("[Apm] Calling 'callbackOnActivityStopped', [" + activitiesOpen + "] -> [" + (activitiesOpen - 1) + "]");
+    void onActivityStopped(int updatedActivityCount) {
+        L.d("[Apm] Calling 'onActivityStopped', [" + updatedActivityCount + "] activities started");
 
-        if (trackForegroundBackground) {
-            calculateAppRunningTimes(activitiesOpen, activitiesOpen - 1);
+        if (updatedActivityCount == 0) {
+            appEnteredBackground();
         }
-        activitiesOpen--;
     }
 
     @Override
@@ -475,21 +511,17 @@ public class ModuleAPM extends ModuleBase {
 
     @Override
     void initFinished(@NonNull CountlyConfig config) {
-        if (_cly.lifeCycleAtleastStarted()) {
-            L.d("[ModuleAPM] SDK detects that the app is in the foreground. Increasing the activity counter.");
-
-            activitiesOpen++;
-        }
-
-        if (trackForegroundBackground && _cly.lifeCycleAtleastStarted()) {
-            L.d("[ModuleAPM] SDK detects that the app is in the foreground. Starting to track foreground time");
-
-            calculateAppRunningTimes(activitiesOpen - 1, activitiesOpen);
+        //the instance's own count of started activities, so the app leaves the foreground with the stop of the last of them
+        int startedActivities = _cly.getActivityCount();
+        if (startedActivities > 0) {
+            L.d("[ModuleAPM] SDK detects that the app is in the foreground with [" + startedActivities + "] activities started.");
+            appEnteredForeground();
         }
 
         if (config.apm.trackAppStartTime && !config.apm.appLoadedManualTrigger && _cly.lifeCycleAtleastStarted()) {
             L.d("[ModuleAPM] SDK detects that the app is in the foreground. Recording automatic app start duration");
             long currentTimestamp = System.currentTimeMillis();
+            //an init in the foreground: the first screen is shown already, so the background start check does not apply
             recordAppStart(currentTimestamp);
         }
     }

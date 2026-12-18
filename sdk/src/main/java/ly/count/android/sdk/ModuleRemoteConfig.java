@@ -64,15 +64,18 @@ public class ModuleRemoteConfig extends ModuleBase {
     /**
      * Internal call for updating remote config keys
      *
-     * @param keysOnly set if these are the only keys to update
-     * @param keysExcept set if these keys should be ignored from the update
+     * @param requestedKeysOnly set if these are the only keys to update
+     * @param requestedKeysExcept set if these keys should be ignored from the update
      * @param devProvidedCallback dev provided callback that is called after the update is done
      */
-    void updateRemoteConfigValues(@Nullable final String[] keysOnly, @Nullable final String[] keysExcept, @Nullable final RCDownloadCallback devProvidedCallback) {
+    void updateRemoteConfigValues(@Nullable final String[] requestedKeysOnly, @Nullable final String[] requestedKeysExcept, @Nullable final RCDownloadCallback devProvidedCallback) {
         L.d("[ModuleRemoteConfig] Updating remote config values");
 
-        String[] preparedKeys = RemoteConfigHelper.prepareKeysIncludeExclude(keysOnly, keysExcept, L);
+        String[] preparedKeys = RemoteConfigHelper.prepareKeysIncludeExclude(requestedKeysOnly, requestedKeysExcept, L);
         boolean fullUpdate = (preparedKeys[0] == null || preparedKeys[0].length() == 0) && (preparedKeys[1] == null || preparedKeys[1].length() == 0);
+        //no valid key left makes it a download of every value, which replaces them all
+        final String[] keysOnly = fullUpdate ? null : requestedKeysOnly;
+        final String[] keysExcept = fullUpdate ? null : requestedKeysExcept;
 
         try {
             // checks
