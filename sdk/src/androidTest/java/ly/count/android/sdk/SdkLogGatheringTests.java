@@ -828,8 +828,19 @@ public class SdkLogGatheringTests {
     @Test
     public void logGathering_longLinesWithALargeBatch_goOutBeforeTheBufferDropsThem() throws Exception {
         final List<String> uploadedLines = new CopyOnWriteArrayList<>();
+        final List<Integer> droppedPerBatch = new CopyOnWriteArrayList<>();
+        RequestQueueProvider rqp = mock(RequestQueueProvider.class);
+        when(rqp.sendSdkLogs(anyString())).thenAnswer(invocation -> {
+            JSONObject payload = new JSONObject((String) invocation.getArgument(0));
+            droppedPerBatch.add(payload.getInt(ModuleLog.keyBatchDroppedCount));
+            JSONArray lines = payload.getJSONArray(ModuleLog.keyBatchLines);
+            for (int a = 0; a < lines.length(); a++) {
+                uploadedLines.add(lines.getJSONObject(a).getString(ModuleLog.keyLineMessage));
+            }
+            return true;
+        });
         String response = gatheringResponse(false).logGatheringOn(consentGatherId, logGatheringAllLevels, 300).build();
-        countly = initGathering(null, new String[] { response }, acceptingRequestQueue(uploadedLines), null);
+        countly = initGathering(null, new String[] { response }, rqp, null);
         assertGathering(consentGatherId, logGatheringAllLevels, 300);
 
         StringBuilder padding = new StringBuilder();
@@ -838,7 +849,8 @@ public class SdkLogGatheringTests {
         }
         for (int a = 0; a < 200; a++) {
             countly.L.i("long line " + a + " " + padding);
-            if (a % 10 == 9) {
+            //give the delivery thread the time to take a batch out, so only the batch limits decide what is dropped
+            for (int wait = 0; wait < 20 && countly.L.heldLogLineCount() > 30; wait++) {
                 Thread.sleep(50);
             }
         }
@@ -847,7 +859,10 @@ public class SdkLogGatheringTests {
         for (int a = 0; a < 200; a++) {
             assertSomeLineContains(uploadedLines, "long line " + a + " ");
         }
-        Assert.assertEquals(0, countly.L.droppedLogLineCount);
+        Assert.assertFalse(droppedPerBatch.isEmpty());
+        for (int dropped : droppedPerBatch) {
+            Assert.assertEquals(0, dropped);
+        }
     }
 
     /**
