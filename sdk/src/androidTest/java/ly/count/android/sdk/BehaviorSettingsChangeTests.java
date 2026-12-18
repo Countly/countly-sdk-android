@@ -1,0 +1,105 @@
+package ly.count.android.sdk;
+
+import androidx.annotation.NonNull;
+import androidx.test.ext.junit.runners.AndroidJUnit4;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import org.json.JSONException;
+import org.json.JSONObject;
+import org.junit.After;
+import org.junit.Assert;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+
+import static org.mockito.Mockito.mock;
+
+/**
+ * SDK behavior settings that change while the SDK runs, checked on what the SDK records and keeps afterwards.
+ */
+@RunWith(AndroidJUnit4.class)
+public class BehaviorSettingsChangeTests {
+    private Countly countly;
+    private final String[] response = { null };
+
+    /** Starts each test with no stored data. */
+    @Before
+    public void setUp() {
+        TestUtils.getCountlyStore().clear();
+    }
+
+    /** Stops the instance of the test and clears the stored data. */
+    @After
+    public void tearDown() {
+        if (countly != null) {
+            countly.halt();
+            countly = null;
+        }
+        TestUtils.getCountlyStore().clear();
+    }
+
+    /**
+     * A view stopped while view tracking is turned off ends without an event, so it is not left open to be stopped
+     * again once view tracking is back on with the time in between counted.
+     */
+    @Test
+    public void viewTrackingOff_aStoppedViewEndsWithoutAnEvent() throws JSONException {
+        countly = initWithResponse(new ServerConfigBuilder().defaults());
+        String viewId = countly.views().startView("paused_by_server");
+        Assert.assertEquals(1, viewEvents("paused_by_server").size());
+
+        pushResponse(new ServerConfigBuilder().defaults().viewTracking(false));
+        countly.views().stopViewWithID(viewId);
+        Assert.assertTrue(countly.moduleViews.viewDataMap.isEmpty());
+
+        pushResponse(new ServerConfigBuilder().defaults().viewTracking(true));
+        countly.views().stopViewWithID(viewId);
+
+        List<Map<String, Object>> events = viewEvents("paused_by_server");
+        Assert.assertEquals(1, events.size());
+        Assert.assertTrue(events.get(0).containsKey("visit"));
+    }
+
+    /** Initialises an instance whose behavior settings fetches are answered with the given response. */
+    private Countly initWithResponse(@NonNull ServerConfigBuilder builder) throws JSONException {
+        response[0] = builder.build();
+        CountlyConfig config = TestUtils.createBaseConfig().setTrackOrientationChanges(false);
+        config.immediateRequestGenerator = new ImmediateRequestGenerator() {
+            @Override public ImmediateRequestI CreateImmediateRequestMaker() {
+                return (requestData, customEndpoint, cp, requestShouldBeDelayed, networkingIsEnabled, callback, log) -> {
+                    try {
+                        callback.callback("/o/sdk".equals(customEndpoint) && requestData.contains("method=sc") ? new JSONObject(response[0]) : null);
+                    } catch (JSONException e) {
+                        throw new IllegalStateException(e);
+                    }
+                };
+            }
+
+            @Override public ImmediateRequestI CreatePreflightRequestMaker() {
+                return (requestData, customEndpoint, cp, requestShouldBeDelayed, networkingIsEnabled, callback, log) -> {
+                };
+            }
+        };
+        return new Countly().init(config);
+    }
+
+    /** Answers the next behavior settings fetch with the given response, and fetches. */
+    private void pushResponse(@NonNull ServerConfigBuilder builder) throws JSONException {
+        response[0] = builder.build();
+        countly.moduleConfiguration.fetchConfigFromServer(countly.config_);
+    }
+
+    /** The segmentation of every recorded event of the view with the given name, in the order recorded. */
+    private static List<Map<String, Object>> viewEvents(@NonNull String viewName) {
+        List<Map<String, Object>> events = new ArrayList<>();
+        for (Event event : TestUtils.getCountlyStore().getEventList()) {
+            if (ModuleViews.VIEW_EVENT_KEY.equals(event.key) && event.segmentation != null && viewName.equals(event.segmentation.get("name"))) {
+                events.add(event.segmentation);
+            }
+        }
+        return events;
+    }
+}

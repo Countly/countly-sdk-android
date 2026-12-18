@@ -377,13 +377,12 @@ public class ModuleViews extends ModuleBase implements ViewIdProvider {
             return;
         }
 
-        if (!configProvider.getViewTrackingEnabled()) {
-            // stopallviews
-            L.d("[ModuleViews] stopViewWithIDInternal, View tracking is disabled, ignoring call, it will not be stopped view name:[" + vd.viewName + "]");
-            return;
+        if (configProvider.getViewTrackingEnabled()) {
+            recordViewEndEvent(vd, customViewSegmentation, "stopViewWithIDInternal");
+        } else {
+            //ended without an event, so the view does not stay open and count the time until view tracking is back on
+            L.d("[ModuleViews] stopViewWithIDInternal, View tracking is disabled, the view ends without an event, view name:[" + vd.viewName + "]");
         }
-
-        recordViewEndEvent(vd, customViewSegmentation, "stopViewWithIDInternal");
 
         if (!vd.willStartAgain) {
             viewDataMap.remove(vd.viewID);
