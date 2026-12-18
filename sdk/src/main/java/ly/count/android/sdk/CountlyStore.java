@@ -1160,30 +1160,37 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
     }
 
     public @NonNull String getHealthCheckCounterState() {
-        if (explicitStorageModeEnabled) {
-            //L.v("[CountlyStore] Returning health check state from cache");
-            if (esHealthCheckCache == null) {
-                L.v("[CountlyStore] Reading initial health check state from storage");
-                esHealthCheckCache = preferences_.getString(PREFERENCE_HEALTH_CHECK_STATE, "");
-            }
+        //locked inside, not on the method, so the public API stays as it is; see setHealthCheckCounterState
+        synchronized (this) {
+            if (explicitStorageModeEnabled) {
+                //L.v("[CountlyStore] Returning health check state from cache");
+                if (esHealthCheckCache == null) {
+                    L.v("[CountlyStore] Reading initial health check state from storage");
+                    esHealthCheckCache = preferences_.getString(PREFERENCE_HEALTH_CHECK_STATE, "");
+                }
 
-            return esHealthCheckCache;
-        } else {
-            //L.v("[CountlyStore] Returning health check state from preferences");
-            return preferences_.getString(PREFERENCE_HEALTH_CHECK_STATE, "");
+                return esHealthCheckCache;
+            } else {
+                //L.v("[CountlyStore] Returning health check state from preferences");
+                return preferences_.getString(PREFERENCE_HEALTH_CHECK_STATE, "");
+            }
         }
     }
 
     public void setHealthCheckCounterState(@NonNull String counterState) {
-        if (explicitStorageModeEnabled) {
-            L.v("[CountlyStore] Writing health check state to cache");
-            esHealthCheckCache = counterState;
-            esDirtyFlag = true;
-        } else {
-            L.v("[CountlyStore] Writing health check state to preferences");
-            SharedPreferences.Editor editor = preferences_.edit().putString(PREFERENCE_HEALTH_CHECK_STATE, counterState);
+        //the cache write holds the store's lock while it commits and then clears the dirty flag, so a change made in
+        //between must wait for it, or the flag is cleared over a change that was never written
+        synchronized (this) {
+            if (explicitStorageModeEnabled) {
+                L.v("[CountlyStore] Writing health check state to cache");
+                esHealthCheckCache = counterState;
+                esDirtyFlag = true;
+            } else {
+                L.v("[CountlyStore] Writing health check state to preferences");
+                SharedPreferences.Editor editor = preferences_.edit().putString(PREFERENCE_HEALTH_CHECK_STATE, counterState);
 
-            editor.apply();
+                editor.apply();
+            }
         }
     }
 
