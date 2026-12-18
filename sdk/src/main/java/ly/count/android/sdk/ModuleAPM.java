@@ -36,6 +36,9 @@ public class ModuleAPM extends ModuleBase {
     //the app start belongs to the process: an instance initialised after one was recorded does not record another
     static volatile boolean appStartRecordedInProcess = false;
 
+    //a first screen later than this after the process started means the process started in the background
+    static final long automaticAppStartLimitMs = 60_000;
+
     ModuleAPM(Countly cly, CountlyConfig config) {
         super(cly, config);
         L.v("[ModuleAPM] Initialising");
@@ -377,6 +380,21 @@ public class ModuleAPM extends ModuleBase {
         appStartRecordedInProcess = true;
     }
 
+    /**
+     * Records the app start at the first screen, unless that screen came so long after the process started that the
+     * system started the process in the background, for a push, a broadcast or a job. The time until the user opened
+     * the app is not an app start. A start the app gave with setAppStartTimestampOverride is always recorded.
+     *
+     * @param appLoadedTimestamp when the first screen was shown, ms since epoch
+     */
+    private void recordAutomaticAppStart(long appLoadedTimestamp) {
+        if (_cly.config_.apm.appStartTimestampOverride == null && appLoadedTimestamp - appStartTimestamp > automaticAppStartLimitMs) {
+            L.d("[ModuleAPM] recordAutomaticAppStart, the first screen came [" + (appLoadedTimestamp - appStartTimestamp) + "] ms after the process started, so the process started in the background, not recording an app start");
+            return;
+        }
+        recordAppStart(appLoadedTimestamp);
+    }
+
     void calculateAppRunningTimes(int previousCount, int newCount) {
         boolean goingToBackground = previousCount == 1 && newCount == 0;
         boolean goingToForeground = previousCount == 0 && newCount == 1;
@@ -445,7 +463,7 @@ public class ModuleAPM extends ModuleBase {
         if (!hasFirstOnResumeHappened) {
             hasFirstOnResumeHappened = true;
             if (!useManualAppLoadedTrigger) {
-                recordAppStart(currentTimestamp);
+                recordAutomaticAppStart(currentTimestamp);
             }
         }
     }
@@ -495,7 +513,7 @@ public class ModuleAPM extends ModuleBase {
         if (config.apm.trackAppStartTime && !config.apm.appLoadedManualTrigger && _cly.lifeCycleAtleastStarted()) {
             L.d("[ModuleAPM] SDK detects that the app is in the foreground. Recording automatic app start duration");
             long currentTimestamp = System.currentTimeMillis();
-            recordAppStart(currentTimestamp);
+            recordAutomaticAppStart(currentTimestamp);
         }
     }
 

@@ -6,6 +6,7 @@
 * Mitigated an issue where content and feedback widgets kept their size when the screen changed size without turning, as when a foldable folds or unfolds. They were cut off or covered only part of the screen.
 * Mitigated an issue where a content zone interval of 15 seconds, set with "setZoneTimerInterval" or in SDK behavior settings, was ignored. 15 seconds is the smallest valid interval.
 * Mitigated an issue where an initialization after "halt()" or "stop()" recorded a second app start, measured from the start of the process. The app start is now recorded once per process.
+* Mitigated an issue where an app whose process the system started in the background, for a push, a broadcast or a job, recorded an app start that included the time until the user opened the app. No automatic app start is recorded when the first screen comes more than a minute after the process started, unless "setAppStartTimestampOverride" gave the start.
 
 ## 26.8.1
 * Added content triggers. While the content zone is entered, an event, view, session, user property, handled exception or consent change that starts a journey or campaign with content now requests that content immediately. Turn them off with "disableAutoContentTriggers()" on the content config.

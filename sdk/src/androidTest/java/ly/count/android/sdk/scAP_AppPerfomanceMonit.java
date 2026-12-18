@@ -140,6 +140,42 @@ public class scAP_AppPerfomanceMonit {
         later.halt();
     }
 
+    /**
+     * A first screen more than a minute after the process started means the system started the process in the
+     * background, so no automatic app start is recorded. Within the minute, or with a start the app gave, it is.
+     */
+    @Test
+    public void AP_208_appStart_processStartedInTheBackground() {
+        long processStart = Countly.applicationStart;
+        try {
+            Countly.applicationStart = System.currentTimeMillis() - 75_000;
+            CountlyConfig config = createAPMConfig();
+            config.apm.enableAppStartTimeTracking();
+            Countly countly = new Countly().init(config);
+            countly.onStart(act);
+            Assert.assertEquals(0, apmRequests("app_start").size());
+            countly.halt();
+
+            ModuleAPM.appStartRecordedInProcess = false;
+            Countly.applicationStart = System.currentTimeMillis() - 5_000;
+            countly = new Countly().init(config);
+            countly.onStart(act);
+            Assert.assertEquals(1, apmRequests("app_start").size());
+            countly.halt();
+
+            ModuleAPM.appStartRecordedInProcess = false;
+            CountlyConfig overrideConfig = createAPMConfig();
+            overrideConfig.apm.enableAppStartTimeTracking();
+            overrideConfig.apm.setAppStartTimestampOverride(System.currentTimeMillis() - 75_000);
+            countly = new Countly().init(overrideConfig);
+            countly.onStart(act);
+            Assert.assertEquals(1, apmRequests("app_start").size());
+            countly.halt();
+        } finally {
+            Countly.applicationStart = processStart;
+        }
+    }
+
     /** The queued APM requests whose trace has the given name. */
     private List<String> apmRequests(String traceName) {
         List<String> found = new ArrayList<>();
