@@ -746,6 +746,44 @@ public class SdkLogGatheringTests {
     }
 
     /**
+     * A device ID change without merge that the app makes while an answer that arms gathering is being applied waits
+     * for the answer, so the gather belongs to the device the answer was requested for and stops with the change.
+     */
+    @Test
+    public void logGathering_deviceIdChangeWhileTheAnswerApplies_doesNotArmTheNextUser() throws Exception {
+        final List<ImmediateRequestMaker.InternalImmediateRequestCallback> heldAnswers = new CopyOnWriteArrayList<>();
+        final Thread[] change = { null };
+        final boolean[] armed = { false };
+        CountlyStore store = new CountlyStore(TestUtils.getContext(), mock(ModuleLog.class)) {
+            @Override public void setServerConfig(String config) {
+                if (armed[0]) {
+                    armed[0] = false;
+                    change[0] = new Thread(() -> countly.deviceId().changeWithoutMerge("cly_new_device_id"));
+                    change[0].start();
+                    try {
+                        change[0].join(1000);
+                    } catch (InterruptedException ignored) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+                super.setServerConfig(config);
+            }
+        };
+        CountlyConfig config = TestUtils.createConsentCountlyConfig(false, null, null, acceptingRequestQueue(new CopyOnWriteArrayList<>())).setLoggingEnabled(false);
+        config.immediateRequestGenerator = createHeldIRG(heldAnswers);
+        config.setCountlyStore(store);
+        countly = new Countly().init(config);
+        Assert.assertEquals(1, heldAnswers.size());
+
+        armed[0] = true;
+        heldAnswers.get(0).callback(new JSONObject(gatheringResponse(false).build()));
+        change[0].join(5000);
+
+        Assert.assertEquals("cly_new_device_id", countly.deviceId().getID());
+        assertDecidedAgainstGathering();
+    }
+
+    /**
      * A delivery can not send anything while tracking is off, so a full buffer must not make every further captured
      * line queue one, each of which would also log why it sent nothing. Once a server response turns tracking back on,
      * the held batches go out without waiting for the next timer tick.

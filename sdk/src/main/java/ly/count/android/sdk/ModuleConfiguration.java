@@ -959,26 +959,29 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
                 L.d("[ModuleConfiguration] fetchConfigFromServer, the server " + (gzipAccepted ? "reads" : "does not say it reads") + " compressed request bodies");
             }
 
-            //a gather is armed for the device the request was made for, not for whoever the device ID is by now
-            final boolean sameDevice = Objects.equals(requestedForDeviceId, deviceIdProvider.getDeviceId());
-            if (!sameDevice) {
-                L.d("[ModuleConfiguration] fetchConfigFromServer, the device ID changed since the request, its log gathering directive is ignored");
-            }
+            //the app's calls hold the instance, so a device ID change can not come between this check and the answer applied
+            synchronized (_cly) {
+                //a gather is armed for the device the request was made for, not for whoever the device ID is by now
+                final boolean sameDevice = Objects.equals(requestedForDeviceId, deviceIdProvider.getDeviceId());
+                if (!sameDevice) {
+                    L.d("[ModuleConfiguration] fetchConfigFromServer, the device ID changed since the request, its log gathering directive is ignored");
+                }
 
-            saveAndStoreDownloadedConfig(checkResponse);
-            updateConfigVariables(config, checkResponse, sameDevice);
-            notifyBehaviorSettingsSettled(latestRetrievedConfigurationFull != null);
+                saveAndStoreDownloadedConfig(checkResponse);
+                updateConfigVariables(config, checkResponse, sameDevice);
+                notifyBehaviorSettingsSettled(latestRetrievedConfigurationFull != null);
 
-            //the report goes under the fetch-time ID, so after a merge, which folds that user away, the test does not run
-            if (connectionTestArmed && connectionTestMergesSoFar() == mergesAtRequest) {
-                notifyConnectionTestArmed(fetchLatencyMs, requestedForDeviceId, mergesAtRequest);
-            } else if (connectionTestArmed) {
-                L.d("[ModuleConfiguration] fetchConfigFromServer, the device ID was changed with merge since the request, skipping the connection test armed for it");
-            }
+                //the report goes under the fetch-time ID, so after a merge, which folds that user away, the test does not run
+                if (connectionTestArmed && connectionTestMergesSoFar() == mergesAtRequest) {
+                    notifyConnectionTestArmed(fetchLatencyMs, requestedForDeviceId, mergesAtRequest);
+                } else if (connectionTestArmed) {
+                    L.d("[ModuleConfiguration] fetchConfigFromServer, the device ID was changed with merge since the request, skipping the connection test armed for it");
+                }
 
-            if (!sameDevice && currentVLogGatheringState == LogGatheringState.UNDECIDED) {
-                L.d("[ModuleConfiguration] fetchConfigFromServer, log gathering is still undecided, fetching again for the current device ID");
-                fetchConfigFromServer(config);
+                if (!sameDevice && currentVLogGatheringState == LogGatheringState.UNDECIDED) {
+                    L.d("[ModuleConfiguration] fetchConfigFromServer, log gathering is still undecided, fetching again for the current device ID");
+                    fetchConfigFromServer(config);
+                }
             }
         }, L);
     }
