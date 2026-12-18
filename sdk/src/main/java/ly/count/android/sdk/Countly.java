@@ -658,6 +658,11 @@ public class Countly {
 
         //determine whether console logging must stay off for production builds before any logging call
         loggingForcedOffForProduction = shouldForceLoggingOffForProduction(config);
+        if (loggingForcedOffForProduction) {
+            //the app may have turned console logging on with setLoggingEnabled before init
+            enableLogging_ = false;
+            L.setLoggingEnabled(false);
+        }
 
         //enable logging
         if (config.loggingEnabled) {
