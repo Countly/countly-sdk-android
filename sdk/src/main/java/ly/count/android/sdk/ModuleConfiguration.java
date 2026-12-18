@@ -615,11 +615,6 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
     }
 
     /**
-     * Turns a filter off: an empty blacklist lets everything through
-     *
-     * @param filter the filter the configuration no longer carries
-     */
-    /**
      * Builds a listing filter from the server's lists: the blacklist when there is one, else the whitelist, else an
      * empty filter that lets everything through.
      *
