@@ -662,6 +662,12 @@ public class ModuleViews extends ModuleBase implements ViewIdProvider {
     private void restartStoppedView(@NonNull ViewData vd) {
         String restartedViewID = startViewInternal(vd.viewName, vd.viewSegmentation, vd.isAutoStoppedView);
 
+        ViewData restartedView = restartedViewID == null ? null : viewDataMap.get(restartedViewID);
+        if (restartedView != null && vd.viewSegmentation != null) {
+            //the segmentation added to the view stays with it for its end and every later restart
+            restartedView.viewSegmentation = new HashMap<>(vd.viewSegmentation);
+        }
+
         if (restartedViewID == null) {
             //the view could not be reopened, so no ID the host holds for it points anywhere any more
             forgetRestartedView(vd.viewID);
