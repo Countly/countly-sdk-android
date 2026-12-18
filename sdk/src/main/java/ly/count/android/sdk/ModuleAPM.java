@@ -9,7 +9,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
-import org.json.JSONObject;
 
 public class ModuleAPM extends ModuleBase {
 
@@ -157,7 +156,7 @@ public class ModuleAPM extends ModuleBase {
             Integer value = entry.getValue();
 
             ret.append(',');
-            ret.append(JSONObject.quote(key));
+            ret.append(Utils.jsonQuote(key));
             ret.append(':');
             ret.append(value);
         }

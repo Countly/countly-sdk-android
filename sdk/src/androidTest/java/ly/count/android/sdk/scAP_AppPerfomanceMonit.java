@@ -237,6 +237,25 @@ public class scAP_AppPerfomanceMonit {
         countly.halt();
     }
 
+    /**
+     * A network trace name keeps its slashes as they are in the request, as before trace names were escaped.
+     */
+    @Test
+    public void AP_211_networkTraceName_slashesAreNotEscaped() {
+        Countly countly = new Countly().init(createAPMConfig());
+        countly.apm().recordNetworkTrace("/a/b", 200, 1, 1, 1_000L, 2_000L);
+
+        String apm = null;
+        for (String request : countlyStore.getRequests()) {
+            if (request.contains("&apm=")) {
+                apm = TestUtils.getParamValueFromRequest(request, "apm");
+            }
+        }
+        Assert.assertNotNull(apm);
+        Assert.assertTrue("raw apm: " + apm, apm.contains("%22%2Fa%2Fb%22"));
+        countly.halt();
+    }
+
     /** The queued APM requests whose trace has the given name. */
     private List<String> apmRequests(String traceName) {
         List<String> found = new ArrayList<>();
