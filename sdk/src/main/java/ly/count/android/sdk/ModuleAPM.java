@@ -8,6 +8,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.json.JSONObject;
 
 public class ModuleAPM extends ModuleBase {
@@ -35,7 +36,7 @@ public class ModuleAPM extends ModuleBase {
     boolean appStartRecorded = false;
 
     //the app start belongs to the process: an instance initialised after one was recorded does not record another
-    static volatile boolean appStartRecordedInProcess = false;
+    static final AtomicBoolean appStartRecordedInProcess = new AtomicBoolean(false);
 
     //a first screen later than this after the process started means the process started in the background
     static final long automaticAppStartLimitMs = 60_000;
@@ -48,7 +49,7 @@ public class ModuleAPM extends ModuleBase {
         networkTraces = new HashMap<>();
 
         activitiesOpen = 0;
-        appStartRecorded = appStartRecordedInProcess;
+        appStartRecorded = appStartRecordedInProcess.get();
 
         useManualAppLoadedTrigger = config.apm.appLoadedManualTrigger;
         if (config.apm.appStartTimestampOverride != null) {
@@ -378,7 +379,7 @@ public class ModuleAPM extends ModuleBase {
 
         requestQueueProvider.sendAPMAppStart(durationMs, appStartTimestamp, appLoadedTimestamp);
         appStartRecorded = true;
-        appStartRecordedInProcess = true;
+        appStartRecordedInProcess.set(true);
     }
 
     /**

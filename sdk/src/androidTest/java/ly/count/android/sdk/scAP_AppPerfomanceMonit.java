@@ -35,7 +35,7 @@ public class scAP_AppPerfomanceMonit {
         countlyStore = new CountlyStore(TestUtils.getContext(), mock(ModuleLog.class));
         countlyStore.clear();
         //every test starts as a new process, whose app start nothing has recorded yet
-        ModuleAPM.appStartRecordedInProcess = false;
+        ModuleAPM.appStartRecordedInProcess.set(false);
 
         act = mock(TestUtils.Activity2.class);
         act2 = mock(TestUtils.Activity3.class);
@@ -156,14 +156,14 @@ public class scAP_AppPerfomanceMonit {
             Assert.assertEquals(0, apmRequests("app_start").size());
             countly.halt();
 
-            ModuleAPM.appStartRecordedInProcess = false;
+            ModuleAPM.appStartRecordedInProcess.set(false);
             Countly.applicationStart = System.currentTimeMillis() - 5_000;
             countly = new Countly().init(config);
             countly.onStart(act);
             Assert.assertEquals(1, apmRequests("app_start").size());
             countly.halt();
 
-            ModuleAPM.appStartRecordedInProcess = false;
+            ModuleAPM.appStartRecordedInProcess.set(false);
             CountlyConfig overrideConfig = createAPMConfig();
             overrideConfig.apm.enableAppStartTimeTracking();
             overrideConfig.apm.setAppStartTimestampOverride(System.currentTimeMillis() - 75_000);
