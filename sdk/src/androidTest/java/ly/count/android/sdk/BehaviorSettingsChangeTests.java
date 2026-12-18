@@ -63,6 +63,27 @@ public class BehaviorSettingsChangeTests {
         Assert.assertTrue(events.get(0).containsKey("visit"));
     }
 
+    /**
+     * A listing filter the server changes is replaced whole: a thread that read the filter before the change keeps a
+     * list and a type that belong together, and never the new list with the old type.
+     */
+    @Test
+    public void filterChange_aFilterReadBeforeIsLeftAsItWas() throws JSONException {
+        countly = initWithResponse(new ServerConfigBuilder().defaults().eventFilterList(Collections.singleton("allowed_event"), true));
+        ConfigurationProvider.FilterList<Set<String>> readBefore = countly.moduleConfiguration.getEventFilterList();
+        Assert.assertTrue(readBefore.isWhitelist);
+
+        pushResponse(new ServerConfigBuilder().defaults().eventFilterList(Collections.singleton("blocked_event"), false));
+
+        Assert.assertTrue(readBefore.isWhitelist);
+        Assert.assertEquals(Collections.singleton("allowed_event"), readBefore.filterList);
+        ConfigurationProvider.FilterList<Set<String>> readAfter = countly.moduleConfiguration.getEventFilterList();
+        Assert.assertFalse(readAfter.isWhitelist);
+        Assert.assertEquals(Collections.singleton("blocked_event"), readAfter.filterList);
+        Assert.assertTrue(UtilsListingFilters.applyEventFilter("allowed_event", countly.moduleConfiguration));
+        Assert.assertFalse(UtilsListingFilters.applyEventFilter("blocked_event", countly.moduleConfiguration));
+    }
+
     /** Initialises an instance whose behavior settings fetches are answered with the given response. */
     private Countly initWithResponse(@NonNull ServerConfigBuilder builder) throws JSONException {
         response[0] = builder.build();
