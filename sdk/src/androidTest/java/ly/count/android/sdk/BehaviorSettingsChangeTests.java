@@ -144,6 +144,18 @@ public class BehaviorSettingsChangeTests {
     @Test
     public void explicitStorage_healthCheckCountersAreWrittenByTheNextCacheWrite() {
         CountlyConfig config = TestUtils.createBaseConfig().enableExplicitStorageMode();
+        //no answer ever comes, so a health check answer can not change the counters between the two writes
+        config.immediateRequestGenerator = new ImmediateRequestGenerator() {
+            @Override public ImmediateRequestI CreateImmediateRequestMaker() {
+                return (requestData, customEndpoint, cp, requestShouldBeDelayed, networkingIsEnabled, callback, log) -> {
+                };
+            }
+
+            @Override public ImmediateRequestI CreatePreflightRequestMaker() {
+                return (requestData, customEndpoint, cp, requestShouldBeDelayed, networkingIsEnabled, callback, log) -> {
+                };
+            }
+        };
         countly = new Countly().init(config);
         countly.requestQueue().esWriteCachesToPersistence();
 
