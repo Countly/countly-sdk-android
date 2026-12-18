@@ -128,10 +128,10 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
 
     // FILTERS
     //replaced whole, never changed in place, so a thread that filters reads the list and its type of one filter
-    volatile FilterList<Set<String>> currentVEventFilterList = new FilterList<>(new HashSet<>(), false);
-    volatile FilterList<Set<String>> currentVUserPropertyFilterList = new FilterList<>(new HashSet<>(), false);
-    volatile FilterList<Set<String>> currentVSegmentationFilterList = new FilterList<>(new HashSet<>(), false);
-    volatile FilterList<Map<String, Set<String>>> currentVEventSegmentationFilterList = new FilterList<>(new HashMap<>(), false);
+    final AtomicReference<FilterList<Set<String>>> currentVEventFilterList = new AtomicReference<>(new FilterList<>(new HashSet<>(), false));
+    final AtomicReference<FilterList<Set<String>>> currentVUserPropertyFilterList = new AtomicReference<>(new FilterList<>(new HashSet<>(), false));
+    final AtomicReference<FilterList<Set<String>>> currentVSegmentationFilterList = new AtomicReference<>(new FilterList<>(new HashSet<>(), false));
+    final AtomicReference<FilterList<Map<String, Set<String>>>> currentVEventSegmentationFilterList = new AtomicReference<>(new FilterList<>(new HashMap<>(), false));
     Set<String> currentVJourneyTriggerEvents = new HashSet<>();
     Set<String> currentVJourneyTriggerViews = new HashSet<>();
     final AtomicReference<ContentTriggers> currentVContentTriggers = new AtomicReference<>(null);
@@ -571,10 +571,10 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
 
     private void updateListingFilters() {
         L.d("[ModuleConfiguration] updateListingFilters, current listing filters before updating: \n" +
-            "Event Filter List: " + currentVEventFilterList.filterList + ", isWhitelist: " + currentVEventFilterList.isWhitelist + "\n" +
-            "User Property Filter List: " + currentVUserPropertyFilterList.filterList + ", isWhitelist: " + currentVUserPropertyFilterList.isWhitelist + "\n" +
-            "Segmentation Filter List: " + currentVSegmentationFilterList.filterList + ", isWhitelist: " + currentVSegmentationFilterList.isWhitelist + "\n" +
-            "Event Segmentation Filter List: " + currentVEventSegmentationFilterList.filterList + ", isWhitelist: " + currentVEventSegmentationFilterList.isWhitelist + "\n" +
+            "Event Filter List: " + currentVEventFilterList.get().filterList + ", isWhitelist: " + currentVEventFilterList.get().isWhitelist + "\n" +
+            "User Property Filter List: " + currentVUserPropertyFilterList.get().filterList + ", isWhitelist: " + currentVUserPropertyFilterList.get().isWhitelist + "\n" +
+            "Segmentation Filter List: " + currentVSegmentationFilterList.get().filterList + ", isWhitelist: " + currentVSegmentationFilterList.get().isWhitelist + "\n" +
+            "Event Segmentation Filter List: " + currentVEventSegmentationFilterList.get().filterList + ", isWhitelist: " + currentVEventSegmentationFilterList.get().isWhitelist + "\n" +
             "Journey Trigger Events: " + currentVJourneyTriggerEvents + "\n" +
             "Journey Trigger Views: " + currentVJourneyTriggerViews);
         JSONArray eventBlacklistJSARR = latestRetrievedConfiguration.optJSONArray(keyREventBlacklist);
@@ -588,10 +588,10 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
         JSONArray journeyTriggerEventsJSARR = latestRetrievedConfiguration.optJSONArray(keyRJourneyTriggerEvents);
         JSONArray journeyTriggerViewsJSARR = latestRetrievedConfiguration.optJSONArray(keyRJourneyTriggerViews);
 
-        currentVEventFilterList = buildListFilter(eventBlacklistJSARR, eventWhitelistJSARR);
-        currentVUserPropertyFilterList = buildListFilter(userPropertyBlacklistJSARR, userPropertyWhitelistJSARR);
-        currentVSegmentationFilterList = buildListFilter(segmentationBlacklistJSARR, segmentationWhitelistJSARR);
-        currentVEventSegmentationFilterList = buildEventSegmentationFilter(eventSegmentationBlacklistJSOBJ, eventSegmentationWhitelistJSOBJ);
+        currentVEventFilterList.set(buildListFilter(eventBlacklistJSARR, eventWhitelistJSARR));
+        currentVUserPropertyFilterList.set(buildListFilter(userPropertyBlacklistJSARR, userPropertyWhitelistJSARR));
+        currentVSegmentationFilterList.set(buildListFilter(segmentationBlacklistJSARR, segmentationWhitelistJSARR));
+        currentVEventSegmentationFilterList.set(buildEventSegmentationFilter(eventSegmentationBlacklistJSOBJ, eventSegmentationWhitelistJSOBJ));
 
         if (journeyTriggerEventsJSARR != null) {
             extractFilterSetFromJSONArray(journeyTriggerEventsJSARR, currentVJourneyTriggerEvents);
@@ -606,10 +606,10 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
         }
 
         L.d("[ModuleConfiguration] updateListingFilters, current listing filters after updating: \n" +
-            "Event Filter List: " + currentVEventFilterList.filterList + ", isWhitelist: " + currentVEventFilterList.isWhitelist + "\n" +
-            "User Property Filter List: " + currentVUserPropertyFilterList.filterList + ", isWhitelist: " + currentVUserPropertyFilterList.isWhitelist + "\n" +
-            "Segmentation Filter List: " + currentVSegmentationFilterList.filterList + ", isWhitelist: " + currentVSegmentationFilterList.isWhitelist + "\n" +
-            "Event Segmentation Filter List: " + currentVEventSegmentationFilterList.filterList + ", isWhitelist: " + currentVEventSegmentationFilterList.isWhitelist + "\n" +
+            "Event Filter List: " + currentVEventFilterList.get().filterList + ", isWhitelist: " + currentVEventFilterList.get().isWhitelist + "\n" +
+            "User Property Filter List: " + currentVUserPropertyFilterList.get().filterList + ", isWhitelist: " + currentVUserPropertyFilterList.get().isWhitelist + "\n" +
+            "Segmentation Filter List: " + currentVSegmentationFilterList.get().filterList + ", isWhitelist: " + currentVSegmentationFilterList.get().isWhitelist + "\n" +
+            "Event Segmentation Filter List: " + currentVEventSegmentationFilterList.get().filterList + ", isWhitelist: " + currentVEventSegmentationFilterList.get().isWhitelist + "\n" +
             "Journey Trigger Events: " + currentVJourneyTriggerEvents + "\n" +
             "Journey Trigger Views: " + currentVJourneyTriggerViews);
     }
@@ -1139,19 +1139,19 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
     }
 
     @Override public FilterList<Set<String>> getEventFilterList() {
-        return currentVEventFilterList;
+        return currentVEventFilterList.get();
     }
 
     @Override public FilterList<Set<String>> getUserPropertyFilterList() {
-        return currentVUserPropertyFilterList;
+        return currentVUserPropertyFilterList.get();
     }
 
     @Override public FilterList<Set<String>> getSegmentationFilterList() {
-        return currentVSegmentationFilterList;
+        return currentVSegmentationFilterList.get();
     }
 
     @Override public FilterList<Map<String, Set<String>>> getEventSegmentationFilterList() {
-        return currentVEventSegmentationFilterList;
+        return currentVEventSegmentationFilterList.get();
     }
 
     @Override public Set<String> getJourneyTriggerEvents() {
