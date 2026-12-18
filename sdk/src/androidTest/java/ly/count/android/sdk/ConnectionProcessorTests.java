@@ -219,6 +219,22 @@ public class ConnectionProcessorTests {
         testDeviceId = "123";
     }
 
+    /**
+     * A request timeout whose milliseconds do not fit an int, here 30 days, becomes the longest timeout that does, so
+     * requests still go out.
+     */
+    @Test
+    public void requestTimeoutOverIntMilliseconds_isTheLongestThatFits() throws IOException {
+        TestUtils.getCountlyStore().clear();
+        Countly countly = new Countly().init(TestUtils.createBaseConfig().setRequestTimeoutDuration(30 * 24 * 60 * 60));
+
+        URLConnection connection = countly.connectionQueue_.createConnectionProcessor().urlConnectionForServerRequest("a=b", null);
+
+        assertEquals(Integer.MAX_VALUE, connection.getConnectTimeout());
+        assertEquals(Integer.MAX_VALUE, connection.getReadTimeout());
+        countly.halt();
+    }
+
     @Test
     public void testConstructorAndGetters() {
         final String serverURL = "https://secureserver";
