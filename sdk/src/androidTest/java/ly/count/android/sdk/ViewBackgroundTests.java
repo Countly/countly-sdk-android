@@ -66,6 +66,25 @@ public class ViewBackgroundTests {
     }
 
     /**
+     * A view the app pauses after the background already ended it records nothing more, and it still comes back with
+     * the foreground.
+     */
+    @Test
+    public void pauseAfterTheBackgroundEndedTheView_recordsNothing() throws JSONException {
+        countly.onStart(activity);
+        String viewId = countly.views().startView("paused_in_background");
+        countly.onStop();
+        countly.views().pauseViewWithID(viewId);
+        countly.onStart(activity);
+
+        List<JSONObject> events = viewEvents("paused_in_background");
+        Assert.assertEquals(3, events.size());
+        Assert.assertTrue(events.get(0).has("visit"));
+        Assert.assertFalse(events.get(1).has("visit"));
+        Assert.assertTrue(events.get(2).has("visit"));
+    }
+
+    /**
      * The segmentation of every view event with the given name, from the request queue and then the event queue, in
      * the order recorded.
      */

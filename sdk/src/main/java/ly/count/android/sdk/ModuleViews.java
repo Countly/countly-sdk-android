@@ -453,6 +453,11 @@ public class ModuleViews extends ModuleBase implements ViewIdProvider {
 
         L.d("[ModuleViews] pauseViewWithIDInternal, pausing view for ID:[" + viewID + "], name:[" + vd.viewName + "]");
 
+        if (vd.willStartAgain) {
+            L.d("[ModuleViews] pauseViewWithIDInternal, the app went to the background, which already ended the view, nothing to pause. ID:[" + viewID + "], name:[" + vd.viewName + "]");
+            return;
+        }
+
         if (vd.viewStartTimeSeconds == 0) {
             L.w("[ModuleViews] pauseViewWithIDInternal, pausing a view that is already paused. ID:[" + viewID + "], name:[" + vd.viewName + "]");
             healthTracker.recordLogCode("w731", "views");
