@@ -124,7 +124,8 @@ public class ModuleRemoteConfig extends ModuleBase {
                 Map<String, RCData> newRC = RemoteConfigHelper.DownloadedValuesIntoMap(checkResponse, L);
 
                 try {
-                    boolean clearOldValues = keysExcept == null && keysOnly == null;
+                    //no valid key left makes it a download of every value, which replaces them all
+                    boolean clearOldValues = fullUpdate;
                     if (!mergeCheckResponseIntoCurrentValues(clearOldValues, newRC)) {
                         error = "The instance was stopped before the remote config response arrived";
                     }
