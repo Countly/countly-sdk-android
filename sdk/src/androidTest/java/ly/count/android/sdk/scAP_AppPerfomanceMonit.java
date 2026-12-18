@@ -276,6 +276,46 @@ public class scAP_AppPerfomanceMonit {
         }
     }
 
+    /**
+     * Init and the first activity start can both report that the app came to the foreground, in either order when
+     * init runs off the main thread: foreground time starts once, no background time is sent for it, and the app
+     * leaves the foreground with its last activity.
+     */
+    @Test
+    public void AP_213_foregroundReportedTwice_countsOnce() {
+        CountlyConfig config = createAPMConfig();
+        config.apm.enableForegroundBackgroundTracking();
+        config.lifecycleObserver = () -> true;
+        Countly countly = new Countly().init(config);
+
+        countly.moduleAPM.onActivityStarted(act, 1);
+        countly.moduleAPM.initFinished(countly.config_);
+        countly.onStop();
+
+        Assert.assertEquals(0, apmRequests("app_in_background").size());
+        Assert.assertEquals(1, apmRequests("app_in_foreground").size());
+        countly.halt();
+    }
+
+    /**
+     * An app that reports its activities with onStart and onStop itself gets its foreground and background time.
+     */
+    @Test
+    public void AP_214_foregroundTime_manualLifecycle() {
+        CountlyConfig config = createAPMConfig();
+        config.apm.enableForegroundBackgroundTracking();
+        Countly countly = new Countly().init(config);
+
+        countly.onStart(act);
+        countly.onStop();
+        countly.onStart(act2);
+        countly.onStop();
+
+        Assert.assertEquals(2, apmRequests("app_in_foreground").size());
+        Assert.assertEquals(1, apmRequests("app_in_background").size());
+        countly.halt();
+    }
+
     /** The queued APM requests whose trace has the given name. */
     private List<String> apmRequests(String traceName) {
         List<String> found = new ArrayList<>();
