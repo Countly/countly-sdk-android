@@ -1,10 +1,5 @@
 ## XX.XX.XX
 * Mitigated an issue where full screen content and feedback widgets were shifted toward the display cutout, or pushed against it, on devices with a cutout on the left or top of the screen.
-* Mitigated an issue where content and feedback widgets could leave a thin strip uncovered at the right or bottom edge of the screen, or of the safe area when they are shown in the safe area.
-* Mitigated an issue where the star rating dialog brought back the status and navigation bars when shown over a full screen activity. The dialog now keeps hidden the bars the activity hides.
-* Mitigated an issue where the dialog shown for a push with a picture while the app is in the foreground left out the push's text on a screen held sideways. The picture now takes at most half of the screen's height, and the dialog scrolls when its text does not fit.
-* Mitigated an issue where content and feedback widgets kept their size when the screen changed size without turning, as when a foldable folds or unfolds. They were cut off or covered only part of the screen.
-* Mitigated an issue where a content zone interval of 15 seconds, set with "setZoneTimerInterval" or in SDK behavior settings, was ignored. 15 seconds is the smallest valid interval.
 * Mitigated an issue where an initialization after "halt()" or "stop()" recorded a second app start, measured from the start of the process. The app start is now recorded once per process.
 * Mitigated an issue where an app whose process the system started in the background, for a push, a broadcast or a job, recorded an app start that included the time until the user opened the app. No automatic app start is recorded when the first screen comes more than a minute after the process started, unless "setAppStartTimestampOverride" gave the start.
 * Mitigated an issue where, with several activities started before initialization, foreground and background tracking recorded the foreground time when the first of them stopped, while the app was still in the foreground, and nothing for the rest of the run.
@@ -12,6 +7,11 @@
 * Mitigated an issue where segmentation added to a view with "addSegmentationToViewWithID" or "addSegmentationToViewWithName" was lost after the first time the view restarted on returning to the foreground.
 * Mitigated an issue where "downloadSpecificKeys" or "downloadOmittingKeys" with an empty key array reported a full update but kept the stored values the server no longer returned. Such a download now replaces every stored value.
 * Mitigated an issue where pausing a view after the app went to the background recorded a second end for it, with the time in the background counted.
+* Mitigated an issue where content and feedback widgets could leave a thin strip uncovered at the right or bottom edge of the screen, or of the safe area when they are shown in the safe area.
+* Mitigated an issue where the star rating dialog brought back the status and navigation bars when shown over a full screen activity. The dialog now keeps hidden the bars the activity hides.
+* Mitigated an issue where the dialog shown for a push with a picture while the app is in the foreground left out the push's text on a screen held sideways. The picture now takes at most half of the screen's height, and the dialog scrolls when its text does not fit.
+* Mitigated an issue where content and feedback widgets kept their size when the screen changed size without turning, as when a foldable folds or unfolds. They were cut off or covered only part of the screen.
+* Mitigated an issue where a content zone interval of 15 seconds, set with "setZoneTimerInterval" or in SDK behavior settings, was ignored. 15 seconds is the smallest valid interval.
 
 ## 26.8.1
 * Added content triggers. While the content zone is entered, an event, view, session, user property, handled exception or consent change that starts a journey or campaign with content now requests that content immediately. Turn them off with "disableAutoContentTriggers()" on the content config.
