@@ -784,6 +784,35 @@ public class SdkLogGatheringTests {
     }
 
     /**
+     * Long lines gathered with a batch size above the default go out in smaller batches before the buffer's character
+     * ceiling would drop them, so every line arrives and none is counted as dropped.
+     */
+    @Test
+    public void logGathering_longLinesWithALargeBatch_goOutBeforeTheBufferDropsThem() throws Exception {
+        final List<String> uploadedLines = new CopyOnWriteArrayList<>();
+        String response = gatheringResponse(false).logGatheringOn(consentGatherId, logGatheringAllLevels, 300).build();
+        countly = initGathering(null, new String[] { response }, acceptingRequestQueue(uploadedLines), null);
+        assertGathering(consentGatherId, logGatheringAllLevels, 300);
+
+        StringBuilder padding = new StringBuilder();
+        for (int a = 0; a < 3000; a++) {
+            padding.append('x');
+        }
+        for (int a = 0; a < 200; a++) {
+            countly.L.i("long line " + a + " " + padding);
+            if (a % 10 == 9) {
+                Thread.sleep(50);
+            }
+        }
+        uploadEverythingGathered();
+
+        for (int a = 0; a < 200; a++) {
+            assertSomeLineContains(uploadedLines, "long line " + a + " ");
+        }
+        Assert.assertEquals(0, countly.L.droppedLogLineCount);
+    }
+
+    /**
      * A delivery can not send anything while tracking is off, so a full buffer must not make every further captured
      * line queue one, each of which would also log why it sent nothing. Once a server response turns tracking back on,
      * the held batches go out without waiting for the next timer tick.
