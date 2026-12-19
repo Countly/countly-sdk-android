@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       # Each module is paired with the changelog that records its breaking changes.
-      API_MODULES: ":sdk=CHANGELOG.md,:sdk-native=sdk-native/CHANGELOG.md"
+      API_MODULES: ":sdk=CHANGELOG.md,:sdk-native=sdk-native/CHANGELOG.md,:sdk-session-replay=sdk-session-replay/CHANGELOG.md,:sdk-session-replay-compose=sdk-session-replay-compose/CHANGELOG.md"
     steps:
       - name: Checkout SDK code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

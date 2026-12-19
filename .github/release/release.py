@@ -311,7 +311,7 @@ def cmd_consumer(args):
     for artifact in plan.artifacts:
         if not artifact.consumer_probe:
             continue
-        for pair in config["consumerPairs"]:
+        for pair in consumers.pairs_for(config["consumerPairs"], config["artifacts"][artifact.key].get("consumerMinCompileSdk")):
             try:
                 command = consumers.android_command(pair, gradlew, repository, artifact, plan.version, checkout_agp)
             except ValueError as error:

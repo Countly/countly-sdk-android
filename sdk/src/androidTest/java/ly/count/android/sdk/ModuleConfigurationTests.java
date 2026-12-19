@@ -219,7 +219,7 @@ public class ModuleConfigurationTests {
 
         Assert.assertEquals(2, TestUtils.getCurrentRQ().length);
         Assert.assertEquals(0, countlyStore.getEventQueueSize());
-        ModuleConsentTests.validateConsentRequest(TestUtils.commonDeviceId, 0, new boolean[] { false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false });
+        ModuleConsentTests.validateConsentRequest(TestUtils.commonDeviceId, 0, new boolean[] { false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false });
         TestUtils.validateRequest(TestUtils.commonDeviceId, TestUtils.map("location", ""), 1);
 
         flow_allFeatures();
@@ -650,7 +650,7 @@ public class ModuleConfigurationTests {
      */
     @Test
     public void configurationParameterCount() {
-        int configParameterCount = 49; // plus config, timestamp and version parameters, UPDATE: list filters, user property cache limit, journey trigger events, automatic session/view/crash tracking flags, journey trigger views, the top level log gathering directive, the top level connection test flag, the top level gzip flag, and the top level content triggers
+        int configParameterCount = 63; // plus config, timestamp and version parameters, UPDATE: the session replay settings ("rec" and the "rec_" keys), list filters, user property cache limit, journey trigger events, automatic session/view/crash tracking flags, journey trigger views, the top level log gathering directive, the top level connection test flag, the top level gzip flag, and the top level content triggers
         int count = 0;
         for (Field field : ModuleConfiguration.class.getDeclaredFields()) {
             if (field.getName().startsWith("keyR")) {
@@ -977,7 +977,7 @@ public class ModuleConfigurationTests {
 
         Countly.sharedInstance().attribution().recordDirectAttribution("_special_test", "_special_test");
         Assert.assertEquals(3, TestUtils.getCurrentRQ().length); // changes nothing because no consent for attribution
-        ModuleConsentTests.validateConsentRequest(TestUtils.commonDeviceId, 1, new boolean[] { false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false });
+        ModuleConsentTests.validateConsentRequest(TestUtils.commonDeviceId, 1, new boolean[] { false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false });
         TestUtils.validateRequest(TestUtils.commonDeviceId, TestUtils.map("location", ""), 2);
     }
 

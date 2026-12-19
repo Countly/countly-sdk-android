@@ -169,6 +169,7 @@ public class ly.count.android.sdk.Countly$CountlyFeatureNames {
   public static final java.lang.String push;
   public static final java.lang.String remoteConfig;
   public static final java.lang.String scrolls;
+  public static final java.lang.String sessionReplay;
   public static final java.lang.String sessions;
   public static final java.lang.String starRating;
   public static final java.lang.String users;
@@ -318,6 +319,7 @@ public class ly.count.android.sdk.CountlyConfig {
   public synchronized ly.count.android.sdk.CountlyConfig setRequiresConsent(boolean);
   public synchronized ly.count.android.sdk.CountlyConfig setSDKBehaviorSettings(java.lang.String);
   public synchronized ly.count.android.sdk.CountlyConfig setServerURL(java.lang.String);
+  public synchronized ly.count.android.sdk.CountlyConfig setSessionReplayHooks(ly.count.android.sdk.internal.SessionReplayHooks);
   public synchronized ly.count.android.sdk.CountlyConfig setShouldIgnoreAppCrawlers(boolean);
   public synchronized ly.count.android.sdk.CountlyConfig setStarRatingCallback(ly.count.android.sdk.StarRatingCallback);
   public synchronized ly.count.android.sdk.CountlyConfig setStarRatingDisableAskingForEachAppVersion(boolean);

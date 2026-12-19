@@ -33,7 +33,7 @@ env:
   # integrator inherits, so they are scanned as `published` and always block.
   # A module that applies the publish plugin without being listed here fails the report
   # step rather than being silently downgraded.
-  PUBLISHED_MODULES: ":sdk,:sdk-native,:upload-plugin"
+  PUBLISHED_MODULES: ":sdk,:sdk-native,:upload-plugin,:sdk-session-replay,:sdk-session-replay-compose"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

@@ -1,0 +1,122 @@
+package ly.count.android.sdk.sessionreplay;
+
+import android.text.InputType;
+import android.text.method.PasswordTransformationMethod;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.ViewParent;
+import android.widget.EditText;
+import android.widget.TextView;
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.WeakHashMap;
+import ly.count.android.sdk.sessionreplay.internal.ContentReaders;
+
+/** The views the app marked as masked or blocked, and the views whose content a recording never shows */
+final class SessionReplayMarks {
+    static final int MARK_MASKED = 1;
+    static final int MARK_BLOCKED = 2;
+    private static final Map<View, Integer> marks = new WeakHashMap<>();
+    /** How many views a label check looks at inside a view before it treats the view as one that hides something */
+    private static final int MAX_LABEL_CHECK_VIEWS = 300;
+
+    /** Holds only static methods */
+    private SessionReplayMarks() {
+    }
+
+    /** Marks a view to have its text masked, or takes the mark away */
+    static void setMasked(@NonNull View view, boolean masked) {
+        setMark(view, MARK_MASKED, masked);
+    }
+
+    /** Marks a view to be recorded as a blocked box, or takes the mark away */
+    static void setBlocked(@NonNull View view, boolean blocked) {
+        setMark(view, MARK_BLOCKED, blocked);
+    }
+
+    /** Sets or clears a mark of a view */
+    private static void setMark(@NonNull View view, int mark, boolean set) {
+        synchronized (marks) {
+            Integer current = marks.get(view);
+            int updated = set ? (current == null ? 0 : current) | mark : (current == null ? 0 : current) & ~mark;
+            if (updated == 0) {
+                marks.remove(view);
+            } else {
+                marks.put(view, updated);
+            }
+        }
+    }
+
+    /** The marks a view was given */
+    static int marksOf(@NonNull View view) {
+        synchronized (marks) {
+            if (marks.isEmpty()) {
+                return 0;
+            }
+            Integer current = marks.get(view);
+            return current == null ? 0 : current;
+        }
+    }
+
+    /** Whether a view or one above it is masked or blocked, so that nothing it says may be recorded */
+    static boolean isViewMasked(@Nullable View view) {
+        View current = view;
+        while (current != null) {
+            if (marksOf(current) != 0) {
+                return true;
+            }
+            ViewParent parent = current.getParent();
+            current = parent instanceof View ? (View) parent : null;
+        }
+        return false;
+    }
+
+    /**
+     * Whether a view or one inside it is masked, blocked or a field, so that a label of the view, such as its content
+     * description, could say what the recording hides. A view with more views inside than are checked counts as one.
+     *
+     * @param view the view whose label would be recorded
+     * @return true when its label may not be recorded
+     */
+    static boolean holdsHiddenContent(@NonNull View view) {
+        List<View> waiting = new ArrayList<>();
+        waiting.add(view);
+        for (int checked = 1; !waiting.isEmpty(); checked++) {
+            if (checked > MAX_LABEL_CHECK_VIEWS) {
+                return true;
+            }
+            View current = waiting.remove(waiting.size() - 1);
+            if (marksOf(current) != 0 || current instanceof EditText || (current instanceof TextView && isSecretField((TextView) current))
+                || ContentReaders.readerFor(current.getClass()) != null) {
+                return true;
+            }
+            if (current instanceof ViewGroup) {
+                ViewGroup group = (ViewGroup) current;
+                for (int index = 0; index < group.getChildCount(); index++) {
+                    View child = group.getChildAt(index);
+                    if (child != null) {
+                        waiting.add(child);
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    /** Whether a text field holds a secret: a password or a PIN, also while its text is shown */
+    static boolean isSecretField(@NonNull TextView field) {
+        if (field.getTransformationMethod() instanceof PasswordTransformationMethod) {
+            return true;
+        }
+        int inputType = field.getInputType();
+        int inputClass = inputType & InputType.TYPE_MASK_CLASS;
+        int variation = inputType & InputType.TYPE_MASK_VARIATION;
+        if (inputClass == InputType.TYPE_CLASS_TEXT) {
+            return variation == InputType.TYPE_TEXT_VARIATION_PASSWORD || variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD || variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD;
+        }
+        return inputClass == InputType.TYPE_CLASS_NUMBER && variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD;
+    }
+}

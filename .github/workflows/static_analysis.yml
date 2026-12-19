@@ -51,7 +51,7 @@ jobs:
           # Runs Android Lint on the published modules that the checkout in $1 has, writing SARIF to $2.
           analyze() {
             modules=()
-            for module in :sdk :sdk-native; do
+            for module in :sdk :sdk-native :sdk-session-replay :sdk-session-replay-compose; do
               if [ -d "$1/${module#:}" ]; then
                 modules+=("$module")
               fi

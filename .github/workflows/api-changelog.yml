@@ -25,7 +25,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
-          API_FILES: sdk/api/sdk.api=CHANGELOG.md sdk-native/api/sdk-native.api=sdk-native/CHANGELOG.md sdk/api/requests/=CHANGELOG.md
+          API_FILES: sdk/api/sdk.api=CHANGELOG.md sdk-native/api/sdk-native.api=sdk-native/CHANGELOG.md sdk-session-replay/api/sdk-session-replay.api=sdk-session-replay/CHANGELOG.md sdk-session-replay-compose/api/sdk-session-replay-compose.api=sdk-session-replay-compose/CHANGELOG.md sdk/api/requests/=CHANGELOG.md
         run: |
           changed=$(gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[] | select(.status != "added") | .filename')
           changes() {

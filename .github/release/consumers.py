@@ -30,6 +30,14 @@ def gradle_executable(pair, gradlew, environ=None):
     return path
 
 
+def pairs_for(pairs, min_compile_sdk):
+    """The pairs an artifact is built with: those whose compileSdk reaches the artifact's floor. Jetpack Compose needs
+    compileSdk 30, so an app below it can not use a Compose library at all and is not a consumer of one."""
+    if min_compile_sdk is None:
+        return list(pairs)
+    return [pair for pair in pairs if int(pair["compileSdk"]) >= int(min_compile_sdk)]
+
+
 def android_command(pair, gradlew, repository, artifact, version, checkout_agp, environ=None):
     """Builds the consumer app with one AGP/Gradle pair against one artifact version: libraries are depended on, the
     plugin is applied. A pair whose AGP is "{project}" uses the checkout's own AGP, which its Gradle wrapper supports."""
