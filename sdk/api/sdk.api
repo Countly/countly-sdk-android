@@ -23,6 +23,13 @@ public final class ly.count.android.sdk.CertificateTrustManager implements javax
   public void checkServerTrusted(java.security.cert.X509Certificate[], java.lang.String, java.lang.String) throws java.security.cert.CertificateException;
 }
 
+public class ly.count.android.sdk.ConfigAgents {
+  public ly.count.android.sdk.ConfigAgents();
+  public synchronized ly.count.android.sdk.ConfigAgents setAgentBehavior(boolean);
+  public synchronized ly.count.android.sdk.ConfigAgents setAgentSignals(boolean);
+  public synchronized ly.count.android.sdk.ConfigAgents setIgnoreAgents(boolean);
+}
+
 public class ly.count.android.sdk.ConfigApm {
   protected boolean appLoadedManualTrigger;
   protected boolean trackAppStartTime;
@@ -119,6 +126,7 @@ public class ly.count.android.sdk.Countly {
   public java.lang.String COUNTLY_SDK_NAME;
   public java.lang.String COUNTLY_SDK_VERSION_STRING;
   public ly.count.android.sdk.ModuleAPM$Apm apm();
+  public ly.count.android.sdk.ModuleAgents$Agents agents();
   public ly.count.android.sdk.ModuleAttribution$Attribution attribution();
   public ly.count.android.sdk.ModuleConsent$Consent consent();
   public ly.count.android.sdk.ModuleContent$Content contents();
@@ -254,6 +262,7 @@ public class ly.count.android.sdk.CountlyConfig {
   protected ly.count.android.sdk.ViewIdProvider viewIdProvider;
   protected synchronized ly.count.android.sdk.CountlyConfig setCountlyStore(ly.count.android.sdk.CountlyStore);
   protected synchronized ly.count.android.sdk.CountlyConfig setDisableUpdateSessionRequests(boolean);
+  public final ly.count.android.sdk.ConfigAgents agents;
   public final ly.count.android.sdk.ConfigApm apm;
   public final ly.count.android.sdk.ConfigContent content;
   public final ly.count.android.sdk.ConfigCrashes crashes;
@@ -525,6 +534,14 @@ public class ly.count.android.sdk.ModuleAPM$Apm {
   public void setAppIsLoaded();
   public void startNetworkRequest(java.lang.String, java.lang.String);
   public void startTrace(java.lang.String);
+}
+
+public class ly.count.android.sdk.ModuleAgents extends ly.count.android.sdk.ModuleBase {
+}
+
+public class ly.count.android.sdk.ModuleAgents$Agents {
+  public ly.count.android.sdk.ModuleAgents$Agents(ly.count.android.sdk.ModuleAgents);
+  public void setAgent(java.lang.String);
 }
 
 public class ly.count.android.sdk.ModuleAttribution extends ly.count.android.sdk.ModuleBase {

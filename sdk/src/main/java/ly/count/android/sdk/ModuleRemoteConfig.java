@@ -90,6 +90,13 @@ public class ModuleRemoteConfig extends ModuleBase {
                 return;
             }
 
+            ModuleAgents agents = _cly.moduleAgents;
+            if (agents != null && agents.ignoresRequests()) {
+                L.d("[ModuleRemoteConfig] RemoteConfig value update was aborted, software or an AI agent drives the app and agents are ignored");
+                NotifyDownloadCallbacks(devProvidedCallback, RequestResult.Error, "Can't complete call, agents are ignored", fullUpdate, null);
+                return;
+            }
+
             //prepare metrics and request data
             String preparedMetrics = deviceInfo.getMetrics(_cly.context_, metricOverride, L);
             String requestData = requestQueueProvider.prepareRemoteConfigRequest(preparedKeys[0], preparedKeys[1], preparedMetrics, autoEnrollEnabled);

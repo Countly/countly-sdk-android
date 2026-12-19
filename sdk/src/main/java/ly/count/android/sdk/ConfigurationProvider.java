@@ -84,6 +84,29 @@ interface ConfigurationProvider {
     default void blockRequestCompression() {
     }
 
+    // AGENT SIGNALS
+
+    /**
+     * @return whether requests carry the "_agent" metric ("ags")
+     */
+    default boolean getAgentSignalsEnabled() {
+        return true;
+    }
+
+    /**
+     * @return whether nothing is queued while software or an AI agent drives the app ("iga")
+     */
+    default boolean getIgnoreAgentsEnabled() {
+        return false;
+    }
+
+    /**
+     * @return whether the touches are watched for ones that software injected ("agb")
+     */
+    default boolean getAgentBehaviorEnabled() {
+        return false;
+    }
+
     // PER USER LOG GATHERING
 
     // The defaults below are the "no directive seen yet" state, so a provider that does not deal with log

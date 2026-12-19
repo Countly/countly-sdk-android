@@ -27,6 +27,20 @@
     <activity
         android:name="ly.count.android.sdk.StarRatingDialogSystemBarsTests$HostActivity"
         android:exported="false"/>
+    <activity
+        android:name="ly.count.android.sdk.ModuleAgentsTests$TouchActivity"
+        android:exported="false"/>
+    <service
+        android:name="ly.count.android.sdk.AgentTapService"
+        android:exported="false"
+        android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+      <intent-filter>
+        <action android:name="android.accessibilityservice.AccessibilityService"/>
+      </intent-filter>
+      <meta-data
+          android:name="android.accessibilityservice"
+          android:resource="@xml/agent_tap_service"/>
+    </service>
     <uses-library android:name="android.test.runner"/>
   </application>
 

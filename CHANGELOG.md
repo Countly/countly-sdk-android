@@ -1,4 +1,15 @@
 ## XX.XX.XX
+* ! Minor breaking change ! Requests from test devices (Firebase Test Lab, Test Harness Mode, the monkey) now carry an "_agent" key in their "metrics", so the server can count them apart from people. Other requests are unchanged.
+
+* Added the "_agent" metric: "th" on a test device, "ij" after a touch that software injected and "d:" with the app's own label. It goes on queued requests and the remote config download while there is something to report and the "metrics" consent is given.
+* Added the agents config, "CountlyConfig.agents". "setAgentSignals(false)" there, or the "ags" SDK behavior setting, turns the "_agent" metric off.
+* Added "setAgent(label)" to "Countly.sharedInstance().agents()" for the app's own verdict that an AI agent drives it. Commas and control characters become spaces, the label is cut to the value size limit, and null or an empty label clears it.
+* Added "setIgnoreAgents(true)" to the agents config and the "iga" SDK behavior setting. With either on, nothing new is sent while a test device, an injected touch or the app's label is seen, except device ID, consent and session end requests.
+* Added "setAgentBehavior(true)" to the agents config and the "agb" SDK behavior setting. With either on, and the "clicks" and "sessions" consents, a touch injected by software into an activity on Android 12 and later adds "ij" until the app goes to the background.
+* Touches from the screen, a stylus, a mouse or an accessibility service never add "ij", so people who use switch or voice access are not reported. A person who controls the phone through a screen mirroring tool is reported as automation.
+* Touches on dialogs, popups and bottom sheets are not watched, as they have windows of their own, so an agent that taps only those adds no "ij".
+
+* Mitigated an issue where a preflight request whose connection could not be prepared, such as one with a malformed server URL, crashed the app on the main thread.
 * Mitigated an issue where full screen content and feedback widgets were shifted toward the display cutout, or pushed against it, on devices with a cutout on the left or top of the screen.
 * Mitigated an issue where content and feedback widgets could leave a thin strip uncovered at the right or bottom edge of the screen, or of the safe area when they are shown in the safe area.
 * Mitigated an issue where the star rating dialog brought back the status and navigation bars when shown over a full screen activity. The dialog now keeps hidden the bars the activity hides.

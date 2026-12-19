@@ -58,7 +58,8 @@ class ModuleHealthCheck extends ModuleBase {
 
     /**
      * Sends the health check once per initialization as an immediate request. It is skipped while disabled, in temporary
-     * device ID mode (then sent when that mode ends) and once sent. On an accepted answer only the reported amounts are
+     * device ID mode (then sent when that mode ends), while agents are ignored and software or an AI agent drives the
+     * app, and once sent. On an accepted answer only the reported amounts are
      * taken away from the counters. Logs at debug level only, as every warning and error is counted by the health check.
      */
     void sendHealthCheck() {
@@ -85,6 +86,12 @@ class ModuleHealthCheck extends ModuleBase {
         final HealthCheckCounter counter = hCounter;
         if (counter == null) {
             L.d("[ModuleHealthCheck] sendHealthCheck, the SDK was halted, not sending a health check");
+            return;
+        }
+
+        ModuleAgents agents = _cly.moduleAgents;
+        if (agents != null && agents.ignoresRequests()) {
+            L.d("[ModuleHealthCheck] sendHealthCheck, software or an AI agent drives the app and agents are ignored, the counters are kept for the next start");
             return;
         }
 
