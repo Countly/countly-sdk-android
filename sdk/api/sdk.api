@@ -3,6 +3,13 @@
 // ./gradlew check fails when the AAR no longer matches it. A change here needs a line in CHANGELOG.md that tells
 // integrators what changed.
 
+public class ly.count.android.sdk.AiInteractionTimer {
+  public ly.count.android.sdk.ai.AiPromptInfo end(ly.count.android.sdk.ai.AiInteraction);
+  public ly.count.android.sdk.ai.AiPromptInfo end(ly.count.android.sdk.ai.AiUsage, ly.count.android.sdk.ai.AiStatus);
+  public ly.count.android.sdk.ai.AiPromptInfo fail(java.lang.String);
+  public synchronized ly.count.android.sdk.AiInteractionTimer firstToken();
+}
+
 public class ly.count.android.sdk.AttributionIndirectKey {
   public ly.count.android.sdk.AttributionIndirectKey();
   public static java.lang.String AdvertisingID;
@@ -21,6 +28,19 @@ public final class ly.count.android.sdk.CertificateTrustManager implements javax
   public void checkClientTrusted(java.security.cert.X509Certificate[], java.lang.String);
   public void checkServerTrusted(java.security.cert.X509Certificate[], java.lang.String) throws java.security.cert.CertificateException;
   public void checkServerTrusted(java.security.cert.X509Certificate[], java.lang.String, java.lang.String) throws java.security.cert.CertificateException;
+}
+
+public class ly.count.android.sdk.ConfigAi {
+  public ly.count.android.sdk.ConfigAi();
+  public synchronized ly.count.android.sdk.ConfigAi setEnvironment(java.lang.String);
+  public synchronized ly.count.android.sdk.ConfigAi setModelPrice(java.lang.String, ly.count.android.sdk.ai.AiModelPrice);
+  public synchronized ly.count.android.sdk.ConfigAi setObservabilityLevel(int);
+  public synchronized ly.count.android.sdk.ConfigAi setParamValueLength(int);
+  public synchronized ly.count.android.sdk.ConfigAi setPromptCallback(ly.count.android.sdk.ai.AiPromptCallback);
+  public synchronized ly.count.android.sdk.ConfigAi setRunIdProvider(ly.count.android.sdk.ai.AiRunIdProvider);
+  public synchronized ly.count.android.sdk.ConfigAi setSource(java.lang.String);
+  public synchronized ly.count.android.sdk.ConfigAi setTags(java.util.List<java.lang.String>);
+  public synchronized ly.count.android.sdk.ConfigAi setTextPreviewLength(int);
 }
 
 public class ly.count.android.sdk.ConfigApm {
@@ -124,6 +144,7 @@ public class ly.count.android.sdk.Countly {
   public java.lang.String COUNTLY_SDK_NAME;
   public java.lang.String COUNTLY_SDK_VERSION_STRING;
   public ly.count.android.sdk.ModuleAPM$Apm apm();
+  public ly.count.android.sdk.ModuleAi$Ai ai();
   public ly.count.android.sdk.ModuleAttribution$Attribution attribution();
   public ly.count.android.sdk.ModuleConsent$Consent consent();
   public ly.count.android.sdk.ModuleContent$Content contents();
@@ -260,6 +281,7 @@ public class ly.count.android.sdk.CountlyConfig {
   protected ly.count.android.sdk.ViewIdProvider viewIdProvider;
   protected synchronized ly.count.android.sdk.CountlyConfig setCountlyStore(ly.count.android.sdk.CountlyStore);
   protected synchronized ly.count.android.sdk.CountlyConfig setDisableUpdateSessionRequests(boolean);
+  public final ly.count.android.sdk.ConfigAi ai;
   public final ly.count.android.sdk.ConfigApm apm;
   public final ly.count.android.sdk.ConfigContent content;
   public final ly.count.android.sdk.ConfigCrashes crashes;
@@ -532,6 +554,16 @@ public class ly.count.android.sdk.ModuleAPM$Apm {
   public void setAppIsLoaded();
   public void startNetworkRequest(java.lang.String, java.lang.String);
   public void startTrace(java.lang.String);
+}
+
+public class ly.count.android.sdk.ModuleAi extends ly.count.android.sdk.ModuleBase {
+}
+
+public class ly.count.android.sdk.ModuleAi$Ai {
+  public ly.count.android.sdk.AiInteractionTimer startInteraction(java.lang.String, java.lang.String);
+  public ly.count.android.sdk.ModuleAi$Ai(ly.count.android.sdk.ModuleAi);
+  public ly.count.android.sdk.ai.AiPromptInfo recordInteraction(ly.count.android.sdk.ai.AiInteraction);
+  public void recordToolCalls(ly.count.android.sdk.ai.AiToolRun);
 }
 
 public class ly.count.android.sdk.ModuleAttribution extends ly.count.android.sdk.ModuleBase {
@@ -966,6 +998,196 @@ public final class ly.count.android.sdk.WebViewDisplayOption extends java.lang.E
 
 public interface ly.count.android.sdk.WebViewPageLoadedListener {
   public abstract void onPageLoaded(boolean);
+}
+
+public class ly.count.android.sdk.ai.AiInteraction {
+  public java.lang.Double getLatencyMs();
+  public java.lang.Double getRunLatencyMs();
+  public java.lang.Double getTimeToFirstTokenMs();
+  public java.lang.Integer getGenerationIndex();
+  public java.lang.Integer getStepCount();
+  public java.lang.Long getEndedAt();
+  public java.lang.String getAgentName();
+  public java.lang.String getApiBaseUrl();
+  public java.lang.String getApiHostType();
+  public java.lang.String getError();
+  public java.lang.String getFinishReason();
+  public java.lang.String getModel();
+  public java.lang.String getModelRequested();
+  public java.lang.String getParentRunId();
+  public java.lang.String getParentSpanId();
+  public java.lang.String getProvider();
+  public java.lang.String getResponseId();
+  public java.lang.String getResponseModel();
+  public java.lang.String getRunId();
+  public java.lang.String getSpanId();
+  public java.lang.String getTextInput();
+  public java.lang.String getTextOutput();
+  public java.lang.String getTextReasoning();
+  public java.lang.String getThreadId();
+  public java.lang.String getTraceId();
+  public java.lang.String getWorkflowName();
+  public java.util.List<ly.count.android.sdk.ai.AiToolCall> getTools();
+  public java.util.Map<java.lang.String, ?> getProviderMetadata();
+  public ly.count.android.sdk.ai.AiInteraction setAgentName(java.lang.String);
+  public ly.count.android.sdk.ai.AiInteraction setApiBaseUrl(java.lang.String);
+  public ly.count.android.sdk.ai.AiInteraction setApiHostType(java.lang.String);
+  public ly.count.android.sdk.ai.AiInteraction setEndedAt(java.lang.Long);
+  public ly.count.android.sdk.ai.AiInteraction setError(java.lang.String);
+  public ly.count.android.sdk.ai.AiInteraction setFinishReason(java.lang.String);
+  public ly.count.android.sdk.ai.AiInteraction setGenerationIndex(java.lang.Integer);
+  public ly.count.android.sdk.ai.AiInteraction setLatencyMs(java.lang.Double);
+  public ly.count.android.sdk.ai.AiInteraction setModel(java.lang.String);
+  public ly.count.android.sdk.ai.AiInteraction setModelRequested(java.lang.String);
+  public ly.count.android.sdk.ai.AiInteraction setParentRunId(java.lang.String);
+  public ly.count.android.sdk.ai.AiInteraction setParentSpanId(java.lang.String);
+  public ly.count.android.sdk.ai.AiInteraction setProvider(java.lang.String);
+  public ly.count.android.sdk.ai.AiInteraction setProviderMetadata(java.util.Map<java.lang.String, ?>);
+  public ly.count.android.sdk.ai.AiInteraction setRequestConfig(ly.count.android.sdk.ai.AiRequestConfig);
+  public ly.count.android.sdk.ai.AiInteraction setResponseId(java.lang.String);
+  public ly.count.android.sdk.ai.AiInteraction setResponseModel(java.lang.String);
+  public ly.count.android.sdk.ai.AiInteraction setRunId(java.lang.String);
+  public ly.count.android.sdk.ai.AiInteraction setRunLatencyMs(java.lang.Double);
+  public ly.count.android.sdk.ai.AiInteraction setSpanId(java.lang.String);
+  public ly.count.android.sdk.ai.AiInteraction setStatus(ly.count.android.sdk.ai.AiStatus);
+  public ly.count.android.sdk.ai.AiInteraction setStepCount(java.lang.Integer);
+  public ly.count.android.sdk.ai.AiInteraction setTextInput(java.lang.String);
+  public ly.count.android.sdk.ai.AiInteraction setTextOutput(java.lang.String);
+  public ly.count.android.sdk.ai.AiInteraction setTextReasoning(java.lang.String);
+  public ly.count.android.sdk.ai.AiInteraction setThreadId(java.lang.String);
+  public ly.count.android.sdk.ai.AiInteraction setTimeToFirstTokenMs(java.lang.Double);
+  public ly.count.android.sdk.ai.AiInteraction setTools(java.util.List<ly.count.android.sdk.ai.AiToolCall>);
+  public ly.count.android.sdk.ai.AiInteraction setTraceId(java.lang.String);
+  public ly.count.android.sdk.ai.AiInteraction setUsage(ly.count.android.sdk.ai.AiUsage);
+  public ly.count.android.sdk.ai.AiInteraction setWorkflowName(java.lang.String);
+  public ly.count.android.sdk.ai.AiInteraction();
+  public ly.count.android.sdk.ai.AiRequestConfig getRequestConfig();
+  public ly.count.android.sdk.ai.AiStatus getStatus();
+  public ly.count.android.sdk.ai.AiUsage getUsage();
+}
+
+public class ly.count.android.sdk.ai.AiModelPrice {
+  public java.lang.Double getCacheReadPerMillion();
+  public java.lang.Double getCacheWritePerMillion();
+  public java.lang.Double getInputPerMillion();
+  public java.lang.Double getOutputPerMillion();
+  public java.lang.Double getReasoningPerMillion();
+  public ly.count.android.sdk.ai.AiModelPrice setCacheReadPerMillion(java.lang.Double);
+  public ly.count.android.sdk.ai.AiModelPrice setCacheWritePerMillion(java.lang.Double);
+  public ly.count.android.sdk.ai.AiModelPrice setInputPerMillion(java.lang.Double);
+  public ly.count.android.sdk.ai.AiModelPrice setOutputPerMillion(java.lang.Double);
+  public ly.count.android.sdk.ai.AiModelPrice setReasoningPerMillion(java.lang.Double);
+  public ly.count.android.sdk.ai.AiModelPrice();
+}
+
+public interface ly.count.android.sdk.ai.AiPromptCallback {
+  public abstract void onPrompt(ly.count.android.sdk.ai.AiPromptInfo);
+}
+
+public class ly.count.android.sdk.ai.AiPromptInfo {
+  public int getGenerationIndex();
+  public java.lang.String getEventId();
+  public java.lang.String getModel();
+  public java.lang.String getProvider();
+  public java.lang.String getRunId();
+  public java.lang.String getThreadId();
+  public ly.count.android.sdk.ai.AiPromptInfo(java.lang.String, java.lang.String, int, java.lang.String, java.lang.String, ly.count.android.sdk.ai.AiStatus, java.lang.String);
+  public ly.count.android.sdk.ai.AiStatus getStatus();
+}
+
+public class ly.count.android.sdk.ai.AiRequestConfig {
+  public java.lang.Boolean getStream();
+  public java.lang.Double getFrequencyPenalty();
+  public java.lang.Double getPresencePenalty();
+  public java.lang.Double getTemperature();
+  public java.lang.Double getTopP();
+  public java.lang.Integer getMaxTokens();
+  public ly.count.android.sdk.ai.AiRequestConfig setFrequencyPenalty(java.lang.Double);
+  public ly.count.android.sdk.ai.AiRequestConfig setMaxTokens(java.lang.Integer);
+  public ly.count.android.sdk.ai.AiRequestConfig setPresencePenalty(java.lang.Double);
+  public ly.count.android.sdk.ai.AiRequestConfig setStream(java.lang.Boolean);
+  public ly.count.android.sdk.ai.AiRequestConfig setTemperature(java.lang.Double);
+  public ly.count.android.sdk.ai.AiRequestConfig setTopP(java.lang.Double);
+  public ly.count.android.sdk.ai.AiRequestConfig();
+}
+
+public interface ly.count.android.sdk.ai.AiRunIdProvider {
+  public abstract java.lang.String getRunId();
+}
+
+public final class ly.count.android.sdk.ai.AiStatus extends java.lang.Enum<ly.count.android.sdk.ai.AiStatus> {
+  public java.lang.String getValue();
+  public static final ly.count.android.sdk.ai.AiStatus ERROR;
+  public static final ly.count.android.sdk.ai.AiStatus INCOMPLETE;
+  public static final ly.count.android.sdk.ai.AiStatus SUCCESS;
+  public static ly.count.android.sdk.ai.AiStatus valueOf(java.lang.String);
+  public static ly.count.android.sdk.ai.AiStatus[] values();
+}
+
+public class ly.count.android.sdk.ai.AiToolCall {
+  public java.lang.Double getLatencyMs();
+  public java.lang.Object getArguments();
+  public java.lang.String getCallId();
+  public java.lang.String getError();
+  public java.lang.String getName();
+  public ly.count.android.sdk.ai.AiStatus getStatus();
+  public ly.count.android.sdk.ai.AiToolCall setArgument(java.lang.Object);
+  public ly.count.android.sdk.ai.AiToolCall setArguments(java.util.Map<java.lang.String, ?>);
+  public ly.count.android.sdk.ai.AiToolCall setCallId(java.lang.String);
+  public ly.count.android.sdk.ai.AiToolCall setError(java.lang.String);
+  public ly.count.android.sdk.ai.AiToolCall setLatencyMs(java.lang.Double);
+  public ly.count.android.sdk.ai.AiToolCall setStatus(ly.count.android.sdk.ai.AiStatus);
+  public ly.count.android.sdk.ai.AiToolCall setType(ly.count.android.sdk.ai.AiToolType);
+  public ly.count.android.sdk.ai.AiToolCall(java.lang.String);
+  public ly.count.android.sdk.ai.AiToolType getType();
+}
+
+public class ly.count.android.sdk.ai.AiToolRun {
+  public java.lang.Long getEndedAt();
+  public java.lang.String getAgentName();
+  public java.lang.String getRunId();
+  public java.lang.String getThreadId();
+  public java.lang.String getTraceId();
+  public java.lang.String getWorkflowName();
+  public java.util.List<ly.count.android.sdk.ai.AiToolCall> getTools();
+  public ly.count.android.sdk.ai.AiToolRun setAgentName(java.lang.String);
+  public ly.count.android.sdk.ai.AiToolRun setEndedAt(java.lang.Long);
+  public ly.count.android.sdk.ai.AiToolRun setThreadId(java.lang.String);
+  public ly.count.android.sdk.ai.AiToolRun setTraceId(java.lang.String);
+  public ly.count.android.sdk.ai.AiToolRun setWorkflowName(java.lang.String);
+  public ly.count.android.sdk.ai.AiToolRun(java.lang.String, java.util.List<ly.count.android.sdk.ai.AiToolCall>);
+}
+
+public final class ly.count.android.sdk.ai.AiToolType extends java.lang.Enum<ly.count.android.sdk.ai.AiToolType> {
+  public java.lang.String getValue();
+  public static final ly.count.android.sdk.ai.AiToolType CODE_INTERPRETER;
+  public static final ly.count.android.sdk.ai.AiToolType FUNCTION_CALL;
+  public static final ly.count.android.sdk.ai.AiToolType MCP_TOOL_CALL;
+  public static final ly.count.android.sdk.ai.AiToolType RETRIEVAL;
+  public static ly.count.android.sdk.ai.AiToolType valueOf(java.lang.String);
+  public static ly.count.android.sdk.ai.AiToolType[] values();
+}
+
+public class ly.count.android.sdk.ai.AiUsage {
+  public java.lang.Integer getCacheRead();
+  public java.lang.Integer getCacheWrite();
+  public java.lang.Integer getInput();
+  public java.lang.Integer getInputAudio();
+  public java.lang.Integer getInputImage();
+  public java.lang.Integer getOutput();
+  public java.lang.Integer getOutputAudio();
+  public java.lang.Integer getOutputImage();
+  public java.lang.Integer getReasoning();
+  public ly.count.android.sdk.ai.AiUsage setCacheRead(java.lang.Integer);
+  public ly.count.android.sdk.ai.AiUsage setCacheWrite(java.lang.Integer);
+  public ly.count.android.sdk.ai.AiUsage setInput(java.lang.Integer);
+  public ly.count.android.sdk.ai.AiUsage setInputAudio(java.lang.Integer);
+  public ly.count.android.sdk.ai.AiUsage setInputImage(java.lang.Integer);
+  public ly.count.android.sdk.ai.AiUsage setOutput(java.lang.Integer);
+  public ly.count.android.sdk.ai.AiUsage setOutputAudio(java.lang.Integer);
+  public ly.count.android.sdk.ai.AiUsage setOutputImage(java.lang.Integer);
+  public ly.count.android.sdk.ai.AiUsage setReasoning(java.lang.Integer);
+  public ly.count.android.sdk.ai.AiUsage();
 }
 
 public class ly.count.android.sdk.messaging.CountlyConfigPush {

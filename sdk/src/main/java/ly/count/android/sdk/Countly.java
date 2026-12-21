@@ -54,7 +54,7 @@ import javax.net.ssl.SSLSocketFactory;
  */
 public class Countly {
 
-    private final String DEFAULT_COUNTLY_SDK_VERSION_STRING = "26.8.1";
+    final String DEFAULT_COUNTLY_SDK_VERSION_STRING = "26.8.1";
     /**
      * Used as request meta data on every request
      */
@@ -269,6 +269,7 @@ public class Countly {
     ModuleHealthCheck moduleHealthCheck = null;
     ModuleContent moduleContent = null;
     ModuleConnectionTest moduleConnectionTest = null;
+    ModuleAi moduleAi = null;
 
     //reference to countly store
     CountlyStore countlyStore;
@@ -1049,6 +1050,7 @@ public class Countly {
             moduleAttribution = new ModuleAttribution(this, config);
             moduleContent = new ModuleContent(this, config);
             moduleConnectionTest = new ModuleConnectionTest(this, config);
+            moduleAi = new ModuleAi(this, config);
 
             modules.clear();
             modules.add(moduleConfiguration);
@@ -1068,6 +1070,7 @@ public class Countly {
             modules.add(moduleAttribution);
             modules.add(moduleContent);
             modules.add(moduleConnectionTest);
+            modules.add(moduleAi);
 
             modules.add(moduleHealthCheck);//set this at the end to detect any health issues with other modules before sending the report
 
@@ -1686,6 +1689,7 @@ public class Countly {
         moduleHealthCheck = null;
         moduleContent = null;
         moduleConnectionTest = null;
+        moduleAi = null;
 
         // Reset configuration values that may have been changed during runtime
         loggingForcedOffForProduction = false;
@@ -2332,6 +2336,21 @@ public class Countly {
         }
 
         return moduleContent.contentInterface;
+    }
+
+    /**
+     * AI observability interface: records model calls and tool calls.
+     *
+     * @return the AI interface, or null before init
+     */
+    public ModuleAi.Ai ai() {
+        if (!isInitialized()) {
+            L.w("Countly.sharedInstance().init must be called before accessing ai");
+            L.trackLogCode("w101");
+            return null;
+        }
+
+        return moduleAi.aiInterface;
     }
 
     public static void applicationOnCreate() {

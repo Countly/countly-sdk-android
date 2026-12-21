@@ -1,0 +1,964 @@
+package ly.count.android.sdk;
+
+import androidx.test.ext.junit.runners.AndroidJUnit4;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Calendar;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import ly.count.android.sdk.ai.AiInteraction;
+import ly.count.android.sdk.ai.AiModelPrice;
+import ly.count.android.sdk.ai.AiPromptInfo;
+import ly.count.android.sdk.ai.AiRequestConfig;
+import ly.count.android.sdk.ai.AiStatus;
+import ly.count.android.sdk.ai.AiToolCall;
+import ly.count.android.sdk.ai.AiToolRun;
+import ly.count.android.sdk.ai.AiToolType;
+import ly.count.android.sdk.ai.AiUsage;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+import org.junit.After;
+import org.junit.Assert;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+
+/**
+ * AI observability: the four AI events a call records, field for field, and what makes the SDK leave a call or a value out.
+ * The events are read from the request the SDK builds from its event queue.
+ */
+@RunWith(AndroidJUnit4.class)
+public class ModuleAiTests {
+    private static final String INTERACTION = "[CLY]_llm_interaction";
+    private static final String TOOL_USED = "[CLY]_llm_tool_used";
+    private static final String PARAM = "[CLY]_llm_tool_usage_parameter";
+    private static final String FEEDBACK = "[CLY]_llm_interaction_feedback";
+    private static final List<String> AI_KEYS = Arrays.asList(INTERACTION, TOOL_USED, PARAM, FEEDBACK);
+    private static final List<String> ENVELOPE = Arrays.asList("event_id", "run_id", "schema_version", "sdk_version", "sdk_core_version", "sdk_adapter", "environment", "source", "thread_id", "tags");
+    private static final String MARKER = "\u2026";
+
+    private Countly countly;
+
+    @Before
+    public void setUp() {
+        TestUtils.getCountlyStore().clear();
+    }
+
+    @After
+    public void tearDown() {
+        if (countly != null) {
+            countly.halt();
+        }
+        TestUtils.getCountlyStore().clear();
+    }
+
+    /**
+     * A model call becomes one interaction event that carries the contract fields: the envelope, the normalized names, the
+     * split usage and the disjoint cost parts, and nothing that was not measured.
+     */
+    @Test
+    public void modelCall_becomesOneInteractionEventWithTheContractFields() throws JSONException {
+        CountlyConfig config = TestUtils.createBaseConfig();
+        config.ai.setSource("chat");
+        init(config);
+
+        AiPromptInfo info = countly.ai().recordInteraction(interaction());
+
+        List<JSONObject> events = aiEvents();
+        Assert.assertEquals(Collections.singletonList(INTERACTION), keys(events));
+        JSONObject event = events.get(0);
+        JSONObject segmentation = event.getJSONObject("segmentation");
+        Assert.assertNotNull(info);
+        Assert.assertEquals(segmentation.getString("run_id"), info.getRunId());
+        Assert.assertEquals(segmentation.getString("event_id"), info.getEventId());
+        Assert.assertNotEquals(UUID.fromString(info.getRunId()), UUID.fromString(info.getEventId()));
+        Assert.assertEquals(0, info.getGenerationIndex());
+        Assert.assertEquals("openai", info.getProvider());
+        Assert.assertEquals("gpt-4o-mini-2024-07-18", info.getModel());
+        Assert.assertEquals(AiStatus.SUCCESS, info.getStatus());
+        Assert.assertEquals("support-chat-91c2", info.getThreadId());
+
+        Map<String, Object> expected = TestUtils.map(
+            "event_id", info.getEventId(),
+            "run_id", info.getRunId(),
+            "schema_version", 2,
+            "sdk_version", TestUtils.SDK_VERSION,
+            "sdk_core_version", TestUtils.SDK_VERSION,
+            "sdk_adapter", "manual",
+            "environment", "production",
+            "source", "chat",
+            "thread_id", "support-chat-91c2",
+            "prompt_id", info.getEventId(),
+            "parent_event_key", INTERACTION,
+            "generation_index", 0,
+            "model", "gpt-4o-mini-2024-07-18",
+            "provider", "openai",
+            "api_host_type", "vendor_direct",
+            "api_host", "api.openai.com",
+            "status", "success",
+            "finish_reason", "tool_calls",
+            "usage_state", "reported",
+            "cost_priced", "priced",
+            "latency_total", 1840,
+            "run_latency_total", 1840,
+            "latency_ttft", 420,
+            "usage_input", 1200,
+            "usage_input_fresh", 176,
+            "usage_cache_read", 1024,
+            "usage_output", 310,
+            "usage_total", 1510,
+            "tools_requested", "search_orders",
+            "tool_request_count", 1);
+        expected.putAll(sampleCosts());
+        assertSegmentation(expected, segmentation);
+        Assert.assertEquals(1, event.getInt("count"));
+        Assert.assertFalse(event.has("peid"));
+        Assert.assertFalse(event.has("dur"));
+    }
+
+    /**
+     * Observability level 1 adds one tool event for each tool call, under the interaction.
+     */
+    @Test
+    public void level1_addsOneEventForEachToolCall() throws JSONException {
+        initWithLevel(1, null);
+        List<AiToolCall> tools = Arrays.asList(
+            new AiToolCall("search_orders").setCallId("call_7Qx2").setArguments(TestUtils.map("q", 1)).setStatus(AiStatus.SUCCESS).setLatencyMs(95.0),
+            new AiToolCall("refund").setType(AiToolType.MCP_TOOL_CALL),
+            new AiToolCall("search_orders").setCallId("call_8"));
+
+        AiPromptInfo info = countly.ai().recordInteraction(interaction().setTools(tools));
+
+        List<JSONObject> events = aiEvents();
+        Assert.assertEquals(Arrays.asList(INTERACTION, TOOL_USED, TOOL_USED, TOOL_USED), keys(events));
+        JSONObject parent = byKey(events, INTERACTION).get(0);
+        Assert.assertEquals("search_orders,refund", parent.getString("tools_requested"));
+        Assert.assertEquals(3, parent.getInt("tool_request_count"));
+        List<JSONObject> rows = byKey(events, TOOL_USED);
+        for (JSONObject row : rows) {
+            Assert.assertEquals(info.getRunId(), row.getString("run_id"));
+            Assert.assertEquals("support-chat-91c2", row.getString("thread_id"));
+            Assert.assertNotEquals(info.getEventId(), row.getString("event_id"));
+            Assert.assertNotNull(UUID.fromString(row.getString("event_id")));
+        }
+        assertSegmentation(TestUtils.map("prompt_id", info.getEventId(), "parent_event_key", INTERACTION, "tool_name", "search_orders", "call_id", "call_7Qx2", "type", "function_call", "status", "success", "latency", 95), withoutEnvelope(rows.get(0)));
+        assertSegmentation(TestUtils.map("prompt_id", info.getEventId(), "parent_event_key", INTERACTION, "tool_name", "refund", "type", "mcp_tool_call", "status", "unknown"), withoutEnvelope(rows.get(1)));
+        assertSegmentation(TestUtils.map("prompt_id", info.getEventId(), "parent_event_key", INTERACTION, "tool_name", "search_orders", "call_id", "call_8", "type", "function_call", "status", "unknown"), withoutEnvelope(rows.get(2)));
+    }
+
+    /**
+     * Observability level 2 adds one event for each argument value, and the text previews, each cut to its cap with the
+     * marker inside it.
+     */
+    @Test
+    public void level2_addsArgumentValuesAndTextPreviews() throws JSONException {
+        initWithLevel(2, config -> config.ai.setTextPreviewLength(12).setParamValueLength(8));
+        Map<String, Object> arguments = new LinkedHashMap<>();
+        arguments.put("customer_id", "C-1042");
+        arguments.put("filters", TestUtils.map("open", true));
+        List<AiToolCall> tools = Arrays.asList(new AiToolCall("search_orders").setCallId("c1").setArguments(arguments), new AiToolCall("lookup").setArgument("plain-input"));
+
+        AiPromptInfo info = countly.ai().recordInteraction(interaction().setTools(tools).setTextInput("Where is my order?").setTextOutput("It ships today.").setTextReasoning("Look it up"));
+
+        List<JSONObject> events = aiEvents();
+        Assert.assertEquals(Arrays.asList(INTERACTION, TOOL_USED, TOOL_USED, PARAM, PARAM, PARAM), keys(events));
+        JSONObject parent = byKey(events, INTERACTION).get(0);
+        assertSegmentation(TestUtils.map(
+            "text_input_preview", "Where is my" + MARKER,
+            "text_input_preview_state", "truncated",
+            "text_output_preview", "It ships to" + MARKER,
+            "text_output_preview_state", "truncated",
+            "text_reasoning_preview", "Look it up",
+            "text_reasoning_preview_state", "complete"), only(parent, "text_"));
+        List<JSONObject> params = byKey(events, PARAM);
+        assertSegmentation(TestUtils.map("prompt_id", info.getEventId(), "parent_event_key", INTERACTION, "tool_name", "search_orders", "call_id", "c1", "param_name", "customer_id", "param_value", "C-1042", "param_value_state", "complete"), withoutEnvelope(params.get(0)));
+        assertSegmentation(TestUtils.map("prompt_id", info.getEventId(), "parent_event_key", INTERACTION, "tool_name", "search_orders", "call_id", "c1", "param_name", "filters", "param_value", "{\"open\"" + MARKER, "param_value_state", "truncated", "param_value_length", 13), withoutEnvelope(params.get(1)));
+        assertSegmentation(TestUtils.map("prompt_id", info.getEventId(), "parent_event_key", INTERACTION, "tool_name", "lookup", "param_name", "input", "param_value", "plain-i" + MARKER, "param_value_state", "truncated", "param_value_length", 11), withoutEnvelope(params.get(2)));
+    }
+
+    /**
+     * Levels 0 and 1 send no prompt or answer text and no argument values.
+     */
+    @Test
+    public void levels0And1_sendNoText() throws JSONException {
+        for (int level = 0; level <= 1; level++) {
+            initWithLevel(level, null);
+            countly.ai().recordInteraction(interaction().setTextInput("secret prompt").setTextOutput("secret answer"));
+            List<JSONObject> events = aiEvents();
+            Assert.assertFalse(keys(events).contains(PARAM));
+            Assert.assertEquals(0, only(byKey(events, INTERACTION).get(0), "text_").length());
+            countly.halt();
+            TestUtils.getCountlyStore().clear();
+        }
+    }
+
+    /**
+     * A value nobody measured is left out, and the markers say why: no usage, no cost, no finish reason.
+     */
+    @Test
+    public void valuesNobodyMeasured_areLeftOutAndTheMarkersSayWhy() throws JSONException {
+        init(TestUtils.createBaseConfig());
+
+        AiPromptInfo info = countly.ai().recordInteraction(new AiInteraction().setModel("gpt-4o"));
+
+        assertSegmentation(TestUtils.map(
+            "prompt_id", info.getEventId(),
+            "parent_event_key", INTERACTION,
+            "generation_index", 0,
+            "model", "gpt-4o",
+            "provider", "openai",
+            "api_host_type", "unknown",
+            "status", "unknown",
+            "finish_reason", "not_reported",
+            "usage_state", "not_reported",
+            "cost_priced", "no_usage"), withoutEnvelope(byKey(aiEvents(), INTERACTION).get(0)));
+        Assert.assertNull(info.getStatus());
+    }
+
+    /**
+     * A model without a price sends no cost; a price of the developer fills it in, for its own model and over the table.
+     */
+    @Test
+    public void modelWithoutPrice_sendsNoCost_andADeveloperPriceFillsIt() throws JSONException {
+        CountlyConfig config = TestUtils.createBaseConfig();
+        config.ai.setModelPrice("acme-large", new AiModelPrice().setInputPerMillion(1.0).setOutputPerMillion(2.0));
+        config.ai.setModelPrice("gpt-4o", new AiModelPrice().setInputPerMillion(2.0));
+        init(config);
+
+        for (String model : new String[] { "acme-small", "acme-large-2", "gpt-4o-2024-11-20" }) {
+            countly.ai().recordInteraction(new AiInteraction().setModel(model).setUsage(new AiUsage().setInput(1000).setOutput(500)));
+        }
+
+        List<JSONObject> rows = byKey(aiEvents(), INTERACTION);
+        Assert.assertEquals("unknown", rows.get(0).getString("provider"));
+        Assert.assertEquals("unpriced_model", rows.get(0).getString("cost_priced"));
+        Assert.assertEquals("unknown", rows.get(1).getString("provider"));
+        Assert.assertEquals("priced", rows.get(1).getString("cost_priced"));
+        Assert.assertEquals("openai", rows.get(2).getString("provider"));
+        Assert.assertEquals("priced", rows.get(2).getString("cost_priced"));
+        Assert.assertEquals(0, costs(rows.get(0)).length());
+        Assert.assertEquals(1500, rows.get(0).getInt("usage_total"));
+        assertSegmentation(TestUtils.map("cost_input", 0.001, "cost_output", 0.001, "cost_total", 0.002), costs(rows.get(1)));
+        assertSegmentation(TestUtils.map("cost_input", 0.002, "cost_output", 0.005, "cost_total", 0.007), costs(rows.get(2)));
+    }
+
+    /**
+     * Provider IDs, finish reasons, endpoint kinds and request settings are normalized; a provider name that was reduced is
+     * kept in the provider metadata, and a metadata value that is not JSON is left out with a log code.
+     */
+    @Test
+    public void providerIdsReasonsHostsAndRequestSettings_areNormalized() throws JSONException {
+        init(TestUtils.createBaseConfig());
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        metadata.put("system_fingerprint", "fp_1");
+        metadata.put("bad", new Object());
+        int w206 = code("w206");
+
+        AiPromptInfo info = countly.ai().recordInteraction(new AiInteraction()
+            .setModel("llama-3.1-8b")
+            .setModelRequested("llama3")
+            .setProvider("Meta.Local")
+            .setApiHostType("local_infra")
+            .setStatus(AiStatus.INCOMPLETE)
+            .setFinishReason("pause_turn")
+            .setError("stream stopped")
+            .setLatencyMs(1200.0)
+            .setRunLatencyMs(5000.0)
+            .setGenerationIndex(2)
+            .setParentRunId("run-0")
+            .setAgentName("support-agent")
+            .setWorkflowName("refunds")
+            .setStepCount(3)
+            .setTraceId("t-1")
+            .setSpanId("s-1")
+            .setParentSpanId("p-1")
+            .setResponseId("resp-1")
+            .setResponseModel("llama-3.1-8b-q4")
+            .setRequestConfig(new AiRequestConfig().setTemperature(0.2).setTopP(0.9).setMaxTokens(256).setFrequencyPenalty(-0.5).setPresencePenalty(0.0).setStream(true))
+            .setProviderMetadata(metadata));
+
+        assertSegmentation(TestUtils.map(
+            "prompt_id", info.getEventId(),
+            "parent_event_key", INTERACTION,
+            "generation_index", 2,
+            "parent_prompt_id", "run-0",
+            "model", "llama-3.1-8b",
+            "provider", "meta",
+            "api_host_type", "local_infra",
+            "status", "incomplete",
+            "finish_reason", "other",
+            "finish_reason_raw", "pause_turn",
+            "usage_state", "not_reported",
+            "cost_priced", "no_usage",
+            "provider_metadata", TestUtils.map("system_fingerprint", "fp_1", "provider_id", "Meta.Local"),
+            "latency_total", 1200,
+            "run_latency_total", 5000,
+            "agent_name", "support-agent",
+            "workflow_name", "refunds",
+            "step_count", 3,
+            "trace_id", "t-1",
+            "span_id", "s-1",
+            "parent_span_id", "p-1",
+            "response_id", "resp-1",
+            "response_model", "llama-3.1-8b-q4",
+            "model_requested", "llama3",
+            "config_temperature", 0.2,
+            "config_top_p", 0.9,
+            "config_max_tokens", 256,
+            "config_frequency_penalty", -0.5,
+            "config_presence_penalty", 0,
+            "config_stream", true,
+            "error", "stream stopped"), withoutEnvelope(byKey(aiEvents(), INTERACTION).get(0)));
+        Assert.assertEquals(w206 + 1, code("w206"));
+    }
+
+    /**
+     * Token parts that add up to more than their total are cut to what is left, with a log code.
+     */
+    @Test
+    public void tokenPartsLargerThanTheirTotal_areCutWithAWarning() throws JSONException {
+        init(TestUtils.createBaseConfig());
+        int w700 = code("w700");
+
+        countly.ai().recordInteraction(new AiInteraction().setModel("gpt-4o").setUsage(new AiUsage().setInput(100).setOutput(10).setCacheRead(150)));
+
+        JSONObject segmentation = byKey(aiEvents(), INTERACTION).get(0);
+        Assert.assertEquals(100, segmentation.getInt("usage_cache_read"));
+        Assert.assertEquals(0, segmentation.getInt("usage_input_fresh"));
+        Assert.assertEquals(w700 + 1, code("w700"));
+    }
+
+    /**
+     * AI events need the events consent: without it nothing is recorded, with it the call is recorded.
+     */
+    @Test
+    public void aiEvents_needTheEventsConsent() throws JSONException {
+        init(TestUtils.createBaseConfig().setRequiresConsent(true).setConsentEnabled(new String[] { Countly.CountlyFeatureNames.views, Countly.CountlyFeatureNames.crashes }));
+
+        Assert.assertNull(countly.ai().recordInteraction(interaction()));
+        countly.ai().recordToolCalls(new AiToolRun("run-1", Collections.singletonList(new AiToolCall("fetch"))));
+        Assert.assertEquals(0, aiEvents().size());
+
+        countly.consent().giveConsent(new String[] { Countly.CountlyFeatureNames.events });
+        Assert.assertNotNull(countly.ai().recordInteraction(interaction()));
+        Assert.assertEquals(Collections.singletonList(INTERACTION), keys(aiEvents()));
+    }
+
+    /**
+     * AI events recorded through the AI interface are internal: the server's custom event switch and event filter do not drop
+     * them. A raw event with the same key stays a custom event and is dropped.
+     */
+    @Test
+    public void aiEvents_areInternal_serverSwitchesAndFiltersDoNotDropThem() throws JSONException {
+        CountlyConfig config = TestUtils.createBaseConfig()
+            .setSDKBehaviorSettings(new ServerConfigBuilder().defaults().customEventTracking(false).eventFilterList(new HashSet<>(Collections.singletonList(INTERACTION)), false).build())
+            .disableSDKBehaviorSettingsUpdates();
+        init(config);
+
+        countly.events().recordEvent("custom");
+        countly.events().recordEvent(INTERACTION);
+        countly.ai().recordInteraction(interaction());
+
+        Assert.assertEquals(Collections.singletonList(INTERACTION), keys(allEvents()));
+        Assert.assertEquals("manual", byKey(allEvents(), INTERACTION).get(0).getString("sdk_adapter"));
+    }
+
+    /**
+     * A raw event with an AI key keeps the custom event path: the value limit cuts it and it joins the chain of custom
+     * events.
+     */
+    @Test
+    public void rawEventWithAnAiKey_keepsTheCustomEventPath() throws JSONException {
+        init(TestUtils.createBaseConfig());
+        StringBuilder longValue = new StringBuilder();
+        for (int i = 0; i < 300; i++) {
+            longValue.append('a');
+        }
+
+        countly.events().recordEvent(INTERACTION, TestUtils.map("model", longValue.toString()));
+
+        JSONObject raw = allEvents().get(0);
+        Assert.assertEquals(INTERACTION, raw.getString("key"));
+        Assert.assertEquals(Countly.maxValueSizeDefault, raw.getJSONObject("segmentation").getString("model").length());
+        Assert.assertEquals("", raw.getString("peid"));
+    }
+
+    /**
+     * AI events do not move the chain of custom events: they carry no previous event ID and the next custom event points at
+     * the custom event before them.
+     */
+    @Test
+    public void aiEvents_doNotMoveTheChainOfCustomEvents() throws JSONException {
+        init(TestUtils.createBaseConfig());
+
+        countly.events().recordEvent("first");
+        countly.ai().recordInteraction(interaction());
+        countly.events().recordEvent("second");
+
+        List<JSONObject> events = allEvents();
+        Assert.assertEquals(3, events.size());
+        Assert.assertEquals(INTERACTION, events.get(1).getString("key"));
+        Assert.assertFalse(events.get(1).has("peid"));
+        Assert.assertEquals(events.get(0).getString("id"), events.get(2).getString("peid"));
+    }
+
+    /**
+     * The internal limits cut the strings the app gives, but not the SDK's own keys and values, not the previews (they have
+     * caps of their own) and not the number of fields.
+     */
+    @Test
+    public void limits_cutGivenTextButKeepOwnValuesPreviewsAndEveryField() throws JSONException {
+        CountlyConfig config = TestUtils.createBaseConfig();
+        config.ai.setObservabilityLevel(2);
+        config.sdkInternalLimits.setMaxValueSize(10).setMaxSegmentationValues(2).setMaxKeyLength(5);
+        init(config);
+        int w202 = code("w202");
+
+        countly.ai().recordInteraction(interaction()
+            .setTextInput(repeat('a', 250))
+            .setError(repeat('x', 50))
+            .setTools(Collections.singletonList(new AiToolCall("search_orders_by_customer").setArguments(TestUtils.map("query", repeat('y', 40))))));
+
+        List<JSONObject> events = aiEvents();
+        JSONObject parent = byKey(events, INTERACTION).get(0);
+        Assert.assertEquals("gpt-4o-min", parent.getString("model"));
+        Assert.assertEquals(repeat('x', 10), parent.getString("error"));
+        Assert.assertEquals("support-ch", parent.getString("thread_id"));
+        Assert.assertEquals("api.openai", parent.getString("api_host"));
+        assertSegmentation(sampleCosts(), costs(parent));
+        Assert.assertEquals(INTERACTION, parent.getString("parent_event_key"));
+        Assert.assertEquals(176, parent.getInt("usage_input_fresh"));
+        Assert.assertEquals("search_ord", parent.getString("tools_requested"));
+        Assert.assertEquals(repeat('a', 199) + MARKER, parent.getString("text_input_preview"));
+        Assert.assertNotNull(UUID.fromString(parent.getString("run_id")));
+        JSONObject param = byKey(events, PARAM).get(0);
+        Assert.assertEquals("query", param.getString("param_name"));
+        Assert.assertEquals(repeat('y', 40), param.getString("param_value"));
+        Assert.assertTrue(code("w202") - w202 >= 6);
+    }
+
+    /**
+     * Every event of one call gets the same time, and a valid end time of the app wins over the time of recording.
+     */
+    @Test
+    public void everyEventOfOneCall_getsTheSameTime_andEndedAtWins() throws JSONException {
+        initWithLevel(2, null);
+        long ended = System.currentTimeMillis() - 3_600_000L;
+        long before = System.currentTimeMillis();
+
+        countly.ai().recordInteraction(interaction().setEndedAt(ended));
+        countly.ai().recordInteraction(interaction());
+
+        List<JSONObject> events = aiEvents();
+        Assert.assertEquals(6, events.size());
+        Calendar calendar = Calendar.getInstance();
+        calendar.setTimeInMillis(ended);
+        for (JSONObject event : events.subList(0, 3)) {
+            Assert.assertEquals(ended, event.getLong("timestamp"));
+            Assert.assertEquals(calendar.get(Calendar.HOUR_OF_DAY), event.getInt("hour"));
+            Assert.assertEquals(calendar.get(Calendar.DAY_OF_WEEK) - 1, event.getInt("dow"));
+        }
+        long second = events.get(3).getLong("timestamp");
+        Assert.assertTrue(second >= before);
+        for (JSONObject event : events.subList(3, 6)) {
+            Assert.assertEquals(second, event.getLong("timestamp"));
+        }
+    }
+
+    /**
+     * The run ID provider names the run of a call without one, a failing or empty answer gives a generated ID, and the prompt
+     * callback gets the IDs of each recorded call even when it throws.
+     */
+    @Test
+    public void runIdProviderAndPromptCallback() throws JSONException {
+        final Iterator<Object> answers = Arrays.<Object>asList("turn-7", null, new RuntimeException("app bug")).iterator();
+        final List<AiPromptInfo> seen = new ArrayList<>();
+        CountlyConfig config = TestUtils.createBaseConfig();
+        config.ai.setRunIdProvider(() -> {
+            Object answer = answers.next();
+            if (answer instanceof RuntimeException) {
+                throw (RuntimeException) answer;
+            }
+            return (String) answer;
+        }).setPromptCallback(info -> {
+            seen.add(info);
+            throw new IllegalStateException("app bug");
+        });
+        init(config);
+
+        List<AiPromptInfo> infos = new ArrayList<>();
+        for (int i = 0; i < 3; i++) {
+            infos.add(countly.ai().recordInteraction(interaction()));
+        }
+        infos.add(countly.ai().recordInteraction(interaction().setRunId("given-run")));
+
+        Assert.assertEquals("turn-7", infos.get(0).getRunId());
+        Assert.assertNotNull(UUID.fromString(infos.get(1).getRunId()));
+        Assert.assertNotNull(UUID.fromString(infos.get(2).getRunId()));
+        Assert.assertEquals("given-run", infos.get(3).getRunId());
+        Assert.assertEquals(infos, seen);
+        List<String> runIds = new ArrayList<>();
+        for (JSONObject row : byKey(aiEvents(), INTERACTION)) {
+            runIds.add(row.getString("run_id"));
+        }
+        List<String> expected = new ArrayList<>();
+        for (AiPromptInfo info : infos) {
+            expected.add(info.getRunId());
+        }
+        Assert.assertEquals(expected, runIds);
+    }
+
+    /**
+     * The tool calls of a run without a model call point at the run; observability level 0 records none.
+     */
+    @Test
+    public void toolCallsOfARunWithoutAModelCall_pointAtTheRun() throws JSONException {
+        init(TestUtils.createBaseConfig());
+        countly.ai().recordToolCalls(new AiToolRun("run-9", Collections.singletonList(new AiToolCall("fetch"))));
+        Assert.assertEquals(0, aiEvents().size());
+        countly.halt();
+        TestUtils.getCountlyStore().clear();
+
+        initWithLevel(1, null);
+        countly.ai().recordToolCalls(new AiToolRun("run-9", Collections.singletonList(new AiToolCall("fetch").setStatus(AiStatus.ERROR).setError("timeout").setLatencyMs(30.0)))
+            .setAgentName("router").setWorkflowName("wf").setTraceId("tr"));
+
+        List<JSONObject> events = aiEvents();
+        Assert.assertEquals(Collections.singletonList(TOOL_USED), keys(events));
+        JSONObject row = events.get(0).getJSONObject("segmentation");
+        Assert.assertEquals("run-9", row.getString("run_id"));
+        assertSegmentation(TestUtils.map(
+            "prompt_id", "run-9",
+            "parent_event_key", "run",
+            "tool_name", "fetch",
+            "type", "function_call",
+            "status", "error",
+            "latency", 30,
+            "error", "timeout",
+            "agent_name", "router",
+            "workflow_name", "wf",
+            "trace_id", "tr"), withoutEnvelope(row));
+    }
+
+    /**
+     * The timer measures the latency and the time to first token, and fills in the model and provider it was started with.
+     */
+    @Test
+    public void timer_measuresLatencyAndTimeToFirstToken() throws JSONException {
+        init(TestUtils.createBaseConfig());
+
+        AiInteractionTimer timer = countly.ai().startInteraction("gemini-2.5-flash", "google");
+        timer.firstToken();
+        AiPromptInfo info = timer.end(new AiUsage().setInput(1000).setOutput(200), AiStatus.SUCCESS);
+
+        Assert.assertNotNull(info);
+        JSONObject row = byKey(aiEvents(), INTERACTION).get(0);
+        Assert.assertEquals("gemini-2.5-flash", row.getString("model"));
+        Assert.assertEquals("google", row.getString("provider"));
+        Assert.assertEquals("success", row.getString("status"));
+        Assert.assertEquals("priced", row.getString("cost_priced"));
+        long latency = row.getLong("latency_total");
+        long ttft = row.getLong("latency_ttft");
+        Assert.assertTrue(ttft >= 0 && ttft <= latency);
+        Assert.assertEquals(latency, row.getLong("run_latency_total"));
+    }
+
+    /**
+     * Values the app gives at the end win over the timer's, the rest comes from the timer; a timer ends once.
+     */
+    @Test
+    public void timer_endsOnce_andTheAppsValuesWin() throws JSONException {
+        init(TestUtils.createBaseConfig());
+        int w700 = code("w700");
+
+        AiInteractionTimer timer = countly.ai().startInteraction("m-1", "Acme.Cloud");
+        AiPromptInfo info = timer.end(new AiInteraction().setModel("gpt-4o").setFinishReason("stop").setThreadId("t-1").setLatencyMs(77.0));
+        AiPromptInfo again = timer.end(new AiUsage().setInput(1), AiStatus.SUCCESS);
+        AiPromptInfo failed = timer.fail("late");
+
+        Assert.assertNotNull(info);
+        Assert.assertNull(again);
+        Assert.assertNull(failed);
+        Assert.assertEquals(w700 + 2, code("w700"));
+        List<JSONObject> rows = byKey(aiEvents(), INTERACTION);
+        Assert.assertEquals(1, rows.size());
+        Assert.assertEquals("gpt-4o", rows.get(0).getString("model"));
+        Assert.assertEquals("acme", rows.get(0).getString("provider"));
+        Assert.assertEquals("stop", rows.get(0).getString("finish_reason"));
+        Assert.assertEquals("t-1", rows.get(0).getString("thread_id"));
+        Assert.assertEquals(77, rows.get(0).getInt("latency_total"));
+        Assert.assertFalse(rows.get(0).has("latency_ttft"));
+    }
+
+    /**
+     * A failed call records the error status and text, with the measured latency.
+     */
+    @Test
+    public void timer_fail_recordsTheErrorStatusAndText() throws JSONException {
+        init(TestUtils.createBaseConfig());
+
+        AiPromptInfo info = countly.ai().startInteraction("gpt-4o", null).fail("timeout");
+
+        Assert.assertEquals(AiStatus.ERROR, info.getStatus());
+        JSONObject row = byKey(aiEvents(), INTERACTION).get(0);
+        Assert.assertEquals("error", row.getString("status"));
+        Assert.assertEquals("timeout", row.getString("error"));
+        Assert.assertEquals("openai", row.getString("provider"));
+        Assert.assertTrue(row.getLong("latency_total") >= 0);
+    }
+
+    /**
+     * A timer of an SDK that was stopped since it started records nothing, also after the SDK was started again.
+     */
+    @Test
+    public void timer_afterHalt_recordsNothing() throws JSONException {
+        CountlyConfig config = TestUtils.createBaseConfig();
+        init(config);
+        AiInteractionTimer timer = countly.ai().startInteraction("gpt-4o", "openai");
+        countly.halt();
+        countly.init(config);
+
+        Assert.assertNull(timer.end(new AiUsage().setInput(1).setOutput(1), AiStatus.SUCCESS));
+        Assert.assertEquals(0, aiEvents().size());
+    }
+
+    /**
+     * Before init there is no AI interface.
+     */
+    @Test
+    public void beforeInit_thereIsNoAiInterface() {
+        Assert.assertNull(new Countly().ai());
+    }
+
+    /**
+     * Calls that miss what they need are ignored with one log code each.
+     */
+    @Test
+    public void invalidCalls_areIgnoredWithAWarning() throws JSONException {
+        init(TestUtils.createBaseConfig());
+        ModuleAi.Ai ai = countly.ai();
+        int w700 = code("w700");
+
+        Assert.assertNull(ai.recordInteraction(null));
+        ai.recordToolCalls(new AiToolRun("", Collections.singletonList(new AiToolCall("x"))));
+        ai.recordToolCalls(new AiToolRun("run-1", new ArrayList<>()));
+        ai.recordToolCalls(null);
+
+        Assert.assertEquals(0, aiEvents().size());
+        Assert.assertEquals(w700 + 4, code("w700"));
+    }
+
+    /**
+     * Invalid values are left out, each with a log code, and the rest of the call is recorded.
+     */
+    @Test
+    public void invalidValues_areLeftOutAndTheRestIsRecorded() throws JSONException {
+        init(TestUtils.createBaseConfig());
+        int w700 = code("w700");
+        int w750 = code("w750");
+
+        countly.ai().recordInteraction(new AiInteraction()
+            .setModel("  ")
+            .setUsage(new AiUsage().setInput(-1).setOutput(-5))
+            .setLatencyMs(-3.0)
+            .setTools(Arrays.asList(new AiToolCall("ok"), null, new AiToolCall(" ")))
+            .setGenerationIndex(-1)
+            .setApiHostType("cloud")
+            .setEndedAt(-5L));
+
+        JSONObject segmentation = byKey(aiEvents(), INTERACTION).get(0);
+        assertSegmentation(TestUtils.map(
+            "prompt_id", segmentation.getString("event_id"),
+            "parent_event_key", INTERACTION,
+            "generation_index", 0,
+            "model", "unknown",
+            "provider", "unknown",
+            "api_host_type", "unknown",
+            "status", "unknown",
+            "finish_reason", "not_reported",
+            "usage_state", "not_reported",
+            "cost_priced", "no_usage",
+            "tools_requested", "ok",
+            "tool_request_count", 1), withoutEnvelope(segmentation));
+        Assert.assertEquals(w700 + 2, code("w700"));
+        Assert.assertEquals(w750 + 5, code("w750"));
+    }
+
+    /**
+     * Values out of range are left out with one log code each: a request setting that is not finite, a tool without a type, a
+     * tool status a tool can not have, an argument that can not be written as JSON.
+     */
+    @Test
+    public void valuesOutOfRange_areLeftOutWithOneWarningEach() throws JSONException {
+        initWithLevel(2, null);
+        int w700 = code("w700");
+        int w750 = code("w750");
+        Map<String, Object> arguments = new LinkedHashMap<>();
+        arguments.put("bad", new Object());
+        arguments.put("good", 1);
+
+        countly.ai().recordInteraction(new AiInteraction()
+            .setModel("gpt-4o")
+            .setRequestConfig(new AiRequestConfig().setTemperature(Double.POSITIVE_INFINITY))
+            .setTools(Collections.singletonList(new AiToolCall("t").setType(null).setStatus(AiStatus.INCOMPLETE).setArguments(arguments))));
+
+        List<JSONObject> events = aiEvents();
+        Assert.assertEquals(0, only(byKey(events, INTERACTION).get(0), "config_").length());
+        JSONObject tool = byKey(events, TOOL_USED).get(0);
+        Assert.assertEquals("function_call", tool.getString("type"));
+        Assert.assertEquals("unknown", tool.getString("status"));
+        List<JSONObject> params = byKey(events, PARAM);
+        Assert.assertEquals(1, params.size());
+        Assert.assertEquals("good", params.get(0).getString("param_name"));
+        Assert.assertEquals("1", params.get(0).getString("param_value"));
+        Assert.assertEquals(w700 + 2, code("w700"));
+        Assert.assertEquals(w750 + 1, code("w750"));
+    }
+
+    /**
+     * Invalid options keep their defaults and are reported at init; changing the config after init changes nothing.
+     */
+    @Test
+    public void invalidOptions_keepTheirDefaultsAndWarnAtInit() {
+        CountlyConfig config = TestUtils.createBaseConfig();
+        config.ai.setObservabilityLevel(3).setObservabilityLevel(-1).setTextPreviewLength(0)
+            .setParamValueLength(9000).setEnvironment("").setTags(Arrays.asList("ok", "", null))
+            .setModelPrice("", new AiModelPrice().setInputPerMillion(1.0)).setModelPrice("m", new AiModelPrice())
+            .setModelPrice("m", new AiModelPrice().setInputPerMillion(-1.0)).setRunIdProvider(null).setPromptCallback(null);
+        init(config);
+        config.ai.setObservabilityLevel(2);
+
+        ModuleAi module = countly.moduleAi;
+        Assert.assertEquals(0, module.level);
+        Assert.assertEquals(200, module.previewLength);
+        Assert.assertEquals(8192, module.paramLength);
+        Assert.assertEquals("production", module.environment);
+        Assert.assertEquals(Collections.singletonList("ok"), module.tags);
+        Assert.assertEquals(0, module.prices.size());
+        Assert.assertEquals(11, code("w121"));
+    }
+
+    /**
+     * While the server turns tracking off nothing is recorded, with one log code for the call.
+     */
+    @Test
+    public void serverTrackingOff_recordsNothing() throws JSONException {
+        init(TestUtils.createBaseConfig().setSDKBehaviorSettings(new ServerConfigBuilder().defaults().tracking(false).build()).disableSDKBehaviorSettingsUpdates());
+        int w505 = code("w505");
+
+        Assert.assertNull(countly.ai().recordInteraction(interaction()));
+
+        Assert.assertEquals(0, TestUtils.getCountlyStore().getEventQueueSize());
+        Assert.assertEquals(w505 + 1, code("w505"));
+    }
+
+    /**
+     * Starts a new SDK instance with the config.
+     */
+    private void init(CountlyConfig config) {
+        countly = new Countly().init(config);
+    }
+
+    /**
+     * A change to a test config.
+     */
+    private interface ConfigStep {
+        /**
+         * Applies the change.
+         */
+        void apply(CountlyConfig config);
+    }
+
+    /**
+     * Starts a new SDK instance at the observability level, with an optional further change of the config.
+     */
+    private void initWithLevel(int level, ConfigStep more) {
+        CountlyConfig config = TestUtils.createBaseConfig();
+        config.ai.setObservabilityLevel(level);
+        if (more != null) {
+            more.apply(config);
+        }
+        init(config);
+    }
+
+    /**
+     * The model call most tests record: one tool call with one argument, cache reads, a thread.
+     */
+    private static AiInteraction interaction() {
+        return new AiInteraction()
+            .setModel("gpt-4o-mini-2024-07-18")
+            .setProvider("openai")
+            .setApiBaseUrl("https://api.openai.com/v1")
+            .setStatus(AiStatus.SUCCESS)
+            .setFinishReason("tool_calls")
+            .setUsage(new AiUsage().setInput(1200).setOutput(310).setCacheRead(1024))
+            .setLatencyMs(1840.0)
+            .setTimeToFirstTokenMs(420.0)
+            .setThreadId("support-chat-91c2")
+            .setTools(Collections.singletonList(new AiToolCall("search_orders").setCallId("call_7Qx2").setArguments(TestUtils.map("customer_id", "C-1042"))));
+    }
+
+    /**
+     * The cost parts of the sample call.
+     */
+    private static Map<String, Object> sampleCosts() {
+        return TestUtils.map("cost_input", 0.0000264, "cost_cache_read", 0.0000768, "cost_output", 0.000186, "cost_total", 0.0002892, "cost_cache_saved", 0.0000768);
+    }
+
+    /**
+     * A text of count times the character.
+     */
+    private static String repeat(char c, int count) {
+        StringBuilder builder = new StringBuilder();
+        for (int i = 0; i < count; i++) {
+            builder.append(c);
+        }
+        return builder.toString();
+    }
+
+    /**
+     * How often the health check counted the log code so far.
+     */
+    private int code(String code) {
+        HealthCheckCounter counter = countly.moduleHealthCheck.hCounter;
+        synchronized (counter) {
+            Integer count = counter.logCodes.get(code);
+            return count == null ? 0 : count;
+        }
+    }
+
+    /**
+     * Moves the event queue into a request, the way the SDK sends it, and returns every event of every queued request.
+     */
+    private List<JSONObject> allEvents() throws JSONException {
+        countly.moduleRequestQueue.sendEventsIfNeeded(true);
+        List<JSONObject> events = new ArrayList<>();
+        for (Map<String, String> request : TestUtils.getCurrentRQ()) {
+            if (request.containsKey("events")) {
+                JSONArray array = new JSONArray(request.get("events"));
+                for (int i = 0; i < array.length(); i++) {
+                    events.add(array.getJSONObject(i));
+                }
+            }
+        }
+        return events;
+    }
+
+    /**
+     * The AI events of every queued request, after moving the event queue into a request.
+     */
+    private List<JSONObject> aiEvents() throws JSONException {
+        List<JSONObject> events = new ArrayList<>();
+        for (JSONObject event : allEvents()) {
+            if (AI_KEYS.contains(event.getString("key"))) {
+                events.add(event);
+            }
+        }
+        return events;
+    }
+
+    /**
+     * The keys of the events, in their order.
+     */
+    private static List<String> keys(List<JSONObject> events) throws JSONException {
+        List<String> keys = new ArrayList<>();
+        for (JSONObject event : events) {
+            keys.add(event.getString("key"));
+        }
+        return keys;
+    }
+
+    /**
+     * The segmentation of each event with the key.
+     */
+    private static List<JSONObject> byKey(List<JSONObject> events, String key) throws JSONException {
+        List<JSONObject> found = new ArrayList<>();
+        for (JSONObject event : events) {
+            if (key.equals(event.getString("key"))) {
+                found.add(event.getJSONObject("segmentation"));
+            }
+        }
+        return found;
+    }
+
+    /**
+     * The segmentation without the fields every AI event carries.
+     */
+    private static JSONObject withoutEnvelope(JSONObject segmentation) throws JSONException {
+        JSONObject copy = new JSONObject();
+        Iterator<String> names = segmentation.keys();
+        while (names.hasNext()) {
+            String name = names.next();
+            if (!ENVELOPE.contains(name)) {
+                copy.put(name, segmentation.get(name));
+            }
+        }
+        return copy;
+    }
+
+    /**
+     * The fields of the segmentation whose name starts with the prefix.
+     */
+    private static JSONObject only(JSONObject segmentation, String prefix) throws JSONException {
+        JSONObject copy = new JSONObject();
+        Iterator<String> names = segmentation.keys();
+        while (names.hasNext()) {
+            String name = names.next();
+            if (name.startsWith(prefix)) {
+                copy.put(name, segmentation.get(name));
+            }
+        }
+        return copy;
+    }
+
+    /**
+     * The cost parts of an interaction, without the cost marker.
+     */
+    private static JSONObject costs(JSONObject segmentation) throws JSONException {
+        JSONObject copy = only(segmentation, "cost_");
+        copy.remove("cost_priced");
+        return copy;
+    }
+
+    /**
+     * Asserts that the segmentation holds exactly the expected keys and values; numbers are compared as numbers.
+     */
+    private static void assertSegmentation(Map<String, Object> expected, JSONObject actual) throws JSONException {
+        List<String> actualKeys = new ArrayList<>();
+        Iterator<String> names = actual.keys();
+        while (names.hasNext()) {
+            actualKeys.add(names.next());
+        }
+        List<String> expectedKeys = new ArrayList<>(expected.keySet());
+        Collections.sort(actualKeys);
+        Collections.sort(expectedKeys);
+        Assert.assertEquals("keys of " + actual, expectedKeys, actualKeys);
+        for (Map.Entry<String, Object> entry : expected.entrySet()) {
+            assertValue(entry.getKey(), entry.getValue(), actual.get(entry.getKey()));
+        }
+    }
+
+    /**
+     * Asserts one value; numbers are compared as numbers, maps as JSON objects.
+     */
+    private static void assertValue(String key, Object expected, Object actual) throws JSONException {
+        if (expected instanceof Number) {
+            Assert.assertTrue(key + " is not a number: " + actual, actual instanceof Number);
+            double want = ((Number) expected).doubleValue();
+            Assert.assertEquals(key, want, ((Number) actual).doubleValue(), Math.abs(want) * 1e-9);
+        } else if (expected instanceof Map) {
+            Assert.assertTrue(key + " is not an object: " + actual, actual instanceof JSONObject);
+            @SuppressWarnings("unchecked") Map<String, Object> map = (Map<String, Object>) expected;
+            assertSegmentation(new HashMap<>(map), (JSONObject) actual);
+        } else {
+            Assert.assertEquals(key, expected, actual);
+        }
+    }
+}

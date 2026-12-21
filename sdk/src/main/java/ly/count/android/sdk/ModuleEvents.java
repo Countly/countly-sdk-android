@@ -367,6 +367,34 @@ public class ModuleEvents extends ModuleBase implements EventProvider {
         }
     }
 
+    /**
+     * Records an event of the AI module ({@link ModuleAi}). It is an internal event: the AI module has checked the "events"
+     * consent and the tracking switch, and applied its own caps, so the custom event switch, the event and segmentation
+     * filters and the internal limits do not apply, and it does not move the chain of previous event IDs. Recording it
+     * through the key-based branches of {@link #recordEventInternal} would also change the raw events an app records with
+     * these keys.
+     *
+     * @param key one of the AI event keys
+     * @param segmentation the segmentation of the event, used as it is
+     * @param instant the time of the event, which every event of one AI call shares
+     */
+    void recordAiEventInternal(@NonNull final String key, @NonNull final Map<String, Object> segmentation, @NonNull final UtilsTime.Instant instant) {
+        L.d("[ModuleEvents] recordAiEventInternal, key:[" + key + "] segmentation entries:[" + segmentation.size() + "]");
+
+        ModuleUserProfile userProfileModule = _cly.moduleUserProfile;
+        if (userProfileModule != null) {
+            userProfileModule.saveInternal();
+        }
+
+        if (visibilityTracking) {
+            segmentation.put(VISIBILITY_KEY, "true".equals(deviceInfo.isInBackground()) ? 0 : 1);
+        }
+
+        eventQueueProvider.recordEventToEventQueue(key, segmentation, 1, 0, 0, instant.timestampMs, instant.hour, instant.dow, safeEventIDGenerator.GenerateValue(), null, viewIdProvider.getCurrentViewId(), null);
+        sendEventsIfNeededWhenPossible(false);
+        notifyContentTrigger(ContentTriggers.Trigger.event(key, false));
+    }
+
     boolean startEventInternal(final String key) {
         if (key == null || key.length() == 0) {
             L.w("[ModuleEvents] Can't start event with a null or empty key");

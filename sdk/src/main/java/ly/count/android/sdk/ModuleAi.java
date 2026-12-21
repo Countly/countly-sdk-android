@@ -1,0 +1,769 @@
+package ly.count.android.sdk;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import ly.count.android.sdk.ai.AiInteraction;
+import ly.count.android.sdk.ai.AiModelPrice;
+import ly.count.android.sdk.ai.AiPromptCallback;
+import ly.count.android.sdk.ai.AiPromptInfo;
+import ly.count.android.sdk.ai.AiRequestConfig;
+import ly.count.android.sdk.ai.AiRunIdProvider;
+import ly.count.android.sdk.ai.AiStatus;
+import ly.count.android.sdk.ai.AiToolCall;
+import ly.count.android.sdk.ai.AiToolRun;
+import ly.count.android.sdk.ai.AiToolType;
+import ly.count.android.sdk.ai.AiUsage;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+/**
+ * AI observability: records model calls and tool calls as the AI events the server's AI analytics reads. The events are internal events under the "events" consent; developer strings follow the internal value limit,
+ * while previews and tool argument values have caps of their own.
+ */
+public class ModuleAi extends ModuleBase {
+    static final String EVENT_KEY_PREFIX = "[CLY]_llm_";
+    static final String INTERACTION = "[CLY]_llm_interaction";
+    static final String TOOL_USED = "[CLY]_llm_tool_used";
+    static final String TOOL_PARAMETER = "[CLY]_llm_tool_usage_parameter";
+    static final int SCHEMA_VERSION = 2;
+    static final String MANUAL = "manual";
+    static final String RUN = "run";
+    private static final String TAG = "[ModuleAi] ";
+    private static final String[] HOST_TYPES = { "vendor_direct", "azure_openai", "gateway", "local_infra", UtilsAi.UNKNOWN };
+
+    final Ai aiInterface;
+    final int level;
+    final int previewLength;
+    final int paramLength;
+    final @NonNull String environment;
+    final @NonNull String source;
+    final @NonNull List<String> tags;
+    final @NonNull Map<String, AiModelPrice> prices;
+    final @Nullable AiRunIdProvider runIdProvider;
+    final @Nullable AiPromptCallback promptCallback;
+
+    ModuleAi(@NonNull Countly cly, @NonNull CountlyConfig config) {
+        super(cly, config);
+        L.v(TAG + "Initialising");
+
+        ConfigAi options = config.ai;
+        synchronized (options) {
+            level = options.observabilityLevel;
+            previewLength = options.textPreviewLength;
+            paramLength = options.paramValueLength;
+            environment = options.environment;
+            source = options.source;
+            tags = Collections.unmodifiableList(new ArrayList<>(options.tags));
+            prices = Collections.unmodifiableMap(new HashMap<>(options.modelPrices));
+            runIdProvider = options.runIdProvider;
+            promptCallback = options.promptCallback;
+            for (String warning : options.warnings) {
+                L.w("[ConfigAi] " + warning);
+                healthTracker.recordLogCode("w121");
+            }
+        }
+
+        aiInterface = new Ai();
+    }
+
+    /**
+     * Nothing to stop: the module keeps no state between calls.
+     */
+    @Override
+    void halt() {
+    }
+
+    /**
+     * What every event of one call shares.
+     */
+    private static final class Call {
+        final @NonNull String method;
+        final @NonNull UtilsTime.Instant instant;
+        final @NonNull String runId;
+        final @Nullable String threadId;
+
+        /**
+         * @param method the public method, for the log
+         * @param instant the time of every event of the call
+         * @param runId the run of the call
+         * @param threadId the conversation of the call, or null
+         */
+        Call(@NonNull String method, @NonNull UtilsTime.Instant instant, @NonNull String runId, @Nullable String threadId) {
+            this.method = method;
+            this.instant = instant;
+            this.runId = runId;
+            this.threadId = threadId;
+        }
+    }
+
+    /**
+     * What a timer measured and was started with, used for each value the app's interaction leaves unset.
+     */
+    static final class TimerValues {
+        final @Nullable String model;
+        final @Nullable String provider;
+        final @NonNull Double latencyMs;
+        final @Nullable Double timeToFirstTokenMs;
+
+        /**
+         * @param model the model the timer was started with
+         * @param provider the provider the timer was started with
+         * @param latencyMs the measured latency
+         * @param timeToFirstTokenMs the measured time to first token, or null when no first token was marked
+         */
+        TimerValues(@Nullable String model, @Nullable String provider, @NonNull Double latencyMs, @Nullable Double timeToFirstTokenMs) {
+            this.model = model;
+            this.provider = provider;
+            this.latencyMs = latencyMs;
+            this.timeToFirstTokenMs = timeToFirstTokenMs;
+        }
+    }
+
+    /**
+     * Records one model call and the tool events its level allows.
+     *
+     * @param interaction the call
+     * @param method the public method, for the log
+     * @param timer what a timer measured, or null for a call the app recorded itself
+     * @return the IDs of the recorded call, or null when nothing was recorded
+     */
+    @Nullable AiPromptInfo recordInteractionInternal(@Nullable AiInteraction interaction, @NonNull String method, @Nullable TimerValues timer) {
+        if (interaction == null) {
+            warn(method, "the interaction is missing, the call is ignored", "w700");
+            return null;
+        }
+        if (!mayRecord(method)) {
+            return null;
+        }
+        String runId = text(interaction.getRunId(), method);
+        if (runId == null) {
+            runId = providedRunId(method);
+        }
+        if (runId == null) {
+            runId = newId();
+        }
+        Call call = new Call(method, instant(interaction.getEndedAt(), method), runId, text(interaction.getThreadId(), method));
+        List<AiToolCall> tools = validTools(interaction.getTools(), method);
+        Map<String, Object> fields = interactionFields(interaction, call, tools, timer);
+        if (!emit(INTERACTION, fields, call)) {
+            return null;
+        }
+        String eventId = (String) fields.get("event_id");
+        toolEvents(tools, call, eventId, INTERACTION, context(interaction.getAgentName(), interaction.getWorkflowName(), interaction.getTraceId(), method));
+        return new AiPromptInfo(runId, eventId, (Integer) fields.get("generation_index"), (String) fields.get("provider"), (String) fields.get("model"), interaction.getStatus(), call.threadId);
+    }
+
+    /**
+     * Records the tool calls of a run that called no model, with the run as their parent.
+     *
+     * @param run the run
+     * @param method the public method, for the log
+     */
+    void recordToolCallsInternal(@Nullable AiToolRun run, @NonNull String method) {
+        if (run == null) {
+            warn(method, "the run is missing, the call is ignored", "w700");
+            return;
+        }
+        String runId = text(run.getRunId(), method);
+        List<AiToolCall> tools = validTools(run.getTools(), method);
+        if (runId == null || tools.isEmpty()) {
+            warn(method, "a run ID and at least one tool are required, the call is ignored", "w700");
+            return;
+        }
+        if (level < 1) {
+            L.d(TAG + method + ", observability level 0 records no tool events");
+            return;
+        }
+        if (!mayRecord(method)) {
+            return;
+        }
+        Call call = new Call(method, instant(run.getEndedAt(), method), runId, text(run.getThreadId(), method));
+        toolEvents(tools, call, runId, RUN, context(run.getAgentName(), run.getWorkflowName(), run.getTraceId(), method));
+    }
+
+    /**
+     * Calls the prompt callback of the config, if any, with the IDs of a recorded call. The app's exception is logged.
+     *
+     * @param info the IDs of the recorded call, or null when nothing was recorded
+     */
+    void notifyPrompt(@Nullable AiPromptInfo info) {
+        if (info == null || promptCallback == null) {
+            return;
+        }
+        try {
+            promptCallback.onPrompt(info);
+        } catch (Exception e) {
+            L.w(TAG + "the prompt callback threw, [" + e + "]");
+        }
+    }
+
+    /**
+     * @param method the public method, for the log
+     * @return true while this module belongs to a running SDK, the events consent is given and the server allows tracking
+     */
+    boolean mayRecord(@NonNull String method) {
+        if (!isLive()) {
+            L.w("[Ai] " + method + ", the SDK is not initialized, the call is ignored");
+            L.trackLogCode("w101");
+            return false;
+        }
+        if (!consentProvider.getConsent(Countly.CountlyFeatureNames.events)) {
+            L.v(TAG + method + ", the consent for events is not given, nothing is recorded");
+            return false;
+        }
+        if (!configProvider.getTrackingEnabled()) {
+            warn(method, "tracking is turned off by the server, nothing is recorded", "w505");
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * @return true while this module is the AI module of an initialized SDK
+     */
+    boolean isLive() {
+        return _cly.isInitialized() && _cly.moduleAi == this;
+    }
+
+    /**
+     * @return the fields of the interaction event of a call
+     */
+    private @NonNull Map<String, Object> interactionFields(@NonNull AiInteraction it, @NonNull Call call, @NonNull List<AiToolCall> tools, @Nullable TimerValues timer) {
+        String method = call.method;
+        Map<String, Object> fields = envelope(call);
+        fields.put("prompt_id", fields.get("event_id"));
+        fields.put("parent_event_key", INTERACTION);
+        fields.put("generation_index", index(it.getGenerationIndex(), method));
+        put(fields, "parent_prompt_id", text(it.getParentRunId(), method));
+        String model = rawText(it.getModel() != null || timer == null ? it.getModel() : timer.model);
+        String givenProvider = rawText(it.getProvider() != null || timer == null ? it.getProvider() : timer.provider);
+        String provider = UtilsAi.normalizeProvider(givenProvider);
+        if (provider == null) {
+            provider = UtilsAi.providerFromModel(model);
+        }
+        if (provider == null) {
+            provider = UtilsAi.UNKNOWN;
+        }
+        fields.put("model", model != null ? cut(model, method) : UtilsAi.UNKNOWN);
+        fields.put("provider", cut(provider, method));
+        String[] host = UtilsAi.classifyApiHost(it.getApiBaseUrl());
+        String hostType = host[0];
+        if (it.getApiHostType() != null) {
+            if (isHostType(it.getApiHostType())) {
+                hostType = it.getApiHostType();
+            } else {
+                warn(method, "apiHostType is not a known kind of endpoint, it is ignored", "w700");
+            }
+        }
+        fields.put("api_host_type", hostType);
+        fields.put("status", it.getStatus() != null ? it.getStatus().getValue() : UtilsAi.UNKNOWN);
+        String[] finishReason = UtilsAi.normalizeFinishReason(it.getFinishReason());
+        fields.put("finish_reason", finishReason[0]);
+        UtilsAi.UsageSplit usage = UtilsAi.splitUsage(validUsage(it.getUsage(), method));
+        if (usage.clamped) {
+            warn(method, "the token parts add up to more than their total and were cut", "w700");
+        }
+        fields.put("usage_state", usage.reported ? "reported" : UtilsAi.NOT_REPORTED);
+        UtilsAiCost.CostResult cost = UtilsAiCost.calculateCost(model, usage, prices);
+        fields.put("cost_priced", cost.priced);
+        JSONObject metadata = metadata(it.getProviderMetadata(), method);
+        if (givenProvider != null && !givenProvider.equals(provider)) {
+            putJson(metadata, "provider_id", cut(givenProvider, method));
+        }
+        if (metadata.length() > 0) {
+            fields.put("provider_metadata", metadata);
+        }
+        put(fields, "api_host", host[1] != null ? cut(host[1], method) : null);
+        Double latency = number(it.getLatencyMs() != null || timer == null ? it.getLatencyMs() : timer.latencyMs, "latencyMs", method);
+        Double runLatency = number(it.getRunLatencyMs(), "runLatencyMs", method);
+        put(fields, "latency_total", latency);
+        put(fields, "run_latency_total", runLatency != null ? runLatency : latency);
+        fields.putAll(usage.asFields());
+        fields.putAll(cost.fields());
+        fields.putAll(context(it.getAgentName(), it.getWorkflowName(), it.getTraceId(), method));
+        Integer stepCount = it.getStepCount();
+        if (stepCount != null && stepCount < 0) {
+            warn(method, "stepCount must be a number of at least 0, it is ignored", "w750");
+        } else if (stepCount != null && stepCount > 0) {
+            fields.put("step_count", stepCount);
+        }
+        put(fields, "span_id", text(it.getSpanId(), method));
+        put(fields, "parent_span_id", text(it.getParentSpanId(), method));
+        put(fields, "response_id", text(it.getResponseId(), method));
+        put(fields, "response_model", text(it.getResponseModel(), method));
+        String requested = rawText(it.getModelRequested());
+        if (requested != null && !requested.equals(model)) {
+            fields.put("model_requested", cut(requested, method));
+        }
+        if (finishReason[1] != null) {
+            fields.put("finish_reason_raw", cut(finishReason[1], method));
+        }
+        put(fields, "latency_ttft", number(it.getTimeToFirstTokenMs() != null || timer == null ? it.getTimeToFirstTokenMs() : timer.timeToFirstTokenMs, "timeToFirstTokenMs", method));
+        fields.putAll(requestFields(it.getRequestConfig(), method));
+        put(fields, "error", text(it.getError(), method));
+        if (!tools.isEmpty()) {
+            Set<String> names = new LinkedHashSet<>();
+            for (AiToolCall tool : tools) {
+                names.add(cut(tool.getName(), method));
+            }
+            fields.put("tools_requested", UtilsAi.joinNames(names));
+            fields.put("tool_request_count", tools.size());
+        }
+        if (level >= 2) {
+            preview(fields, "text_input_preview", it.getTextInput());
+            preview(fields, "text_output_preview", it.getTextOutput());
+            preview(fields, "text_reasoning_preview", it.getTextReasoning());
+        }
+        return fields;
+    }
+
+    /**
+     * Records one tool event for each tool call from observability level 1, and one event for each argument at level 2.
+     */
+    private void toolEvents(@NonNull List<AiToolCall> tools, @NonNull Call call, @NonNull String parentId, @NonNull String parentKey, @NonNull Map<String, Object> context) {
+        if (level < 1 || tools.isEmpty()) {
+            return;
+        }
+        String method = call.method;
+        for (AiToolCall tool : tools) {
+            Map<String, Object> fields = child(call, parentId, parentKey, tool, context);
+            if (tool.getType() == null) {
+                warn(method, "the tool type is missing, function_call is used", "w700");
+            }
+            fields.put("type", tool.getType() != null ? tool.getType().getValue() : AiToolType.FUNCTION_CALL.getValue());
+            String status = null;
+            if (tool.getStatus() == AiStatus.SUCCESS || tool.getStatus() == AiStatus.ERROR) {
+                status = tool.getStatus().getValue();
+            } else if (tool.getStatus() != null) {
+                warn(method, "the tool status must be SUCCESS or ERROR, unknown is used", "w700");
+            }
+            fields.put("status", status != null ? status : UtilsAi.UNKNOWN);
+            put(fields, "latency", number(tool.getLatencyMs(), "latencyMs", method));
+            put(fields, "error", text(tool.getError(), method));
+            emit(TOOL_USED, fields, call);
+        }
+        if (level < 2) {
+            return;
+        }
+        for (AiToolCall tool : tools) {
+            Object arguments = tool.getArguments();
+            if (arguments == null || "".equals(arguments)) {
+                continue;
+            }
+            Map<?, ?> items = arguments instanceof Map ? (Map<?, ?>) arguments : Collections.singletonMap("input", arguments);
+            for (Map.Entry<?, ?> item : items.entrySet()) {
+                String text = UtilsAi.paramText(item.getValue());
+                if (text == null) {
+                    L.d(TAG + method + ", an argument value can not be written as JSON and is left out");
+                    continue;
+                }
+                UtilsAi.CutText value = UtilsAi.cutText(text, paramLength);
+                Map<String, Object> fields = child(call, parentId, parentKey, tool, context);
+                fields.put("param_name", cut(String.valueOf(item.getKey()), method));
+                fields.put("param_value", value.text);
+                fields.put("param_value_state", value.truncated ? "truncated" : "complete");
+                if (value.truncated) {
+                    fields.put("param_value_length", UtilsAi.length(text));
+                }
+                emit(TOOL_PARAMETER, fields, call);
+            }
+        }
+    }
+
+    /**
+     * @return the fields every tool and argument event of a tool call shares
+     */
+    private @NonNull Map<String, Object> child(@NonNull Call call, @NonNull String parentId, @NonNull String parentKey, @NonNull AiToolCall tool, @NonNull Map<String, Object> context) {
+        Map<String, Object> fields = envelope(call);
+        fields.put("prompt_id", parentId);
+        fields.put("parent_event_key", parentKey);
+        fields.put("tool_name", cut(tool.getName(), call.method));
+        put(fields, "call_id", text(tool.getCallId(), call.method));
+        fields.putAll(context);
+        return fields;
+    }
+
+    /**
+     * @return the fields every AI event carries, with a new event ID
+     */
+    private @NonNull Map<String, Object> envelope(@NonNull Call call) {
+        Map<String, Object> fields = new HashMap<>();
+        fields.put("event_id", newId());
+        fields.put("run_id", call.runId);
+        fields.put("schema_version", SCHEMA_VERSION);
+        fields.put("sdk_version", _cly.COUNTLY_SDK_VERSION_STRING);
+        fields.put("sdk_core_version", _cly.DEFAULT_COUNTLY_SDK_VERSION_STRING);
+        fields.put("sdk_adapter", MANUAL);
+        fields.put("environment", cut(environment, call.method));
+        fields.put("source", cut(source, call.method));
+        put(fields, "thread_id", call.threadId);
+        if (!tags.isEmpty()) {
+            List<String> cutTags = new ArrayList<>();
+            for (String tag : tags) {
+                cutTags.add(cut(tag, call.method));
+            }
+            fields.put("tags", UtilsAi.joinNames(cutTags));
+        }
+        return fields;
+    }
+
+    /**
+     * Records one AI event through the event queue.
+     *
+     * @return false when the events module is gone, because the SDK is being stopped
+     */
+    private boolean emit(@NonNull String key, @NonNull Map<String, Object> fields, @NonNull Call call) {
+        ModuleEvents events = _cly.moduleEvents;
+        if (events == null) {
+            L.w(TAG + call.method + ", the events module is gone, [" + key + "] is not recorded");
+            return false;
+        }
+        events.recordAiEventInternal(key, fields, call.instant);
+        return true;
+    }
+
+    /**
+     * @return the answer of the run ID provider of the config, or null when there is none or it failed
+     */
+    private @Nullable String providedRunId(@NonNull String method) {
+        if (runIdProvider == null) {
+            return null;
+        }
+        try {
+            return text(runIdProvider.getRunId(), method);
+        } catch (Exception e) {
+            L.w(TAG + method + ", the run ID provider threw, a new run ID is used, [" + e + "]");
+            return null;
+        }
+    }
+
+    /**
+     * @return the time of the events of a call: its valid end time, else now
+     */
+    private @NonNull UtilsTime.Instant instant(@Nullable Long endedAt, @NonNull String method) {
+        if (endedAt == null) {
+            return UtilsTime.getCurrentInstant();
+        }
+        if (endedAt <= 0) {
+            warn(method, "endedAt is not a valid millisecond timestamp, the current time is used", "w750");
+            return UtilsTime.getCurrentInstant();
+        }
+        return UtilsTime.Instant.get(endedAt);
+    }
+
+    /**
+     * @return the agent, workflow and trace fields that were given
+     */
+    private @NonNull Map<String, Object> context(@Nullable String agent, @Nullable String workflow, @Nullable String trace, @NonNull String method) {
+        Map<String, Object> context = new HashMap<>();
+        put(context, "agent_name", text(agent, method));
+        put(context, "workflow_name", text(workflow, method));
+        put(context, "trace_id", text(trace, method));
+        return context;
+    }
+
+    /**
+     * @return the tool calls that have a name, in their order
+     */
+    private @NonNull List<AiToolCall> validTools(@Nullable List<AiToolCall> tools, @NonNull String method) {
+        List<AiToolCall> valid = new ArrayList<>();
+        if (tools == null) {
+            return valid;
+        }
+        for (AiToolCall tool : tools) {
+            if (tool != null && rawText(tool.getName()) != null) {
+                valid.add(tool);
+            }
+        }
+        if (valid.size() < tools.size()) {
+            warn(method, "a tool that is missing or has no name is left out", "w700");
+        }
+        return valid;
+    }
+
+    /**
+     * @return a copy of the token counts without the counts below 0, or null for none
+     */
+    private @Nullable AiUsage validUsage(@Nullable AiUsage usage, @NonNull String method) {
+        if (usage == null) {
+            return null;
+        }
+        return new AiUsage()
+            .setInput(count(usage.getInput(), method))
+            .setOutput(count(usage.getOutput(), method))
+            .setCacheRead(count(usage.getCacheRead(), method))
+            .setCacheWrite(count(usage.getCacheWrite(), method))
+            .setReasoning(count(usage.getReasoning(), method))
+            .setInputAudio(count(usage.getInputAudio(), method))
+            .setInputImage(count(usage.getInputImage(), method))
+            .setOutputAudio(count(usage.getOutputAudio(), method))
+            .setOutputImage(count(usage.getOutputImage(), method));
+    }
+
+    /**
+     * @return the token count, or null when it is below 0
+     */
+    private @Nullable Integer count(@Nullable Integer value, @NonNull String method) {
+        if (value != null && value < 0) {
+            warn(method, "a token count must be a number of at least 0, it is ignored", "w750");
+            return null;
+        }
+        return value;
+    }
+
+    /**
+     * @return the fields of the settings a call was made with
+     */
+    private @NonNull Map<String, Object> requestFields(@Nullable AiRequestConfig config, @NonNull String method) {
+        Map<String, Object> fields = new HashMap<>();
+        if (config == null) {
+            return fields;
+        }
+        finite(fields, "config_temperature", config.getTemperature(), method);
+        finite(fields, "config_top_p", config.getTopP(), method);
+        put(fields, "config_max_tokens", config.getMaxTokens());
+        finite(fields, "config_frequency_penalty", config.getFrequencyPenalty(), method);
+        finite(fields, "config_presence_penalty", config.getPresencePenalty(), method);
+        put(fields, "config_stream", config.getStream());
+        return fields;
+    }
+
+    /**
+     * Puts a setting that is a finite number.
+     */
+    private void finite(@NonNull Map<String, Object> fields, @NonNull String name, @Nullable Double value, @NonNull String method) {
+        if (value == null) {
+            return;
+        }
+        if (value.isNaN() || value.isInfinite()) {
+            warn(method, "a request setting must be a finite number, it is ignored", "w750");
+            return;
+        }
+        fields.put(name, value);
+    }
+
+    /**
+     * @return the provider metadata values that JSON can hold
+     */
+    private @NonNull JSONObject metadata(@Nullable Map<String, ?> metadata, @NonNull String method) {
+        JSONObject kept = new JSONObject();
+        if (metadata == null) {
+            return kept;
+        }
+        for (Map.Entry<String, ?> entry : metadata.entrySet()) {
+            Object value = UtilsAi.jsonValue(entry.getValue());
+            if (entry.getKey() == null || value == null) {
+                warn(method, "a providerMetadata value can not be written as JSON and is left out", "w206");
+                continue;
+            }
+            putJson(kept, entry.getKey(), value);
+        }
+        return kept;
+    }
+
+    /**
+     * Puts the preview of a text and whether it was cut.
+     */
+    private void preview(@NonNull Map<String, Object> fields, @NonNull String name, @Nullable String value) {
+        UtilsAi.CutText cut = UtilsAi.preview(value, previewLength);
+        if (cut != null) {
+            fields.put(name, cut.text);
+            fields.put(name + "_state", cut.truncated ? "truncated" : "complete");
+        }
+    }
+
+    /**
+     * @return the position of a call in its run, 0 when it is missing or below 0
+     */
+    private int index(@Nullable Integer index, @NonNull String method) {
+        if (index == null) {
+            return 0;
+        }
+        if (index < 0) {
+            warn(method, "generationIndex must be a whole number of at least 0, 0 is used", "w750");
+            return 0;
+        }
+        return index;
+    }
+
+    /**
+     * @return the value when it is a finite number of at least 0, else null
+     */
+    private @Nullable Double number(@Nullable Double value, @NonNull String name, @NonNull String method) {
+        if (value == null) {
+            return null;
+        }
+        if (value.isNaN() || value.isInfinite() || value < 0) {
+            warn(method, name + " must be a number of at least 0, it is ignored", "w750");
+            return null;
+        }
+        return value;
+    }
+
+    /**
+     * @return the value cut to the internal value limit, or null for a missing or blank value
+     */
+    private @Nullable String text(@Nullable String value, @NonNull String method) {
+        String raw = rawText(value);
+        return raw == null ? null : cut(raw, method);
+    }
+
+    /**
+     * @return the value, or null for a missing or blank value
+     */
+    private static @Nullable String rawText(@Nullable String value) {
+        return value == null || value.trim().isEmpty() ? null : value;
+    }
+
+    /**
+     * @return the value cut to the internal value limit
+     */
+    private @NonNull String cut(@NonNull String value, @NonNull String method) {
+        return UtilsInternalLimits.truncateValueSize(value, _cly.sdkInternalLimits_.maxValueSize, L, "[Ai] " + method);
+    }
+
+    /**
+     * Logs a warning of a public method and records its log code under the events area.
+     */
+    private void warn(@NonNull String method, @NonNull String reason, @NonNull String code) {
+        L.w("[Ai] " + method + ", " + reason);
+        healthTracker.recordLogCode(code, "events");
+    }
+
+    /**
+     * @return true for one of the kinds of endpoint the server knows
+     */
+    private static boolean isHostType(@NonNull String value) {
+        for (String type : HOST_TYPES) {
+            if (type.equals(value)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Puts a value that is not null.
+     */
+    private static void put(@NonNull Map<String, Object> fields, @NonNull String name, @Nullable Object value) {
+        if (value != null) {
+            fields.put(name, value);
+        }
+    }
+
+    /**
+     * Puts a value into a JSON object.
+     */
+    private void putJson(@NonNull JSONObject object, @NonNull String name, @NonNull Object value) {
+        try {
+            object.put(name, value);
+        } catch (JSONException e) {
+            L.w(TAG + "a providerMetadata value was left out, [" + e + "]");
+        }
+    }
+
+    /**
+     * @return a new random ID
+     */
+    private static @NonNull String newId() {
+        return UUID.randomUUID().toString();
+    }
+
+    /**
+     * Logs an unexpected error caught in a public method, so that it never reaches the app.
+     *
+     * @param method the public method
+     * @param e the error
+     */
+    void internalError(@NonNull String method, @NonNull Exception e) {
+        L.e("[Ai] " + method + ", an unexpected error was caught, [" + e + "]");
+        healthTracker.recordLogCode("e901");
+    }
+
+    /**
+     * Records a model call for a public method: under the SDK's lock, with unexpected errors caught, and then tells the
+     * prompt callback.
+     *
+     * @param interaction the call
+     * @param method the public method, for the log
+     * @param timer what a timer measured, or null for a call the app recorded itself
+     * @return the IDs of the recorded call, or null when nothing was recorded
+     */
+    @Nullable AiPromptInfo record(@Nullable AiInteraction interaction, @NonNull String method, @Nullable TimerValues timer) {
+        AiPromptInfo info = null;
+        synchronized (_cly) {
+            L.i("[Ai] Calling " + method);
+            try {
+                info = recordInteractionInternal(interaction, method, timer);
+            } catch (Exception e) {
+                internalError(method, e);
+            }
+        }
+        notifyPrompt(info);
+        return info;
+    }
+
+    /**
+     * Logs a timer that is ended again.
+     *
+     * @param method the timer method that was called
+     */
+    void timerEndedTwice(@NonNull String method) {
+        warn(method, "the timer has already ended, the call is ignored", "w700");
+    }
+
+    /**
+     * The AI observability interface of the SDK, from {@link Countly#ai()}.
+     */
+    public class Ai {
+        /**
+         * Records one model call, and from observability level 1 its tool calls. The prompt callback of the config gets the
+         * IDs of the call.
+         *
+         * @param interaction the call
+         * @return the IDs of the recorded call, to rate its answer later; null when nothing was recorded (no consent, the
+         * server turned tracking off, or the call was invalid)
+         */
+        public @Nullable AiPromptInfo recordInteraction(@Nullable AiInteraction interaction) {
+            return record(interaction, "recordInteraction", null);
+        }
+
+        /**
+         * Starts timing a model call. End the timer with {@link AiInteractionTimer#end(AiUsage, AiStatus)}, or with
+         * {@link AiInteractionTimer#fail(String)} when the call failed; mark the first token of a streamed answer with
+         * {@link AiInteractionTimer#firstToken()}.
+         *
+         * @param model the model that is called, for example "gemini-2.5-flash"
+         * @param provider the provider of the model, for example "google", or null to read it from the model name
+         * @return the timer of the call
+         */
+        public @NonNull AiInteractionTimer startInteraction(@Nullable String model, @Nullable String provider) {
+            L.i("[Ai] Calling startInteraction, model:[" + model + "]");
+            return new AiInteractionTimer(ModuleAi.this, model, provider);
+        }
+
+        /**
+         * Records the tool calls of a run that called no model. Observability level 0 records none.
+         *
+         * @param run the run and its tool calls
+         */
+        public void recordToolCalls(@Nullable AiToolRun run) {
+            synchronized (_cly) {
+                L.i("[Ai] Calling recordToolCalls");
+                try {
+                    recordToolCallsInternal(run, "recordToolCalls");
+                } catch (Exception e) {
+                    internalError("recordToolCalls", e);
+                }
+            }
+        }
+    }
+}

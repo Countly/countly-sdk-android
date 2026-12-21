@@ -193,7 +193,8 @@ class Event {
                     if (!segm.isNull(key)) {
                         Object obj = segm.opt(key);
 
-                        if (UtilsInternalLimits.isSupportedDataType(obj)) {
+                        //the provider metadata of an AI event is a JSON object; other events keep the supported types only
+                        if (UtilsInternalLimits.isSupportedDataType(obj) || (obj instanceof JSONObject && event.key != null && event.key.startsWith(ModuleAi.EVENT_KEY_PREFIX))) {
                             //in case it's a double
                             if (segmentation == null) {
                                 segmentation = new ConcurrentHashMap<>();

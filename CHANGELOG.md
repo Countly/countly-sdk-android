@@ -1,6 +1,12 @@
 ## XX.XX.XX
 * Added a new configuration option `setConnectionFactory(ConnectionFactory)` that sends the SDK's server requests through connections the app creates, for example to pass them to another app on the device that holds the network access, as the new "ly.count.android:sdk-hub" library does.
   Such a connection can answer with the `X-Countly-Final-Refusal` header (`ConnectionFactory.FINAL_REFUSAL_HEADER`) to have the SDK drop a request that can never be accepted instead of retrying it. The SDK ignores this header on connections it opens itself.
+* Added AI observability, reached through "Countly.sharedInstance().ai()". It records the model calls and tool calls of the app as the events the server's AI analytics shows, under the "events" consent:
+  * "recordInteraction(AiInteraction)" records a model call with its token counts, cost, latency, tools and status, and returns the IDs of the call
+  * "startInteraction(model, provider)" returns a timer that measures the latency and the time to first token of a call
+  * "recordToolCalls(AiToolRun)" records the tool calls of a run that called no model
+  * the new "ai" config group sets what leaves the app (observability level, text preview and argument lengths), the environment, source and tags of the events, and model prices
+  * the types these calls take and return, such as "AiInteraction", "AiUsage" and "AiPromptInfo", are in the new "ly.count.android.sdk.ai" package
 
 * Mitigated an issue where full screen content and feedback widgets were shifted toward the display cutout, or pushed against it, on devices with a cutout on the left or top of the screen.
 * Mitigated an issue where requests recorded in temporary device ID mode were sent under a wrong device ID when the ID given later had characters such as "+", "&" or a space. The server then kept a separate user for them.

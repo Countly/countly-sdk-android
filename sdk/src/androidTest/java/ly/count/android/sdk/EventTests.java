@@ -454,6 +454,24 @@ public class EventTests {
     }
 
     /**
+     * An AI event keeps a JSON object value (its provider metadata) when it is read back from storage; other events drop it,
+     * see fromJSON_withSegmentation_nonStringValues.
+     *
+     * @throws JSONException if JSON parsing fails
+     */
+    @Test
+    public void fromJSON_aiEventKeepsAJsonObjectValue() throws JSONException {
+        JSONObject metadata = new JSONObject().put("provider_id", "Meta.Local");
+        JSONObject segmentation = new JSONObject().put("model", "llama-3.1-8b").put("provider_metadata", metadata);
+
+        Event event = Event.fromJSON(CreateEventJsonObj(ModuleAi.INTERACTION, segmentation), new ModuleLog());
+
+        assertEquals(2, event.segmentation.size());
+        assertEquals("llama-3.1-8b", event.segmentation.get("model"));
+        assertEquals("{\"provider_id\":\"Meta.Local\"}", event.segmentation.get("provider_metadata").toString());
+    }
+
+    /**
      * Validating the 'toJSON' call
      * Checking specifically segmentation handling
      * Validating when segmentation map's are 'null'
