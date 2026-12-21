@@ -1585,4 +1585,52 @@ public class ModuleEventsTests {
             }
         }
     }
+
+    /**
+     * A NaN or infinite sum or duration has no JSON form, so it is ignored with a warning and its default is used
+     * - the other values of the event are kept, the duration after a NaN sum too
+     * - each ignored value is counted as "w750"
+     */
+    @Test
+    public void recordEvent_nonFiniteSumAndDuration() throws JSONException {
+        Countly countly = new Countly().init(TestUtils.createBaseConfig().setEventQueueSizeToSend(3));
+        int w750Before = logCode(countly, "w750");
+
+        countly.events().recordEvent("nanSum", null, 1, Double.NaN, 5.0d);
+        countly.events().recordEvent("infiniteDur", null, 2, 3.5d, Double.POSITIVE_INFINITY);
+        countly.events().recordEvent("bothInvalid", null, 1, Double.NEGATIVE_INFINITY, Double.NaN);
+
+        Assert.assertEquals(1, TestUtils.getCurrentRQ().length);
+        JSONArray events = new JSONArray(TestUtils.getCurrentRQ()[0].get("events"));
+        Assert.assertEquals(3, events.length());
+
+        JSONObject nanSum = events.getJSONObject(0);
+        Assert.assertEquals("nanSum", nanSum.getString("key"));
+        Assert.assertEquals(0, nanSum.getDouble("sum"), 0);
+        Assert.assertEquals(5.0d, nanSum.getDouble("dur"), 0);
+
+        JSONObject infiniteDur = events.getJSONObject(1);
+        Assert.assertEquals("infiniteDur", infiniteDur.getString("key"));
+        Assert.assertEquals(2, infiniteDur.getInt("count"));
+        Assert.assertEquals(3.5d, infiniteDur.getDouble("sum"), 0);
+        Assert.assertFalse(infiniteDur.has("dur"));
+
+        JSONObject bothInvalid = events.getJSONObject(2);
+        Assert.assertEquals("bothInvalid", bothInvalid.getString("key"));
+        Assert.assertEquals(0, bothInvalid.getDouble("sum"), 0);
+        Assert.assertFalse(bothInvalid.has("dur"));
+
+        Assert.assertEquals(w750Before + 4, logCode(countly, "w750"));
+    }
+
+    /**
+     * @return how often the instance counted the log code
+     */
+    private static int logCode(Countly countly, String code) {
+        HealthCheckCounter counter = countly.moduleHealthCheck.hCounter;
+        synchronized (counter) {
+            Integer count = counter.logCodes.get(code);
+            return count == null ? 0 : count;
+        }
+    }
 }

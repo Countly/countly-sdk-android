@@ -5,6 +5,7 @@
 * Mitigated an issue where the dialog shown for a push with a picture while the app is in the foreground left out the push's text on a screen held sideways. The picture now takes at most half of the screen's height, and the dialog scrolls when its text does not fit.
 * Mitigated an issue where content and feedback widgets kept their size when the screen changed size without turning, as when a foldable folds or unfolds. They were cut off or covered only part of the screen.
 * Mitigated an issue where "NaN" or infinity in the segmentation of an event or a handled exception, or in a custom user property, could crash the app or lose data. These values are now removed with a warning.
+* Mitigated an issue where an event with a NaN or infinite sum lost its duration. A NaN or infinite sum or duration is now ignored with a warning.
 * Mitigated an issue where events recorded within the same few milliseconds could get repeated timestamps and be sent out of order.
 * Mitigated an issue where feature interfaces the app kept from before "stop()" or "halt()", such as the one "events()" returns, recorded events that the next run sent, changed the request and event queues of the next run, or crashed the app. These calls are now ignored.
 * Mitigated an issue where a content zone interval of 15 seconds, set with "setZoneTimerInterval" or in SDK behavior settings, was ignored. 15 seconds is the smallest valid interval.
