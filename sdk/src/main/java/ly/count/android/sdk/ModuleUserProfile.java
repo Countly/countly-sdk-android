@@ -219,6 +219,9 @@ public class ModuleUserProfile extends ModuleBase {
      * @param mod String with modification command
      */
     void modifyCustomData(String key, Object value, String mod) {
+        if (ignoredAfterStop("[ModuleUserProfile] modifyCustomData")) {
+            return;
+        }
         try {
             if (!(value instanceof Double || value instanceof Integer || value instanceof String)) {
                 L.w("[ModuleUserProfile] modifyCustomDataCommon, provided an unsupported type for 'value'");
@@ -275,6 +278,10 @@ public class ModuleUserProfile extends ModuleBase {
      * @param data
      */
     void setPropertiesInternal(@NonNull Map<String, Object> data) {
+        //a change sends the queued events first, through the request queue of the next run
+        if (ignoredAfterStop("[ModuleUserProfile] setPropertiesInternal")) {
+            return;
+        }
         if (data.isEmpty()) {
             L.w("[ModuleUserProfile] setPropertiesInternal, no data was provided");
             healthTracker.recordLogCode("w700");
@@ -324,7 +331,15 @@ public class ModuleUserProfile extends ModuleBase {
 
                 String truncatedKey = UtilsInternalLimits.truncateKeyLength(key, _cly.sdkInternalLimits_.maxKeyLength, _cly.L, "[ModuleUserProfile] setPropertiesInternal");
                 if (UtilsInternalLimits.isSupportedDataType(value)) {
-                    dataCustomFields.put(truncatedKey, value);
+                    Object finiteValue = UtilsInternalLimits.withoutNonFiniteNumbers(value);
+                    if (!finiteValue.equals(value)) {
+                        L.w("[ModuleUserProfile] setPropertiesInternal, removed NaN or infinity from the value of key: [" + key + "]");
+                        healthTracker.recordLogCode("w700");
+                    }
+                    dataCustomFields.put(truncatedKey, finiteValue);
+                } else if (UtilsInternalLimits.isNonFiniteNumber(value)) {
+                    L.w("[ModuleUserProfile] setPropertiesInternal, the value of key: [" + key + "] is NaN or infinity, omitting it");
+                    healthTracker.recordLogCode("w700");
                 } else {
                     L.w("[ModuleUserProfile] setPropertiesInternal, provided an unsupported type for key: [" + key + "], value: [" + value + "], type: [" + value.getClass().getSimpleName() + "], omitting call");
                     healthTracker.recordLogCode("w700");
@@ -347,7 +362,7 @@ public class ModuleUserProfile extends ModuleBase {
     private void onUserPropertiesChanged(Map<String, ?> sourceMap) {
         applyUserPropertyCacheLimit(sourceMap);
         isSynced = false;
-        ModuleRequestQueue requestQueueModule = _cly.moduleRequestQueue;
+        ModuleRequestQueue requestQueueModule = sibling(_cly.moduleRequestQueue);
         if (requestQueueModule != null && storageProvider.getEventQueueSize() > 0) {
             requestQueueModule.sendEventsIfNeeded(true);
         }
@@ -415,6 +430,10 @@ public class ModuleUserProfile extends ModuleBase {
 
     void saveInternal() {
         L.d("[ModuleUserProfile] saveInternal");
+        //the event flush below reaches the request queue of the next run through _cly
+        if (ignoredAfterStop("[ModuleUserProfile] saveInternal")) {
+            return;
+        }
         String cachedUserData = getDataForRequest();
         if (cachedUserData.isEmpty()) {
             L.d("[ModuleUserProfile] saveInternal, no user data to save");
@@ -423,7 +442,7 @@ public class ModuleUserProfile extends ModuleBase {
 
         //Only the event flush is skipped when the instance is being torn down - the user data itself is
         //still sent, because this method is also what teardown calls to persist pending profile changes.
-        ModuleRequestQueue requestQueueModule = _cly.moduleRequestQueue;
+        ModuleRequestQueue requestQueueModule = sibling(_cly.moduleRequestQueue);
         if (requestQueueModule != null) {
             requestQueueModule.sendEventsIfNeeded(true);
         }
@@ -432,7 +451,7 @@ public class ModuleUserProfile extends ModuleBase {
         requestQueueProvider.sendUserData(cachedUserData);
         clearInternal();
 
-        ModuleContent contentModule = _cly.moduleContent;
+        ModuleContent contentModule = sibling(_cly.moduleContent);
         if (contentModule != null && !sentProperties.isEmpty()) {
             contentModule.onContentTrigger(ContentTriggers.Trigger.userProperties(sentProperties));
         }

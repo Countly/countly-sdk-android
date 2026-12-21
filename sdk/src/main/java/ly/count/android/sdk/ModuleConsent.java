@@ -233,6 +233,10 @@ public class ModuleConsent extends ModuleBase implements ConsentProvider {
 
     void setConsentInternal(@Nullable final String[] featureNames, final boolean isConsentGiven, final ConsentChangeSource changeSource) {
         L.d("[ModuleConsent] setConsentInternal, featureNames: [" + Arrays.toString(featureNames) + "] to value: [" + isConsentGiven + "], changeSource: [" + changeSource + "]");
+        //the change is announced to every module of the instance, which are those of the next run after a stop
+        if (ignoredAfterStop("[ModuleConsent] setConsentInternal")) {
+            return;
+        }
         if (!requiresConsent) {
             L.i("[ModuleConsent] setConsentInternal, Consent is not required, ignoring the call");
             return;
@@ -282,7 +286,7 @@ public class ModuleConsent extends ModuleBase implements ConsentProvider {
             L.v("[ModuleConsent] setConsentInternal, Sending consent changes: [" + formattedConsentState + "]");
             requestQueueProvider.sendConsentChanges(formattedConsentState);
 
-            ModuleContent contentModule = _cly.moduleContent;
+            ModuleContent contentModule = sibling(_cly.moduleContent);
             if (contentModule != null) {
                 contentModule.onContentTrigger(ContentTriggers.Trigger.of(ContentTriggers.KEY_CONSENT));
             }
@@ -335,7 +339,7 @@ public class ModuleConsent extends ModuleBase implements ConsentProvider {
     void onSdkConfigurationChanged(@NonNull CountlyConfig config) {
         //Reached on the main thread from the server-config response, so a teardown can have nulled
         //moduleConfiguration in between; keep the current value rather than crashing on a dying instance.
-        ModuleConfiguration configurationModule = _cly.moduleConfiguration;
+        ModuleConfiguration configurationModule = sibling(_cly.moduleConfiguration);
         if (configurationModule != null) {
             requiresConsent = configurationModule.currentVRequiresConsent;
         } else {
