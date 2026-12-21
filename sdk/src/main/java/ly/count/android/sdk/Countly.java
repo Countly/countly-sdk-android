@@ -2339,7 +2339,7 @@ public class Countly {
     }
 
     /**
-     * AI observability interface: records model calls and tool calls.
+     * AI observability interface: records model calls, tool calls and ratings of answers.
      *
      * @return the AI interface, or null before init
      */

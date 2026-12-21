@@ -10,10 +10,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import ly.count.android.sdk.ai.AiFeedback;
 import ly.count.android.sdk.ai.AiInteraction;
 import ly.count.android.sdk.ai.AiModelPrice;
 import ly.count.android.sdk.ai.AiPromptCallback;
 import ly.count.android.sdk.ai.AiPromptInfo;
+import ly.count.android.sdk.ai.AiRating;
 import ly.count.android.sdk.ai.AiRequestConfig;
 import ly.count.android.sdk.ai.AiRunIdProvider;
 import ly.count.android.sdk.ai.AiStatus;
@@ -25,7 +27,8 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
- * AI observability: records model calls and tool calls as the AI events the server's AI analytics reads. The events are internal events under the "events" consent; developer strings follow the internal value limit,
+ * AI observability: records model calls, tool calls and ratings of answers as the four AI events the server's AI analytics
+ * reads. The events are internal events under the "events" consent; developer strings follow the internal value limit,
  * while previews and tool argument values have caps of their own.
  */
 public class ModuleAi extends ModuleBase {
@@ -33,6 +36,7 @@ public class ModuleAi extends ModuleBase {
     static final String INTERACTION = "[CLY]_llm_interaction";
     static final String TOOL_USED = "[CLY]_llm_tool_used";
     static final String TOOL_PARAMETER = "[CLY]_llm_tool_usage_parameter";
+    static final String FEEDBACK = "[CLY]_llm_interaction_feedback";
     static final int SCHEMA_VERSION = 2;
     static final String MANUAL = "manual";
     static final String RUN = "run";
@@ -187,6 +191,57 @@ public class ModuleAi extends ModuleBase {
         }
         Call call = new Call(method, instant(run.getEndedAt(), method), runId, text(run.getThreadId(), method));
         toolEvents(tools, call, runId, RUN, context(run.getAgentName(), run.getWorkflowName(), run.getTraceId(), method));
+    }
+
+    /**
+     * Records one rating of a run, or of one model call when a run ID different from the prompt ID is given.
+     *
+     * @param feedback the rating
+     * @param method the public method, for the log
+     */
+    void recordFeedbackInternal(@Nullable AiFeedback feedback, @NonNull String method) {
+        if (feedback == null) {
+            warn(method, "the feedback is missing, the call is ignored", "w700");
+            return;
+        }
+        String promptId = text(feedback.getPromptId(), method);
+        String rating = text(feedback.getRating(), method);
+        if (promptId == null || rating == null) {
+            warn(method, "a prompt ID and a rating are required, the call is ignored", "w700");
+            return;
+        }
+        if (!mayRecord(method)) {
+            return;
+        }
+        String runId = text(feedback.getRunId(), method);
+        if (runId == null) {
+            runId = promptId;
+        }
+        Call call = new Call(method, UtilsTime.getCurrentInstant(), runId, text(feedback.getThreadId(), method));
+        Map<String, Object> fields = envelope(call);
+        fields.put("prompt_id", promptId);
+        fields.put("parent_event_key", runId.equals(promptId) ? RUN : INTERACTION);
+        fields.put("rating", rating);
+        Double score = feedback.getScore();
+        if (score != null && (score.isNaN() || score.isInfinite())) {
+            warn(method, "the score must be a finite number, it is ignored", "w750");
+            score = null;
+        }
+        String category = text(feedback.getCategory(), method);
+        if (rating.equals(AiRating.THUMBS_UP.getValue()) || rating.equals(AiRating.THUMBS_DOWN.getValue())) {
+            fields.put("rating_kind", "binary");
+        } else if (score != null) {
+            fields.put("rating_kind", "score");
+        } else {
+            fields.put("rating_kind", category != null ? "category" : "other");
+        }
+        put(fields, "score", score);
+        put(fields, "category", category);
+        put(fields, "comment", text(feedback.getComment(), method));
+        put(fields, "model", text(feedback.getModel(), method));
+        put(fields, "provider", UtilsAi.normalizeProvider(text(feedback.getProvider(), method)));
+        fields.putAll(context(feedback.getAgentName(), feedback.getWorkflowName(), feedback.getTraceId(), method));
+        emit(FEEDBACK, fields, call);
     }
 
     /**
@@ -762,6 +817,69 @@ public class ModuleAi extends ModuleBase {
                     recordToolCallsInternal(run, "recordToolCalls");
                 } catch (Exception e) {
                     internalError("recordToolCalls", e);
+                }
+            }
+        }
+
+        /**
+         * Records a rating of an answer: of a whole run, or of one model call when the feedback names its run too.
+         *
+         * @param feedback the rating
+         */
+        public void recordFeedback(@Nullable AiFeedback feedback) {
+            synchronized (_cly) {
+                L.i("[Ai] Calling recordFeedback");
+                try {
+                    recordFeedbackInternal(feedback, "recordFeedback");
+                } catch (Exception e) {
+                    internalError("recordFeedback", e);
+                }
+            }
+        }
+
+        /**
+         * Records a thumbs up or thumbs down for the answer of a recorded call. It rates the whole run of the call, and names
+         * the model, provider and conversation of the call.
+         *
+         * @param info the IDs {@link #recordInteraction(AiInteraction)} or a timer returned
+         * @param rating the rating
+         */
+        public void recordFeedback(@Nullable AiPromptInfo info, @Nullable AiRating rating) {
+            synchronized (_cly) {
+                L.i("[Ai] Calling recordFeedback with prompt info");
+                try {
+                    if (info == null) {
+                        warn("recordFeedback", "the prompt info is missing, the call is ignored", "w700");
+                        return;
+                    }
+                    AiFeedback feedback = new AiFeedback(info.getRunId(), rating).setThreadId(info.getThreadId());
+                    if (!UtilsAi.UNKNOWN.equals(info.getModel())) {
+                        feedback.setModel(info.getModel());
+                    }
+                    if (!UtilsAi.UNKNOWN.equals(info.getProvider())) {
+                        feedback.setProvider(info.getProvider());
+                    }
+                    recordFeedbackInternal(feedback, "recordFeedback");
+                } catch (Exception e) {
+                    internalError("recordFeedback", e);
+                }
+            }
+        }
+
+        /**
+         * Records a thumbs up or thumbs down with the IDs a backend returned for a call it recorded.
+         *
+         * @param promptId the run ID to rate the whole run, or the event ID of one call together with its run ID
+         * @param runId the run ID of the call when the prompt ID is its event ID, else null
+         * @param rating the rating
+         */
+        public void recordFeedback(@Nullable String promptId, @Nullable String runId, @Nullable AiRating rating) {
+            synchronized (_cly) {
+                L.i("[Ai] Calling recordFeedback with IDs");
+                try {
+                    recordFeedbackInternal(new AiFeedback(promptId, rating).setRunId(runId), "recordFeedback");
+                } catch (Exception e) {
+                    internalError("recordFeedback", e);
                 }
             }
         }

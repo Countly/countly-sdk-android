@@ -563,6 +563,9 @@ public class ly.count.android.sdk.ModuleAi$Ai {
   public ly.count.android.sdk.AiInteractionTimer startInteraction(java.lang.String, java.lang.String);
   public ly.count.android.sdk.ModuleAi$Ai(ly.count.android.sdk.ModuleAi);
   public ly.count.android.sdk.ai.AiPromptInfo recordInteraction(ly.count.android.sdk.ai.AiInteraction);
+  public void recordFeedback(java.lang.String, java.lang.String, ly.count.android.sdk.ai.AiRating);
+  public void recordFeedback(ly.count.android.sdk.ai.AiFeedback);
+  public void recordFeedback(ly.count.android.sdk.ai.AiPromptInfo, ly.count.android.sdk.ai.AiRating);
   public void recordToolCalls(ly.count.android.sdk.ai.AiToolRun);
 }
 
@@ -1000,6 +1003,33 @@ public interface ly.count.android.sdk.WebViewPageLoadedListener {
   public abstract void onPageLoaded(boolean);
 }
 
+public class ly.count.android.sdk.ai.AiFeedback {
+  public java.lang.Double getScore();
+  public java.lang.String getAgentName();
+  public java.lang.String getCategory();
+  public java.lang.String getComment();
+  public java.lang.String getModel();
+  public java.lang.String getPromptId();
+  public java.lang.String getProvider();
+  public java.lang.String getRating();
+  public java.lang.String getRunId();
+  public java.lang.String getThreadId();
+  public java.lang.String getTraceId();
+  public java.lang.String getWorkflowName();
+  public ly.count.android.sdk.ai.AiFeedback setAgentName(java.lang.String);
+  public ly.count.android.sdk.ai.AiFeedback setCategory(java.lang.String);
+  public ly.count.android.sdk.ai.AiFeedback setComment(java.lang.String);
+  public ly.count.android.sdk.ai.AiFeedback setModel(java.lang.String);
+  public ly.count.android.sdk.ai.AiFeedback setProvider(java.lang.String);
+  public ly.count.android.sdk.ai.AiFeedback setRunId(java.lang.String);
+  public ly.count.android.sdk.ai.AiFeedback setScore(java.lang.Double);
+  public ly.count.android.sdk.ai.AiFeedback setThreadId(java.lang.String);
+  public ly.count.android.sdk.ai.AiFeedback setTraceId(java.lang.String);
+  public ly.count.android.sdk.ai.AiFeedback setWorkflowName(java.lang.String);
+  public ly.count.android.sdk.ai.AiFeedback(java.lang.String, java.lang.String);
+  public ly.count.android.sdk.ai.AiFeedback(java.lang.String, ly.count.android.sdk.ai.AiRating);
+}
+
 public class ly.count.android.sdk.ai.AiInteraction {
   public java.lang.Double getLatencyMs();
   public java.lang.Double getRunLatencyMs();
@@ -1093,6 +1123,14 @@ public class ly.count.android.sdk.ai.AiPromptInfo {
   public java.lang.String getThreadId();
   public ly.count.android.sdk.ai.AiPromptInfo(java.lang.String, java.lang.String, int, java.lang.String, java.lang.String, ly.count.android.sdk.ai.AiStatus, java.lang.String);
   public ly.count.android.sdk.ai.AiStatus getStatus();
+}
+
+public final class ly.count.android.sdk.ai.AiRating extends java.lang.Enum<ly.count.android.sdk.ai.AiRating> {
+  public java.lang.String getValue();
+  public static final ly.count.android.sdk.ai.AiRating THUMBS_DOWN;
+  public static final ly.count.android.sdk.ai.AiRating THUMBS_UP;
+  public static ly.count.android.sdk.ai.AiRating valueOf(java.lang.String);
+  public static ly.count.android.sdk.ai.AiRating[] values();
 }
 
 public class ly.count.android.sdk.ai.AiRequestConfig {

@@ -12,9 +12,11 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import ly.count.android.sdk.ai.AiFeedback;
 import ly.count.android.sdk.ai.AiInteraction;
 import ly.count.android.sdk.ai.AiModelPrice;
 import ly.count.android.sdk.ai.AiPromptInfo;
+import ly.count.android.sdk.ai.AiRating;
 import ly.count.android.sdk.ai.AiRequestConfig;
 import ly.count.android.sdk.ai.AiStatus;
 import ly.count.android.sdk.ai.AiToolCall;
@@ -343,6 +345,7 @@ public class ModuleAiTests {
         init(TestUtils.createBaseConfig().setRequiresConsent(true).setConsentEnabled(new String[] { Countly.CountlyFeatureNames.views, Countly.CountlyFeatureNames.crashes }));
 
         Assert.assertNull(countly.ai().recordInteraction(interaction()));
+        countly.ai().recordFeedback(new AiFeedback("run-1", AiRating.THUMBS_UP));
         countly.ai().recordToolCalls(new AiToolRun("run-1", Collections.singletonList(new AiToolCall("fetch"))));
         Assert.assertEquals(0, aiEvents().size());
 
@@ -516,6 +519,97 @@ public class ModuleAiTests {
     }
 
     /**
+     * A rating names what it rates (a run, or one call of a run) and its kind: binary, score, category or other.
+     */
+    @Test
+    public void feedback_namesWhatItRatesAndItsKind() throws JSONException {
+        CountlyConfig config = TestUtils.createBaseConfig();
+        config.ai.setEnvironment("staging").setTags(Arrays.asList("team,support", "beta"));
+        init(config);
+        ModuleAi.Ai ai = countly.ai();
+
+        ai.recordFeedback(new AiFeedback("run-1", AiRating.THUMBS_DOWN).setCategory("irrelevant_answer").setComment("Wrong order").setModel("gpt-4o").setProvider("openai.chat").setThreadId("th-1").setAgentName("support-agent"));
+        ai.recordFeedback(new AiFeedback("gen-2", "answer_relevancy").setRunId("run-1").setScore(0.8));
+        ai.recordFeedback(new AiFeedback("run-1", "flagged").setCategory("harmful"));
+        ai.recordFeedback(new AiFeedback("run-1", "flagged"));
+
+        List<JSONObject> rows = byKey(aiEvents(), FEEDBACK);
+        Assert.assertEquals(4, rows.size());
+        assertLink(rows.get(0), "run-1", "run-1", "run", "binary");
+        assertLink(rows.get(1), "gen-2", "run-1", INTERACTION, "score");
+        assertLink(rows.get(2), "run-1", "run-1", "run", "category");
+        assertLink(rows.get(3), "run-1", "run-1", "run", "other");
+        JSONObject first = rows.get(0);
+        JSONObject envelope = new JSONObject();
+        for (String key : ENVELOPE) {
+            if (first.has(key) && !key.equals("event_id")) {
+                envelope.put(key, first.get(key));
+            }
+        }
+        assertSegmentation(TestUtils.map(
+            "run_id", "run-1",
+            "schema_version", 2,
+            "sdk_version", TestUtils.SDK_VERSION,
+            "sdk_core_version", TestUtils.SDK_VERSION,
+            "sdk_adapter", "manual",
+            "environment", "staging",
+            "source", "api",
+            "thread_id", "th-1",
+            "tags", "team\uff0csupport,beta"), envelope);
+        assertSegmentation(TestUtils.map(
+            "prompt_id", "run-1",
+            "parent_event_key", "run",
+            "rating", "thumbs_down",
+            "rating_kind", "binary",
+            "category", "irrelevant_answer",
+            "comment", "Wrong order",
+            "model", "gpt-4o",
+            "provider", "openai",
+            "agent_name", "support-agent"), withoutEnvelope(first));
+        Assert.assertEquals(0.8, rows.get(1).getDouble("score"), 0);
+    }
+
+    /**
+     * Rating by the IDs of a recorded call rates its run and names the model, provider and conversation of the call.
+     */
+    @Test
+    public void feedbackByPromptInfo_ratesTheRunOfTheCall() throws JSONException {
+        init(TestUtils.createBaseConfig());
+        AiPromptInfo info = countly.ai().recordInteraction(interaction());
+
+        countly.ai().recordFeedback(info, AiRating.THUMBS_UP);
+
+        JSONObject row = byKey(aiEvents(), FEEDBACK).get(0);
+        Assert.assertEquals(info.getRunId(), row.getString("run_id"));
+        Assert.assertEquals("support-chat-91c2", row.getString("thread_id"));
+        assertSegmentation(TestUtils.map(
+            "prompt_id", info.getRunId(),
+            "parent_event_key", "run",
+            "rating", "thumbs_up",
+            "rating_kind", "binary",
+            "model", "gpt-4o-mini-2024-07-18",
+            "provider", "openai"), withoutEnvelope(row));
+    }
+
+    /**
+     * Rating by the IDs a backend returned: an event ID with its run rates one call, a run ID alone rates the run.
+     */
+    @Test
+    public void feedbackByRawIds_ratesACallOrARun() throws JSONException {
+        init(TestUtils.createBaseConfig());
+
+        countly.ai().recordFeedback("evt-1", "run-1", AiRating.THUMBS_DOWN);
+        countly.ai().recordFeedback("run-2", null, AiRating.THUMBS_UP);
+
+        List<JSONObject> rows = byKey(aiEvents(), FEEDBACK);
+        Assert.assertEquals(2, rows.size());
+        assertSegmentation(TestUtils.map("prompt_id", "evt-1", "parent_event_key", INTERACTION, "rating", "thumbs_down", "rating_kind", "binary"), withoutEnvelope(rows.get(0)));
+        Assert.assertEquals("run-1", rows.get(0).getString("run_id"));
+        assertSegmentation(TestUtils.map("prompt_id", "run-2", "parent_event_key", "run", "rating", "thumbs_up", "rating_kind", "binary"), withoutEnvelope(rows.get(1)));
+        Assert.assertEquals("run-2", rows.get(1).getString("run_id"));
+    }
+
+    /**
      * The tool calls of a run without a model call point at the run; observability level 0 records none.
      */
     @Test
@@ -647,12 +741,17 @@ public class ModuleAiTests {
         int w700 = code("w700");
 
         Assert.assertNull(ai.recordInteraction(null));
+        ai.recordFeedback((AiFeedback) null);
+        ai.recordFeedback(new AiFeedback("", AiRating.THUMBS_UP));
+        ai.recordFeedback(new AiFeedback("run-1", (AiRating) null));
         ai.recordToolCalls(new AiToolRun("", Collections.singletonList(new AiToolCall("x"))));
         ai.recordToolCalls(new AiToolRun("run-1", new ArrayList<>()));
         ai.recordToolCalls(null);
+        ai.recordFeedback((AiPromptInfo) null, AiRating.THUMBS_UP);
+        ai.recordFeedback(" ", null, AiRating.THUMBS_UP);
 
         Assert.assertEquals(0, aiEvents().size());
-        Assert.assertEquals(w700 + 4, code("w700"));
+        Assert.assertEquals(w700 + 9, code("w700"));
     }
 
     /**
@@ -692,8 +791,8 @@ public class ModuleAiTests {
     }
 
     /**
-     * Values out of range are left out with one log code each: a request setting that is not finite, a tool without a type, a
-     * tool status a tool can not have, an argument that can not be written as JSON.
+     * Values out of range are left out with one log code each: a score or request setting that is not finite, a tool without
+     * a type, a tool status a tool can not have, an argument that can not be written as JSON.
      */
     @Test
     public void valuesOutOfRange_areLeftOutWithOneWarningEach() throws JSONException {
@@ -704,12 +803,16 @@ public class ModuleAiTests {
         arguments.put("bad", new Object());
         arguments.put("good", 1);
 
+        countly.ai().recordFeedback(new AiFeedback("run-1", AiRating.THUMBS_UP).setScore(Double.NaN));
         countly.ai().recordInteraction(new AiInteraction()
             .setModel("gpt-4o")
             .setRequestConfig(new AiRequestConfig().setTemperature(Double.POSITIVE_INFINITY))
             .setTools(Collections.singletonList(new AiToolCall("t").setType(null).setStatus(AiStatus.INCOMPLETE).setArguments(arguments))));
 
         List<JSONObject> events = aiEvents();
+        JSONObject feedback = byKey(events, FEEDBACK).get(0);
+        Assert.assertEquals("binary", feedback.getString("rating_kind"));
+        Assert.assertFalse(feedback.has("score"));
         Assert.assertEquals(0, only(byKey(events, INTERACTION).get(0), "config_").length());
         JSONObject tool = byKey(events, TOOL_USED).get(0);
         Assert.assertEquals("function_call", tool.getString("type"));
@@ -719,7 +822,7 @@ public class ModuleAiTests {
         Assert.assertEquals("good", params.get(0).getString("param_name"));
         Assert.assertEquals("1", params.get(0).getString("param_value"));
         Assert.assertEquals(w700 + 2, code("w700"));
-        Assert.assertEquals(w750 + 1, code("w750"));
+        Assert.assertEquals(w750 + 2, code("w750"));
     }
 
     /**
@@ -754,9 +857,10 @@ public class ModuleAiTests {
         int w505 = code("w505");
 
         Assert.assertNull(countly.ai().recordInteraction(interaction()));
+        countly.ai().recordFeedback("run-1", null, AiRating.THUMBS_UP);
 
         Assert.assertEquals(0, TestUtils.getCountlyStore().getEventQueueSize());
-        Assert.assertEquals(w505 + 1, code("w505"));
+        Assert.assertEquals(w505 + 2, code("w505"));
     }
 
     /**
@@ -925,6 +1029,16 @@ public class ModuleAiTests {
         JSONObject copy = only(segmentation, "cost_");
         copy.remove("cost_priced");
         return copy;
+    }
+
+    /**
+     * Asserts what a rating rates and its kind.
+     */
+    private static void assertLink(JSONObject row, String promptId, String runId, String parent, String kind) throws JSONException {
+        Assert.assertEquals(promptId, row.getString("prompt_id"));
+        Assert.assertEquals(runId, row.getString("run_id"));
+        Assert.assertEquals(parent, row.getString("parent_event_key"));
+        Assert.assertEquals(kind, row.getString("rating_kind"));
     }
 
     /**
