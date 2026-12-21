@@ -210,6 +210,7 @@ public class RequestQueueTests {
      * next run as they are
      * - flushing, sending, rewriting and adding requests through them is ignored
      * - saving the profile through them neither sends the next run's events early nor records the property
+     * - beginning a session or refreshing the content zone through them does not reach the modules of the next run
      */
     @Test
     public void keptInterfacesOfAStoppedInstance_leaveTheNextRunsQueuesAlone() {
@@ -219,6 +220,8 @@ public class RequestQueueTests {
             Countly countly = new Countly().init(TestUtils.createBaseConfig().enableManualSessionControl());
             ModuleRequestQueue.RequestQueue requestQueue = countly.requestQueue();
             ModuleUserProfile.UserProfile userProfile = countly.userProfile();
+            ModuleSessions.Sessions sessions = countly.sessions();
+            ModuleContent.Content content = countly.contents();
             if (halt) {
                 countly.halt();
             } else {
@@ -234,6 +237,8 @@ public class RequestQueueTests {
 
             Map<String, String> directRequest = new HashMap<>();
             directRequest.put("late", "late");
+            sessions.beginSession();
+            content.refreshContentZone();
             userProfile.setProperty("late", "late");
             userProfile.save();
             requestQueue.attemptToSendStoredRequests();

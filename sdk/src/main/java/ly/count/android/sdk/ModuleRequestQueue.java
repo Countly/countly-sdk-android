@@ -208,7 +208,7 @@ public class ModuleRequestQueue extends ModuleBase implements BaseInfoProvider {
         sendEventsIfNeeded(true);
 
         //save the user profile changes if any
-        ModuleUserProfile userProfileModule = _cly.moduleUserProfile;
+        ModuleUserProfile userProfileModule = sibling(_cly.moduleUserProfile);
         if (userProfileModule != null) {
             userProfileModule.saveInternal();
         }
@@ -403,9 +403,9 @@ public class ModuleRequestQueue extends ModuleBase implements BaseInfoProvider {
             return;
         }
 
-        ModuleViews viewsModule = _cly.moduleViews;
-        ModuleUserProfile userProfileModule = _cly.moduleUserProfile;
-        ModuleSessions sessionsModule = _cly.moduleSessions;
+        ModuleViews viewsModule = sibling(_cly.moduleViews);
+        ModuleUserProfile userProfileModule = sibling(_cly.moduleUserProfile);
+        ModuleSessions sessionsModule = sibling(_cly.moduleSessions);
 
         //views stopped for the background were ended already, they start again under the new key with the foreground
         boolean stopViews = viewsModule != null && !viewsModule.hasViewsWaitingToStartAgain();
@@ -452,9 +452,9 @@ public class ModuleRequestQueue extends ModuleBase implements BaseInfoProvider {
      * @param clearRemoteConfig true to clear the stored remote config values first, or mark them as cached with value caching
      */
     private void catchUpAfterChange(boolean clearRemoteConfig) {
-        ModuleConsent consentModule = _cly.moduleConsent;
-        ModuleConfiguration configurationModule = _cly.moduleConfiguration;
-        ModuleRemoteConfig remoteConfigModule = _cly.moduleRemoteConfig;
+        ModuleConsent consentModule = sibling(_cly.moduleConsent);
+        ModuleConfiguration configurationModule = sibling(_cly.moduleConfiguration);
+        ModuleRemoteConfig remoteConfigModule = sibling(_cly.moduleRemoteConfig);
 
         _cly.resendLastPushToken("the server URL or the app key changed");
 

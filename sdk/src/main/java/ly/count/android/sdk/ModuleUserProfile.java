@@ -362,7 +362,7 @@ public class ModuleUserProfile extends ModuleBase {
     private void onUserPropertiesChanged(Map<String, ?> sourceMap) {
         applyUserPropertyCacheLimit(sourceMap);
         isSynced = false;
-        ModuleRequestQueue requestQueueModule = _cly.moduleRequestQueue;
+        ModuleRequestQueue requestQueueModule = sibling(_cly.moduleRequestQueue);
         if (requestQueueModule != null && storageProvider.getEventQueueSize() > 0) {
             requestQueueModule.sendEventsIfNeeded(true);
         }
@@ -442,7 +442,7 @@ public class ModuleUserProfile extends ModuleBase {
 
         //Only the event flush is skipped when the instance is being torn down - the user data itself is
         //still sent, because this method is also what teardown calls to persist pending profile changes.
-        ModuleRequestQueue requestQueueModule = _cly.moduleRequestQueue;
+        ModuleRequestQueue requestQueueModule = sibling(_cly.moduleRequestQueue);
         if (requestQueueModule != null) {
             requestQueueModule.sendEventsIfNeeded(true);
         }
@@ -451,7 +451,7 @@ public class ModuleUserProfile extends ModuleBase {
         requestQueueProvider.sendUserData(cachedUserData);
         clearInternal();
 
-        ModuleContent contentModule = _cly.moduleContent;
+        ModuleContent contentModule = sibling(_cly.moduleContent);
         if (contentModule != null && !sentProperties.isEmpty()) {
             contentModule.onContentTrigger(ContentTriggers.Trigger.userProperties(sentProperties));
         }

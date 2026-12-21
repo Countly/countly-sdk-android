@@ -154,7 +154,7 @@ public class ModuleContent extends ModuleBase {
     void onSdkConfigurationChanged(@NonNull CountlyConfig config) {
         //Reached on the main thread from the server-config response, so a teardown can have nulled
         //moduleConfiguration in between; keep the current value rather than crashing on a dying instance.
-        ModuleConfiguration configurationModule = _cly.moduleConfiguration;
+        ModuleConfiguration configurationModule = sibling(_cly.moduleConfiguration);
         if (configurationModule == null) {
             L.w("[ModuleContent] onSdkConfigurationChanged, the configuration module is gone, keeping the current zone timer interval");
             return;
@@ -368,7 +368,7 @@ public class ModuleContent extends ModuleBase {
         }
 
         // Do not show content if feedback widget is currently showing
-        ModuleFeedback feedbackModule = _cly.moduleFeedback;
+        ModuleFeedback feedbackModule = sibling(_cly.moduleFeedback);
         if (feedbackModule != null && feedbackModule.feedbackOverlay != null) {
             shouldFetchContents = true;
             isCurrentlyInContentZone = false;
@@ -666,7 +666,7 @@ public class ModuleContent extends ModuleBase {
                 enterContentZoneInternal(null, 0, null);
             }
         });
-        ModuleRequestQueue requestQueueModule = _cly.moduleRequestQueue;
+        ModuleRequestQueue requestQueueModule = sibling(_cly.moduleRequestQueue);
         if (requestQueueModule != null) {
             requestQueueModule.attemptToSendStoredRequestsInternal();
         }
@@ -777,7 +777,7 @@ public class ModuleContent extends ModuleBase {
         List<ContentTriggers.Trigger> early = new ArrayList<>(earlyTriggers);
         earlyTriggers.clear();
 
-        ModuleConfiguration configurationModule = _cly.moduleConfiguration;
+        ModuleConfiguration configurationModule = sibling(_cly.moduleConfiguration);
         if (configurationModule != null && !configurationModule.behaviorSettingsStoredAtInit && configProvider.getContentZoneEnabled() && !contentZoneWanted.get() && !contentZoneExited.get()) {
             L.d("[ModuleContent] settleEarlyTriggers, no behavior settings were stored at init, and the first answer has 'ecz' on, entering the content zone");
             enterContentZoneInternal(null, 0, null);
@@ -803,7 +803,7 @@ public class ModuleContent extends ModuleBase {
         triggerRoundRunning = true;
         triggerRoundPending = false;
 
-        ModuleRequestQueue requestQueueModule = _cly.moduleRequestQueue;
+        ModuleRequestQueue requestQueueModule = sibling(_cly.moduleRequestQueue);
         if (requestQueueModule != null) {
             requestQueueModule.sendEventsIfNeeded(true);
         }
@@ -857,7 +857,7 @@ public class ModuleContent extends ModuleBase {
             return;
         }
 
-        ModuleRequestQueue requestQueueModule = _cly.moduleRequestQueue;
+        ModuleRequestQueue requestQueueModule = sibling(_cly.moduleRequestQueue);
         if (requestQueueModule != null) {
             requestQueueModule.attemptToSendStoredRequestsInternal();
         }

@@ -102,7 +102,7 @@ public class ModuleEvents extends ModuleBase implements EventProvider {
      * field can go null between a check and a use.
      */
     private void sendEventsIfNeededWhenPossible(boolean sendEvents) {
-        ModuleRequestQueue requestQueueModule = _cly.moduleRequestQueue;
+        ModuleRequestQueue requestQueueModule = sibling(_cly.moduleRequestQueue);
         if (requestQueueModule != null) {
             requestQueueModule.sendEventsIfNeeded(sendEvents);
         } else {
@@ -116,7 +116,7 @@ public class ModuleEvents extends ModuleBase implements EventProvider {
      * @param trigger the recorded event
      */
     private void notifyContentTrigger(@NonNull ContentTriggers.Trigger trigger) {
-        ModuleContent contentModule = _cly.moduleContent;
+        ModuleContent contentModule = sibling(_cly.moduleContent);
         if (contentModule != null) {
             contentModule.onContentTrigger(trigger);
         }
@@ -211,7 +211,7 @@ public class ModuleEvents extends ModuleBase implements EventProvider {
         //Sibling modules are reached through _cly and teardown nulls those fields. Read once into a local -
         //reading the field twice could return null after the check - and skip only the step that needs the
         //missing module: the event itself is still recorded to the event queue.
-        ModuleViews viewsModule = _cly.moduleViews;
+        ModuleViews viewsModule = sibling(_cly.moduleViews);
 
         if (key.equals(ModuleViews.VIEW_EVENT_KEY)) {
             pvid = viewIdProvider.getPreviousViewId();
@@ -244,7 +244,7 @@ public class ModuleEvents extends ModuleBase implements EventProvider {
         }
 
         //before each event is recorded, check if user profile data needs to be saved
-        ModuleUserProfile userProfileModule = _cly.moduleUserProfile;
+        ModuleUserProfile userProfileModule = sibling(_cly.moduleUserProfile);
         if (userProfileModule != null) {
             userProfileModule.saveInternal();
         } else {

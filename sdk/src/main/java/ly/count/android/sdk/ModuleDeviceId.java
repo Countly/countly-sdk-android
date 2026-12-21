@@ -98,9 +98,9 @@ public class ModuleDeviceId extends ModuleBase implements OpenUDIDProvider, Devi
         //reading the field twice could return null after the check - and a module that is already gone only
         //costs its own follow-up step. Exiting temporary mode itself still happens, because the stored ID is
         //what the developer asked to change.
-        ModuleConfiguration configurationModule = _cly.moduleConfiguration;
-        ModuleRemoteConfig remoteConfigModule = _cly.moduleRemoteConfig;
-        ModuleHealthCheck healthCheckModule = _cly.moduleHealthCheck;
+        ModuleConfiguration configurationModule = sibling(_cly.moduleConfiguration);
+        ModuleRemoteConfig remoteConfigModule = sibling(_cly.moduleRemoteConfig);
+        ModuleHealthCheck healthCheckModule = sibling(_cly.moduleHealthCheck);
 
         //start by changing stored ID
         deviceIdInstance.changeToCustomId(deviceId);
@@ -116,7 +116,7 @@ public class ModuleDeviceId extends ModuleBase implements OpenUDIDProvider, Devi
         // only notifies modules when a value changes, so an unchanged (still enabled) content-zone
         // value would otherwise leave the zone torn down after exiting temporary mode. This runs only
         // here (not on a generic device ID change), so a plain changeWithoutMerge does not re-arm it.
-        ModuleContent contentModule = _cly.moduleContent;
+        ModuleContent contentModule = sibling(_cly.moduleContent);
         if (contentModule != null) {
             contentModule.resumeContentZoneAfterTemporaryIdExit();
         }
@@ -175,13 +175,13 @@ public class ModuleDeviceId extends ModuleBase implements OpenUDIDProvider, Devi
         //Every sibling module is read once into a local - reading a field twice could return null after the
         //check - and each step is skipped on its own. The device ID change itself still goes through, because
         //that is what the developer asked for; only the follow-up work a missing module owned is dropped.
-        ModuleRequestQueue requestQueueModule = _cly.moduleRequestQueue;
-        ModuleUserProfile userProfileModule = _cly.moduleUserProfile;
-        ModuleRemoteConfig remoteConfigModule = _cly.moduleRemoteConfig;
-        ModuleSessions sessionsModule = _cly.moduleSessions;
-        ModuleConsent consentModule = _cly.moduleConsent;
-        ModuleRatings ratingsModule = _cly.moduleRatings;
-        ModuleConfiguration configurationModule = _cly.moduleConfiguration;
+        ModuleRequestQueue requestQueueModule = sibling(_cly.moduleRequestQueue);
+        ModuleUserProfile userProfileModule = sibling(_cly.moduleUserProfile);
+        ModuleRemoteConfig remoteConfigModule = sibling(_cly.moduleRemoteConfig);
+        ModuleSessions sessionsModule = sibling(_cly.moduleSessions);
+        ModuleConsent consentModule = sibling(_cly.moduleConsent);
+        ModuleRatings ratingsModule = sibling(_cly.moduleRatings);
+        ModuleConfiguration configurationModule = sibling(_cly.moduleConfiguration);
 
         //force flush events so that they are associated correctly
         if (requestQueueModule != null) {
@@ -280,7 +280,7 @@ public class ModuleDeviceId extends ModuleBase implements OpenUDIDProvider, Devi
             // in both cases we act the same as the temporary ID requests will be updated with the final ID later
 
             //update remote config_ values after id change if automatic update is enabled
-            ModuleRemoteConfig remoteConfigModule = _cly.moduleRemoteConfig;
+            ModuleRemoteConfig remoteConfigModule = sibling(_cly.moduleRemoteConfig);
             if (remoteConfigModule != null) {
                 remoteConfigModule.clearAndDownloadAfterIdChange();
             } else {
