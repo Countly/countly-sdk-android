@@ -453,6 +453,11 @@ public class ModuleViews extends ModuleBase implements ViewIdProvider {
 
         L.d("[ModuleViews] pauseViewWithIDInternal, pausing view for ID:[" + viewID + "], name:[" + vd.viewName + "]");
 
+        if (vd.willStartAgain) {
+            L.d("[ModuleViews] pauseViewWithIDInternal, the app went to the background, which already ended the view, nothing to pause. ID:[" + viewID + "], name:[" + vd.viewName + "]");
+            return;
+        }
+
         if (vd.viewStartTimeSeconds == 0) {
             L.w("[ModuleViews] pauseViewWithIDInternal, pausing a view that is already paused. ID:[" + viewID + "], name:[" + vd.viewName + "]");
             healthTracker.recordLogCode("w731", "views");
@@ -661,6 +666,12 @@ public class ModuleViews extends ModuleBase implements ViewIdProvider {
      */
     private void restartStoppedView(@NonNull ViewData vd) {
         String restartedViewID = startViewInternal(vd.viewName, vd.viewSegmentation, vd.isAutoStoppedView);
+
+        ViewData restartedView = restartedViewID == null ? null : viewDataMap.get(restartedViewID);
+        if (restartedView != null && vd.viewSegmentation != null) {
+            //the segmentation added to the view stays with it for its end and every later restart
+            restartedView.viewSegmentation = new HashMap<>(vd.viewSegmentation);
+        }
 
         if (restartedViewID == null) {
             //the view could not be reopened, so no ID the host holds for it points anywhere any more
