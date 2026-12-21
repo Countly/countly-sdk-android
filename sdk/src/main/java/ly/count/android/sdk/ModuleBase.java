@@ -5,6 +5,7 @@ import android.content.res.Configuration;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 abstract class ModuleBase {
     final Countly _cly;
@@ -25,7 +26,7 @@ abstract class ModuleBase {
     PerformanceCounterCollector pcc;
 
     //set by the teardown of the instance that created this module, a later init creates new modules
-    volatile boolean instanceStopped = false;
+    final AtomicBoolean instanceStopped = new AtomicBoolean(false);
 
     ModuleBase(@NonNull Countly cly, @NonNull CountlyConfig config) {
         _cly = cly;
@@ -58,7 +59,7 @@ abstract class ModuleBase {
      * @return the sibling, or null for a module of a stopped instance
      */
     @Nullable <T extends ModuleBase> T sibling(@Nullable T sibling) {
-        return instanceStopped ? null : sibling;
+        return instanceStopped.get() ? null : sibling;
     }
 
     /**
@@ -69,7 +70,7 @@ abstract class ModuleBase {
      * @return true when the call has to be ignored
      */
     boolean ignoredAfterStop(@NonNull String call) {
-        if (!instanceStopped) {
+        if (!instanceStopped.get()) {
             return false;
         }
         L.w(call + ", the instance was stopped or halted since this interface was obtained, the call is ignored. Get the interface from the instance again.");

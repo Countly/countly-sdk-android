@@ -135,7 +135,7 @@ public class ModuleEvents extends ModuleBase implements EventProvider {
         return false;
     }
 
-    public void recordEventInternal(@Nullable final String key, @Nullable Map<String, Object> segmentation, int count, double sum, double dur, UtilsTime.Instant instant, final String eventIdOverride) {
+    public void recordEventInternal(@Nullable final String key, @Nullable Map<String, Object> segmentation, int count, final double recordedSum, double dur, UtilsTime.Instant instant, final String eventIdOverride) {
         //checked here and not in the interface: other modules of a stopped instance record their events through this
         //method, and the event would be stored for the next run under the consent of the run that ended
         if (ignoredAfterStop("[ModuleEvents] recordEventInternal, key:[" + key + "]")) {
@@ -162,6 +162,7 @@ public class ModuleEvents extends ModuleBase implements EventProvider {
             healthTracker.recordLogCode("w750", "events");
             count = 1;
         }
+        double sum = recordedSum;
         if (Double.isNaN(sum) || Double.isInfinite(sum)) {
             L.w("[ModuleEvents] recordEventInternal, event sum can not be NaN or infinity, it is ignored. Key:[" + key + "] sum:[" + sum + "]");
             healthTracker.recordLogCode("w750", "events");

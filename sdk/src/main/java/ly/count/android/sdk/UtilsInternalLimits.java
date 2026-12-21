@@ -5,6 +5,7 @@ import androidx.annotation.Nullable;
 import java.util.AbstractList;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -444,10 +445,6 @@ public class UtilsInternalLimits {
      */
     static @NonNull Object withoutNonFiniteNumbers(@NonNull Object value) {
         List<?> elements = elementsThatCanBeNonFinite(value);
-        if (elements == null) {
-            return value;
-        }
-
         List<Object> finite = null;
         for (int i = 0; i < elements.size(); i++) {
             Object element = elements.get(i);
@@ -465,9 +462,9 @@ public class UtilsInternalLimits {
     /**
      * @param value any value of a supported data type
      * @return the elements of a list, a JSONArray or an array that can hold NaN or infinity, as a view that copies
-     * nothing, or null for any other value
+     * nothing, or an empty list for any other value
      */
-    private static @Nullable List<?> elementsThatCanBeNonFinite(@NonNull final Object value) {
+    private static @NonNull List<?> elementsThatCanBeNonFinite(@NonNull final Object value) {
         if (value instanceof List) {
             return (List<?>) value;
         }
@@ -516,7 +513,7 @@ public class UtilsInternalLimits {
                 }
             };
         }
-        return null;
+        return Collections.emptyList();
     }
 
     /**
