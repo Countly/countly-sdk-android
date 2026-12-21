@@ -30,6 +30,7 @@ class Artifact:
     sbom_fragment: Optional[str]
     native_libraries: Optional[str]
     consumer_probe: Optional[str]
+    consumer_min_compile_sdk: Optional[str] = None
 
     @property
     def group_path(self):
@@ -86,7 +87,7 @@ def artifact_from_config(config, key):
     spec = config["artifacts"][key]
     return Artifact(
         key, spec["group"], spec["artifact"], spec["packaging"], spec["module"], spec["sbom"], spec.get("contract"),
-        spec.get("sbomFragment"), spec.get("nativeLibrariesFrom"), spec.get("consumerProbe"),
+        spec.get("sbomFragment"), spec.get("nativeLibrariesFrom"), spec.get("consumerProbe"), spec.get("consumerMinCompileSdk"),
     )
 
 

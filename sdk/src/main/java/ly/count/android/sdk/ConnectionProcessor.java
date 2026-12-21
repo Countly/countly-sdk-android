@@ -78,9 +78,12 @@ public class ConnectionProcessor implements Runnable {
     /** Set by the queue that builds this processor, so that each request goes to the server URL in use when it is sent. */
     BaseInfoProvider baseInfoProvider;
 
+    ConnectionFactory connectionFactory = null;
+
     private enum RequestResult {
         OK,         // success
-        RETRY       // retry MAX_RETRIES_BEFORE_SLEEP before switching to SLEEP
+        RETRY,      // retry MAX_RETRIES_BEFORE_SLEEP before switching to SLEEP
+        DROP        // the connection factory's transport refused the request for good
     }
 
     ConnectionProcessor(final String serverURL, final StorageProvider storageProvider, final DeviceIdProvider deviceIdProvider, final ConfigurationProvider configProvider,
@@ -148,7 +151,7 @@ public class ConnectionProcessor implements Runnable {
             pccTsOpenURLConnection = UtilsTime.getNanoTime();
         }
 
-        final URLConnection urlConnection = url.openConnection();
+        final URLConnection urlConnection = openConnection(url);
         applySslSocketFactory(urlConnection);
         conn = (HttpURLConnection) urlConnection;
 
@@ -290,7 +293,7 @@ public class ConnectionProcessor implements Runnable {
         URL url = new URL(preflightData);
 
         long tOpen = pcc != null ? UtilsTime.getNanoTime() : 0;
-        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+        HttpURLConnection conn = (HttpURLConnection) openConnection(url);
         applySslSocketFactory(conn);
 
         if (pcc != null) {
@@ -575,6 +578,7 @@ public class ConnectionProcessor implements Runnable {
 
                     int responseCode = 0;
                     String responseString = "";
+                    String finalRefusal = null;
                     if (conn instanceof HttpURLConnection) {
                         final HttpURLConnection httpConn = (HttpURLConnection) conn;
 
@@ -588,6 +592,9 @@ public class ConnectionProcessor implements Runnable {
 
                         responseCode = httpConn.getResponseCode();
                         responseString = Utils.inputStreamToString(connInputStream, L);
+                        if (connectionFactory != null) {
+                            finalRefusal = httpConn.getHeaderField(ConnectionFactory.FINAL_REFUSAL_HEADER);
+                        }
                     }
 
                     long readingStreamTime = UtilsTime.getNanoTime() - pccTsReadingStream;
@@ -633,6 +640,9 @@ public class ConnectionProcessor implements Runnable {
                         //assume redirect
                         L.d("[ConnectionProcessor] Encountered redirect, will retry");
                         rRes = RequestResult.RETRY;
+                    } else if (responseCode >= 400 && finalRefusal != null) {
+                        L.w("[ConnectionProcessor] The request was refused for good by the connection factory's transport, it will be dropped instead of retried, reason:[" + finalRefusal + "]");
+                        rRes = RequestResult.DROP;
                     } else if (responseCode == 400 || responseCode == 404) {
                         L.d("[ConnectionProcessor] Bad request, will still retry");
                         rRes = RequestResult.RETRY;
@@ -660,6 +670,15 @@ public class ConnectionProcessor implements Runnable {
                             backoffCallback_.run();
                             break;
                         }
+                    } else if (rRes == RequestResult.DROP) {
+                        if (requestCallback != null) {
+                            requestCallback.onRequestCompleted(responseString, false);
+                            internalRequestCallbacks_.remove(callbackID);
+                        }
+                        blockCompressionIfCompressed(conn);
+                        healthTracker.logFailedNetworkRequest(responseCode, responseString);
+                        healthTracker.saveState();
+                        storageProvider_.removeRequest(originalRequest);
                     } else {
                         if (requestCallback != null) {
                             requestCallback.onRequestCompleted(responseString, false);
@@ -775,9 +794,23 @@ public class ConnectionProcessor implements Runnable {
         return provider == null ? serverURL_ : provider.getServerURL();
     }
 
+    /**
+     * Opens the connection for one request, through the configured {@link ConnectionFactory} when there is one.
+     *
+     * @param url the full request URL
+     * @return the connection to configure and send
+     * @throws IOException if the connection cannot be created
+     */
+    private @NonNull URLConnection openConnection(@NonNull URL url) throws IOException {
+        if (connectionFactory != null) {
+            return connectionFactory.openConnection(url);
+        }
+        return url.openConnection();
+    }
+
     /** Bare GET for a connection test probe: this instance's SSL factory and headers, no cache, redirects not followed. */
     synchronized @NonNull HttpURLConnection urlConnectionForProbe(@NonNull String url, int timeoutMs) throws IOException {
-        HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+        HttpURLConnection conn = (HttpURLConnection) openConnection(new URL(url));
         applySslSocketFactory(conn);
 
         conn.setRequestMethod("GET");
