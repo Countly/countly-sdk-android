@@ -175,11 +175,11 @@ public class scRQ_RequestScenarioTests {
             JSONArray result = new JSONArray();
             for (int i = 0; i < events.length(); i++) {
                 JSONObject event = events.getJSONObject(i);
-                List<String> fields = new ArrayList<>(MASKED_EVENT_FIELDS);
+                JSONObject maskedEvent = masked(event, MASKED_EVENT_FIELDS);
                 if ("[CLY]_view".equals(event.optString("key"))) {
-                    fields.add("dur");
+                    // whole seconds of a monotonic clock: a view stopped right after its start gets a dur when a second begins between
+                    maskedEvent.remove("dur");
                 }
-                JSONObject maskedEvent = masked(event, fields);
                 if (event.optString("key").startsWith("[CLY]_llm_") && event.has("segmentation")) {
                     maskedEvent.put("segmentation", maskedAiSegmentation(event.getJSONObject("segmentation")));
                 }
