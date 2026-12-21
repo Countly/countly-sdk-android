@@ -420,6 +420,10 @@ public class ModuleUserProfile extends ModuleBase {
 
     void saveInternal() {
         L.d("[ModuleUserProfile] saveInternal");
+        //the event flush below reaches the request queue of the next run through _cly
+        if (ignoredAfterStop("[ModuleUserProfile] saveInternal")) {
+            return;
+        }
         String cachedUserData = getDataForRequest();
         if (cachedUserData.isEmpty()) {
             L.d("[ModuleUserProfile] saveInternal, no user data to save");

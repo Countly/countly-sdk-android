@@ -531,7 +531,9 @@ public class ModuleRequestQueue extends ModuleBase implements BaseInfoProvider {
         public void flushQueues() {
             synchronized (_cly) {
                 L.v("[RequestQueue] Calling 'flushQueues'");
-                flushQueuesInternal();
+                if (!ignoredAfterStop("[RequestQueue] flushQueues")) {
+                    flushQueuesInternal();
+                }
             }
         }
 
@@ -542,7 +544,9 @@ public class ModuleRequestQueue extends ModuleBase implements BaseInfoProvider {
         public void attemptToSendStoredRequests() {
             synchronized (_cly) {
                 L.v("[RequestQueue] Calling 'attemptToSendStoredRequestsInternal'");
-                attemptToSendStoredRequestsInternal();
+                if (!ignoredAfterStop("[RequestQueue] attemptToSendStoredRequests")) {
+                    attemptToSendStoredRequestsInternal();
+                }
             }
         }
 
@@ -552,7 +556,9 @@ public class ModuleRequestQueue extends ModuleBase implements BaseInfoProvider {
         public void overwriteAppKeys() {
             synchronized (_cly) {
                 L.i("[Countly] Calling overwriteAppKeys");
-                requestQueueOverwriteAppKeysInternal();
+                if (!ignoredAfterStop("[RequestQueue] overwriteAppKeys")) {
+                    requestQueueOverwriteAppKeysInternal();
+                }
             }
         }
 
@@ -562,7 +568,9 @@ public class ModuleRequestQueue extends ModuleBase implements BaseInfoProvider {
         public void eraseWrongAppKeyRequests() {
             synchronized (_cly) {
                 L.i("[Countly] Calling eraseWrongAppKeyRequests");
-                requestQueueEraseAppKeysRequestsInternal();
+                if (!ignoredAfterStop("[RequestQueue] eraseWrongAppKeyRequests")) {
+                    requestQueueEraseAppKeysRequestsInternal();
+                }
             }
         }
 
@@ -583,7 +591,9 @@ public class ModuleRequestQueue extends ModuleBase implements BaseInfoProvider {
         public void addDirectRequest(@NonNull Map<String, String> requestMap) {
             synchronized (_cly) {
                 L.i("[Countly] Calling addDirectRequest");
-                addDirectRequestInternal(requestMap);
+                if (!ignoredAfterStop("[RequestQueue] addDirectRequest")) {
+                    addDirectRequestInternal(requestMap);
+                }
             }
         }
 
@@ -595,14 +605,20 @@ public class ModuleRequestQueue extends ModuleBase implements BaseInfoProvider {
         public void esWriteCachesToPersistence() {
             synchronized (_cly) {
                 L.i("[Countly] Calling esWriteCachesToStorage");
-                esWriteCachesToPersistenceInternal(null);
+                if (!ignoredAfterStop("[RequestQueue] esWriteCachesToPersistence")) {
+                    esWriteCachesToPersistenceInternal(null);
+                }
             }
         }
 
         public void esWriteCachesToPersistence(@Nullable ExplicitStorageCallback callback) {
             synchronized (_cly) {
                 L.i("[Countly] Calling esWriteCachesToStorage");
-                esWriteCachesToPersistenceInternal(callback);
+                if (!ignoredAfterStop("[RequestQueue] esWriteCachesToPersistence")) {
+                    esWriteCachesToPersistenceInternal(callback);
+                } else if (callback != null) {
+                    callback.WriteToStorageFinished(false);
+                }
             }
         }
 
@@ -614,6 +630,9 @@ public class ModuleRequestQueue extends ModuleBase implements BaseInfoProvider {
         public void recordMetrics(@Nullable Map<String, String> metricsOverride) {
             synchronized (_cly) {
                 L.i("[RequestQueue] recordMetrics, Calling recordMetrics");
+                if (ignoredAfterStop("[RequestQueue] recordMetrics")) {
+                    return;
+                }
                 Map<String, String> tempMetricsOverride = metricsOverride;
                 if (tempMetricsOverride == null) {
                     tempMetricsOverride = new ConcurrentHashMap<>();
@@ -635,7 +654,9 @@ public class ModuleRequestQueue extends ModuleBase implements BaseInfoProvider {
         public void addCustomNetworkRequestHeaders(@Nullable Map<String, String> customHeaderValues) {
             synchronized (_cly) {
                 L.i("[RequestQueue] addCustomNetworkRequestHeaders, Calling addCustomNetworkRequestHeaders");
-                _cly.addCustomNetworkRequestHeaders(customHeaderValues);
+                if (!ignoredAfterStop("[RequestQueue] addCustomNetworkRequestHeaders")) {
+                    _cly.addCustomNetworkRequestHeaders(customHeaderValues);
+                }
             }
         }
 
