@@ -777,6 +777,38 @@ public class ModuleRemoteConfigTests {
     }
 
     /**
+     * With value caching, an answer dropped after a device ID change leaves the previous user's values as the change
+     * marked them: cached, not current, and not replaced by the dropped values. The new user's download replaces them
+     */
+    @Test
+    public void downloadResponseAfterDeviceIdChange_withCaching_leavesValuesCached() throws JSONException {
+        List<ImmediateRequestMaker.InternalImmediateRequestCallback> pending = new ArrayList<>();
+        CountlyConfig config = new CountlyConfig(TestUtils.getContext(), "appkey", "http://test.count.ly").setDeviceId("alice").setLoggingEnabled(true).enableRemoteConfigValueCaching();
+        config.immediateRequestGenerator = createIRGThatHoldsDownloads(pending);
+        Countly countly = new Countly().init(config);
+
+        countly.remoteConfig().downloadAllKeys(null);
+        pending.get(0).callback(new JSONObject("{\"plan\":\"premium\"}"));
+        Assert.assertTrue(countly.remoteConfig().getValue("plan").isCurrentUsersData);
+
+        final RequestResult[] result = { null };
+        countly.remoteConfig().downloadAllKeys((rResult, rError, fullValueUpdate, downloadedValues) -> result[0] = rResult);
+        countly.deviceId().changeWithoutMerge("bob");
+        pending.get(1).callback(new JSONObject("{\"plan\":\"gold\"}"));
+
+        Assert.assertEquals(RequestResult.Error, result[0]);
+        RCData plan = countly.remoteConfig().getValue("plan");
+        Assert.assertEquals("premium", plan.value);
+        Assert.assertFalse(plan.isCurrentUsersData);
+
+        countly.remoteConfig().downloadAllKeys(null);
+        pending.get(2).callback(new JSONObject("{\"plan\":\"free\"}"));
+        plan = countly.remoteConfig().getValue("plan");
+        Assert.assertEquals("free", plan.value);
+        Assert.assertTrue(plan.isCurrentUsersData);
+    }
+
+    /**
      * A download call must not wait for the lock that storing an answer holds. The thread storing it runs the app's
      * log listener meanwhile, and a listener that calls into the SDK waits for the instance lock that a download call
      * on another thread holds, so the two would wait for each other forever
