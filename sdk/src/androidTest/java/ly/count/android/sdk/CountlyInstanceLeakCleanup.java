@@ -59,8 +59,8 @@ public class CountlyInstanceLeakCleanup extends RunListener {
             // CountlyConfig.lifecycleObserver, which is consulted directly and ignores this override.
             Countly.lifecycleStateOverrideForTests = false;
             CountlyActivityHolder.getInstance().resetForTests();
-            //the app start is recorded once per process, and every test starts as a new one
-            ModuleAPM.appStartRecordedInProcess.set(false);
+            //each instance records the app start once per process, and every test starts as a new process
+            ModuleAPM.appStartRecordedInstances.clear();
         });
     }
 }

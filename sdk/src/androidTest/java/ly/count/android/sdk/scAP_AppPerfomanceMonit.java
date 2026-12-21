@@ -35,7 +35,7 @@ public class scAP_AppPerfomanceMonit {
         countlyStore = new CountlyStore(TestUtils.getContext(), mock(ModuleLog.class));
         countlyStore.clear();
         //every test starts as a new process, whose app start nothing has recorded yet
-        ModuleAPM.appStartRecordedInProcess.set(false);
+        ModuleAPM.appStartRecordedInstances.clear();
 
         act = mock(TestUtils.Activity2.class);
         act2 = mock(TestUtils.Activity3.class);
@@ -156,14 +156,14 @@ public class scAP_AppPerfomanceMonit {
             Assert.assertEquals(0, apmRequests("app_start").size());
             countly.halt();
 
-            ModuleAPM.appStartRecordedInProcess.set(false);
+            ModuleAPM.appStartRecordedInstances.clear();
             Countly.applicationStart = System.currentTimeMillis() - 5_000;
             countly = new Countly().init(config);
             countly.onStart(act);
             Assert.assertEquals(1, apmRequests("app_start").size());
             countly.halt();
 
-            ModuleAPM.appStartRecordedInProcess.set(false);
+            ModuleAPM.appStartRecordedInstances.clear();
             CountlyConfig overrideConfig = createAPMConfig();
             overrideConfig.apm.enableAppStartTimeTracking();
             overrideConfig.apm.setAppStartTimestampOverride(System.currentTimeMillis() - 75_000);
@@ -316,10 +316,54 @@ public class scAP_AppPerfomanceMonit {
         countly.halt();
     }
 
+    /**
+     * Each instance records the app start for its own app: an instance initialised after another one recorded its app
+     * start still records its own, and initialised again it does not record a second one.
+     */
+    @Test
+    public void AP_215_appStart_eachInstanceRecordsItsOwn() {
+        String name = "ap215_second_app";
+        CountlyStore secondStore = new CountlyStore(TestUtils.getContext(), new ModuleLog(), false, CountlyStore.sanitizeNamespace(name));
+        secondStore.clear();
+        try {
+            CountlyConfig config = createAPMConfig();
+            config.apm.enableAppStartTimeTracking();
+            config.lifecycleObserver = () -> true;
+            Countly first = new Countly().init(config);
+            Assert.assertEquals(1, apmRequests("app_start").size());
+
+            Countly second = Countly.instance(name);
+            second.init(secondAppConfig());
+            Assert.assertEquals(1, apmRequests(secondStore, "app_start").size());
+
+            second.halt();
+            second.init(secondAppConfig());
+            Assert.assertEquals(0, apmRequests(secondStore, "app_start").size());
+            Assert.assertEquals(1, apmRequests("app_start").size());
+            first.halt();
+        } finally {
+            Countly.removeInstance(name);
+            secondStore.clear();
+        }
+    }
+
+    /** A config for a second app, initialised in the foreground with app start tracking. */
+    private static CountlyConfig secondAppConfig() {
+        CountlyConfig config = new CountlyConfig(TestUtils.getContext(), "appkey_second_app", TestUtils.commonURL).setDeviceId("device_second_app").setLoggingEnabled(true);
+        config.apm.enableAppStartTimeTracking();
+        config.lifecycleObserver = () -> true;
+        return config;
+    }
+
     /** The queued APM requests whose trace has the given name. */
     private List<String> apmRequests(String traceName) {
+        return apmRequests(countlyStore, traceName);
+    }
+
+    /** The APM requests queued in the given store whose trace has the given name. */
+    private static List<String> apmRequests(CountlyStore store, String traceName) {
         List<String> found = new ArrayList<>();
-        for (String request : countlyStore.getRequests()) {
+        for (String request : store.getRequests()) {
             String apm = TestUtils.getParamValueFromRequest(request, "apm");
             if (apm != null && apm.contains("%22name%22%3A%22" + traceName + "%22")) {
                 found.add(request);

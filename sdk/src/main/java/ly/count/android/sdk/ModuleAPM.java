@@ -3,12 +3,13 @@ package ly.count.android.sdk;
 import android.app.Activity;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 public class ModuleAPM extends ModuleBase {
 
@@ -36,8 +37,9 @@ public class ModuleAPM extends ModuleBase {
 
     boolean appStartRecorded = false;
 
-    //the app start belongs to the process: an instance initialised after one was recorded does not record another
-    static final AtomicBoolean appStartRecordedInProcess = new AtomicBoolean(false);
+    //names of the instances whose app start this process recorded: an instance initialised again does not record a
+    //second one, and every other instance still records its own for its own app
+    static final Set<String> appStartRecordedInstances = Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
 
     //a first screen later than this after the process started means the process started in the background
     static final long automaticAppStartLimitMs = 60_000;
@@ -49,7 +51,7 @@ public class ModuleAPM extends ModuleBase {
         codeTraces = new HashMap<>();
         networkTraces = new HashMap<>();
 
-        appStartRecorded = appStartRecordedInProcess.get();
+        appStartRecorded = appStartRecordedInstances.contains(cly.instanceName_);
         appStartGivenByApp = config.apm.appStartTimestampOverride != null;
 
         useManualAppLoadedTrigger = config.apm.appLoadedManualTrigger;
@@ -380,7 +382,7 @@ public class ModuleAPM extends ModuleBase {
 
         requestQueueProvider.sendAPMAppStart(durationMs, appStartTimestamp, appLoadedTimestamp);
         appStartRecorded = true;
-        appStartRecordedInProcess.set(true);
+        appStartRecordedInstances.add(_cly.instanceName_);
     }
 
     /**
