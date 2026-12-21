@@ -6,6 +6,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 import ly.count.android.sdk.internal.RemoteConfigHelper;
 import ly.count.android.sdk.internal.RemoteConfigValueStore;
@@ -687,6 +688,43 @@ public class ModuleRemoteConfigTests {
                 Assert.assertTrue(idChange.getKey(), countly.remoteConfig().getValue("plan").isCurrentUsersData);
             }
         }
+    }
+
+    /**
+     * A download call must not wait for the lock that storing an answer holds. The thread storing it runs the app's
+     * log listener meanwhile, and a listener that calls into the SDK waits for the instance lock that a download call
+     * on another thread holds, so the two would wait for each other forever
+     */
+    @Test
+    public void downloadCall_doesNotWaitWhileAnAnswerIsStored() throws JSONException {
+        List<ImmediateRequestMaker.InternalImmediateRequestCallback> pending = new CopyOnWriteArrayList<>();
+        final Countly[] instance = { null };
+        final boolean[] armed = { false };
+        final boolean[] otherCallFinishedMeanwhile = { false };
+        CountlyConfig config = new CountlyConfig(TestUtils.getContext(), "appkey", "http://test.count.ly").setDeviceId("alice").setLoggingEnabled(true);
+        config.immediateRequestGenerator = createIRGThatHoldsDownloads(pending);
+        config.setLogListener((logMessage, logLevel) -> {
+            if (armed[0] && logMessage.contains("Finished remote config processing")) {
+                armed[0] = false;
+                Thread other = new Thread(() -> instance[0].remoteConfig().downloadAllKeys(null));
+                other.start();
+                try {
+                    other.join(5000);
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                }
+                otherCallFinishedMeanwhile[0] = !other.isAlive();
+            }
+        });
+        instance[0] = new Countly().init(config);
+
+        instance[0].remoteConfig().downloadAllKeys(null);
+        armed[0] = true;
+        pending.get(0).callback(new JSONObject("{\"plan\":\"premium\"}"));
+
+        Assert.assertTrue("a download call on another thread waited until the answer was stored", otherCallFinishedMeanwhile[0]);
+        Assert.assertEquals(2, pending.size());
+        Assert.assertEquals("premium", instance[0].remoteConfig().getValue("plan").value);
     }
 
     /**

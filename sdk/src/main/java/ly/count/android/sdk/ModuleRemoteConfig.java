@@ -28,9 +28,9 @@ public class ModuleRemoteConfig extends ModuleBase {
     private volatile boolean halted = false;
     // dedicated lock for remote config
     private final Object remoteConfigLock = new Object();
-    //how often the device ID changed, guarded by remoteConfigLock. A download compares it with the value it started with,
-    //which also notices an ID that was changed and changed back, where comparing the IDs would not
-    private int deviceIdChangeCount = 0;
+    //how often the device ID changed, which unlike the ID also shows a change and a change back. Written under remoteConfigLock and
+    //read without it: a download call holds the instance lock, and storing an answer holds remoteConfigLock while the log listener runs
+    private volatile int deviceIdChangeCount = 0;
 
     //if set to true, it will automatically download remote configs on module startup
     boolean automaticDownloadTriggersEnabled;
@@ -102,10 +102,7 @@ public class ModuleRemoteConfig extends ModuleBase {
             final boolean networkingIsEnabled = cp.configProvider_.getNetworkingEnabled();
             final String requestedForAppKey = baseInfoProvider.getAppKey();
             final String requestedFromServerUrl = baseInfoProvider.getServerURL();
-            final int requestedAtDeviceIdChangeCount;
-            synchronized (remoteConfigLock) {
-                requestedAtDeviceIdChangeCount = deviceIdChangeCount;
-            }
+            final int requestedAtDeviceIdChangeCount = deviceIdChangeCount;
 
             iRGenerator.CreateImmediateRequestMaker().doWork(requestData, "/o/sdk", cp, false, networkingIsEnabled, checkResponse -> {
                 L.d("[ModuleRemoteConfig] Processing remote config received response, received response is null:[" + (checkResponse == null) + "]");
