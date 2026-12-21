@@ -390,7 +390,7 @@ public class ModuleDeviceId extends ModuleBase implements OpenUDIDProvider, Devi
             synchronized (_cly) {
                 L.d("[DeviceId] Calling 'changeDeviceIdWithoutMerge'");
 
-                if (!isLiveHandle("changeWithoutMerge")) {
+                if (ignoredAfterStop("[DeviceId] changeWithoutMerge")) {
                     return;
                 }
 
@@ -414,7 +414,7 @@ public class ModuleDeviceId extends ModuleBase implements OpenUDIDProvider, Devi
             synchronized (_cly) {
                 L.d("[DeviceId] Calling 'changeDeviceIdWithMerge'");
 
-                if (!isLiveHandle("changeWithMerge")) {
+                if (ignoredAfterStop("[DeviceId] changeWithMerge")) {
                     return;
                 }
 
@@ -451,7 +451,7 @@ public class ModuleDeviceId extends ModuleBase implements OpenUDIDProvider, Devi
             synchronized (_cly) {
                 L.d("[DeviceId] Calling 'setID'");
 
-                if (!isLiveHandle("setID")) {
+                if (ignoredAfterStop("[DeviceId] setID")) {
                     return;
                 }
 
@@ -479,27 +479,12 @@ public class ModuleDeviceId extends ModuleBase implements OpenUDIDProvider, Devi
             synchronized (_cly) {
                 L.i("[DeviceId] Calling 'enableTemporaryIdMode'");
 
-                if (!isLiveHandle("enableTemporaryIdMode")) {
+                if (ignoredAfterStop("[DeviceId] enableTemporaryIdMode")) {
                     return;
                 }
 
                 changeDeviceIdWithoutMergeInternal(ly.count.android.sdk.DeviceId.temporaryCountlyDeviceId);
             }
-        }
-
-        /**
-         * A handle kept from before its instance was stopped or halted reaches a module that is torn down: it could
-         * still write a new ID into the store while the request that announces it is dropped. Such a call is refused.
-         *
-         * @param call the public call being checked, for the log
-         * @return true when this handle's module still serves a running instance
-         */
-        private boolean isLiveHandle(@NonNull String call) {
-            if (_cly.moduleDeviceId != ModuleDeviceId.this) {
-                L.e("[DeviceId] " + call + ", this handle belongs to an instance that was stopped or halted since, the call is ignored. Use the instance's deviceId() again.");
-                return false;
-            }
-            return true;
         }
     }
 }

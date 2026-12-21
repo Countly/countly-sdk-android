@@ -23,6 +23,9 @@ abstract class ModuleBase {
 
     PerformanceCounterCollector pcc;
 
+    //set by the teardown of the instance that created this module, a later init creates new modules
+    volatile boolean instanceStopped = false;
+
     ModuleBase(@NonNull Countly cly, @NonNull CountlyConfig config) {
         _cly = cly;
         L = cly.L;
@@ -43,6 +46,22 @@ abstract class ModuleBase {
 
     void halt() {
         throw new UnsupportedOperationException();
+    }
+
+    /**
+     * Checks for a call that reaches this module through an interface the app kept from before its instance was
+     * stopped or halted. Such a call would act on torn down state, or on the storage and modules of the next run.
+     *
+     * @param call the module tag and the call, for the log
+     * @return true when the call has to be ignored
+     */
+    boolean ignoredAfterStop(@NonNull String call) {
+        if (!instanceStopped) {
+            return false;
+        }
+        L.w(call + ", the instance was stopped or halted since this interface was obtained, the call is ignored. Get the interface from the instance again.");
+        L.trackLogCode("w101");
+        return true;
     }
 
     /**

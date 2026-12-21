@@ -1639,6 +1639,7 @@ public class Countly {
         }
 
         for (ModuleBase module : modules) {
+            module.instanceStopped = true;
             //one module failing must not leave the instance half torn down, unable to start again
             try {
                 module.halt();

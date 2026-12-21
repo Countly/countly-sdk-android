@@ -651,7 +651,8 @@ public class ModuleRequestQueue extends ModuleBase implements BaseInfoProvider {
          */
         public void changeServerUrl(@Nullable String serverUrl) {
             synchronized (_cly) {
-                if (isLiveHandle("changeServerUrl")) {
+                L.i("[RequestQueue] Calling changeServerUrl");
+                if (!ignoredAfterStop("[RequestQueue] changeServerUrl")) {
                     changeServerUrlInternal(serverUrl);
                 }
             }
@@ -673,27 +674,11 @@ public class ModuleRequestQueue extends ModuleBase implements BaseInfoProvider {
          */
         public void changeAppKey(@Nullable String appKey) {
             synchronized (_cly) {
-                if (isLiveHandle("changeAppKey")) {
+                L.i("[RequestQueue] Calling changeAppKey");
+                if (!ignoredAfterStop("[RequestQueue] changeAppKey")) {
                     changeAppKeyInternal(appKey);
                 }
             }
-        }
-
-        /**
-         * Logs a public call and checks that this handle still serves an initialized instance. A handle kept from
-         * before its instance was stopped or halted reaches a module that is torn down, so its calls are ignored.
-         *
-         * @param call the name of the public call, for the log
-         * @return true when the call can go ahead
-         */
-        private boolean isLiveHandle(@NonNull String call) {
-            L.i("[RequestQueue] " + call + ", Calling " + call);
-            if (_cly.isInitialized() && _cly.moduleRequestQueue == ModuleRequestQueue.this) {
-                return true;
-            }
-            L.w("[RequestQueue] " + call + ", the SDK is not initialized or this handle belongs to an instance that was stopped since, the call is ignored");
-            L.trackLogCode("w101");
-            return false;
         }
     }
 }
