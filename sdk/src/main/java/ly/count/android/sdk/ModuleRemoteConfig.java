@@ -28,6 +28,9 @@ public class ModuleRemoteConfig extends ModuleBase {
     private volatile boolean halted = false;
     // dedicated lock for remote config
     private final Object remoteConfigLock = new Object();
+    //how often the device ID changed, which unlike the ID also shows a change and a change back. Written under remoteConfigLock and
+    //read without it: a download call holds the instance lock, and storing an answer holds remoteConfigLock while the log listener runs
+    private volatile int deviceIdChangeCount = 0;
 
     //if set to true, it will automatically download remote configs on module startup
     boolean automaticDownloadTriggersEnabled;
@@ -70,6 +73,8 @@ public class ModuleRemoteConfig extends ModuleBase {
      */
     void updateRemoteConfigValues(@Nullable final String[] keysOnly, @Nullable final String[] keysExcept, @Nullable final RCDownloadCallback devProvidedCallback) {
         L.d("[ModuleRemoteConfig] Updating remote config values");
+        //read before the device ID goes into the request, so a change that lands while the request is built is noticed
+        final int requestedAtDeviceIdChangeCount = deviceIdChangeCount;
 
         String[] preparedKeys = RemoteConfigHelper.prepareKeysIncludeExclude(keysOnly, keysExcept, L);
         boolean fullUpdate = (preparedKeys[0] == null || preparedKeys[0].length() == 0) && (preparedKeys[1] == null || preparedKeys[1].length() == 0);
@@ -125,8 +130,14 @@ public class ModuleRemoteConfig extends ModuleBase {
 
                 try {
                     boolean clearOldValues = keysExcept == null && keysOnly == null;
-                    if (!mergeCheckResponseIntoCurrentValues(clearOldValues, newRC)) {
-                        error = "The instance was stopped before the remote config response arrived";
+                    synchronized (remoteConfigLock) {
+                        if (requestedAtDeviceIdChangeCount != deviceIdChangeCount) {
+                            L.d("[ModuleRemoteConfig] the device ID changed before the remote config response arrived, dropping it");
+                            error = "The device ID changed before the remote config response arrived";
+                            newRC = null;
+                        } else if (!mergeCheckResponseIntoCurrentValues(clearOldValues, newRC)) {
+                            error = "The instance was stopped before the remote config response arrived";
+                        }
                     }
                 } catch (Exception ex) {
                     L.e("[ModuleRemoteConfig] updateRemoteConfigValues - execute, Encountered internal issue while trying to download remote config information from the server, [" + ex.toString() + "]");
@@ -394,7 +405,10 @@ public class ModuleRemoteConfig extends ModuleBase {
     void clearAndDownloadAfterIdChange() {
         L.v("[RemoteConfig] Clearing remote config values and preparing to download after ID update");
 
-        CacheOrClearRCValuesIfNeeded();
+        synchronized (remoteConfigLock) {
+            deviceIdChangeCount++;
+            CacheOrClearRCValuesIfNeeded();
+        }
 
         if (automaticDownloadTriggersEnabled && consentProvider.getConsent(Countly.CountlyFeatureNames.remoteConfig)) {
             updateRemoteConfigAfterIdChange = true;
@@ -448,9 +462,16 @@ public class ModuleRemoteConfig extends ModuleBase {
     void deviceIdChanged(boolean withoutMerge) {
         L.v("[RemoteConfig] Device ID changed will update values: [" + updateRemoteConfigAfterIdChange + "]");
 
+        //counted and cleared once more now that the new ID is stored: a download that started during the change asked for
+        //the previous ID, and its answer may already be stored
+        synchronized (remoteConfigLock) {
+            deviceIdChangeCount++;
+            CacheOrClearRCValuesIfNeeded();
+        }
+
         if (updateRemoteConfigAfterIdChange) {
             updateRemoteConfigAfterIdChange = false;
-            RCAutomaticDownloadTrigger(true);
+            RCAutomaticDownloadTrigger(false);
         }
     }
 
