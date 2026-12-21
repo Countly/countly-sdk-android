@@ -43,12 +43,6 @@ public class AiInteraction {
     private Map<String, ?> providerMetadata;
 
     /**
-     * Creates an interaction with no values set.
-     */
-    public AiInteraction() {
-    }
-
-    /**
      * Sets the model that answered, for example "gemini-2.5-flash". It also decides the price of the call.
      *
      * @param model model name

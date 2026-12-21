@@ -492,10 +492,10 @@ final class UtilsAi {
      * @return true for a loopback, private network or link local address and the local name suffixes
      */
     private static boolean isLocal(@NonNull String host) {
-        if (host.equals("localhost") || endsWithAny(host, LOCAL_SUFFIXES)) {
+        if ("localhost".equals(host) || endsWithAny(host, LOCAL_SUFFIXES)) {
             return true;
         }
-        if (host.equals("0.0.0.0") || host.equals("::") || host.equals("::1") || host.equals("0:0:0:0:0:0:0:1")) {
+        if ("0.0.0.0".equals(host) || "::".equals(host) || "::1".equals(host) || "0:0:0:0:0:0:0:1".equals(host)) {
             return true;
         }
         Matcher v4 = IPV4.matcher(host);

@@ -53,7 +53,7 @@ final class UtilsAiCost {
         price("claude-sonnet-4-5", 3, 15, 0.3, 3.75, null);
         price("claude-haiku-4-5", 1, 5, 0.1, 1.25, null);
         price("gemini-2.0-flash", 0.1, 0.4, 0.025, null, null);
-        price("gemini-2.0-flash-lite", 0.075, 0.3, 0.01875, null, null);
+        price("gemini-2.0-flash-lite", 0.075, 0.3, 0.018_75, null, null);
         price("gemini-2.5-pro", 1.25, 10, 0.125, null, null);
         price("gemini-2.5-flash", 0.3, 2.5, 0.03, null, 2.5);
         price("gemini-2.5-flash-lite", 0.1, 0.4, 0.01, null, 0.4);
@@ -119,7 +119,7 @@ final class UtilsAiCost {
          */
         @NonNull Map<String, Object> fields() {
             Map<String, Object> fields = new HashMap<>();
-            if (!priced.equals("priced") && !priced.equals("priced_modality_approx")) {
+            if (!"priced".equals(priced) && !"priced_modality_approx".equals(priced)) {
                 return fields;
             }
             fields.put("cost_input", parts.get("cost_input"));
@@ -190,7 +190,7 @@ final class UtilsAiCost {
         parts.put("cost_cache_saved", usage.part("cache_read") * Math.max(price.input - cacheReadRate, 0) / PER_TOKEN);
         double total = 0;
         for (Map.Entry<String, Double> part : parts.entrySet()) {
-            if (!part.getKey().equals("cost_cache_saved")) {
+            if (!"cost_cache_saved".equals(part.getKey())) {
                 total += part.getValue();
             }
         }
