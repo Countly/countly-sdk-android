@@ -73,6 +73,8 @@ public class ModuleRemoteConfig extends ModuleBase {
      */
     void updateRemoteConfigValues(@Nullable final String[] keysOnly, @Nullable final String[] keysExcept, @Nullable final RCDownloadCallback devProvidedCallback) {
         L.d("[ModuleRemoteConfig] Updating remote config values");
+        //read before the device ID goes into the request, so a change that lands while the request is built is noticed
+        final int requestedAtDeviceIdChangeCount = deviceIdChangeCount;
 
         String[] preparedKeys = RemoteConfigHelper.prepareKeysIncludeExclude(keysOnly, keysExcept, L);
         boolean fullUpdate = (preparedKeys[0] == null || preparedKeys[0].length() == 0) && (preparedKeys[1] == null || preparedKeys[1].length() == 0);
@@ -102,7 +104,6 @@ public class ModuleRemoteConfig extends ModuleBase {
             final boolean networkingIsEnabled = cp.configProvider_.getNetworkingEnabled();
             final String requestedForAppKey = baseInfoProvider.getAppKey();
             final String requestedFromServerUrl = baseInfoProvider.getServerURL();
-            final int requestedAtDeviceIdChangeCount = deviceIdChangeCount;
 
             iRGenerator.CreateImmediateRequestMaker().doWork(requestData, "/o/sdk", cp, false, networkingIsEnabled, checkResponse -> {
                 L.d("[ModuleRemoteConfig] Processing remote config received response, received response is null:[" + (checkResponse == null) + "]");
@@ -461,9 +462,16 @@ public class ModuleRemoteConfig extends ModuleBase {
     void deviceIdChanged(boolean withoutMerge) {
         L.v("[RemoteConfig] Device ID changed will update values: [" + updateRemoteConfigAfterIdChange + "]");
 
+        //counted and cleared once more now that the new ID is stored: a download that started during the change asked for
+        //the previous ID, and its answer may already be stored
+        synchronized (remoteConfigLock) {
+            deviceIdChangeCount++;
+            CacheOrClearRCValuesIfNeeded();
+        }
+
         if (updateRemoteConfigAfterIdChange) {
             updateRemoteConfigAfterIdChange = false;
-            RCAutomaticDownloadTrigger(true);
+            RCAutomaticDownloadTrigger(false);
         }
     }
 
