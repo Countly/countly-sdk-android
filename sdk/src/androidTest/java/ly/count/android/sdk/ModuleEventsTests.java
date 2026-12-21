@@ -1574,6 +1574,7 @@ public class ModuleEventsTests {
                 attribution.recordDirectAttribution("_special_test", "late");
                 contents.refreshContentZone();
                 contents.exitContentZone();
+                contents.previewContent("late");
                 String[] feedbackError = { null };
                 feedback.getAvailableFeedbackWidgets((widgets, error) -> feedbackError[0] = error);
 

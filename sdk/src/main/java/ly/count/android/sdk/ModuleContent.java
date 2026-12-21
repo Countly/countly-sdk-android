@@ -237,6 +237,11 @@ public class ModuleContent extends ModuleBase {
     void fetchContentsInternal(@NonNull String[] categories, @Nullable Runnable callbackOnFailure, @Nullable String contentId) {
         L.d("[ModuleContent] fetchContentsInternal, shouldFetchContents: [" + shouldFetchContents + "], categories: [" + Arrays.toString(categories) + "], contentId: [" + contentId + "]");
 
+        //every content request goes through here, and a stopped instance's connection queue has no context to build one
+        if (ignoredAfterStop("[ModuleContent] fetchContentsInternal")) {
+            return;
+        }
+
         DisplayMetrics displayMetrics = deviceInfo.mp.getDisplayMetrics(_cly.context_);
         String requestData = prepareContentFetchRequest(displayMetrics, categories, contentId);
 
