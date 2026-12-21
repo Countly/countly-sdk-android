@@ -219,6 +219,9 @@ public class ModuleUserProfile extends ModuleBase {
      * @param mod String with modification command
      */
     void modifyCustomData(String key, Object value, String mod) {
+        if (ignoredAfterStop("[ModuleUserProfile] modifyCustomData")) {
+            return;
+        }
         try {
             if (!(value instanceof Double || value instanceof Integer || value instanceof String)) {
                 L.w("[ModuleUserProfile] modifyCustomDataCommon, provided an unsupported type for 'value'");
@@ -275,6 +278,10 @@ public class ModuleUserProfile extends ModuleBase {
      * @param data
      */
     void setPropertiesInternal(@NonNull Map<String, Object> data) {
+        //a change sends the queued events first, through the request queue of the next run
+        if (ignoredAfterStop("[ModuleUserProfile] setPropertiesInternal")) {
+            return;
+        }
         if (data.isEmpty()) {
             L.w("[ModuleUserProfile] setPropertiesInternal, no data was provided");
             healthTracker.recordLogCode("w700");
