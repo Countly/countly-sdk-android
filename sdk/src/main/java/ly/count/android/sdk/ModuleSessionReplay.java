@@ -1,0 +1,279 @@
+package ly.count.android.sdk;
+
+import android.app.Activity;
+import android.content.Context;
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import java.io.File;
+import java.io.IOException;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
+import ly.count.android.sdk.internal.SessionReplayHooks;
+import ly.count.android.sdk.internal.SessionReplayHost;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+/**
+ * Connects the Countly Session Replay library to the SDK when the app enabled it: tells it what happens through the
+ * {@link SessionReplayHooks} it registered and serves it through {@link SessionReplayHost}. Without the library this
+ * module does nothing.
+ */
+final class ModuleSessionReplay extends ModuleBase {
+    private static final String DIRECTORY_NAME = "countly_session_replay";
+
+    @Nullable private final SessionReplayHooks hooks;
+    @Nullable private final Context context;
+    private final AtomicBoolean clearStoredDataOnHalt = new AtomicBoolean();
+
+    ModuleSessionReplay(@NonNull Countly cly, @NonNull CountlyConfig config) {
+        super(cly, config);
+        hooks = config.sessionReplayHooks;
+        context = config.context != null ? config.context : cly.context_;
+        L.v("[ModuleSessionReplay] Initialising, library registered: [" + (hooks != null) + "]");
+    }
+
+    @Override
+    void initFinished(@NonNull CountlyConfig config) {
+        if (hooks != null && context != null) {
+            hooks.onStart(new Host(context));
+        }
+    }
+
+    /**
+     * Whether the data the library stored goes when this module is halted: true for halt(), false for closing the SDK.
+     *
+     * @param clearStoredData true when stored data is deleted
+     */
+    void setClearStoredDataOnHalt(boolean clearStoredData) {
+        clearStoredDataOnHalt.set(clearStoredData);
+    }
+
+    @Override
+    void halt() {
+        if (hooks != null) {
+            hooks.onHalt(clearStoredDataOnHalt.get());
+        }
+    }
+
+    @Override
+    void onInitialActivitySeeded(@NonNull Activity activity) {
+        if (hooks != null) {
+            hooks.onActivityResumed(activity);
+        }
+    }
+
+    @Override
+    void callbackOnActivityResumed(Activity activity) {
+        if (hooks != null && activity != null) {
+            hooks.onActivityResumed(activity);
+        }
+    }
+
+    @Override
+    void callbackOnActivityStopped(Activity activity) {
+        if (hooks != null && activity != null) {
+            hooks.onActivityStopped(activity);
+        }
+    }
+
+    @Override
+    void onActivityDestroyed(@NonNull Activity activity) {
+        if (hooks != null) {
+            hooks.onActivityDestroyed(activity);
+        }
+    }
+
+    @Override
+    void onConsentChanged(@NonNull final List<String> consentChangeDelta, final boolean newConsent, @NonNull final ModuleConsent.ConsentChangeSource changeSource) {
+        if (hooks != null && consentChangeDelta.contains(Countly.CountlyFeatureNames.sessionReplay)) {
+            hooks.onConsentChanged(newConsent);
+        }
+    }
+
+    @Override
+    void onSdkConfigurationChanged(@NonNull CountlyConfig config) {
+        if (hooks != null) {
+            hooks.onSettingsChanged();
+        }
+    }
+
+    @Override
+    void deviceIdChanged(boolean withoutMerge) {
+        if (hooks != null) {
+            hooks.onDeviceIdChanged();
+        }
+    }
+
+    /**
+     * Tells the library of an event the app recorded.
+     *
+     * @param key the key as the app gave it
+     * @param segmentation its segmentation, or null
+     */
+    void onEventRecorded(@NonNull String key, @Nullable Map<String, Object> segmentation) {
+        if (hooks != null) {
+            hooks.onEventRecorded(key, segmentation);
+        }
+    }
+
+    /**
+     * Tells the library of a view the app started.
+     *
+     * @param viewName the name as the app gave it
+     */
+    void onViewStarted(@NonNull String viewName) {
+        if (hooks != null) {
+            hooks.onViewStarted(viewName);
+        }
+    }
+
+    /**
+     * Tells the library of an error the app recorded.
+     *
+     * @param isFatal true for an unhandled error
+     */
+    void onErrorRecorded(boolean isFatal) {
+        if (hooks != null) {
+            hooks.onErrorRecorded(isFatal);
+        }
+    }
+
+    /** What the library may use of this SDK instance */
+    private final class Host implements SessionReplayHost {
+        @NonNull private final Context hostContext;
+
+        Host(@NonNull Context hostContext) {
+            this.hostContext = hostContext.getApplicationContext() != null ? hostContext.getApplicationContext() : hostContext;
+        }
+
+        @Override @NonNull public Context context() {
+            return hostContext;
+        }
+
+        /**
+         * Whether this host belongs to the start of the SDK that runs now. A host of a halted start reaches nothing,
+         * so the library's work that ends late can not change the next start.
+         *
+         * @return true while this module is the SDK's own
+         */
+        private boolean isLive() {
+            return _cly.moduleSessionReplay == ModuleSessionReplay.this;
+        }
+
+        @Override public boolean isRecordingAllowed() {
+            return isLive() && consentProvider.getConsent(Countly.CountlyFeatureNames.sessionReplay) && configProvider.getTrackingEnabled() && deviceId() != null;
+        }
+
+        @Override public boolean isConsentGiven() {
+            return isLive() && consentProvider.getConsent(Countly.CountlyFeatureNames.sessionReplay);
+        }
+
+        @Override @Nullable public JSONObject behaviorSettings() {
+            ModuleConfiguration configurationModule = _cly.moduleConfiguration;
+            return configurationModule != null ? configurationModule.sessionReplaySettings.get() : null;
+        }
+
+        @Override @NonNull public String currentViewName() {
+            ModuleViews viewsModule = _cly.moduleViews;
+            String name = viewsModule != null ? viewsModule.currentViewName : null;
+            return name != null ? name : "";
+        }
+
+        @Override public void recordEvent(@NonNull String key, @NonNull Map<String, Object> segmentation, long timestampMs) {
+            if (!isConsentGiven()) {
+                return;
+            }
+            // the taps a study records are clicks, which have a consent of their own
+            if (ModuleEvents.ACTION_EVENT_KEY.equals(key) && !consentProvider.getConsent(Countly.CountlyFeatureNames.clicks)) {
+                return;
+            }
+
+            EventQueueProvider eventQueue = _cly.config_ != null ? _cly.config_.eventQueueProvider : null;
+            SafeIDGenerator idGenerator = _cly.config_ != null ? _cly.config_.safeEventIDGenerator : null;
+            if (eventQueue == null || idGenerator == null) {
+                return;
+            }
+
+            UtilsTime.Instant instant = UtilsTime.Instant.get(Math.max(0, timestampMs));
+            eventQueue.recordEventToEventQueue(key, segmentation, 1, 0, 0, instant.timestampMs, instant.hour, instant.dow, idGenerator.GenerateValue(), null, viewIdProvider.getCurrentViewId(), null);
+            ModuleRequestQueue requestQueueModule = _cly.moduleRequestQueue;
+            if (requestQueueModule != null) {
+                requestQueueModule.sendEventsIfNeeded(false);
+            }
+        }
+
+        @Override public void setRecordingStream(@Nullable String stream) {
+            if (!isLive()) {
+                return;
+            }
+            ConnectionQueue connectionQueue = _cly.connectionQueue_;
+            if (connectionQueue != null) {
+                connectionQueue.recordingStreamId.set(stream);
+            }
+        }
+
+        @Override @NonNull public JSONObject recordingInfo() {
+            JSONObject info = new JSONObject();
+            try {
+                JSONObject sdk = new JSONObject();
+                sdk.put("name", _cly.COUNTLY_SDK_NAME);
+                sdk.put("version", _cly.COUNTLY_SDK_VERSION_STRING);
+                info.put("sdk", sdk);
+
+                String appVersion = deviceInfo.mp.getAppVersion(hostContext);
+                if (appVersion != null && !appVersion.isEmpty()) {
+                    info.put("app_version", appVersion);
+                }
+
+                JSONObject device = new JSONObject();
+                device.put("os", deviceInfo.mp.getOS());
+                device.put("os_version", deviceInfo.mp.getOSVersion());
+                device.put("model", deviceInfo.mp.getDevice());
+                info.put("device", device);
+            } catch (JSONException e) {
+                L.w("[ModuleSessionReplay] recordingInfo, the details of the recording could not be put together");
+            }
+            return info;
+        }
+
+        @Override @Nullable public String serverUrl() {
+            return baseInfoProvider.getServerURL();
+        }
+
+        @Override @Nullable public String appKey() {
+            return baseInfoProvider.getAppKey();
+        }
+
+        @Override @Nullable public String deviceId() {
+            if (deviceIdProvider.isTemporaryIdEnabled()) {
+                return null;
+            }
+            String deviceId = deviceIdProvider.getDeviceId();
+            return deviceId == null || deviceId.isEmpty() ? null : deviceId;
+        }
+
+        @Override public boolean isNetworkingAllowed() {
+            return configProvider.getNetworkingEnabled();
+        }
+
+        @Override public int socketTag() {
+            return UtilsNetworking.SOCKET_TAG;
+        }
+
+        @Override @NonNull public HttpURLConnection openConnection(@NonNull URL url) throws IOException {
+            return requestQueueProvider.createConnectionProcessor().openConnection(url);
+        }
+
+        @Override @NonNull public File storageDirectory() {
+            String namespace = _cly.storageNamespace_ == null || _cly.storageNamespace_.isEmpty() ? "" : "_" + _cly.storageNamespace_;
+            return new File(hostContext.getFilesDir(), DIRECTORY_NAME + namespace);
+        }
+
+        @Override @NonNull public ModuleLog log() {
+            return L;
+        }
+    }
+}

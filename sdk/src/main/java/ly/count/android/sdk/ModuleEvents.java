@@ -295,6 +295,10 @@ public class ModuleEvents extends ModuleBase implements EventProvider {
                     }
                     if (viewName != null) {
                         notifyContentTrigger(ContentTriggers.Trigger.view(viewName, !segmentation.containsKey("visit")));
+                        ModuleSessionReplay sessionReplayModule = _cly.moduleSessionReplay;
+                        if (sessionReplayModule != null && segmentation.containsKey("visit")) {
+                            sessionReplayModule.onViewStarted(viewName);
+                        }
                     }
                 }
                 break;
@@ -358,6 +362,10 @@ public class ModuleEvents extends ModuleBase implements EventProvider {
                     previousEventName = keyTruncated;
                     sendEventsIfNeededWhenPossible(false);
                     notifyContentTrigger(ContentTriggers.Trigger.event(key, !key.startsWith("[CLY]_")));
+                    ModuleSessionReplay sessionReplayModule = _cly.moduleSessionReplay;
+                    if (sessionReplayModule != null) {
+                        sessionReplayModule.onEventRecorded(key, segmentation);
+                    }
                 }
                 break;
         }

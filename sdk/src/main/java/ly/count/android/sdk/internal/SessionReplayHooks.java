@@ -1,0 +1,85 @@
+package ly.count.android.sdk.internal;
+
+import android.app.Activity;
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.annotation.RestrictTo;
+import java.util.Map;
+
+/**
+ * What the SDK tells the Countly Session Replay library. The library hands an implementation to
+ * {@link ly.count.android.sdk.CountlyConfig#setSessionReplayHooks(SessionReplayHooks)}; the SDK knows nothing else of it. Apps use the
+ * library's own API and never call this.
+ */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+public interface SessionReplayHooks {
+    /**
+     * The SDK started with the config that holds these hooks.
+     *
+     * @param host what the SDK offers the library until {@link #onHalt(boolean)}
+     */
+    void onStart(@NonNull SessionReplayHost host);
+
+    /**
+     * An activity of the app was resumed, or was the one shown when the SDK started.
+     *
+     * @param activity the activity
+     */
+    void onActivityResumed(@NonNull Activity activity);
+
+    /**
+     * An activity of the app stopped.
+     *
+     * @param activity the activity
+     */
+    void onActivityStopped(@NonNull Activity activity);
+
+    /**
+     * An activity of the app was destroyed.
+     *
+     * @param activity the activity
+     */
+    void onActivityDestroyed(@NonNull Activity activity);
+
+    /**
+     * The "session_replay" consent was given or withdrawn.
+     *
+     * @param given true when it was given
+     */
+    void onConsentChanged(boolean given);
+
+    /** The SDK behavior settings in use changed, also when a setting went back to its default */
+    void onSettingsChanged();
+
+    /** The device ID changed */
+    void onDeviceIdChanged();
+
+    /**
+     * The app recorded an event.
+     *
+     * @param key the key as the app gave it, before it is cut to the key length limit
+     * @param segmentation its segmentation, or null when it has none
+     */
+    void onEventRecorded(@NonNull String key, @Nullable Map<String, Object> segmentation);
+
+    /**
+     * The app started a view.
+     *
+     * @param viewName the name as the app gave it, before it is cut to the key length limit
+     */
+    void onViewStarted(@NonNull String viewName);
+
+    /**
+     * The app recorded an error.
+     *
+     * @param fatal true for an unhandled error
+     */
+    void onErrorRecorded(boolean fatal);
+
+    /**
+     * The SDK halted: the host serves the library no more.
+     *
+     * @param clearStoredData true when the data the SDK stored goes as well, false when it is kept for the next start
+     */
+    void onHalt(boolean clearStoredData);
+}

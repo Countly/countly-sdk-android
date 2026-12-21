@@ -9,7 +9,7 @@ its policy, type and attributed method ('Class.*' matches every method of the cl
 the entry names test classes, the test that raised it.
 
 Usage:
-    strictmode_audit.py --sources sdk/src/main/java --allowlist .github/strictmode-allowlist.txt DIR...
+    strictmode_audit.py --sources sdk/src/main/java [--sources <module>/src/main/java] --allowlist .github/strictmode-allowlist.txt DIR...
 
 Exit status: 0 when clean, 1 when a violation is outside the allowlist, 2 when no records exist.
 """
@@ -98,12 +98,14 @@ def matching_entry(entries, policy, violation, site, test_class):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--sources", required=True, help="main source root, sdk/src/main/java")
+    parser.add_argument("--sources", required=True, action="append", help="a main source root, sdk/src/main/java; give one for each module")
     parser.add_argument("--allowlist", required=True)
     parser.add_argument("directories", nargs="+", help="directories holding strictmode-violations.tsv files")
     args = parser.parse_args()
 
-    mains = main_classes(args.sources)
+    mains = set()
+    for source_root in args.sources:
+        mains |= main_classes(source_root)
     entries = load_allowlist(args.allowlist)
     files = record_files(args.directories)
     if not files:

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+  <application>
+    <!-- Registers the Compose reader with Session Replay when the app starts; it reads nothing until a recording runs -->
+    <provider
+      android:name="ly.count.android.sdk.sessionreplay.compose.internal.SessionReplayComposeInitializer"
+      android:authorities="${applicationId}.countly-session-replay-compose"
+      android:exported="false" />
+  </application>
+</manifest>

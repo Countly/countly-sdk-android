@@ -1,0 +1,38 @@
+apply plugin: 'com.android.library'
+apply plugin: 'org.jetbrains.kotlin.plugin.compose'
+
+// Tests of :sdk-session-replay-compose against real Compose screens. The screens need the Kotlin Compose compiler, which
+// the published libraries never use, so they live in this module, which is never published.
+android {
+  namespace 'ly.count.android.sdk.sessionreplay.compose.test'
+  compileSdk 37
+
+  defaultConfig {
+    minSdk 21
+    targetSdk 37
+    testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+  }
+
+  buildFeatures {
+    compose true
+  }
+}
+
+if (!project.hasProperty('sessionReplayWithPublishedSdk')) {
+  configurations.configureEach {
+    resolutionStrategy.dependencySubstitution {
+      substitute module('ly.count.android:sdk') using project(':sdk')
+      substitute module('ly.count.android:sdk-session-replay') using project(':sdk-session-replay')
+    }
+  }
+}
+
+dependencies {
+  implementation project(':sdk-session-replay-compose')
+
+  androidTestImplementation 'androidx.activity:activity-compose:1.9.3'
+  androidTestImplementation 'androidx.compose.material3:material3:1.3.1'
+  androidTestImplementation 'androidx.test:runner:1.7.0'
+  androidTestImplementation 'androidx.test.ext:junit:1.3.0'
+  androidTestImplementation 'junit:junit:4.13.2'
+}

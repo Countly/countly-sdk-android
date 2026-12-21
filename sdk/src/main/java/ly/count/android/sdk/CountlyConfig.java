@@ -4,10 +4,13 @@ import android.app.Activity;
 import android.app.Application;
 import android.content.Context;
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.annotation.RestrictTo;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import javax.net.ssl.SSLSocketFactory;
+import ly.count.android.sdk.internal.SessionReplayHooks;
 
 public class CountlyConfig {
 
@@ -172,6 +175,8 @@ public class CountlyConfig {
     protected String[] certificatePinningCertificates = null;
 
     protected SSLSocketFactory customSSLSocketFactory = null;
+
+    @Nullable SessionReplayHooks sessionReplayHooks = null;
 
     protected Integer sessionUpdateTimerDelay = null;
 
@@ -661,6 +666,19 @@ public class CountlyConfig {
      */
     public synchronized CountlyConfig setCustomSSLSocketFactory(SSLSocketFactory sslSocketFactory) {
         customSSLSocketFactory = sslSocketFactory;
+        return this;
+    }
+
+    /**
+     * Registers the Countly Session Replay library with the SDK instance this config starts. The library calls this
+     * when the app enables it; apps do not call it themselves.
+     *
+     * @param hooks what the SDK tells the library, or null to start without it
+     * @return Returns the same config object for convenient linking
+     */
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    public synchronized CountlyConfig setSessionReplayHooks(@Nullable SessionReplayHooks hooks) {
+        sessionReplayHooks = hooks;
         return this;
     }
 
