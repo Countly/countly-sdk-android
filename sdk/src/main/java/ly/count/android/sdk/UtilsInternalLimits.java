@@ -2,8 +2,9 @@ package ly.count.android.sdk;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import java.lang.reflect.Array;
+import java.util.AbstractList;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -365,7 +366,7 @@ public class UtilsInternalLimits {
                     }
                 }
                 gonnaReplace.put(key, jsonArray);
-            } else {
+            } else if (value.getClass().isArray()) {
                 Object finiteValue = withoutNonFiniteNumbers(value);
                 if (!finiteValue.equals(value)) {
                     removedKeys.append("from_array key:[").append(key).append("] NaN or infinity ,");
@@ -442,27 +443,80 @@ public class UtilsInternalLimits {
      * @return the value itself when it holds none of them, otherwise a list of its other elements
      */
     static @NonNull Object withoutNonFiniteNumbers(@NonNull Object value) {
-        List<Object> elements = new ArrayList<>();
-        if (value instanceof List) {
-            elements.addAll((List<?>) value);
-        } else if (value instanceof JSONArray) {
-            for (int i = 0; i < ((JSONArray) value).length(); i++) {
-                elements.add(((JSONArray) value).opt(i));
-            }
-        } else if (value.getClass().isArray()) {
-            for (int i = 0; i < Array.getLength(value); i++) {
-                elements.add(Array.get(value, i));
-            }
+        List<?> elements = elementsThatCanBeNonFinite(value);
+        if (elements == null) {
+            return value;
         }
 
-        boolean removedAny = false;
-        for (Iterator<Object> it = elements.iterator(); it.hasNext(); ) {
-            if (isNonFiniteNumber(it.next())) {
-                it.remove();
-                removedAny = true;
+        List<Object> finite = null;
+        for (int i = 0; i < elements.size(); i++) {
+            Object element = elements.get(i);
+            if (isNonFiniteNumber(element)) {
+                if (finite == null) {
+                    finite = new ArrayList<>(elements.subList(0, i));
+                }
+            } else if (finite != null) {
+                finite.add(element);
             }
         }
-        return removedAny ? elements : value;
+        return finite == null ? value : finite;
+    }
+
+    /**
+     * @param value any value of a supported data type
+     * @return the elements of a list, a JSONArray or an array that can hold NaN or infinity, as a view that copies
+     * nothing, or null for any other value
+     */
+    private static @Nullable List<?> elementsThatCanBeNonFinite(@NonNull final Object value) {
+        if (value instanceof List) {
+            return (List<?>) value;
+        }
+        if (value instanceof Object[]) {
+            return Arrays.asList((Object[]) value);
+        }
+        if (value instanceof JSONArray) {
+            final JSONArray array = (JSONArray) value;
+            return new AbstractList<Object>() {
+                @Override
+                public Object get(int index) {
+                    return array.opt(index);
+                }
+
+                @Override
+                public int size() {
+                    return array.length();
+                }
+            };
+        }
+        if (value instanceof double[]) {
+            final double[] array = (double[]) value;
+            return new AbstractList<Object>() {
+                @Override
+                public Object get(int index) {
+                    return array[index];
+                }
+
+                @Override
+                public int size() {
+                    return array.length;
+                }
+            };
+        }
+        if (value instanceof float[]) {
+            final float[] array = (float[]) value;
+            return new AbstractList<Object>() {
+                @Override
+                public Object get(int index) {
+                    return array[index];
+                }
+
+                @Override
+                public int size() {
+                    return array.length;
+                }
+            };
+        }
+        return null;
     }
 
     /**
