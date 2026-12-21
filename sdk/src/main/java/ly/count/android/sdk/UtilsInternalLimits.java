@@ -427,7 +427,7 @@ public class UtilsInternalLimits {
      * @param value to check
      * @return true for NaN and infinity. They have no JSON form, and one of them makes the JSON text of everything around it null
      */
-    private static boolean isNonFiniteNumber(@Nullable Object value) {
+    static boolean isNonFiniteNumber(@Nullable Object value) {
         if (!(value instanceof Double || value instanceof Float)) {
             return false;
         }

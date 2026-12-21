@@ -327,9 +327,12 @@ public class ModuleUserProfile extends ModuleBase {
                     Object finiteValue = UtilsInternalLimits.withoutNonFiniteNumbers(value);
                     if (!finiteValue.equals(value)) {
                         L.w("[ModuleUserProfile] setPropertiesInternal, removed NaN or infinity from the value of key: [" + key + "]");
-                        healthTracker.recordLogCode("w206");
+                        healthTracker.recordLogCode("w700");
                     }
                     dataCustomFields.put(truncatedKey, finiteValue);
+                } else if (UtilsInternalLimits.isNonFiniteNumber(value)) {
+                    L.w("[ModuleUserProfile] setPropertiesInternal, the value of key: [" + key + "] is NaN or infinity, omitting it");
+                    healthTracker.recordLogCode("w700");
                 } else {
                     L.w("[ModuleUserProfile] setPropertiesInternal, provided an unsupported type for key: [" + key + "], value: [" + value + "], type: [" + value.getClass().getSimpleName() + "], omitting call");
                     healthTracker.recordLogCode("w700");

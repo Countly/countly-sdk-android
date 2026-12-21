@@ -969,4 +969,31 @@ public class ModuleUserProfileTests {
         Assert.assertEquals("{\"$inc\":3}", custom.getString("coins"));
         Assert.assertEquals("{\"$push\":\"a\"}", custom.getString("marks"));
     }
+
+    /**
+     * NaN or infinity in a custom property, alone or in a list, is reported with the code of an invalid user property
+     * value, "w700", and never with the segmentation code "w206"
+     */
+    @Test
+    public void setProperties_nonFiniteNumbers_reportedAsInvalidValues() {
+        Countly countly = new Countly().init(TestUtils.createBaseConfig());
+        HealthCheckCounter counter = countly.moduleHealthCheck.hCounter;
+        int w700Before = logCode(counter, "w700");
+        int w206Before = logCode(counter, "w206");
+
+        countly.userProfile().setProperties(TestUtils.map("score", Double.NaN, "scores", Arrays.asList(1.5d, Double.NaN), "level", 5));
+
+        Assert.assertEquals(w700Before + 2, logCode(counter, "w700"));
+        Assert.assertEquals(w206Before, logCode(counter, "w206"));
+    }
+
+    /**
+     * @return how often the counter counted the log code
+     */
+    private static int logCode(HealthCheckCounter counter, String code) {
+        synchronized (counter) {
+            Integer count = counter.logCodes.get(code);
+            return count == null ? 0 : count;
+        }
+    }
 }
