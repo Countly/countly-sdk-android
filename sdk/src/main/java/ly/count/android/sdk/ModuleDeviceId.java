@@ -68,10 +68,15 @@ public class ModuleDeviceId extends ModuleBase implements OpenUDIDProvider, Devi
         _cly.context_.getSharedPreferences(CountlyStore.namespacedName(PREFS_NAME, _cly.storageNamespace_), Context.MODE_PRIVATE).edit().remove(PREF_KEY).apply();
     }
 
+    /**
+     * Gives the requests that were recorded in temporary ID mode the real device ID
+     *
+     * @param targetDeviceId the real device ID, not encoded. Stored requests hold it percent-encoded, like every other value
+     */
     void replaceTempIDWithRealIDinRQ(@NonNull String targetDeviceId) {
         String[] storedRequests = storageProvider.getRequests();
         String temporaryIdTag = "&device_id=" + ly.count.android.sdk.DeviceId.temporaryCountlyDeviceId;
-        String newIdTag = "&device_id=" + targetDeviceId;
+        String newIdTag = "&device_id=" + UtilsNetworking.urlEncodeString(targetDeviceId);
 
         boolean foundOne = false;
         for (int a = 0; a < storedRequests.length; a++) {
