@@ -1,7 +1,14 @@
 package ly.count.android.sdk;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Consumer;
 import ly.count.android.sdk.internal.RemoteConfigHelper;
 import ly.count.android.sdk.internal.RemoteConfigValueStore;
 import org.json.JSONArray;
@@ -676,4 +683,237 @@ public class ModuleRemoteConfigTests {
         Assert.assertTrue("nothing may land in the erased store, found:[" + stored + "]", stored == null || stored.isEmpty());
     }
 
+    /**
+     * A download whose response arrives after the device ID changed belongs to the previous user
+     * - with and without merge, nothing is stored and the callbacks get an error without the values
+     * - also when the ID was changed back meanwhile, as the stored values were cleared for the users in between
+     * - a download started after the change is stored as usual
+     */
+    @Test
+    public void downloadResponseAfterDeviceIdChange_isDroppedAndReportedAsError() throws JSONException {
+        Map<String, Consumer<Countly>> idChanges = new LinkedHashMap<>();
+        idChanges.put("without merge", countly -> countly.deviceId().changeWithoutMerge("bob"));
+        idChanges.put("with merge", countly -> countly.deviceId().changeWithMerge("bob"));
+        idChanges.put("and back", countly -> {
+            countly.deviceId().changeWithoutMerge("bob");
+            countly.deviceId().changeWithoutMerge("alice");
+        });
+        idChanges.put("to temporary ID mode", countly -> countly.deviceId().enableTemporaryIdMode());
+
+        for (Map.Entry<String, Consumer<Countly>> idChange : idChanges.entrySet()) {
+            countlyStore.clear();
+            List<ImmediateRequestMaker.InternalImmediateRequestCallback> pending = new ArrayList<>();
+            CountlyConfig config = new CountlyConfig(TestUtils.getContext(), "appkey", "http://test.count.ly").setDeviceId("alice").setLoggingEnabled(true);
+            config.immediateRequestGenerator = createIRGThatHoldsDownloads(pending);
+            List<String> globalResults = new ArrayList<>();
+            config.RemoteConfigRegisterGlobalCallback((rResult, rError, fullValueUpdate, downloadedValues) -> globalResults.add(rResult + " " + downloadedValues));
+            Countly countly = new Countly().init(config);
+
+            final RequestResult[] result = { null };
+            final String[] error = { null };
+            countly.remoteConfig().downloadAllKeys((rResult, rError, fullValueUpdate, downloadedValues) -> {
+                result[0] = rResult;
+                error[0] = rError;
+            });
+            Assert.assertEquals(idChange.getKey(), 1, pending.size());
+
+            idChange.getValue().accept(countly);
+            pending.get(0).callback(new JSONObject("{\"plan\":\"premium\"}"));
+
+            Assert.assertEquals(idChange.getKey(), RequestResult.Error, result[0]);
+            Assert.assertNotNull(idChange.getKey(), error[0]);
+            Assert.assertEquals(idChange.getKey(), Collections.singletonList("Error null"), globalResults);
+            Assert.assertNull(idChange.getKey(), countly.remoteConfig().getValue("plan").value);
+
+            if (!countly.deviceId().getID().equals(DeviceId.temporaryCountlyDeviceId)) {
+                countly.remoteConfig().downloadAllKeys(null);
+                pending.get(1).callback(new JSONObject("{\"plan\":\"free\"}"));
+                Assert.assertEquals(idChange.getKey(), "free", countly.remoteConfig().getValue("plan").value);
+                Assert.assertTrue(idChange.getKey(), countly.remoteConfig().getValue("plan").isCurrentUsersData);
+            }
+        }
+    }
+
+    /**
+     * A download that starts while the device ID changes, after the stored values were cleared but before the new ID is
+     * stored, still asks for the previous user, so its answer is dropped and reported as an error
+     * - with and without merge, and when entering temporary ID mode
+     * - the log listener starts it at the clearing step, where another thread could start one
+     */
+    @Test
+    public void downloadStartedWhileTheDeviceIdChanges_isDropped() throws JSONException {
+        Map<String, Consumer<Countly>> idChanges = new LinkedHashMap<>();
+        idChanges.put("without merge", countly -> countly.deviceId().changeWithoutMerge("bob"));
+        idChanges.put("with merge", countly -> countly.deviceId().changeWithMerge("bob"));
+        idChanges.put("to temporary ID mode", countly -> countly.deviceId().enableTemporaryIdMode());
+
+        for (Map.Entry<String, Consumer<Countly>> idChange : idChanges.entrySet()) {
+            countlyStore.clear();
+            List<ImmediateRequestMaker.InternalImmediateRequestCallback> pending = new ArrayList<>();
+            List<String> requests = new ArrayList<>();
+            final Countly[] instance = { null };
+            final boolean[] armed = { false };
+            final RequestResult[] result = { null };
+            CountlyConfig config = new CountlyConfig(TestUtils.getContext(), "appkey", "http://test.count.ly").setDeviceId("alice").setLoggingEnabled(true);
+            config.immediateRequestGenerator = createIRGThatHoldsDownloads(pending, requests);
+            config.setLogListener((logMessage, logLevel) -> {
+                if (armed[0] && logMessage.contains("CacheOrClearRCValuesIfNeeded")) {
+                    armed[0] = false;
+                    instance[0].remoteConfig().downloadAllKeys((rResult, rError, fullValueUpdate, downloadedValues) -> result[0] = rResult);
+                }
+            });
+            instance[0] = new Countly().init(config);
+
+            armed[0] = true;
+            idChange.getValue().accept(instance[0]);
+            Assert.assertEquals(idChange.getKey(), 1, pending.size());
+            Assert.assertTrue(idChange.getKey() + ", the download must ask for the previous user:[" + requests.get(0) + "]", requests.get(0).contains("device_id=alice"));
+
+            pending.get(0).callback(new JSONObject("{\"plan\":\"premium\"}"));
+
+            Assert.assertEquals(idChange.getKey(), RequestResult.Error, result[0]);
+            Assert.assertNull(idChange.getKey(), instance[0].remoteConfig().getValue("plan").value);
+        }
+    }
+
+    /**
+     * With automatic triggers, the download a device ID change starts belongs to the new user and is kept, and the
+     * answer to the download init started for the previous user is dropped, in either order of arrival
+     */
+    @Test
+    public void automaticDownloadAfterDeviceIdChange_isKept() throws JSONException {
+        Map<String, Consumer<Countly>> idChanges = new LinkedHashMap<>();
+        idChanges.put("without merge", countly -> countly.deviceId().changeWithoutMerge("bob"));
+        idChanges.put("with merge", countly -> countly.deviceId().changeWithMerge("bob"));
+
+        for (Map.Entry<String, Consumer<Countly>> idChange : idChanges.entrySet()) {
+            for (boolean newUserAnswersFirst : new boolean[] { true, false }) {
+                String label = idChange.getKey() + (newUserAnswersFirst ? ", new user's answer first" : ", previous user's answer first");
+                countlyStore.clear();
+                List<ImmediateRequestMaker.InternalImmediateRequestCallback> pending = new ArrayList<>();
+                List<String> requests = new ArrayList<>();
+                CountlyConfig config = new CountlyConfig(TestUtils.getContext(), "appkey", "http://test.count.ly").setDeviceId("alice").setLoggingEnabled(true).enableRemoteConfigAutomaticTriggers();
+                config.immediateRequestGenerator = createIRGThatHoldsDownloads(pending, requests);
+                List<String> globalResults = new ArrayList<>();
+                config.RemoteConfigRegisterGlobalCallback((rResult, rError, fullValueUpdate, downloadedValues) -> globalResults.add(rResult + (downloadedValues == null ? " without values" : " " + downloadedValues.keySet())));
+                Countly countly = new Countly().init(config);
+                Assert.assertEquals(label + ", init starts a download", 1, pending.size());
+
+                idChange.getValue().accept(countly);
+                Assert.assertEquals(label + ", the change starts a download", 2, pending.size());
+                Assert.assertTrue(label + ":[" + requests.get(0) + "]", requests.get(0).contains("device_id=alice"));
+                Assert.assertTrue(label + ":[" + requests.get(1) + "]", requests.get(1).contains("device_id=bob"));
+
+                if (newUserAnswersFirst) {
+                    pending.get(1).callback(new JSONObject("{\"plan\":\"free\"}"));
+                    pending.get(0).callback(new JSONObject("{\"plan\":\"premium\"}"));
+                    Assert.assertEquals(label, Arrays.asList("Success [plan]", "Error without values"), globalResults);
+                } else {
+                    pending.get(0).callback(new JSONObject("{\"plan\":\"premium\"}"));
+                    pending.get(1).callback(new JSONObject("{\"plan\":\"free\"}"));
+                    Assert.assertEquals(label, Arrays.asList("Error without values", "Success [plan]"), globalResults);
+                }
+                Assert.assertEquals(label, "free", countly.remoteConfig().getValue("plan").value);
+                Assert.assertTrue(label, countly.remoteConfig().getValue("plan").isCurrentUsersData);
+            }
+        }
+    }
+
+    /**
+     * With value caching, an answer dropped after a device ID change leaves the previous user's values as the change
+     * marked them: cached, not current, and not replaced by the dropped values. The new user's download replaces them
+     */
+    @Test
+    public void downloadResponseAfterDeviceIdChange_withCaching_leavesValuesCached() throws JSONException {
+        List<ImmediateRequestMaker.InternalImmediateRequestCallback> pending = new ArrayList<>();
+        CountlyConfig config = new CountlyConfig(TestUtils.getContext(), "appkey", "http://test.count.ly").setDeviceId("alice").setLoggingEnabled(true).enableRemoteConfigValueCaching();
+        config.immediateRequestGenerator = createIRGThatHoldsDownloads(pending);
+        Countly countly = new Countly().init(config);
+
+        countly.remoteConfig().downloadAllKeys(null);
+        pending.get(0).callback(new JSONObject("{\"plan\":\"premium\"}"));
+        Assert.assertTrue(countly.remoteConfig().getValue("plan").isCurrentUsersData);
+
+        final RequestResult[] result = { null };
+        countly.remoteConfig().downloadAllKeys((rResult, rError, fullValueUpdate, downloadedValues) -> result[0] = rResult);
+        countly.deviceId().changeWithoutMerge("bob");
+        pending.get(1).callback(new JSONObject("{\"plan\":\"gold\"}"));
+
+        Assert.assertEquals(RequestResult.Error, result[0]);
+        RCData plan = countly.remoteConfig().getValue("plan");
+        Assert.assertEquals("premium", plan.value);
+        Assert.assertFalse(plan.isCurrentUsersData);
+
+        countly.remoteConfig().downloadAllKeys(null);
+        pending.get(2).callback(new JSONObject("{\"plan\":\"free\"}"));
+        plan = countly.remoteConfig().getValue("plan");
+        Assert.assertEquals("free", plan.value);
+        Assert.assertTrue(plan.isCurrentUsersData);
+    }
+
+    /**
+     * A download call must not wait for the lock that storing an answer holds. The thread storing it runs the app's
+     * log listener meanwhile, and a listener that calls into the SDK waits for the instance lock that a download call
+     * on another thread holds, so the two would wait for each other forever
+     */
+    @Test
+    public void downloadCall_doesNotWaitWhileAnAnswerIsStored() throws JSONException {
+        List<ImmediateRequestMaker.InternalImmediateRequestCallback> pending = new CopyOnWriteArrayList<>();
+        final Countly[] instance = { null };
+        final boolean[] armed = { false };
+        final boolean[] otherCallFinishedMeanwhile = { false };
+        CountlyConfig config = new CountlyConfig(TestUtils.getContext(), "appkey", "http://test.count.ly").setDeviceId("alice").setLoggingEnabled(true);
+        config.immediateRequestGenerator = createIRGThatHoldsDownloads(pending);
+        config.setLogListener((logMessage, logLevel) -> {
+            if (armed[0] && logMessage.contains("Finished remote config processing")) {
+                armed[0] = false;
+                Thread other = new Thread(() -> instance[0].remoteConfig().downloadAllKeys(null));
+                other.start();
+                try {
+                    other.join(5000);
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                }
+                otherCallFinishedMeanwhile[0] = !other.isAlive();
+            }
+        });
+        instance[0] = new Countly().init(config);
+
+        instance[0].remoteConfig().downloadAllKeys(null);
+        armed[0] = true;
+        pending.get(0).callback(new JSONObject("{\"plan\":\"premium\"}"));
+
+        Assert.assertTrue("a download call on another thread waited until the answer was stored", otherCallFinishedMeanwhile[0]);
+        Assert.assertEquals(2, pending.size());
+        Assert.assertEquals("premium", instance[0].remoteConfig().getValue("plan").value);
+    }
+
+    /**
+     * Creates a generator that keeps the callbacks of remote config downloads instead of answering them
+     */
+    private static ImmediateRequestGenerator createIRGThatHoldsDownloads(List<ImmediateRequestMaker.InternalImmediateRequestCallback> pending) {
+        return createIRGThatHoldsDownloads(pending, new CopyOnWriteArrayList<>());
+    }
+
+    /**
+     * Creates a generator that keeps the callbacks of remote config downloads instead of answering them, and the request
+     * data each download sent, in the same order
+     */
+    private static ImmediateRequestGenerator createIRGThatHoldsDownloads(List<ImmediateRequestMaker.InternalImmediateRequestCallback> pending, List<String> requests) {
+        return new ImmediateRequestGenerator() {
+            @Override public ImmediateRequestI CreateImmediateRequestMaker() {
+                return (requestData, customEndpoint, cp, requestShouldBeDelayed, networkingIsEnabled, callback, log) -> {
+                    if (requestData.contains("method=rc")) {
+                        pending.add(callback);
+                        requests.add(requestData);
+                    }
+                };
+            }
+
+            @Override public ImmediateRequestI CreatePreflightRequestMaker() {
+                return (requestData, customEndpoint, cp, requestShouldBeDelayed, networkingIsEnabled, callback, log) -> {
+                };
+            }
+        };
+    }
 }

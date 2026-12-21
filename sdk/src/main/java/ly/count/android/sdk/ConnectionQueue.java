@@ -60,6 +60,7 @@ class ConnectionQueue implements RequestQueueProvider {
     private Future<?> connectionProcessorFuture_;
     private DeviceIdProvider deviceIdProvider_;
     private SSLSocketFactory sslSocketFactory_;
+    private ConnectionFactory connectionFactory_;
     private final ScheduledExecutorService backoffScheduler_ = Executors.newSingleThreadScheduledExecutor();
     private final AtomicBoolean backoff_ = new AtomicBoolean(false);
     /** Set once the owning instance tore this queue down; no processor starts on it after that. */
@@ -135,6 +136,15 @@ class ConnectionQueue implements RequestQueueProvider {
                 flushInternalGlobalRequestCallbackActions();
             }
         });
+    }
+
+    /**
+     * Sets the factory that the connection processors open their server connections through.
+     *
+     * @param connectionFactory the factory to use, or null to open connections directly
+     */
+    void setConnectionFactory(ConnectionFactory connectionFactory) {
+        connectionFactory_ = connectionFactory;
     }
 
     void setupSSLSocketFactory(SSLSocketFactory customSSLSocketFactory) {
@@ -1106,6 +1116,7 @@ class ConnectionQueue implements RequestQueueProvider {
         cp.pcc = pcc;
         cp.stopRequested = processorStop_;
         cp.baseInfoProvider = baseInfoProvider;
+        cp.connectionFactory = connectionFactory_;
         return cp;
     }
 
