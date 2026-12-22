@@ -478,12 +478,12 @@ public class ModuleLog {
             //not UtilsTime.currentTimestampMs, whose unique values would shift the timestamps of events and traces
             LogLine line = new LogLine(nextLineSequence++, System.currentTimeMillis(), levelChar, trimLogMessage(msg), consentFeatures);
             if (consentGiven) {
-                final boolean heldFullBatch = holdsFullBatchLocked();
+                final boolean heldFullBatch = gatheredLines.holdsBatch(logGatherBatchSize);
                 gatheredLines.add(line);
                 trimBufferLocked();
 
                 //only the line that completes a batch asks for a delivery, so lines held back by tracking do not queue one each
-                completesBatch = isGatheringLogs() && !heldFullBatch && holdsFullBatchLocked();
+                completesBatch = isGatheringLogs() && !heldFullBatch && gatheredLines.holdsBatch(logGatherBatchSize);
             } else {
                 linesAwaitingConsent.add(line);
                 //not counted into 'd', a line waiting for its consent has not joined the gather
@@ -805,11 +805,11 @@ public class ModuleLog {
             if (!isGatheringLogs() || logGatherId == null || gatheredLines.size() == 0) {
                 return null;
             }
-            if (!includePartialBatch && !holdsFullBatchLocked()) {
+            if (!includePartialBatch && !gatheredLines.holdsBatch(logGatherBatchSize)) {
                 return null;
             }
 
-            final int count = gatheredLines.countForBatch(logGatherBatchSize, gatheredBatchCharLimit);
+            final int count = gatheredLines.countForBatch(logGatherBatchSize);
             List<LogLine> taken = gatheredLines.first(count);
             String payload = buildLogBatchPayload(logGatherId, droppedLogLineCount, taken);
             if (payload == null) {
@@ -843,18 +843,8 @@ public class ModuleLog {
 
     private boolean hasFullLogBatch() {
         synchronized (logBufferLock) {
-            return isGatheringLogs() && holdsFullBatchLocked();
+            return isGatheringLogs() && gatheredLines.holdsBatch(logGatherBatchSize);
         }
-    }
-
-    /**
-     * Must be called holding {@code logBufferLock}.
-     *
-     * @return true when the gathered lines make a batch: the batch size, or enough characters that the buffer could
-     * drop lines before the batch size is reached
-     */
-    private boolean holdsFullBatchLocked() {
-        return gatheredLines.size() >= logGatherBatchSize || gatheredLines.chars() >= gatheredBatchCharLimit;
     }
 
     /**
@@ -1060,21 +1050,24 @@ public class ModuleLog {
             return lines.size();
         }
 
-        /** @return how many characters the lines hold */
-        int chars() {
-            return chars;
+        /**
+         * @param batchSize how many lines make a batch
+         * @return true when the list holds a full batch: that many lines, or enough characters that lines could be
+         * dropped before it holds that many
+         */
+        boolean holdsBatch(final int batchSize) {
+            return lines.size() >= batchSize || chars >= gatheredBatchCharLimit;
         }
 
         /**
-         * @param maxLines the most lines a batch takes
-         * @param maxChars the most characters a batch takes, unless its first line alone is longer
-         * @return how many of the oldest lines make the next batch, at least one when the list holds any
+         * @param batchSize how many lines make a batch
+         * @return how many of the oldest lines go with the next batch, at least one when the list holds any
          */
-        int countForBatch(final int maxLines, final int maxChars) {
+        int countForBatch(final int batchSize) {
             int count = 0;
             int batchChars = 0;
             for (LogLine line : lines) {
-                if (count >= maxLines || (count > 0 && batchChars + line.message.length() > maxChars)) {
+                if (count >= batchSize || (count > 0 && batchChars + line.message.length() > gatheredBatchCharLimit)) {
                     break;
                 }
                 batchChars += line.message.length();
