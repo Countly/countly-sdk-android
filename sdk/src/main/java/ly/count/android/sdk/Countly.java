@@ -1735,8 +1735,9 @@ public class Countly {
         if (L.logEnabled()) {
             L.d("[Countly] onActivityCreated, " + activity.getClass().getSimpleName());
         }
-        for (ModuleBase module : modules) {
-            module.callbackOnActivityCreated(activity);
+        ModuleAttribution attribution = moduleAttribution;
+        if (attribution != null) {
+            attribution.onActivityCreated(activity);
         }
     }
 
@@ -1747,8 +1748,9 @@ public class Countly {
         if (L.logEnabled()) {
             L.d("[Countly] onActivityPaused, " + activity.getClass().getSimpleName());
         }
-        for (ModuleBase module : modules) {
-            module.callbackOnActivityPaused(activity);
+        ModuleAttribution attribution = moduleAttribution;
+        if (attribution != null) {
+            attribution.onActivityPaused();
         }
     }
 

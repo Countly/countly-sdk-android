@@ -100,29 +100,29 @@ public class ModuleAttribution extends ModuleBase {
         storeSources.add(new StoreSource(STORE_SAMSUNG, config.samsungReferrerReader != null ? config.samsungReferrerReader : new SamsungInstallReferrerReader(),
             "store.galaxy.samsung.installreferrer:samsung_galaxystore_install_referrer"));
 
-        openFirstLaunch();
         attributionInterface = new ModuleAttribution.Attribution();
     }
 
     /**
-     * Stores in the first run whether there is a first launch to answer. An app update that brings this version finds an
-     * install that ran the SDK before, whose first launch is long over, so it counts as answered. In a new install the
-     * answer can take several launches, until the store answered and the consent is given. Without a deep link callback
-     * nobody gets the answer, so init stores nothing.
+     * Tells whether the first launch was answered. An app update that brings this version finds an install that ran the SDK
+     * before, whose first launch is long over, so it counts as answered.
+     *
+     * @param state the stored state
+     * @return true when there is nothing left to answer
      */
-    void openFirstLaunch() {
-        if (deepLinkCallback == null) {
-            return;
+    boolean firstLaunchAnswered(@NonNull JSONObject state) {
+        return state.optBoolean(STATE_FIRST_LAUNCH_RESOLVED, !_cly.newInstall);
+    }
+
+    /**
+     * Stores in the first run of a new install that its first launch is not answered yet. The answer can take several
+     * launches, until the store answered and the consent is given. Without a deep link callback nobody gets it, so init
+     * stores nothing.
+     */
+    void keepFirstLaunchOpen() {
+        if (deepLinkCallback != null && _cly.newInstall && !readState().has(STATE_FIRST_LAUNCH_RESOLVED)) {
+            putState(STATE_FIRST_LAUNCH_RESOLVED, false);
         }
-        JSONObject state = readState();
-        if (state.has(STATE_FIRST_LAUNCH_RESOLVED)) {
-            return;
-        }
-        try {
-            state.put(STATE_FIRST_LAUNCH_RESOLVED, !_cly.newInstall);
-        } catch (JSONException ignored) {
-        }
-        writeState(state);
     }
 
     /**
@@ -577,7 +577,7 @@ public class ModuleAttribution extends ModuleBase {
         if (!installReferrerReader.isAvailable()) {
             //nothing is stored, so an app update that adds the library still reads it once and no init writes for it
             L.i("[ModuleAttribution] readInstallReferrerIfNeeded, the install referrer library ('com.android.installreferrer:installreferrer') is not in the app, the install referrer is not read");
-            if (!readState().optBoolean(STATE_FIRST_LAUNCH_RESOLVED, false)) {
+            if (!firstLaunchAnswered(state)) {
                 firstLaunchPendingInMemory = true;
                 deliverFirstLaunchIfReady();
             }
@@ -676,7 +676,7 @@ public class ModuleAttribution extends ModuleBase {
      */
     void resolveFirstLaunch(@Nullable String deferredPath, @Nullable String referrer) {
         JSONObject state = readState();
-        if (state.optBoolean(STATE_FIRST_LAUNCH_RESOLVED, false) || state.optBoolean(STATE_FIRST_LAUNCH_PENDING, false)) {
+        if (firstLaunchAnswered(state) || state.optBoolean(STATE_FIRST_LAUNCH_PENDING, false)) {
             return;
         }
         try {
@@ -705,7 +705,7 @@ public class ModuleAttribution extends ModuleBase {
         }
         JSONObject state = readState();
         boolean pending = firstLaunchPendingInMemory || state.optBoolean(STATE_FIRST_LAUNCH_PENDING, false);
-        if (!pending || state.optBoolean(STATE_FIRST_LAUNCH_RESOLVED, false)) {
+        if (!pending || firstLaunchAnswered(state)) {
             return;
         }
         firstLaunchPendingInMemory = false;
@@ -812,7 +812,7 @@ public class ModuleAttribution extends ModuleBase {
     void markFirstLaunchAnswered() {
         firstLaunchPendingInMemory = false;
         JSONObject state = readState();
-        if (state.optBoolean(STATE_FIRST_LAUNCH_RESOLVED, false)) {
+        if (firstLaunchAnswered(state)) {
             return;
         }
         state.remove(STATE_FIRST_LAUNCH_PENDING);
@@ -1211,10 +1211,14 @@ public class ModuleAttribution extends ModuleBase {
         captureLaunchLink(activity, true);
     }
 
-    @Override
-    void callbackOnActivityCreated(Activity activity) {
+    /**
+     * Records the link an activity is created with. Here and not when it is shown, an activity that only forwards links
+     * finishes before that.
+     *
+     * @param activity the activity, not started yet
+     */
+    void onActivityCreated(@NonNull Activity activity) {
         synchronized (_cly) {
-            //here and not when it is shown, an activity that only forwards links finishes before that
             recordLaunchLinkIfAny(activity, true);
             //the screen after a splash screen can report the link that opened the splash screen
             lastLinkCanComeAgain = false;
@@ -1228,10 +1232,11 @@ public class ModuleAttribution extends ModuleBase {
         }
     }
 
-    @Override
-    void callbackOnActivityPaused(Activity activity) {
+    /**
+     * A running activity is paused before it gets another link, which can be the same one opened again
+     */
+    void onActivityPaused() {
         synchronized (_cly) {
-            //a running activity is paused before it gets another link, which can be the same one opened again
             lastLinkCanComeAgain = true;
         }
     }
@@ -1282,6 +1287,7 @@ public class ModuleAttribution extends ModuleBase {
             }
         }
 
+        keepFirstLaunchOpen();
         processInstallSignals();
     }
 
