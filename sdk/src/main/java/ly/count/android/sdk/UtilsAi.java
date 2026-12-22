@@ -104,12 +104,13 @@ final class UtilsAi {
     }
 
     /**
-     * Token counts split into parts that never overlap: each part is cut to what the earlier ones left.
+     * Token counts split into parts that never overlap: each part is cut to what the earlier ones left. A total that was not
+     * reported is null, and its parts are left out.
      */
     static final class UsageSplit {
         final boolean reported;
-        long input;
-        long output;
+        @Nullable Long input;
+        @Nullable Long output;
         long fresh;
         long outputText;
         boolean clamped;
@@ -139,23 +140,20 @@ final class UtilsAi {
             if (!reported) {
                 return fields;
             }
-            fields.put("usage_input", input);
-            fields.put("usage_input_fresh", fresh);
-            for (String name : INPUT_PARTS) {
-                if (parts.containsKey(name)) {
-                    fields.put("usage_" + name, parts.get(name));
+            if (input != null) {
+                fields.put("usage_input", input);
+                fields.put("usage_input_fresh", fresh);
+            }
+            if (output != null) {
+                fields.put("usage_output", output);
+                if (outputText != output) {
+                    fields.put("usage_output_text", outputText);
                 }
             }
-            fields.put("usage_output", output);
-            for (String name : OUTPUT_PARTS) {
-                if (parts.containsKey(name)) {
-                    fields.put("usage_" + name, parts.get(name));
-                }
+            for (Map.Entry<String, Long> part : parts.entrySet()) {
+                fields.put("usage_" + part.getKey(), part.getValue());
             }
-            if (outputText != output) {
-                fields.put("usage_output_text", outputText);
-            }
-            fields.put("usage_total", input + output);
+            fields.put("usage_total", (input == null ? 0 : input) + (output == null ? 0 : output));
             return fields;
         }
     }
@@ -368,8 +366,8 @@ final class UtilsAi {
     }
 
     /**
-     * Splits reported token counts into parts that never add up to more than their total. A count below 0 must be removed
-     * before.
+     * Splits reported token counts into parts that never add up to more than their total. When only one total was reported,
+     * the parts of the other one are left out. A count below 0 must be removed before.
      *
      * @param usage token counts, or null for none
      * @return the split counts
@@ -379,15 +377,20 @@ final class UtilsAi {
             return new UsageSplit(false);
         }
         UsageSplit split = new UsageSplit(true);
-        split.input = usage.getInput() == null ? 0 : usage.getInput();
-        split.output = usage.getOutput() == null ? 0 : usage.getOutput();
-        Integer[] inputParts = { usage.getCacheRead(), usage.getCacheWrite(), usage.getInputAudio(), usage.getInputImage() };
-        Integer[] outputParts = { usage.getReasoning(), usage.getOutputAudio(), usage.getOutputImage() };
-        long claimedInput = take(split, split.input, INPUT_PARTS, inputParts);
-        long claimedOutput = take(split, split.output, OUTPUT_PARTS, outputParts);
-        split.fresh = split.input - sum(split, INPUT_PARTS);
-        split.outputText = split.output - sum(split, OUTPUT_PARTS);
-        split.clamped = claimedInput > split.input || claimedOutput > split.output;
+        if (usage.getInput() != null) {
+            long input = usage.getInput();
+            Integer[] parts = { usage.getCacheRead(), usage.getCacheWrite(), usage.getInputAudio(), usage.getInputImage() };
+            split.clamped = take(split, input, INPUT_PARTS, parts) > input;
+            split.input = input;
+            split.fresh = input - sum(split, INPUT_PARTS);
+        }
+        if (usage.getOutput() != null) {
+            long output = usage.getOutput();
+            Integer[] parts = { usage.getReasoning(), usage.getOutputAudio(), usage.getOutputImage() };
+            split.clamped |= take(split, output, OUTPUT_PARTS, parts) > output;
+            split.output = output;
+            split.outputText = output - sum(split, OUTPUT_PARTS);
+        }
         return split;
     }
 

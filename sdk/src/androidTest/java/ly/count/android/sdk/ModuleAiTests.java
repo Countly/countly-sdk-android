@@ -252,6 +252,37 @@ public class ModuleAiTests {
     }
 
     /**
+     * A call with only an input count is priced for its input, and the output is left out, not sent as 0.
+     */
+    @Test
+    public void aCallWithOnlyAnInputCount_isPricedForItsInput() throws JSONException {
+        init(TestUtils.createBaseConfig());
+
+        countly.ai().recordInteraction(new AiInteraction().setModel("gpt-4o").setUsage(new AiUsage().setInput(1000).setReasoning(7)));
+
+        JSONObject row = byKey(aiEvents(), INTERACTION).get(0);
+        assertSegmentation(TestUtils.map("usage_state", "reported", "usage_input", 1000, "usage_input_fresh", 1000, "usage_total", 1000), only(row, "usage_"));
+        Assert.assertEquals("priced", row.getString("cost_priced"));
+        assertSegmentation(TestUtils.map("cost_input", 0.0025, "cost_total", 0.0025), costs(row));
+        Assert.assertEquals(0, code("w700"));
+    }
+
+    /**
+     * A call with only an output count has no cost, and the input is left out, not sent as 0.
+     */
+    @Test
+    public void aCallWithOnlyAnOutputCount_hasNoCost() throws JSONException {
+        init(TestUtils.createBaseConfig());
+
+        countly.ai().recordInteraction(new AiInteraction().setModel("gpt-4o").setUsage(new AiUsage().setOutput(50).setCacheRead(9)));
+
+        JSONObject row = byKey(aiEvents(), INTERACTION).get(0);
+        assertSegmentation(TestUtils.map("usage_state", "reported", "usage_output", 50, "usage_total", 50), only(row, "usage_"));
+        Assert.assertEquals("no_usage", row.getString("cost_priced"));
+        Assert.assertEquals(0, costs(row).length());
+    }
+
+    /**
      * Of developer prices that match a model equally well, the one that was set first wins.
      */
     @Test

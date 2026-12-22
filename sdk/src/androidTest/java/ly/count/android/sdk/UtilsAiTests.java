@@ -407,6 +407,49 @@ public class UtilsAiTests {
     }
 
     /**
+     * An output count nobody reported is left out with its parts and its cost, and the input is priced.
+     */
+    @Test
+    public void aMissingOutputCount_leavesItsPartsAndItsCostOut_andPricesTheInput() {
+        UtilsAi.UsageSplit split = UtilsAi.splitUsage(new AiUsage().setInput(1000).setCacheRead(400).setReasoning(7).setOutputAudio(3));
+
+        assertCounts(split, "usage_input", 1000, "usage_input_fresh", 600, "usage_cache_read", 400, "usage_total", 1000);
+        Assert.assertTrue(split.reported);
+        Assert.assertFalse(split.clamped);
+        UtilsAiCost.CostResult cost = UtilsAiCost.calculateCost("gpt-4o", split, new HashMap<>());
+        Assert.assertEquals("priced", cost.priced);
+        assertCosts(map("cost_input", 0.0015, "cost_cache_read", 0.0005, "cost_total", 0.002, "cost_cache_saved", 0.0005), cost.fields());
+    }
+
+    /**
+     * Without an input count there is no cost, and the input's parts are left out.
+     */
+    @Test
+    public void aMissingInputCount_leavesTheCallWithoutACost() {
+        UtilsAi.UsageSplit split = UtilsAi.splitUsage(new AiUsage().setOutput(50).setReasoning(20).setCacheRead(5).setInputAudio(4));
+
+        assertCounts(split, "usage_output", 50, "usage_reasoning", 20, "usage_output_text", 30, "usage_total", 50);
+        Assert.assertTrue(split.reported);
+        Assert.assertFalse(split.clamped);
+        for (String model : new String[] { "gpt-4o", "no-such-model" }) {
+            UtilsAiCost.CostResult cost = UtilsAiCost.calculateCost(model, split, new HashMap<>());
+            Assert.assertEquals(model, "no_usage", cost.priced);
+            Assert.assertTrue(model, cost.fields().isEmpty());
+        }
+    }
+
+    /**
+     * A reported count of 0 is a count.
+     */
+    @Test
+    public void aReportedCountOf0_isACount() {
+        UtilsAi.UsageSplit split = UtilsAi.splitUsage(new AiUsage().setInput(10).setOutput(0));
+
+        assertCounts(split, "usage_input", 10, "usage_input_fresh", 10, "usage_output", 0, "usage_total", 10);
+        assertCosts(map("cost_input", 0.000_025, "cost_output", 0.0, "cost_total", 0.000_025), UtilsAiCost.calculateCost("gpt-4o", split, new HashMap<>()).fields());
+    }
+
+    /**
      * The first gpt-4o costs twice as much as the ones after it, and its cached input has no discount.
      */
     @Test
@@ -550,6 +593,17 @@ public class UtilsAiTests {
         Assert.assertEquals("{\"a\":[1,true]}", UtilsAi.jsonValue(Collections.singletonMap("a", Arrays.asList(1, true))).toString());
         Assert.assertNull(UtilsAi.jsonValue(new Object()));
         Assert.assertNull(UtilsAi.jsonValue(Double.POSITIVE_INFINITY));
+    }
+
+    /**
+     * Asserts the exact set of usage fields and their values.
+     */
+    private static void assertCounts(UtilsAi.UsageSplit split, Object... expected) {
+        Map<String, Object> counts = new HashMap<>();
+        for (int i = 0; i < expected.length; i += 2) {
+            counts.put((String) expected[i], ((Integer) expected[i + 1]).longValue());
+        }
+        Assert.assertEquals(counts, split.asFields());
     }
 
     /**

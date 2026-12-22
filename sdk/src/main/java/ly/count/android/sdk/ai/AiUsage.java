@@ -4,7 +4,8 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 /**
- * Token counts of one model call, as the model reported them. A count left unset was not reported and is not sent.
+ * Token counts of one model call, as the model reported them. A count left unset was not reported and is not sent: without an
+ * output count only the input is priced, without an input count the call has no cost.
  * <p>
  * The input count includes every input token, cache reads and cache writes too, and the output count includes every output
  * token, reasoning too. The other counts are parts of those two.

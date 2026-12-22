@@ -219,10 +219,13 @@ final class UtilsAiCost {
                 return fields;
             }
             fields.put("cost_input", parts.get("cost_input"));
-            fields.put("cost_output", parts.get("cost_output"));
+            if (parts.containsKey("cost_output")) {
+                fields.put("cost_output", parts.get("cost_output"));
+            }
             for (String name : OPTIONAL_PARTS) {
-                if (parts.get(name) > 0) {
-                    fields.put(name, parts.get(name));
+                Double part = parts.get(name);
+                if (part != null && part > 0) {
+                    fields.put(name, part);
                 }
             }
             fields.put("cost_total", parts.get("cost_total"));
@@ -268,7 +271,8 @@ final class UtilsAiCost {
     }
 
     /**
-     * Prices a call from its split token counts: every token is billed in exactly one cost part.
+     * Prices a call from its split token counts: every token is billed in exactly one cost part. Without an input count there
+     * is no cost; without an output count only the input is priced.
      *
      * @param model model name, as the app gave it, or null
      * @param usage split token counts
@@ -276,7 +280,7 @@ final class UtilsAiCost {
      * @return the cost parts and the marker
      */
     static @NonNull CostResult calculateCost(@Nullable String model, @NonNull UtilsAi.UsageSplit usage, @NonNull Map<String, AiModelPrice> overrides) {
-        if (!usage.reported) {
+        if (usage.input == null) {
             return new CostResult("no_usage", new HashMap<String, Double>());
         }
         Price price = model == null ? null : findPrice(model, overrides);
@@ -285,16 +289,18 @@ final class UtilsAiCost {
         }
         double cacheReadRate = price.cacheRead != null ? price.cacheRead : price.input;
         double cacheWriteRate = price.cacheWrite != null ? price.cacheWrite : price.input;
-        boolean ownReasoningRate = price.reasoning != null && price.reasoning != 0;
-        long reasoning = ownReasoningRate ? usage.part("reasoning") : 0;
         // the table has no audio or image rates, so those input tokens are billed at the text rate
         long textRateInput = usage.fresh + usage.part("input_audio") + usage.part("input_image");
         Map<String, Double> parts = new LinkedHashMap<>();
         parts.put("cost_input", textRateInput * price.input / PER_TOKEN);
         parts.put("cost_cache_read", usage.part("cache_read") * cacheReadRate / PER_TOKEN);
         parts.put("cost_cache_write", usage.part("cache_write") * cacheWriteRate / PER_TOKEN);
-        parts.put("cost_output", Math.max(usage.output - reasoning, 0) * price.output / PER_TOKEN);
-        parts.put("cost_reason", reasoning * (ownReasoningRate ? price.reasoning : 0) / PER_TOKEN);
+        if (usage.output != null) {
+            boolean ownReasoningRate = price.reasoning != null && price.reasoning != 0;
+            long reasoning = ownReasoningRate ? usage.part("reasoning") : 0;
+            parts.put("cost_output", (usage.output - reasoning) * price.output / PER_TOKEN);
+            parts.put("cost_reason", reasoning * (ownReasoningRate ? price.reasoning : 0) / PER_TOKEN);
+        }
         parts.put("cost_cache_saved", usage.part("cache_read") * Math.max(price.input - cacheReadRate, 0) / PER_TOKEN);
         double total = 0;
         for (Map.Entry<String, Double> part : parts.entrySet()) {
