@@ -943,41 +943,69 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
 
                 L.d("[ModuleConfiguration] Retrieved configuration response: [" + checkResponse + "]");
 
-                //read only here, from a live response, and stripped before the config is cached
                 long fetchLatencyMs = (System.nanoTime() - fetchStartNs) / 1_000_000L;
-                boolean connectionTestArmed = extractConnectionTestFlag(checkResponse);
-                boolean gzipAccepted = extractGzipFlag(checkResponse);
-                if (requestCompressionEnabled) {
-                    gzipAcceptingServerUrl.set(gzipAccepted ? requestedFromServerUrl : null);
-                    if (gzipAccepted && requestCompressionBlocked.compareAndSet(true, false)) {
-                        L.i("[ModuleConfiguration] fetchConfigFromServer, a behavior settings answer says that the server reads compressed bodies, requests are compressed again");
-                    }
-                    L.d("[ModuleConfiguration] fetchConfigFromServer, the server " + (gzipAccepted ? "reads" : "does not say it reads") + " compressed request bodies");
-                }
-
-                //a gather is armed for the device the request was made for, not for whoever the device ID is by now
-                final boolean sameDevice = Objects.equals(requestedForDeviceId, deviceIdProvider.getDeviceId());
-                if (!sameDevice) {
-                    L.d("[ModuleConfiguration] fetchConfigFromServer, the device ID changed since the request, its log gathering directive is ignored");
-                }
-
-                saveAndStoreDownloadedConfig(checkResponse);
-                updateConfigVariables(config, checkResponse, sameDevice);
-                notifyBehaviorSettingsSettled(latestRetrievedConfigurationFull != null);
-
-                //the report goes under the fetch-time ID, so after a merge, which folds that user away, the test does not run
-                if (connectionTestArmed && connectionTestMergesSoFar() == mergesAtRequest) {
-                    notifyConnectionTestArmed(fetchLatencyMs, requestedForDeviceId, mergesAtRequest);
-                } else if (connectionTestArmed) {
-                    L.d("[ModuleConfiguration] fetchConfigFromServer, the device ID was changed with merge since the request, skipping the connection test armed for it");
-                }
-
-                if (!sameDevice && currentVLogGatheringState == LogGatheringState.UNDECIDED) {
-                    L.d("[ModuleConfiguration] fetchConfigFromServer, log gathering is still undecided, fetching again for the current device ID");
-                    fetchConfigFromServer(config);
-                }
+                noteRequestCompressionSupport(checkResponse, requestedFromServerUrl);
+                applyConfigResponse(config, checkResponse, requestedForDeviceId, mergesAtRequest, fetchLatencyMs);
             }
         }, L);
+    }
+
+    /**
+     * Notes whether the server that answered reads compressed request bodies. Its 'gzip' flag is removed from the answer
+     * also when request compression is off, so that it is never cached.
+     *
+     * @param checkResponse the SDK behavior settings answer
+     * @param serverUrl the server URL the answer came from
+     */
+    private void noteRequestCompressionSupport(@NonNull JSONObject checkResponse, @NonNull String serverUrl) {
+        boolean gzipAccepted = extractGzipFlag(checkResponse);
+        if (!requestCompressionEnabled) {
+            return;
+        }
+
+        gzipAcceptingServerUrl.set(gzipAccepted ? serverUrl : null);
+        if (gzipAccepted && requestCompressionBlocked.compareAndSet(true, false)) {
+            L.i("[ModuleConfiguration] fetchConfigFromServer, a behavior settings answer says that the server reads compressed bodies, requests are compressed again");
+        }
+        L.d("[ModuleConfiguration] fetchConfigFromServer, the server " + (gzipAccepted ? "reads" : "does not say it reads") + " compressed request bodies");
+    }
+
+    /**
+     * Stores and uses the settings of an answer, then runs the connection test if the server armed it. When the device ID
+     * changed since the request and log gathering is still undecided, the settings are requested again.
+     * The caller holds the instance lock.
+     *
+     * @param config the config of this instance
+     * @param checkResponse the SDK behavior settings answer
+     * @param requestedForDeviceId the device ID the settings were requested for
+     * @param mergesAtRequest value of 'connectionTestMergesSoFar' when the settings were requested
+     * @param fetchLatencyMs how long the server took to answer
+     */
+    private void applyConfigResponse(@NonNull CountlyConfig config, @NonNull JSONObject checkResponse, @Nullable String requestedForDeviceId, int mergesAtRequest, long fetchLatencyMs) {
+        //read only here, from a live response, and stripped before the config is cached
+        boolean connectionTestArmed = extractConnectionTestFlag(checkResponse);
+
+        //a gather is armed for the device the request was made for, not for whoever the device ID is by now
+        final boolean sameDevice = Objects.equals(requestedForDeviceId, deviceIdProvider.getDeviceId());
+        if (!sameDevice) {
+            L.d("[ModuleConfiguration] fetchConfigFromServer, the device ID changed since the request, its log gathering directive is ignored");
+        }
+
+        saveAndStoreDownloadedConfig(checkResponse);
+        updateConfigVariables(config, checkResponse, sameDevice);
+        notifyBehaviorSettingsSettled(latestRetrievedConfigurationFull != null);
+
+        //the report goes under the fetch-time ID, so after a merge, which folds that user away, the test does not run
+        if (connectionTestArmed && connectionTestMergesSoFar() == mergesAtRequest) {
+            notifyConnectionTestArmed(fetchLatencyMs, requestedForDeviceId, mergesAtRequest);
+        } else if (connectionTestArmed) {
+            L.d("[ModuleConfiguration] fetchConfigFromServer, the device ID was changed with merge since the request, skipping the connection test armed for it");
+        }
+
+        if (!sameDevice && currentVLogGatheringState == LogGatheringState.UNDECIDED) {
+            L.d("[ModuleConfiguration] fetchConfigFromServer, log gathering is still undecided, fetching again for the current device ID");
+            fetchConfigFromServer(config);
+        }
     }
 
     /**
