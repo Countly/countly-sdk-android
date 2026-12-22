@@ -4,6 +4,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import ly.count.android.sdk.messaging.ModulePush;
 
@@ -442,6 +443,29 @@ public class ModuleEvents extends ModuleBase implements EventProvider {
     @Override
     void initFinished(@NonNull CountlyConfig config) {
         checkCachedPushData(_cly.countlyStore);
+    }
+
+    /**
+     * Drops the running timed events once the "events" consent is removed, so that none of them is recorded after the
+     * consent is given again.
+     */
+    @Override
+    void onConsentChanged(@NonNull final List<String> consentChangeDelta, final boolean newConsent, @NonNull final ModuleConsent.ConsentChangeSource changeSource) {
+        if (!newConsent && consentChangeDelta.contains(Countly.CountlyFeatureNames.events)) {
+            L.d("[ModuleEvents] onConsentChanged, the events consent was removed, dropping [" + timedEvents.size() + "] running timed events");
+            timedEvents.clear();
+        }
+    }
+
+    /**
+     * Drops the running timed events of the previous user. A merge keeps them, as the user stays the same.
+     */
+    @Override
+    void deviceIdChanged(boolean withoutMerge) {
+        if (withoutMerge) {
+            L.d("[ModuleEvents] deviceIdChanged, the device ID changed without merge, dropping [" + timedEvents.size() + "] running timed events");
+            timedEvents.clear();
+        }
     }
 
     @Override

@@ -373,6 +373,38 @@ public class ModuleEventsTests {
         Assert.assertEquals(1, captD, 0.1d);
     }
 
+    /**
+     * Removing the "events" consent drops the running timed events
+     * - giving the consent again does not bring them back
+     * - removing another consent keeps them
+     */
+    @Test
+    public void timedEvents_droppedWithTheEventsConsent() {
+        Countly countly = new Countly().init(TestUtils.createConsentCountlyConfig(true, new String[] { Countly.CountlyFeatureNames.events, Countly.CountlyFeatureNames.views }, null));
+        Assert.assertTrue(countly.events().startEvent(eventKey));
+
+        countly.consent().removeConsent(new String[] { Countly.CountlyFeatureNames.views });
+        Assert.assertEquals(1, countly.moduleEvents.timedEvents.size());
+
+        countly.consent().removeConsent(new String[] { Countly.CountlyFeatureNames.events });
+        countly.consent().giveConsent(new String[] { Countly.CountlyFeatureNames.events });
+        Assert.assertFalse(countly.events().endEvent(eventKey));
+    }
+
+    /**
+     * A device ID change without merge drops the running timed events of the previous user, also while no consent is
+     * required. A change with merge keeps them, as the user stays the same.
+     */
+    @Test
+    public void timedEvents_droppedForANewUser() {
+        Assert.assertTrue(mCountly.events().startEvent(eventKey));
+        mCountly.deviceId().changeWithMerge("alice");
+        Assert.assertEquals(1, mCountly.moduleEvents.timedEvents.size());
+
+        mCountly.deviceId().changeWithoutMerge("bob");
+        Assert.assertFalse(mCountly.events().endEvent(eventKey));
+    }
+
     @Test
     public void recordEventInternalProcessedTest() {
         EventQueueProvider eqp = TestUtils.setEventQueueProviderToMock(mCountly, mock(EventQueueProvider.class));

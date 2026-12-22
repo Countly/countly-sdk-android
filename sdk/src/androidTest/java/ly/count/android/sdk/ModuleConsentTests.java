@@ -274,6 +274,7 @@ public class ModuleConsentTests {
     /**
      * The server turning the consent requirement on while the SDK runs acts like removing the consent of every feature
      * - the running view and session end, then the location is erased and the consent state is sent
+     * - the running timed events are dropped
      * - nothing is recorded or sent afterwards
      * The server lifting the requirement acts like giving every consent
      * - a session begins, as the app is in the foreground, and no consent state is sent
@@ -288,6 +289,7 @@ public class ModuleConsentTests {
         lifecycle.bringToForeground();
         countly.dispatchActivityStarted(mock(Activity.class));
         countly.views().startView("Checkout");
+        countly.events().startEvent("Purchase");
         Assert.assertTrue(countly.moduleSessions.sessionIsRunning());
         TestUtils.assertRQSize(1);
 
@@ -316,6 +318,7 @@ public class ModuleConsentTests {
         Assert.assertTrue(countly.consent().getConsent(Countly.CountlyFeatureNames.sessions));
         TestUtils.assertRQSize(6);
         ModuleSessionsTests.validateSessionBeginRequest(5, TestUtils.commonDeviceId);
+        Assert.assertFalse(countly.events().endEvent("Purchase"));
     }
 
     /**
