@@ -354,11 +354,7 @@ public class ModuleConsent extends ModuleBase implements ConsentProvider {
      * @param nowRequired true when consent is required from now on
      */
     private void applyConsentRequirement(final boolean nowRequired) {
-        if (nowRequired == requiresConsent) {
-            return;
-        }
-
-        if (!actsOnRequirementChanges) {
+        if (nowRequired == requiresConsent || !actsOnRequirementChanges) {
             requiresConsent = nowRequired;
             return;
         }
