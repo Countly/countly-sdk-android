@@ -699,15 +699,15 @@ public class ModuleAttribution extends ModuleBase {
     }
 
     /**
-     * Adds a value to the segmentation unless it is null or empty
+     * Adds a value of the app to the segmentation, cut to the value limit, unless it is null or empty
      *
      * @param segmentation the segmentation to add to
-     * @param name the segment name
+     * @param name the segment name, one of the SDK's own that no limit applies to
      * @param value the segment value
      */
-    static void putSegment(@NonNull Map<String, Object> segmentation, @NonNull String name, @Nullable String value) {
+    void putSegment(@NonNull Map<String, Object> segmentation, @NonNull String name, @Nullable String value) {
         if (value != null && !value.isEmpty()) {
-            segmentation.put(name, value);
+            segmentation.put(name, UtilsInternalLimits.truncateValueSize(value, _cly.sdkInternalLimits_.maxValueSize, L, "[ModuleAttribution] putSegment"));
         }
     }
 

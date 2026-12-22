@@ -95,6 +95,26 @@ public class ModuleAttributionAdRevenueTests {
     }
 
     /**
+     * The details are cut to the value limit, as the segments of a custom event are. The segment names are the SDK's own, so
+     * a key limit shorter than they are does not change them.
+     */
+    @Test
+    public void recordAdRevenue_detailsCutToTheValueLimit() throws Exception {
+        CountlyConfig cc = TestUtils.createAttributionCountlyConfig(false, null, null, null, null, null, null);
+        cc.sdkInternalLimits.setMaxValueSize(10).setMaxKeyLength(4);
+        Countly countly = new Countly().init(cc);
+        countly.attribution().recordAdRevenue(0.5, new AdRevenueDetails().setNetwork("network_name_1").setPlacement("placement_1").setFormat("format_name_1").setCurrency("USD").setPrecision("0123456789"));
+
+        JSONObject segmentation = adRevenueEvents().get(0).getJSONObject("segmentation");
+        Assert.assertEquals("network_na", segmentation.getString("network"));
+        Assert.assertEquals("placement_", segmentation.getString("placement"));
+        Assert.assertEquals("format_nam", segmentation.getString("format"));
+        Assert.assertEquals("USD", segmentation.getString("currency"));
+        Assert.assertEquals("0123456789", segmentation.getString("precision"));
+        Assert.assertEquals(5, segmentation.length());
+    }
+
+    /**
      * Zero is a valid amount; negative, NaN and infinite amounts are not recorded
      */
     @Test
