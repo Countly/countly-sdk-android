@@ -10,6 +10,7 @@ import java.io.FileInputStream;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.lang.ref.WeakReference;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -173,7 +174,11 @@ public class ModuleCrash extends ModuleBase {
 
         UtilsInternalLimits.truncateSegmentationValues(combinedSegmentationValues, _cly.sdkInternalLimits_.maxSegmentationValues, "[ModuleCrash] prepareCrashData", L);
 
-        return new CrashData(error, combinedSegmentationValues, breadcrumbHelper.getBreadcrumbs(), deviceInfo.getCrashMetrics(_cly.context_, isNativeCrash, metricOverride, L), !handled);
+        //the crash gets a copy of its own, as the list is cleared for the next one
+        List<String> breadcrumbs = new ArrayList<>(breadcrumbHelper.getBreadcrumbs());
+        breadcrumbHelper.clearBreadcrumbs();
+
+        return new CrashData(error, combinedSegmentationValues, breadcrumbs, deviceInfo.getCrashMetrics(_cly.context_, isNativeCrash, metricOverride, L), !handled);
     }
 
     private String prepareStackTrace(Throwable e) {
@@ -548,7 +553,7 @@ public class ModuleCrash extends ModuleBase {
 
     public class Crashes {
         /**
-         * Add crash breadcrumb like log record to the log that will be send together with crash report
+         * Add crash breadcrumb like log record to the log that will be sent together with the next crash report
          *
          * @param record String a bread crumb for the crash report
          * @return Returns link to Countly for call chaining

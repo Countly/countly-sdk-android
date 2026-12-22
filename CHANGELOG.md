@@ -10,6 +10,7 @@
 * Mitigated an issue where timed events that were running when the "events" consent was removed, or when the device ID changed without merge, could still be recorded later, also for the next user. They are now dropped.
 * Mitigated an issue where a timed event started without the "events" consent was recorded when it ended after the consent was given. "startEvent" is now ignored without the consent.
 * Mitigated an issue where crash breadcrumbs stayed after the "crashes" consent was removed and were sent with a later crash report.
+* Mitigated an issue where the breadcrumbs sent with a crash report were sent again with every later one. A crash report now carries only the breadcrumbs added since the previous one.
 * Mitigated an issue where content and feedback widgets kept their size when the screen changed size without turning, as when a foldable folds or unfolds. They were cut off or covered only part of the screen.
 * Mitigated an issue where a content zone interval of 15 seconds, set with "setZoneTimerInterval" or in SDK behavior settings, was ignored. 15 seconds is the smallest valid interval.
 

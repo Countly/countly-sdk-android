@@ -186,6 +186,38 @@ public class ModuleCrashTests {
         Assert.assertEquals("of the new user\n", new JSONObject(RQ[RQ.length - 1].get("crash")).getString("_logs"));
     }
 
+    /**
+     * A crash takes its breadcrumbs with it, so the next report carries only the ones added since then
+     * - a crash the filter drops takes them too
+     * - the crash data the filter received keeps its own breadcrumbs
+     */
+    @Test
+    public void breadcrumbs_sentWithOneCrashOnly() throws JSONException {
+        List<CrashData> filtered = new ArrayList<>();
+        CountlyConfig config = TestUtils.createBaseConfig();
+        config.crashes.setGlobalCrashFilterCallback(crash -> {
+            filtered.add(crash);
+            return crash.getStackTrace().contains("dropped");
+        });
+        Countly countly = new Countly().init(config);
+
+        countly.crashes().addCrashBreadcrumb("before the first");
+        countly.crashes().recordHandledException(new Throwable("first"));
+        countly.crashes().addCrashBreadcrumb("before the dropped");
+        countly.crashes().recordHandledException(new Throwable("dropped"));
+        countly.crashes().addCrashBreadcrumb("before the last");
+        countly.crashes().recordUnhandledException(new Throwable("last"));
+
+        Map<String, String>[] RQ = TestUtils.getCurrentRQ();
+        Assert.assertEquals(2, RQ.length);
+        Assert.assertEquals("before the first\n", new JSONObject(RQ[0].get("crash")).getString("_logs"));
+        Assert.assertEquals("before the last\n", new JSONObject(RQ[1].get("crash")).getString("_logs"));
+
+        Assert.assertEquals(Collections.singletonList("before the first"), filtered.get(0).getBreadcrumbs());
+        Assert.assertEquals(Collections.singletonList("before the dropped"), filtered.get(1).getBreadcrumbs());
+        Assert.assertEquals(Collections.singletonList("before the last"), filtered.get(2).getBreadcrumbs());
+    }
+
     @Test
     public void addCrashBreadcrumbNullEmpty() throws JSONException {
         CountlyConfig config = TestUtils.createBaseConfig();
