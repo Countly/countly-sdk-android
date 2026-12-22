@@ -1102,6 +1102,51 @@ public class ModuleAttributionSignalsTests {
     }
 
     /**
+     * Anybody can write a link that opens the app, so the path the app routes to is always one of its own: it starts with one
+     * slash and never names another site. Of a dl that is a whole address the scheme and the host are left out.
+     */
+    @Test
+    public void deepLink_pathStaysInTheApp() {
+        String[][] paths = {
+            { "/promo", "/promo" },
+            { "/promo?color=red#top", "/promo?color=red#top" },
+            { "/item:42", "/item:42" },
+            { "promo/summer", "/promo/summer" },
+            { "https://shop.example.com/product/42?color=red", "/product/42?color=red" },
+            { "myapp://product/42", "/42" },
+            { "https://other.example/login", "/login" },
+            { "HTTPS://other.example\\login", "/login" },
+            { " https://other.example/login", "/login" },
+            { "https://other.example//third.example/login", "/third.example/login" },
+            { "//other.example/login", "/other.example/login" },
+            { "/\\other.example/login", "/other.example/login" },
+            { "\\\\other.example/login", "/other.example/login" },
+            { "/\t/other.example/login", "/other.example/login" },
+            { "@other.example/login", "/@other.example/login" },
+            { ".other.example/login", "/.other.example/login" },
+            { "javascript:alert(1)", "/javascript:alert(1)" },
+        };
+        String smartLink = "https://h/at/" + APP_ID + "/code1";
+        for (String[] path : paths) {
+            String dl = "dl=" + Uri.encode(path[0]);
+            Assert.assertEquals(path[0], path[1], ModuleAttribution.deepLinkPath(Uri.parse("https://h/shop?" + dl)));
+            Assert.assertEquals(path[0], path[1], ModuleAttribution.deepLinkPath(Uri.parse(smartLink + "?" + dl)));
+            Assert.assertEquals(path[0], path[1], ModuleAttribution.deepLinkFromReferrer("utm_source=x&" + dl));
+        }
+
+        //an address without a path routes nowhere
+        String noPath = "dl=" + Uri.encode("https://other.example");
+        Assert.assertEquals("/shop", ModuleAttribution.deepLinkPath(Uri.parse("https://h/shop?" + noPath)));
+        Assert.assertNull(ModuleAttribution.deepLinkPath(Uri.parse(smartLink + "?" + noPath)));
+        Assert.assertNull(ModuleAttribution.deepLinkFromReferrer("utm_source=x&" + noPath));
+
+        //a path can hide a second slash too
+        Assert.assertEquals("/other.example/login", ModuleAttribution.deepLinkPath(Uri.parse("https://h//other.example/login")));
+        Assert.assertEquals("/other.example/login", ModuleAttribution.deepLinkPath(Uri.parse("https://h/%2Fother.example/login")));
+        Assert.assertEquals("/other.example/login", ModuleAttribution.deepLinkPath(Uri.parse(smartLink + "/%2Fother.example/login")));
+    }
+
+    /**
      * A page of any site can live under /at/, the Austrian pages of a shop for example. Without the app id such a link
      * keeps its whole path and is no attribution link, so it is not sent with what it carries.
      */

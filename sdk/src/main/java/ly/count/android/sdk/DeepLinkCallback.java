@@ -9,6 +9,9 @@ import androidx.annotation.Nullable;
  * <p>
  * The SDK calls it on the main thread, never inside {@code init} or another call of the app. When the link came to an
  * activity that finishes at once, for example one that only forwards links, no other activity may be shown yet.
+ * <p>
+ * Anybody can write a link that opens the app, so route only to screens that are safe to open from outside, and do not open
+ * the {@code url} without a check, in a web view for example.
  */
 public interface DeepLinkCallback {
     enum Type {
@@ -33,6 +36,7 @@ public interface DeepLinkCallback {
      * @param type what happened
      * @param path where to route: the {@code dl} parameter when present, otherwise for a Countly smart link
      * ({@code /at/<app id>/<code>/<path>}) the path after the campaign code, otherwise the link's path.
+     * It always starts with one {@code /}; of a {@code dl} that is a whole address only what follows the host is left.
      * Null when there is nothing to route to (always null for {@link Type#NONE}).
      * @param url the full link that opened the app for {@link Type#OPENED}, the raw install referrer for
      * {@link Type#DEFERRED}, null for {@link Type#NONE}

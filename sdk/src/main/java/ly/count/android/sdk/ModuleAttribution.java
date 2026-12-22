@@ -14,6 +14,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -47,6 +48,10 @@ public class ModuleAttribution extends ModuleBase {
     //the link parameters that name a campaign, its click or its user, besides utm_*. The server reads exactly these names.
     private static final Set<String> CAMPAIGN_PARAMETERS = new HashSet<>(Arrays.asList(
         "cly_clk", "cly_id", "cly_uid", "countly_cid", "countly_cuid", "gclid", "fbclid", "msclkid", "ttclid", "twclid", "li_fat_id"));
+
+    //browsers read a backslash as a slash, and skip white space and control characters in front of an address and between its slashes
+    private static final Pattern SCHEME_AND_HOST = Pattern.compile("^\\s*[a-zA-Z][a-zA-Z0-9+.-]*:[/\\\\]{2}[^/\\\\?#]*");
+    private static final Pattern LEADING_SLASHES = Pattern.compile("^[/\\\\\\s\\p{Cntrl}]*");
 
     //a store that says "try later" or nothing, or a Meta app that does not answer, is asked on this many launches only
     static final int MAX_REFERRER_ATTEMPTS = 3;
@@ -945,21 +950,32 @@ public class ModuleAttribution extends ModuleBase {
      * {@code /at/<app id>/<code>/<path>} the path after the code, otherwise the link's path.
      *
      * @param uri the link
-     * @return the path, null when there is none
+     * @return the path, see pathInApp, null when there is none
      */
     static @Nullable String deepLinkPath(@NonNull Uri uri) {
         if (!uri.isHierarchical()) {
             return null;
         }
-        String dl = uri.getQueryParameter("dl");
-        if (dl != null && !dl.isEmpty()) {
+        String dl = pathInApp(uri.getQueryParameter("dl"));
+        if (dl != null) {
             return dl;
         }
-        if (isSmartLink(uri)) {
-            return smartLinkPath(uri.getPathSegments());
+        return pathInApp(isSmartLink(uri) ? smartLinkPath(uri.getPathSegments()) : uri.getPath());
+    }
+
+    /**
+     * Makes a path in this app out of what a link says. Anybody can write a link that opens the app, so it must not lead to
+     * another site: the path starts with exactly one slash, and of a whole address only what follows the host is left.
+     *
+     * @param target the path or the address in the link
+     * @return the path, with the parameters that follow it, null when there is none
+     */
+    static @Nullable String pathInApp(@Nullable String target) {
+        if (target == null) {
+            return null;
         }
-        String path = uri.getPath();
-        return path == null || path.isEmpty() ? null : path;
+        String path = SCHEME_AND_HOST.matcher(target).replaceFirst("");
+        return path.isEmpty() ? null : LEADING_SLASHES.matcher(path).replaceFirst("/");
     }
 
     /**
@@ -983,12 +999,11 @@ public class ModuleAttribution extends ModuleBase {
      * The {@code dl} parameter of a raw install referrer ("utm_source=x&cly_clk=y&dl=%2Fproduct")
      *
      * @param referrer the raw referrer
-     * @return the deep link, null when there is none
+     * @return the path, see pathInApp, null when there is none
      */
     static @Nullable String deepLinkFromReferrer(@NonNull String referrer) {
         try {
-            String dl = Uri.parse("https://referrer.invalid/?" + referrer).getQueryParameter("dl");
-            return dl == null || dl.isEmpty() ? null : dl;
+            return pathInApp(Uri.parse("https://referrer.invalid/?" + referrer).getQueryParameter("dl"));
         } catch (Exception t) {
             return null;
         }
