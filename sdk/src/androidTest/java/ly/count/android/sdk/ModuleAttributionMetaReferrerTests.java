@@ -364,14 +364,14 @@ public class ModuleAttributionMetaReferrerTests {
     @Test
     public void meta_realReader_endToEnd() throws Exception {
         FakeMetaReferrerProvider.answers.put(FakeMetaReferrerProvider.AUTHORITY_A, new Object[] { META_RAW, 1, 1_700_000_000L });
-        FakeMetaReferrerProvider.delayMs = 300;
+        FakeMetaReferrerProvider.gate = new CountDownLatch(1);
         DetailsReader play = new DetailsReader();
         play.available = false;
         CountlyConfig cc = config(play, testReader(), FB_APP_ID);
 
-        long start = System.currentTimeMillis();
         new Countly().init(cc);
-        Assert.assertTrue("init waited for the provider", System.currentTimeMillis() - start < 300);
+        //an init that waits for the provider gives up on it, and nothing is sent when it answers now
+        FakeMetaReferrerProvider.gate.countDown();
 
         List<String> sent = waitForAttribution(1);
         Assert.assertEquals(1, sent.size());

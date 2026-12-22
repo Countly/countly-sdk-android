@@ -10,6 +10,8 @@ import androidx.annotation.Nullable;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Stands in for the install referrer provider of a Meta app: answers content://<authority>/<facebook app id>
@@ -24,6 +26,8 @@ public class FakeMetaReferrerProvider extends ContentProvider {
     //authority -> the last path asked for
     static final Map<String, String> asked = new HashMap<>();
     static volatile long delayMs = 0;
+    //when set, no authority answers before the test opens it
+    static volatile CountDownLatch gate = null;
     //authority -> how long that authority alone takes to answer, on top of delayMs
     static final Map<String, Long> delays = new HashMap<>();
 
@@ -35,6 +39,7 @@ public class FakeMetaReferrerProvider extends ContentProvider {
         asked.clear();
         delays.clear();
         delayMs = 0;
+        gate = null;
     }
 
     @Override public boolean onCreate() {
@@ -42,19 +47,23 @@ public class FakeMetaReferrerProvider extends ContentProvider {
     }
 
     /**
-     * Answers with the row the test set for the authority, after its delay
+     * Answers with the row the test set for the authority, after its delay and once the gate is open
      */
     @Nullable @Override
     public Cursor query(@NonNull Uri uri, @Nullable String[] projection, @Nullable String selection, @Nullable String[] selectionArgs, @Nullable String sortOrder) {
         String authority = uri.getAuthority();
         Long ownDelay = delays.get(authority);
         long delay = delayMs + (ownDelay == null ? 0 : ownDelay);
-        if (delay > 0) {
-            try {
+        CountDownLatch opened = gate;
+        try {
+            if (delay > 0) {
                 Thread.sleep(delay);
-            } catch (InterruptedException ignored) {
-                Thread.currentThread().interrupt();
             }
+            if (opened != null) {
+                opened.await(10, TimeUnit.SECONDS);
+            }
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
         }
         List<String> segments = uri.getPathSegments();
         asked.put(authority, segments.isEmpty() ? null : segments.get(0));
