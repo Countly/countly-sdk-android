@@ -46,6 +46,7 @@ public class ModuleAttributionSignalsTests {
     static final String APP_ID = "5f2a0c3b9d1e4a6b7c8d9e0f";
     static final String SMART_LINK = "https://links.example.com/at/" + APP_ID + "/spring24";
 
+    final CountlyLifecycleDispatcher dispatcher = CountlyLifecycleDispatcher.getInstance();
     CountlyStore countlyStore;
     List<String> received;
 
@@ -151,12 +152,20 @@ public class ModuleAttributionSignalsTests {
     }
 
     /**
+     * Starts the SDK in a new process: the instances and activities of the one before are gone, the storage stays
+     */
+    Countly start(CountlyConfig cc) {
+        dispatcher.resetForTests();
+        return new Countly().init(cc);
+    }
+
+    /**
      * An activity is created with this intent and shown
      */
-    Activity show(Countly countly, Intent intent) {
+    Activity show(Intent intent) {
         Activity activity = activityWith(intent);
-        countly.dispatchActivityCreated(activity);
-        countly.dispatchActivityResumed(activity);
+        dispatcher.onActivityCreated(activity, null);
+        dispatcher.onActivityResumed(activity);
         return activity;
     }
 
@@ -164,7 +173,7 @@ public class ModuleAttributionSignalsTests {
      * The launcher activity is shown without a link, as when the user taps the app icon.
      */
     Countly launch(Countly countly) {
-        show(countly, new Intent(Intent.ACTION_MAIN));
+        show(new Intent(Intent.ACTION_MAIN));
         return countly;
     }
 
@@ -175,7 +184,7 @@ public class ModuleAttributionSignalsTests {
     @Test
     public void referrer_sentOnceWithRawValue() throws Exception {
         FakeReader reader = new FakeReader();
-        new Countly().init(config(null, reader));
+        start(config(null, reader));
 
         List<JSONObject> signals = queuedSignals();
         Assert.assertEquals(1, signals.size());
@@ -185,7 +194,7 @@ public class ModuleAttributionSignalsTests {
         Assert.assertEquals(1, reader.reads);
 
         //second launch, same storage
-        new Countly().init(config(null, reader));
+        start(config(null, reader));
         Assert.assertEquals(1, reader.reads);
         Assert.assertEquals(1, queuedSignals().size());
     }
@@ -197,13 +206,13 @@ public class ModuleAttributionSignalsTests {
     public void referrer_deferredDeepLinkCallback() {
         RequestQueueProvider rqp = acceptingQueue();
         FakeReader reader = new FakeReader();
-        launch(new Countly().init(config(rqp, reader)));
+        launch(start(config(rqp, reader)));
 
         verify(rqp, times(1)).sendAttributionSignal("referrer", RAW_REFERRER);
         Assert.assertEquals(1, callbacks().size());
         Assert.assertEquals("DEFERRED|/product/42|" + RAW_REFERRER, callbacks().get(0));
 
-        launch(new Countly().init(config(rqp, reader)));
+        launch(start(config(rqp, reader)));
         Assert.assertEquals(1, callbacks().size());
     }
 
@@ -215,7 +224,7 @@ public class ModuleAttributionSignalsTests {
         RequestQueueProvider rqp = acceptingQueue();
         FakeReader reader = new FakeReader();
         reader.referrer = "utm_source=google-play&utm_medium=organic";
-        launch(new Countly().init(config(rqp, reader)));
+        launch(start(config(rqp, reader)));
 
         verify(rqp, times(1)).sendAttributionSignal("referrer", "utm_source=google-play&utm_medium=organic");
         Assert.assertEquals(1, callbacks().size());
@@ -232,7 +241,7 @@ public class ModuleAttributionSignalsTests {
         Assert.assertFalse(new PlayInstallReferrerReader().isAvailable());
 
         RequestQueueProvider rqp = acceptingQueue();
-        Countly countly = launch(new Countly().init(config(rqp, null)));
+        Countly countly = launch(start(config(rqp, null)));
 
         Assert.assertTrue(countly.moduleAttribution.installReferrerReader instanceof PlayInstallReferrerReader);
         verify(rqp, never()).sendAttributionSignal(anyString(), anyString());
@@ -240,7 +249,7 @@ public class ModuleAttributionSignalsTests {
         Assert.assertEquals("NONE|null|null", callbacks().get(0));
 
         //later launches stay quiet
-        launch(new Countly().init(config(rqp, null)));
+        launch(start(config(rqp, null)));
         Assert.assertEquals(1, callbacks().size());
     }
 
@@ -252,8 +261,8 @@ public class ModuleAttributionSignalsTests {
         RequestQueueProvider rqp = acceptingQueue();
         FakeReader reader = new FakeReader();
         reader.status = InstallReferrerReader.STATUS_NOT_SUPPORTED;
-        launch(new Countly().init(config(rqp, reader)));
-        launch(new Countly().init(config(rqp, reader)));
+        launch(start(config(rqp, reader)));
+        launch(start(config(rqp, reader)));
 
         Assert.assertEquals(1, reader.reads);
         verify(rqp, never()).sendAttributionSignal(anyString(), anyString());
@@ -271,17 +280,17 @@ public class ModuleAttributionSignalsTests {
         FakeReader reader = new FakeReader();
         reader.status = InstallReferrerReader.STATUS_RETRY;
 
-        launch(new Countly().init(config(rqp, reader)));
-        launch(new Countly().init(config(rqp, reader)));
+        launch(start(config(rqp, reader)));
+        launch(start(config(rqp, reader)));
         Assert.assertEquals(2, reader.reads);
         Assert.assertEquals(0, callbacks().size());
 
-        launch(new Countly().init(config(rqp, reader)));
+        launch(start(config(rqp, reader)));
         Assert.assertEquals(3, reader.reads);
         Assert.assertEquals(1, callbacks().size());
         Assert.assertEquals("NONE|null|null", callbacks().get(0));
 
-        launch(new Countly().init(config(rqp, reader)));
+        launch(start(config(rqp, reader)));
         Assert.assertEquals(3, reader.reads);
         verify(rqp, never()).sendAttributionSignal(anyString(), anyString());
     }
@@ -294,10 +303,10 @@ public class ModuleAttributionSignalsTests {
         RequestQueueProvider rqp = acceptingQueue();
         FakeReader reader = new FakeReader();
         reader.status = InstallReferrerReader.STATUS_RETRY;
-        new Countly().init(config(rqp, reader));
+        start(config(rqp, reader));
 
         reader.status = InstallReferrerReader.STATUS_OK;
-        launch(new Countly().init(config(rqp, reader)));
+        launch(start(config(rqp, reader)));
         verify(rqp, times(1)).sendAttributionSignal("referrer", RAW_REFERRER);
         Assert.assertEquals("DEFERRED|/product/42|" + RAW_REFERRER, callbacks().get(0));
     }
@@ -310,7 +319,7 @@ public class ModuleAttributionSignalsTests {
     public void deepLink_recorded_realQueue() throws Exception {
         FakeReader reader = new FakeReader();
         reader.referrer = "";
-        Countly countly = new Countly().init(config(null, reader));
+        Countly countly = start(config(null, reader));
         callbacks().clear();
 
         String url = SMART_LINK + "/product/42?utm_source=newsletter";
@@ -333,7 +342,7 @@ public class ModuleAttributionSignalsTests {
         RequestQueueProvider rqp = acceptingQueue();
         FakeReader reader = new FakeReader();
         reader.referrer = "";
-        Countly countly = new Countly().init(config(rqp, reader));
+        Countly countly = start(config(rqp, reader));
         callbacks().clear();
 
         String url = SMART_LINK + "/ignored?dl=%2Fpromo%2Fspring&utm_source=ig";
@@ -351,10 +360,10 @@ public class ModuleAttributionSignalsTests {
     public void deepLink_launchIntent_realQueue() throws Exception {
         FakeReader reader = new FakeReader();
         reader.referrer = "";
-        Countly countly = new Countly().init(config(null, reader));
+        Countly countly = start(config(null, reader));
 
         String url = SMART_LINK + "/product/7?cly_clk=k1&utm_campaign=spring";
-        show(countly, view(url));
+        show(view(url));
 
         List<JSONObject> signals = queuedSignals();
         Assert.assertEquals(1, signals.size());
@@ -369,7 +378,7 @@ public class ModuleAttributionSignalsTests {
     @Test
     public void deepLink_manualSendsAnyLink() {
         RequestQueueProvider rqp = acceptingQueue();
-        Countly countly = new Countly().init(config(rqp, new FakeReader()));
+        Countly countly = start(config(rqp, new FakeReader()));
 
         countly.attribution().recordDeepLink(Uri.parse("myapp://settings/profile"));
         verify(rqp, times(1)).sendAttributionSignal("deeplink", "myapp://settings/profile");
@@ -403,7 +412,7 @@ public class ModuleAttributionSignalsTests {
             seen.set("main:" + (Looper.myLooper() == Looper.getMainLooper()) + " lock:" + Thread.holdsLock(started.get()) + " other thread:" + finished);
             called.countDown();
         });
-        started.set(new Countly().init(cc));
+        started.set(start(cc));
         started.get().attribution().recordDeepLink(Uri.parse(SMART_LINK));
 
         Assert.assertTrue(called.await(10, TimeUnit.SECONDS));
@@ -415,7 +424,7 @@ public class ModuleAttributionSignalsTests {
      */
     @Test
     public void callback_notCalledAfterHalt() {
-        Countly countly = new Countly().init(config(acceptingQueue(), new FakeReader()));
+        Countly countly = start(config(acceptingQueue(), new FakeReader()));
         InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
             countly.attribution().recordDeepLink(Uri.parse(SMART_LINK));
             countly.halt();
@@ -438,7 +447,7 @@ public class ModuleAttributionSignalsTests {
 
         CountlyConfig cc = config(rqp, reader);
         cc.setInitialActivity(activityWith(intent));
-        Countly countly = new Countly().init(cc);
+        Countly countly = start(cc);
 
         verify(rqp, times(1)).sendAttributionSignal("deeplink", url);
         //the referrer is still sent, but the link that opened the app wins the callback
@@ -446,8 +455,8 @@ public class ModuleAttributionSignalsTests {
         Assert.assertEquals(1, callbacks().size());
         Assert.assertEquals("OPENED|/checkout|" + url, callbacks().get(0));
 
-        countly.dispatchActivityResumed(activityWith(intent));
-        countly.dispatchActivityResumed(activityWith(intent));
+        dispatcher.onActivityResumed(activityWith(intent));
+        dispatcher.onActivityResumed(activityWith(intent));
         verify(rqp, times(1)).sendAttributionSignal("deeplink", url);
         Assert.assertEquals(1, callbacks().size());
     }
@@ -459,10 +468,10 @@ public class ModuleAttributionSignalsTests {
     @Test
     public void deepLink_forwardingActivity() {
         RequestQueueProvider rqp = acceptingQueue();
-        Countly countly = new Countly().init(config(rqp, new FakeReader()));
+        Countly countly = start(config(rqp, new FakeReader()));
         String url = SMART_LINK + "/product/7";
-        countly.dispatchActivityCreated(activityWith(view(url)));
-        show(countly, new Intent());
+        dispatcher.onActivityCreated(activityWith(view(url)), null);
+        show(new Intent());
 
         verify(rqp, times(1)).sendAttributionSignal("deeplink", url);
         Assert.assertEquals(Collections.singletonList("OPENED|/product/7|" + url), callbacks());
@@ -474,10 +483,9 @@ public class ModuleAttributionSignalsTests {
      */
     @Test
     public void deepLink_restoredActivity_isNotRecordedAgain() {
-        CountlyLifecycleDispatcher dispatcher = CountlyLifecycleDispatcher.getInstance();
         RequestQueueProvider rqp = acceptingQueue();
 
-        Countly early = new Countly().init(config(rqp, new FakeReader()));
+        Countly early = start(config(rqp, new FakeReader()));
         Activity restored = activityWith(view(SMART_LINK + "/early"));
         dispatcher.onActivityCreated(restored, new Bundle());
         dispatcher.onActivityResumed(restored);
@@ -507,8 +515,8 @@ public class ModuleAttributionSignalsTests {
     @Test
     public void deepLink_openedFromRecents_isNotRecordedAgain() {
         RequestQueueProvider rqp = acceptingQueue();
-        Countly countly = new Countly().init(config(rqp, new FakeReader()));
-        show(countly, view(SMART_LINK).addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY));
+        Countly countly = start(config(rqp, new FakeReader()));
+        show(view(SMART_LINK).addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY));
 
         verify(rqp, never()).sendAttributionSignal(eq("deeplink"), anyString());
         Assert.assertEquals(Collections.singletonList("DEFERRED|/product/42|" + RAW_REFERRER), callbacks());
@@ -553,20 +561,20 @@ public class ModuleAttributionSignalsTests {
     @Test
     public void deepLink_ownNavigation_isNotRecorded() {
         RequestQueueProvider rqp = acceptingQueue();
-        Countly countly = launch(new Countly().init(config(rqp, new FakeReader())));
+        Countly countly = launch(start(config(rqp, new FakeReader())));
         callbacks().clear();
 
         Activity screen = ownActivityWith(view(SMART_LINK));
-        countly.dispatchActivityCreated(screen);
-        countly.dispatchActivityResumed(screen);
+        dispatcher.onActivityCreated(screen, null);
+        dispatcher.onActivityResumed(screen);
         //an activity that is already running gets the link in onNewIntent and sets it
         when(screen.getIntent()).thenReturn(view(SMART_LINK));
-        countly.dispatchActivityResumed(screen);
+        dispatcher.onActivityResumed(screen);
 
         //later the app is opened again from its icon, with those links still in the activity
-        countly.dispatchActivityStarted(screen);
-        countly.dispatchActivityStopped(screen);
-        countly.dispatchActivityResumed(screen);
+        dispatcher.onActivityStarted(screen);
+        dispatcher.onActivityStopped(screen);
+        dispatcher.onActivityResumed(screen);
 
         verify(rqp, never()).sendAttributionSignal(eq("deeplink"), anyString());
         Assert.assertEquals(0, callbacks().size());
@@ -578,7 +586,7 @@ public class ModuleAttributionSignalsTests {
     @Test
     public void deepLink_ownNavigation_realActivities() {
         RequestQueueProvider rqp = acceptingQueue();
-        new Countly().init(config(rqp, new FakeReader()));
+        start(config(rqp, new FakeReader()));
         Class<? extends Activity> screenClass = ContentOverlayViewTests.OverlayTestActivity.class;
         Intent icon = new Intent(Intent.ACTION_MAIN).setClass(TestUtils.getContext(), screenClass);
         try (ActivityScenario<Activity> scenario = ActivityScenario.launch(icon)) {
@@ -605,11 +613,11 @@ public class ModuleAttributionSignalsTests {
     @Test
     public void deepLink_startedByTheLauncherActivity_isNotRecorded() {
         RequestQueueProvider rqp = acceptingQueue();
-        Countly countly = new Countly().init(config(rqp, new FakeReader()));
-        countly.dispatchActivityCreated(activityWith(new Intent(Intent.ACTION_MAIN)));
+        Countly countly = start(config(rqp, new FakeReader()));
+        dispatcher.onActivityCreated(activityWith(new Intent(Intent.ACTION_MAIN)), null);
         Activity screen = ownActivityWith(view(SMART_LINK));
-        countly.dispatchActivityCreated(screen);
-        countly.dispatchActivityResumed(screen);
+        dispatcher.onActivityCreated(screen, null);
+        dispatcher.onActivityResumed(screen);
 
         verify(rqp, never()).sendAttributionSignal(eq("deeplink"), anyString());
         Assert.assertEquals(Collections.singletonList("DEFERRED|/product/42|" + RAW_REFERRER), callbacks());
@@ -622,17 +630,17 @@ public class ModuleAttributionSignalsTests {
     @Test
     public void deepLink_fromOutsideWhileOpen_isRecorded() {
         RequestQueueProvider rqp = acceptingQueue();
-        Countly countly = launch(new Countly().init(config(rqp, new FakeReader())));
+        Countly countly = launch(start(config(rqp, new FakeReader())));
         callbacks().clear();
 
         Activity fromBrowser = activityWith(view(SMART_LINK + "/browser"));
         when(fromBrowser.getReferrer()).thenReturn(Uri.parse("android-app://com.android.chrome"));
-        countly.dispatchActivityCreated(fromBrowser);
-        countly.dispatchActivityResumed(fromBrowser);
+        dispatcher.onActivityCreated(fromBrowser, null);
+        dispatcher.onActivityResumed(fromBrowser);
 
         Activity fromPush = ownActivityWith(view(SMART_LINK + "/push").putExtra(CountlyPush.EXTRA_ACTION_INDEX, 0));
-        countly.dispatchActivityCreated(fromPush);
-        countly.dispatchActivityResumed(fromPush);
+        dispatcher.onActivityCreated(fromPush, null);
+        dispatcher.onActivityResumed(fromPush);
 
         Assert.assertEquals(Arrays.asList("OPENED|/browser|" + SMART_LINK + "/browser", "OPENED|/push|" + SMART_LINK + "/push"), callbacks());
         verify(rqp, times(2)).sendAttributionSignal(eq("deeplink"), anyString());
@@ -645,21 +653,21 @@ public class ModuleAttributionSignalsTests {
     @Test
     public void deepLink_fromTheBackground_isRecorded() {
         RequestQueueProvider rqp = acceptingQueue();
-        Countly countly = new Countly().init(config(rqp, new FakeReader()));
-        Activity screen = show(countly, new Intent(Intent.ACTION_MAIN));
-        countly.dispatchActivityStarted(screen);
-        countly.dispatchActivityStopped(screen);
+        Countly countly = start(config(rqp, new FakeReader()));
+        Activity screen = show(new Intent(Intent.ACTION_MAIN));
+        dispatcher.onActivityStarted(screen);
+        dispatcher.onActivityStopped(screen);
         callbacks().clear();
 
         Activity fromNotification = ownActivityWith(view(SMART_LINK + "/notification"));
-        countly.dispatchActivityCreated(fromNotification);
-        countly.dispatchActivityStarted(fromNotification);
-        countly.dispatchActivityResumed(fromNotification);
-        countly.dispatchActivityStopped(fromNotification);
+        dispatcher.onActivityCreated(fromNotification, null);
+        dispatcher.onActivityStarted(fromNotification);
+        dispatcher.onActivityResumed(fromNotification);
+        dispatcher.onActivityStopped(fromNotification);
 
         when(screen.getIntent()).thenReturn(view(SMART_LINK + "/set"));
-        countly.dispatchActivityStarted(screen);
-        countly.dispatchActivityResumed(screen);
+        dispatcher.onActivityStarted(screen);
+        dispatcher.onActivityResumed(screen);
 
         Assert.assertEquals(Arrays.asList("OPENED|/notification|" + SMART_LINK + "/notification", "OPENED|/set|" + SMART_LINK + "/set"), callbacks());
         verify(rqp, times(2)).sendAttributionSignal(eq("deeplink"), anyString());
@@ -672,30 +680,30 @@ public class ModuleAttributionSignalsTests {
     @Test
     public void deepLink_reportedByTheAppToo_isRecordedOnce() {
         RequestQueueProvider rqp = acceptingQueue();
-        Countly countly = new Countly().init(config(rqp, new FakeReader()));
+        Countly countly = start(config(rqp, new FakeReader()));
 
         //in onCreate, after super.onCreate
         Activity screen = activityWith(view(SMART_LINK + "/after"));
-        countly.dispatchActivityCreated(screen);
+        dispatcher.onActivityCreated(screen, null);
         countly.attribution().recordDeepLink(Uri.parse(SMART_LINK + "/after"));
-        countly.dispatchActivityResumed(screen);
+        dispatcher.onActivityResumed(screen);
 
         //in onNewIntent of an activity that is shown
-        countly.dispatchActivityPaused(screen);
+        dispatcher.onActivityPaused(screen);
         countly.attribution().recordDeepLink(Uri.parse(SMART_LINK + "/new_intent"));
         when(screen.getIntent()).thenReturn(view(SMART_LINK + "/new_intent"));
-        countly.dispatchActivityResumed(screen);
+        dispatcher.onActivityResumed(screen);
 
         //a push that the SDK showed, in onNewIntent too
-        countly.dispatchActivityPaused(screen);
+        dispatcher.onActivityPaused(screen);
         countly.attribution().recordDeepLink(Uri.parse(SMART_LINK + "/push"));
         when(screen.getIntent()).thenReturn(view(SMART_LINK + "/push").putExtra(CountlyPush.EXTRA_ACTION_INDEX, 0));
-        countly.dispatchActivityResumed(screen);
+        dispatcher.onActivityResumed(screen);
 
         //in the screen that comes after the splash screen
-        Activity splash = show(countly, view(SMART_LINK + "/splash"));
-        countly.dispatchActivityPaused(splash);
-        countly.dispatchActivityCreated(activityWith(new Intent()));
+        Activity splash = show(view(SMART_LINK + "/splash"));
+        dispatcher.onActivityPaused(splash);
+        dispatcher.onActivityCreated(activityWith(new Intent()), null);
         countly.attribution().recordDeepLink(Uri.parse(SMART_LINK + "/splash"));
 
         List<String> expected = new ArrayList<>();
@@ -712,9 +720,9 @@ public class ModuleAttributionSignalsTests {
     @Test
     public void deepLink_heldBackAndReportedByTheApp_isSentOnce() {
         RequestQueueProvider rqp = acceptingQueue();
-        Countly countly = new Countly().init(config(rqp, new FakeReader()));
+        Countly countly = start(config(rqp, new FakeReader()));
         String own = "https://app.example.com/news/7";
-        countly.dispatchActivityCreated(activityWith(view(own)));
+        dispatcher.onActivityCreated(activityWith(view(own)), null);
         verify(rqp, never()).sendAttributionSignal(eq("deeplink"), anyString());
 
         countly.attribution().recordDeepLink(Uri.parse(own));
@@ -728,9 +736,9 @@ public class ModuleAttributionSignalsTests {
     @Test
     public void deepLink_openedAgain_isRecordedAgain() {
         RequestQueueProvider rqp = acceptingQueue();
-        Countly countly = new Countly().init(config(rqp, new FakeReader()));
-        Activity screen = show(countly, view(SMART_LINK));
-        countly.dispatchActivityPaused(screen);
+        Countly countly = start(config(rqp, new FakeReader()));
+        Activity screen = show(view(SMART_LINK));
+        dispatcher.onActivityPaused(screen);
         countly.attribution().recordDeepLink(Uri.parse(SMART_LINK));
         verify(rqp, times(2)).sendAttributionSignal("deeplink", SMART_LINK);
 
@@ -738,14 +746,14 @@ public class ModuleAttributionSignalsTests {
         verify(rqp, times(3)).sendAttributionSignal("deeplink", SMART_LINK);
 
         //a new activity gets it
-        countly.dispatchActivityPaused(screen);
-        screen = show(countly, view(SMART_LINK));
+        dispatcher.onActivityPaused(screen);
+        screen = show(view(SMART_LINK));
         verify(rqp, times(4)).sendAttributionSignal("deeplink", SMART_LINK);
 
         //after the background another screen, for example one of the app's own pushes, reports it
-        countly.dispatchActivityStarted(screen);
-        countly.dispatchActivityStopped(screen);
-        countly.dispatchActivityCreated(activityWith(new Intent()));
+        dispatcher.onActivityStarted(screen);
+        dispatcher.onActivityStopped(screen);
+        dispatcher.onActivityCreated(activityWith(new Intent()), null);
         countly.attribution().recordDeepLink(Uri.parse(SMART_LINK));
         verify(rqp, times(5)).sendAttributionSignal("deeplink", SMART_LINK);
         Assert.assertEquals(5, callbacks().size());
@@ -760,21 +768,21 @@ public class ModuleAttributionSignalsTests {
         RequestQueueProvider rqp = acceptingQueue();
         FakeReader reader = new FakeReader();
         reader.referrer = "";
-        Countly countly = new Countly().init(config(rqp, reader));
+        Countly countly = start(config(rqp, reader));
         callbacks().clear();
 
         String own = "https://app.example.com/reset-password?token=secret";
-        show(countly, view(own));
+        show(view(own));
         verify(rqp, never()).sendAttributionSignal(eq("deeplink"), anyString());
         Assert.assertEquals("OPENED|/reset-password|" + own, callbacks().get(0));
 
         String utm = "https://app.example.com/sale?utm_source=mail&utm_campaign=bf";
-        show(countly, view(utm));
+        show(view(utm));
         verify(rqp, times(1)).sendAttributionSignal("deeplink", utm);
 
-        show(countly, view("content://media/external/images/1"));
+        show(view("content://media/external/images/1"));
         launch(countly);
-        show(countly, null);
+        show(null);
         Assert.assertEquals(2, callbacks().size());
         verify(rqp, times(1)).sendAttributionSignal(eq("deeplink"), anyString());
     }
@@ -821,21 +829,21 @@ public class ModuleAttributionSignalsTests {
         FakeReader reader = new FakeReader();
         reader.referrer = "";
 
-        new Countly().init(config(null, reader).setAttributionChannel("huawei_appgallery"));
-        new Countly().init(config(null, reader).setAttributionChannel("huawei_appgallery"));
+        start(config(null, reader).setAttributionChannel("huawei_appgallery"));
+        start(config(null, reader).setAttributionChannel("huawei_appgallery"));
 
         List<JSONObject> signals = queuedSignals();
         Assert.assertEquals(1, signals.size());
         Assert.assertEquals("channel", signals.get(0).getString("type"));
         Assert.assertEquals("huawei_appgallery", signals.get(0).getString("value"));
 
-        new Countly().init(config(null, reader).setAttributionChannel("xiaomi"));
+        start(config(null, reader).setAttributionChannel("xiaomi"));
         signals = queuedSignals();
         Assert.assertEquals(2, signals.size());
         Assert.assertEquals("xiaomi", signals.get(1).getString("value"));
 
         //no channel: nothing
-        new Countly().init(config(null, reader));
+        start(config(null, reader));
         Assert.assertEquals(2, queuedSignals().size());
     }
 
@@ -846,11 +854,11 @@ public class ModuleAttributionSignalsTests {
     @Test
     public void firstLaunch_waitsForLaunchIntent_opened() {
         RequestQueueProvider rqp = acceptingQueue();
-        Countly countly = new Countly().init(config(rqp, null));
+        Countly countly = start(config(rqp, null));
         Assert.assertEquals(0, callbacks().size());
 
         String url = SMART_LINK + "/checkout?cly_clk=zz9";
-        show(countly, view(url));
+        show(view(url));
         Assert.assertEquals(1, callbacks().size());
         Assert.assertEquals("OPENED|/checkout|" + url, callbacks().get(0));
 
@@ -865,7 +873,7 @@ public class ModuleAttributionSignalsTests {
     @Test
     public void firstLaunch_waitsForLaunchIntent_deferred() {
         RequestQueueProvider rqp = acceptingQueue();
-        Countly countly = new Countly().init(config(rqp, new FakeReader()));
+        Countly countly = start(config(rqp, new FakeReader()));
         verify(rqp, times(1)).sendAttributionSignal("referrer", RAW_REFERRER);
         Assert.assertEquals(0, callbacks().size());
 
@@ -880,10 +888,10 @@ public class ModuleAttributionSignalsTests {
     @Test
     public void firstLaunch_deferredThenLaunchLink_onlyOpened() {
         RequestQueueProvider rqp = acceptingQueue();
-        Countly countly = new Countly().init(config(rqp, new FakeReader()));
+        Countly countly = start(config(rqp, new FakeReader()));
 
         String url = SMART_LINK + "/sale";
-        show(countly, view(url));
+        show(view(url));
         Assert.assertEquals(1, callbacks().size());
         Assert.assertEquals("OPENED|/sale|" + url, callbacks().get(0));
     }
@@ -896,17 +904,17 @@ public class ModuleAttributionSignalsTests {
     public void firstLaunch_pendingAcrossProcesses() {
         RequestQueueProvider rqp = acceptingQueue();
         FakeReader reader = new FakeReader();
-        new Countly().init(config(rqp, reader));
+        start(config(rqp, reader));
         Assert.assertEquals(0, callbacks().size());
 
-        Countly second = new Countly().init(config(rqp, reader));
+        Countly second = start(config(rqp, reader));
         Assert.assertEquals(1, reader.reads);
         Assert.assertEquals(0, callbacks().size());
         launch(second);
         Assert.assertEquals(1, callbacks().size());
         Assert.assertEquals("DEFERRED|/product/42|" + RAW_REFERRER, callbacks().get(0));
 
-        launch(new Countly().init(config(rqp, reader)));
+        launch(start(config(rqp, reader)));
         Assert.assertEquals(1, callbacks().size());
     }
 
@@ -919,15 +927,15 @@ public class ModuleAttributionSignalsTests {
         RequestQueueProvider rqp = acceptingQueue();
         FakeReader reader = new FakeReader();
         reader.status = InstallReferrerReader.STATUS_RETRY;
-        Countly first = new Countly().init(config(rqp, reader));
+        Countly first = start(config(rqp, reader));
         String url = SMART_LINK + "/checkout?cly_clk=zz9";
-        show(first, view(url));
+        show(view(url));
         Assert.assertEquals(1, callbacks().size());
         Assert.assertEquals("OPENED|/checkout|" + url, callbacks().get(0));
 
         //the next process reads the referrer: it is sent, the first launch is not answered again
         reader.status = InstallReferrerReader.STATUS_OK;
-        launch(new Countly().init(config(rqp, reader)));
+        launch(start(config(rqp, reader)));
         Assert.assertEquals(2, reader.reads);
         verify(rqp, times(1)).sendAttributionSignal("referrer", RAW_REFERRER);
         Assert.assertEquals(1, callbacks().size());
@@ -941,8 +949,8 @@ public class ModuleAttributionSignalsTests {
     public void firstLaunch_appUpdate_isNone() {
         countlyStore.setDataSchemaVersion(MigrationHelper.DATA_SCHEMA_VERSIONS);
         RequestQueueProvider rqp = acceptingQueue();
-        launch(new Countly().init(config(rqp, new FakeReader())));
-        launch(new Countly().init(config(rqp, null)));
+        launch(start(config(rqp, new FakeReader())));
+        launch(start(config(rqp, null)));
 
         verify(rqp, times(1)).sendAttributionSignal("referrer", RAW_REFERRER);
         Assert.assertEquals(0, callbacks().size());
@@ -956,10 +964,10 @@ public class ModuleAttributionSignalsTests {
     public void firstLaunch_consentOnTheSecondLaunch_isAnswered() {
         CountlyStore.storeMessagingProvider(1, TestUtils.getContext());
         RequestQueueProvider rqp = acceptingQueue();
-        launch(new Countly().init(consentConfig(rqp, new FakeReader(), new String[] { Countly.CountlyFeatureNames.sessions })));
+        launch(start(consentConfig(rqp, new FakeReader(), new String[] { Countly.CountlyFeatureNames.sessions })));
         Assert.assertEquals(0, callbacks().size());
 
-        launch(new Countly().init(consentConfig(rqp, new FakeReader(), new String[] { Countly.CountlyFeatureNames.attribution })));
+        launch(start(consentConfig(rqp, new FakeReader(), new String[] { Countly.CountlyFeatureNames.attribution })));
         Assert.assertEquals(Collections.singletonList("DEFERRED|/product/42|" + RAW_REFERRER), callbacks());
     }
 
@@ -972,7 +980,7 @@ public class ModuleAttributionSignalsTests {
     public void firstLaunch_pendingResultWaitsForConsent() {
         RequestQueueProvider rqp = acceptingQueue();
         FakeReader reader = new FakeReader();
-        Countly countly = new Countly().init(consentConfig(rqp, reader, new String[] { Countly.CountlyFeatureNames.attribution }));
+        Countly countly = start(consentConfig(rqp, reader, new String[] { Countly.CountlyFeatureNames.attribution }));
         verify(rqp, times(1)).sendAttributionSignal("referrer", RAW_REFERRER);
 
         countly.consent().removeConsent(new String[] { Countly.CountlyFeatureNames.attribution });
@@ -996,7 +1004,7 @@ public class ModuleAttributionSignalsTests {
     public void trackingDisabled_signalsSentOnceTrackingIsOn() throws Exception {
         FakeReader reader = new FakeReader();
         String trackingOff = new ServerConfigBuilder().tracking(false).build();
-        launch(new Countly().init(config(null, reader).setAttributionChannel("partner_x").setSDKBehaviorSettings(trackingOff)));
+        launch(start(config(null, reader).setAttributionChannel("partner_x").setSDKBehaviorSettings(trackingOff)));
 
         Assert.assertEquals(1, reader.reads);
         Assert.assertEquals(0, queuedSignals().size());
@@ -1009,7 +1017,7 @@ public class ModuleAttributionSignalsTests {
 
         //the server turns tracking on again
         countlyStore.setServerConfig(new ServerConfigBuilder().tracking(true).build());
-        launch(new Countly().init(config(null, reader).setAttributionChannel("partner_x")));
+        launch(start(config(null, reader).setAttributionChannel("partner_x")));
         Assert.assertEquals(2, reader.reads);
         List<JSONObject> signals = queuedSignals();
         Assert.assertEquals(2, signals.size());
@@ -1020,7 +1028,7 @@ public class ModuleAttributionSignalsTests {
         Assert.assertEquals(1, callbacks().size());
 
         //sent: a third launch sends nothing more
-        launch(new Countly().init(config(null, reader).setAttributionChannel("partner_x")));
+        launch(start(config(null, reader).setAttributionChannel("partner_x")));
         Assert.assertEquals(2, reader.reads);
         Assert.assertEquals(2, queuedSignals().size());
     }
@@ -1033,7 +1041,7 @@ public class ModuleAttributionSignalsTests {
     @Test
     public void explicitStorage_markersStoredWithSignals() throws Exception {
         FakeReader reader = new FakeReader();
-        Countly first = new Countly().init(config(null, reader).setAttributionChannel("partner_x").enableExplicitStorageMode());
+        Countly first = start(config(null, reader).setAttributionChannel("partner_x").enableExplicitStorageMode());
         Assert.assertEquals(1, reader.reads);
 
         //what a new process would find on disk now
@@ -1042,7 +1050,7 @@ public class ModuleAttributionSignalsTests {
         Assert.assertEquals(0, queuedSignals().size());
 
         //the process dies before the write: the next launch reads and sends again
-        Countly second = new Countly().init(config(null, reader).setAttributionChannel("partner_x").enableExplicitStorageMode());
+        Countly second = start(config(null, reader).setAttributionChannel("partner_x").enableExplicitStorageMode());
         Assert.assertEquals(2, reader.reads);
 
         second.requestQueue().esWriteCachesToPersistence();
@@ -1054,7 +1062,7 @@ public class ModuleAttributionSignalsTests {
         Assert.assertEquals(2, signals.size());
 
         //stored: a third launch sends nothing more
-        new Countly().init(config(null, reader).setAttributionChannel("partner_x").enableExplicitStorageMode());
+        start(config(null, reader).setAttributionChannel("partner_x").enableExplicitStorageMode());
         Assert.assertEquals(2, reader.reads);
         Assert.assertEquals(2, queuedSignals().size());
     }
@@ -1067,11 +1075,11 @@ public class ModuleAttributionSignalsTests {
     public void explicitStorage_firstLaunchIsAnsweredOnce() {
         RequestQueueProvider rqp = acceptingQueue();
         FakeReader reader = new FakeReader();
-        launch(new Countly().init(consentConfig(rqp, reader, new String[] { Countly.CountlyFeatureNames.sessions }).enableExplicitStorageMode()));
+        launch(start(consentConfig(rqp, reader, new String[] { Countly.CountlyFeatureNames.sessions }).enableExplicitStorageMode()));
         Assert.assertEquals(0, callbacks().size());
 
         for (int reads = 1; reads <= 2; reads++) {
-            launch(new Countly().init(consentConfig(rqp, reader, new String[] { Countly.CountlyFeatureNames.attribution }).enableExplicitStorageMode()));
+            launch(start(consentConfig(rqp, reader, new String[] { Countly.CountlyFeatureNames.attribution }).enableExplicitStorageMode()));
             Assert.assertEquals(reads, reader.reads);
             Assert.assertEquals(Collections.singletonList("DEFERRED|/product/42|" + RAW_REFERRER), callbacks());
         }
@@ -1087,7 +1095,7 @@ public class ModuleAttributionSignalsTests {
         FakeReader reader = new FakeReader();
         CountlyConfig cc = consentConfig(rqp, reader, new String[] { Countly.CountlyFeatureNames.sessions });
         cc.setAttributionChannel("partner_x");
-        Countly countly = new Countly().init(cc);
+        Countly countly = start(cc);
 
         Assert.assertEquals(0, reader.reads);
         countly.attribution().recordDeepLink(Uri.parse(SMART_LINK + "/p"));
@@ -1109,7 +1117,7 @@ public class ModuleAttributionSignalsTests {
     @Test
     public void consent_realQueueDropsSignal() throws Exception {
         FakeReader reader = new FakeReader();
-        Countly countly = new Countly().init(consentConfig(null, reader, new String[] { Countly.CountlyFeatureNames.sessions }));
+        Countly countly = start(consentConfig(null, reader, new String[] { Countly.CountlyFeatureNames.sessions }));
         countly.attribution().recordDeepLink(Uri.parse(SMART_LINK));
         Assert.assertEquals(0, queuedSignals().size());
 
@@ -1126,7 +1134,7 @@ public class ModuleAttributionSignalsTests {
     public void oldCalls_unchanged_realQueue() {
         FakeReader reader = new FakeReader();
         reader.available = false;
-        Countly countly = new Countly().init(config(null, reader));
+        Countly countly = start(config(null, reader));
 
         countly.attribution().recordDirectAttribution("countly", "{\"cid\":\"abc\",\"cuid\":\"123\"}");
         Map<String, String> indirect = new java.util.HashMap<>();
@@ -1148,7 +1156,7 @@ public class ModuleAttributionSignalsTests {
      */
     @Test
     public void recordDeepLink_afterHalt_isIgnored() throws Exception {
-        Countly countly = new Countly().init(config(null, new FakeReader()));
+        Countly countly = start(config(null, new FakeReader()));
         ModuleAttribution.Attribution kept = countly.attribution();
         countly.halt();
         countlyStore.clear();
@@ -1180,7 +1188,7 @@ public class ModuleAttributionSignalsTests {
                 waiting.add(callback);
             }
         };
-        Countly countly = new Countly().init(config(null, slowReader));
+        Countly countly = start(config(null, slowReader));
         Assert.assertEquals(1, waiting.size());
         countly.halt();
 
