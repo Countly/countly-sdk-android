@@ -68,8 +68,6 @@ public class ModuleAttribution extends ModuleBase {
     boolean launchIntentInspected = false;
     //a first launch result known only in this process (the referrer library is missing, so every launch finds it again)
     boolean firstLaunchPendingInMemory = false;
-    //read and written under the instance lock
-    boolean halted = false;
 
     ModuleAttribution(Countly cly, CountlyConfig config) {
         super(cly, config);
@@ -292,7 +290,7 @@ public class ModuleAttribution extends ModuleBase {
     void onMetaReferrerResult(@Nullable MetaReferrerReader.Result result) {
         synchronized (_cly) {
             metaReadInProgress = false;
-            if (halted || metaResolvedThisProcess) {
+            if (instanceStopped.get() || metaResolvedThisProcess) {
                 return;
             }
             if (!consentProvider.getConsent(Countly.CountlyFeatureNames.attribution)) {
@@ -397,7 +395,7 @@ public class ModuleAttribution extends ModuleBase {
         void onResult(int status, @Nullable InstallReferrerReader.Details details) {
             synchronized (_cly) {
                 readInProgress = false;
-                if (halted || resolvedThisProcess) {
+                if (instanceStopped.get() || resolvedThisProcess) {
                     return;
                 }
                 if (!consentProvider.getConsent(Countly.CountlyFeatureNames.attribution)) {
@@ -557,7 +555,7 @@ public class ModuleAttribution extends ModuleBase {
     void onInstallReferrerResult(int status, @Nullable InstallReferrerReader.Details details) {
         synchronized (_cly) {
             referrerReadInProgress = false;
-            if (halted) {
+            if (instanceStopped.get()) {
                 return;
             }
             handleInstallReferrerResult(status, details);
@@ -1121,9 +1119,6 @@ public class ModuleAttribution extends ModuleBase {
 
     @Override
     public void halt() {
-        synchronized (_cly) {
-            halted = true;
-        }
         attributionInterface = null;
     }
 
@@ -1164,7 +1159,9 @@ public class ModuleAttribution extends ModuleBase {
             synchronized (_cly) {
                 L.i("[Attribution] calling 'recordDeepLink'");
 
-                recordDeepLinkInternal(uri, false);
+                if (!ignoredAfterStop("[Attribution] recordDeepLink")) {
+                    recordDeepLinkInternal(uri, false);
+                }
             }
         }
 
@@ -1186,7 +1183,9 @@ public class ModuleAttribution extends ModuleBase {
             synchronized (_cly) {
                 L.i("[Attribution] calling 'recordAdRevenue'");
 
-                recordAdRevenueInternal(amount, details);
+                if (!ignoredAfterStop("[Attribution] recordAdRevenue")) {
+                    recordAdRevenueInternal(amount, details);
+                }
             }
         }
 

@@ -699,4 +699,52 @@ public class ModuleAttributionSignalsTests {
         Assert.assertEquals("{\"adid\":\"gaid-1\"}", rq[1].get("aid"));
         Assert.assertFalse(rq[1].containsKey("attribution"));
     }
+
+    /**
+     * A link given to an interface kept from before halt() is not sent, not reported and not stored, so the first
+     * launch of the next run is still answered by its own referrer
+     */
+    @Test
+    public void recordDeepLink_afterHalt_isIgnored() throws Exception {
+        Countly countly = new Countly().init(config(null, new FakeReader()));
+        ModuleAttribution.Attribution kept = countly.attribution();
+        countly.halt();
+        countlyStore.clear();
+        countly.init(config(null, new FakeReader()));
+
+        kept.recordDeepLink(Uri.parse("https://go.example.com/at/abc123/product/7"));
+        Assert.assertEquals(0, callbacks.size());
+        List<JSONObject> signals = queuedSignals();
+        Assert.assertEquals(1, signals.size());
+        Assert.assertEquals("referrer", signals.get(0).getString("type"));
+
+        launch(countly);
+        Assert.assertEquals(1, callbacks.size());
+        Assert.assertEquals("DEFERRED|/product/42|" + RAW_REFERRER, callbacks.get(0));
+    }
+
+    /**
+     * A referrer that arrives after halt() is not sent and not stored for the next run
+     */
+    @Test
+    public void referrer_answeredAfterHalt_isIgnored() throws Exception {
+        List<InstallReferrerReader.Callback> waiting = new ArrayList<>();
+        InstallReferrerReader slowReader = new InstallReferrerReader() {
+            @Override boolean isAvailable() {
+                return true;
+            }
+
+            @Override void read(@NonNull Context context, @NonNull Callback callback) {
+                waiting.add(callback);
+            }
+        };
+        Countly countly = new Countly().init(config(null, slowReader));
+        Assert.assertEquals(1, waiting.size());
+        countly.halt();
+
+        waiting.get(0).onResult(InstallReferrerReader.STATUS_OK, RAW_REFERRER);
+
+        Assert.assertEquals(0, queuedSignals().size());
+        Assert.assertEquals("", countlyStore.getAttributionState());
+    }
 }

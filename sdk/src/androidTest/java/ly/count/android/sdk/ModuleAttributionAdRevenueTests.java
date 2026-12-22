@@ -123,4 +123,19 @@ public class ModuleAttributionAdRevenueTests {
         countly.attribution().recordAdRevenue(1.5, new AdRevenueDetails().setNetwork("admob"));
         Assert.assertEquals(1, adRevenueEvents().size());
     }
+
+    /**
+     * An interface kept from before halt() records nothing into the next run
+     */
+    @Test
+    public void recordAdRevenue_afterHalt_isIgnored() throws Exception {
+        Countly countly = init(null);
+        ModuleAttribution.Attribution kept = countly.attribution();
+        countly.halt();
+        init(null);
+
+        kept.recordAdRevenue(0.5);
+
+        Assert.assertEquals(0, adRevenueEvents().size());
+    }
 }
