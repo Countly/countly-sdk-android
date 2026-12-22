@@ -498,6 +498,21 @@ public class UtilsInternalLimitsTests {
         Assert.assertEquals(secondValue, secondTruncatedValue);
     }
 
+    /**
+     * An emoji takes two chars. A limit that falls between them cuts before the emoji, so no half of it is left; a limit of 1
+     * keeps its first char, because an empty text would drop the value.
+     */
+    @Test
+    public void truncateValueSize_keepsWholeCharacters() {
+        String text = "ab\uD83D\uDE00c";
+        String[] expected = { "a", "ab", "ab", "ab\uD83D\uDE00", text, text };
+        for (int limit = 1; limit <= expected.length; limit++) {
+            Assert.assertEquals(expected[limit - 1], UtilsInternalLimits.truncateValueSize(text, limit, new ModuleLog(), "tag"));
+            Assert.assertEquals(expected[limit - 1], UtilsInternalLimits.truncateKeyLength(text, limit, new ModuleLog(), "tag"));
+        }
+        Assert.assertEquals("\uD83D", UtilsInternalLimits.truncateValueSize("\uD83D\uDE00", 1, new ModuleLog(), "tag"));
+    }
+
     @Test
     public void applySdkInternalLimitsToSegmentation() {
         Map<String, Object> segmentation = new ConcurrentHashMap<>();

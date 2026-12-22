@@ -63,7 +63,8 @@ public class UtilsInternalLimits {
     }
 
     /**
-     * Cuts a string to the limit with a warning, and records the given health check log code when it was cut.
+     * Cuts a string to the limit with a warning, and records the given health check log code when it was cut. A character of two
+     * chars, such as an emoji, is kept or left out as a whole.
      *
      * @param value the string to cut
      * @param limit the maximum length
@@ -90,7 +91,8 @@ public class UtilsInternalLimits {
         assert value != null;
 
         if (value.length() > limit) {
-            String truncatedValue = value.substring(0, limit);
+            boolean insideCharacter = limit > 1 && Character.isHighSurrogate(value.charAt(limit - 1)) && Character.isLowSurrogate(value.charAt(limit));
+            String truncatedValue = value.substring(0, insideCharacter ? limit - 1 : limit);
             L.w(tag + ", Value length exceeds limit of " + limit + " characters. Truncating value to " + limit + " characters. Truncated to " + truncatedValue);
             if (logCode != null) {
                 L.trackLogCode(logCode);
