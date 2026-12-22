@@ -28,6 +28,7 @@
 * Mitigated an issue where an initialization that ended temporary device ID mode downloaded the remote config values twice with automatic triggers, and called the download callbacks twice.
 * Mitigated an issue where a request could be sent twice when "overwriteAppKeys()" or "eraseWrongAppKeyRequests()" ran, or temporary device ID mode ended, while requests were being sent. With "overwriteAppKeys()", the second copy went to the app of the new key.
 * Mitigated an issue where a request timeout longer than about 24 days, set with "setRequestTimeoutDuration", overflowed: requests then failed, or timed out far too early. Such a timeout is now the longest one that fits.
+* Mitigated an issue where an initialization after "stop()" could send a request again while the stopped run was still sending it. With a new app key and "overwriteAppKeys()", the second copy went to the new app. The new run now waits for the answer to that request.
 
 ## 26.8.1
 * Added content triggers. While the content zone is entered, an event, view, session, user property, handled exception or consent change that starts a journey or campaign with content now requests that content immediately. Turn them off with "disableAutoContentTriggers()" on the content config.

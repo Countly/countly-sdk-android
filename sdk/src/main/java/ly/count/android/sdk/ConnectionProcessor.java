@@ -404,6 +404,9 @@ public class ConnectionProcessor implements Runnable {
         try {
             processRequestQueue();
         } finally {
+            if (queue != null) {
+                queue.processorEnded();
+            }
             UtilsNetworking.restoreSocketTag(previousSocketTag);
         }
     }
@@ -425,11 +428,6 @@ public class ConnectionProcessor implements Runnable {
             long pccTsReadingStream;
             long pccTsStartHandlingResponse;
 
-            if (stopRequested != null && stopRequested.get()) {
-                L.d("[ConnectionProcessor] run, asked to stop, leaving the remaining requests to the queue that took over");
-                break;
-            }
-
             if (!configProvider_.getNetworkingEnabled()) {
                 L.w("[ConnectionProcessor] run, Networking config is disabled, request queue skipped");
                 break;
@@ -438,6 +436,13 @@ public class ConnectionProcessor implements Runnable {
             //------------------------
             // get stored requests
             final String[] storedRequests = queue != null ? queue.storedRequestsToSend() : storageProvider_.getRequests();
+
+            //after the read, which may have waited for the answer to a request of an earlier queue
+            if (stopRequested != null && stopRequested.get()) {
+                L.d("[ConnectionProcessor] run, asked to stop, leaving the remaining requests to the queue that took over");
+                break;
+            }
+
             int storedRequestCount = storedRequests == null ? 0 : storedRequests.length;
 
             String msg = "[Connection Processor] Starting to run, there are [" + storedRequestCount + "] requests stored";
