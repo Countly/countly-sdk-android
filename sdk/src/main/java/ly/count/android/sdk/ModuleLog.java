@@ -95,6 +95,7 @@ public class ModuleLog {
         mapLogLineConsent(consent, Countly.CountlyFeatureNames.remoteConfig, "ModuleRemoteConfig", "RemoteConfig", "RemoteConfigValueStore");
         mapLogLineConsent(consent, Countly.CountlyFeatureNames.apm, "ModuleAPM", "Apm");
         mapLogLineConsent(consent, Countly.CountlyFeatureNames.content, "ModuleContent");
+        mapLogLineConsent(consent, Countly.CountlyFeatureNames.clicks, "ModuleClicks");
         mapLogLineConsent(consent, Countly.CountlyFeatureNames.push, "CountlyPush", "CountlyPushActivity", "CountlyConfigPush", "MessageImpl", "onRegistrationId");
         logLineConsent = Collections.unmodifiableMap(consent);
     }

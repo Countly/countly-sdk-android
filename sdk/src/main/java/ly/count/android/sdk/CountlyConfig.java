@@ -233,6 +233,9 @@ public class CountlyConfig {
     // If set to true, the SDK will not restart manual views while switching between foreground and background
     boolean disableViewRestartForManualRecording = false;
 
+    // If set to true, taps on one spot in quick succession are recorded as rage clicks
+    boolean rageClickTrackingEnabled = false;
+
     /**
      * THIS VARIABLE SHOULD NOT BE USED
      * IT IS ONLY FOR INTERNAL TESTING
@@ -1110,6 +1113,21 @@ public class CountlyConfig {
      */
     public synchronized CountlyConfig disableViewRestartForManualRecording() {
         this.disableViewRestartForManualRecording = true;
+        return this;
+    }
+
+    /**
+     * Enable recording rage clicks: 4 taps on one spot of the screen within a second, a sign that nothing seemed to happen.
+     * Each is recorded with the current view, the place of the tap and the class and ID of the tapped view, never its text,
+     * at most 10 times while the user stays on a view. Taps in dialogs are not followed.
+     * To leave out a view that is tapped fast on purpose, such as a quantity button, and the views inside it,
+     * put "cly_frustration_ignore" in its tag.
+     * When consent is required, this needs the "clicks" consent.
+     *
+     * @return Returns the same config object for convenient linking
+     */
+    public synchronized CountlyConfig enableRageClickTracking() {
+        this.rageClickTrackingEnabled = true;
         return this;
     }
 

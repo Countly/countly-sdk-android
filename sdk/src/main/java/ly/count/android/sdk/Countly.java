@@ -269,6 +269,7 @@ public class Countly {
     ModuleHealthCheck moduleHealthCheck = null;
     ModuleContent moduleContent = null;
     ModuleConnectionTest moduleConnectionTest = null;
+    ModuleClicks moduleClicks = null;
 
     //reference to countly store
     CountlyStore countlyStore;
@@ -1049,6 +1050,7 @@ public class Countly {
             moduleAttribution = new ModuleAttribution(this, config);
             moduleContent = new ModuleContent(this, config);
             moduleConnectionTest = new ModuleConnectionTest(this, config);
+            moduleClicks = new ModuleClicks(this, config);
 
             modules.clear();
             modules.add(moduleConfiguration);
@@ -1068,6 +1070,7 @@ public class Countly {
             modules.add(moduleAttribution);
             modules.add(moduleContent);
             modules.add(moduleConnectionTest);
+            modules.add(moduleClicks);
 
             modules.add(moduleHealthCheck);//set this at the end to detect any health issues with other modules before sending the report
 
@@ -1687,6 +1690,7 @@ public class Countly {
         moduleHealthCheck = null;
         moduleContent = null;
         moduleConnectionTest = null;
+        moduleClicks = null;
 
         // Reset configuration values that may have been changed during runtime
         loggingForcedOffForProduction = false;
