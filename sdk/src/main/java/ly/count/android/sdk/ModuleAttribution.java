@@ -186,30 +186,33 @@ public class ModuleAttribution extends ModuleBase {
         if (signals.isEmpty()) {
             return true;
         }
-        List<String> doneKeys = new ArrayList<>(pendingDoneKeys);
+        String signalsJson = signals.size() == 1 ? signals.get(0).toString() : new JSONArray(signals).toString();
+        boolean queued = requestQueueProvider.sendAttributionSignals(signalsJson);
+        if (queued) {
+            markPendingSent();
+        } else {
+            L.d("[ModuleAttribution] sendWithPending, the request was not queued, the signals are read again on a later launch");
+        }
         pendingSignals.clear();
         pendingDoneKeys.clear();
-        boolean queued;
-        if (signals.size() == 1) {
-            queued = requestQueueProvider.sendAttributionSignals(signals.get(0).toString());
-        } else {
-            queued = requestQueueProvider.sendAttributionSignals(new JSONArray(signals).toString());
+        return queued;
+    }
+
+    /**
+     * Stores that the held signals were sent, so they are never read again
+     */
+    void markPendingSent() {
+        if (pendingDoneKeys.isEmpty()) {
+            return;
         }
-        if (!queued) {
-            L.d("[ModuleAttribution] sendWithPending, the request was not queued, the signals are read again on a later launch");
-            return false;
-        }
-        if (!doneKeys.isEmpty()) {
-            JSONObject state = readState();
-            for (String key : doneKeys) {
-                try {
-                    state.put(key, true);
-                } catch (JSONException ignored) {
-                }
+        JSONObject state = readState();
+        for (String key : pendingDoneKeys) {
+            try {
+                state.put(key, true);
+            } catch (JSONException ignored) {
             }
-            writeState(state);
         }
-        return true;
+        writeState(state);
     }
 
     /**
