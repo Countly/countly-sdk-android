@@ -128,10 +128,10 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
 
     // FILTERS
     //replaced whole, never changed in place, so a thread that filters reads the list and its type of one filter
-    final AtomicReference<FilterList<Set<String>>> currentVEventFilterList = new AtomicReference<>(new FilterList<>(new HashSet<>(), false));
-    final AtomicReference<FilterList<Set<String>>> currentVUserPropertyFilterList = new AtomicReference<>(new FilterList<>(new HashSet<>(), false));
-    final AtomicReference<FilterList<Set<String>>> currentVSegmentationFilterList = new AtomicReference<>(new FilterList<>(new HashSet<>(), false));
-    final AtomicReference<FilterList<Map<String, Set<String>>>> currentVEventSegmentationFilterList = new AtomicReference<>(new FilterList<>(new HashMap<>(), false));
+    FilterList<Set<String>> currentVEventFilterList = new FilterList<>(new HashSet<>(), false);
+    FilterList<Set<String>> currentVUserPropertyFilterList = new FilterList<>(new HashSet<>(), false);
+    FilterList<Set<String>> currentVSegmentationFilterList = new FilterList<>(new HashSet<>(), false);
+    FilterList<Map<String, Set<String>>> currentVEventSegmentationFilterList = new FilterList<>(new HashMap<>(), false);
     Set<String> currentVJourneyTriggerEvents = new HashSet<>();
     Set<String> currentVJourneyTriggerViews = new HashSet<>();
     final AtomicReference<ContentTriggers> currentVContentTriggers = new AtomicReference<>(null);
@@ -571,107 +571,87 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
 
     private void updateListingFilters() {
         L.d("[ModuleConfiguration] updateListingFilters, current listing filters before updating: \n" +
-            "Event Filter List: " + currentVEventFilterList.get().filterList + ", isWhitelist: " + currentVEventFilterList.get().isWhitelist + "\n" +
-            "User Property Filter List: " + currentVUserPropertyFilterList.get().filterList + ", isWhitelist: " + currentVUserPropertyFilterList.get().isWhitelist + "\n" +
-            "Segmentation Filter List: " + currentVSegmentationFilterList.get().filterList + ", isWhitelist: " + currentVSegmentationFilterList.get().isWhitelist + "\n" +
-            "Event Segmentation Filter List: " + currentVEventSegmentationFilterList.get().filterList + ", isWhitelist: " + currentVEventSegmentationFilterList.get().isWhitelist + "\n" +
+            "Event Filter List: " + currentVEventFilterList.filterList + ", isWhitelist: " + currentVEventFilterList.isWhitelist + "\n" +
+            "User Property Filter List: " + currentVUserPropertyFilterList.filterList + ", isWhitelist: " + currentVUserPropertyFilterList.isWhitelist + "\n" +
+            "Segmentation Filter List: " + currentVSegmentationFilterList.filterList + ", isWhitelist: " + currentVSegmentationFilterList.isWhitelist + "\n" +
+            "Event Segmentation Filter List: " + currentVEventSegmentationFilterList.filterList + ", isWhitelist: " + currentVEventSegmentationFilterList.isWhitelist + "\n" +
             "Journey Trigger Events: " + currentVJourneyTriggerEvents + "\n" +
             "Journey Trigger Views: " + currentVJourneyTriggerViews);
-        JSONArray eventBlacklistJSARR = latestRetrievedConfiguration.optJSONArray(keyREventBlacklist);
-        JSONArray eventWhitelistJSARR = latestRetrievedConfiguration.optJSONArray(keyREventWhitelist);
-        JSONArray userPropertyBlacklistJSARR = latestRetrievedConfiguration.optJSONArray(keyRUserPropertyBlacklist);
-        JSONArray userPropertyWhitelistJSARR = latestRetrievedConfiguration.optJSONArray(keyRUserPropertyWhitelist);
-        JSONArray segmentationBlacklistJSARR = latestRetrievedConfiguration.optJSONArray(keyRSegmentationBlacklist);
-        JSONArray segmentationWhitelistJSARR = latestRetrievedConfiguration.optJSONArray(keyRSegmentationWhitelist);
-        JSONObject eventSegmentationBlacklistJSOBJ = latestRetrievedConfiguration.optJSONObject(keyREventSegmentationBlacklist);
-        JSONObject eventSegmentationWhitelistJSOBJ = latestRetrievedConfiguration.optJSONObject(keyREventSegmentationWhitelist);
-        JSONArray journeyTriggerEventsJSARR = latestRetrievedConfiguration.optJSONArray(keyRJourneyTriggerEvents);
-        JSONArray journeyTriggerViewsJSARR = latestRetrievedConfiguration.optJSONArray(keyRJourneyTriggerViews);
 
-        currentVEventFilterList.set(buildListFilter(eventBlacklistJSARR, eventWhitelistJSARR));
-        currentVUserPropertyFilterList.set(buildListFilter(userPropertyBlacklistJSARR, userPropertyWhitelistJSARR));
-        currentVSegmentationFilterList.set(buildListFilter(segmentationBlacklistJSARR, segmentationWhitelistJSARR));
-        currentVEventSegmentationFilterList.set(buildEventSegmentationFilter(eventSegmentationBlacklistJSOBJ, eventSegmentationWhitelistJSOBJ));
-
-        if (journeyTriggerEventsJSARR != null) {
-            extractFilterSetFromJSONArray(journeyTriggerEventsJSARR, currentVJourneyTriggerEvents);
-        } else {
-            currentVJourneyTriggerEvents.clear();
-        }
-
-        if (journeyTriggerViewsJSARR != null) {
-            extractFilterSetFromJSONArray(journeyTriggerViewsJSARR, currentVJourneyTriggerViews);
-        } else {
-            currentVJourneyTriggerViews.clear();
-        }
+        currentVEventFilterList = buildListFilter(keyREventBlacklist, keyREventWhitelist);
+        currentVUserPropertyFilterList = buildListFilter(keyRUserPropertyBlacklist, keyRUserPropertyWhitelist);
+        currentVSegmentationFilterList = buildListFilter(keyRSegmentationBlacklist, keyRSegmentationWhitelist);
+        currentVEventSegmentationFilterList = buildEventSegmentationFilter();
+        currentVJourneyTriggerEvents = namesIn(latestRetrievedConfiguration.optJSONArray(keyRJourneyTriggerEvents));
+        currentVJourneyTriggerViews = namesIn(latestRetrievedConfiguration.optJSONArray(keyRJourneyTriggerViews));
 
         L.d("[ModuleConfiguration] updateListingFilters, current listing filters after updating: \n" +
-            "Event Filter List: " + currentVEventFilterList.get().filterList + ", isWhitelist: " + currentVEventFilterList.get().isWhitelist + "\n" +
-            "User Property Filter List: " + currentVUserPropertyFilterList.get().filterList + ", isWhitelist: " + currentVUserPropertyFilterList.get().isWhitelist + "\n" +
-            "Segmentation Filter List: " + currentVSegmentationFilterList.get().filterList + ", isWhitelist: " + currentVSegmentationFilterList.get().isWhitelist + "\n" +
-            "Event Segmentation Filter List: " + currentVEventSegmentationFilterList.get().filterList + ", isWhitelist: " + currentVEventSegmentationFilterList.get().isWhitelist + "\n" +
+            "Event Filter List: " + currentVEventFilterList.filterList + ", isWhitelist: " + currentVEventFilterList.isWhitelist + "\n" +
+            "User Property Filter List: " + currentVUserPropertyFilterList.filterList + ", isWhitelist: " + currentVUserPropertyFilterList.isWhitelist + "\n" +
+            "Segmentation Filter List: " + currentVSegmentationFilterList.filterList + ", isWhitelist: " + currentVSegmentationFilterList.isWhitelist + "\n" +
+            "Event Segmentation Filter List: " + currentVEventSegmentationFilterList.filterList + ", isWhitelist: " + currentVEventSegmentationFilterList.isWhitelist + "\n" +
             "Journey Trigger Events: " + currentVJourneyTriggerEvents + "\n" +
             "Journey Trigger Views: " + currentVJourneyTriggerViews);
     }
 
     /**
-     * Builds a listing filter from the server's lists: the blacklist when there is one, else the whitelist, else an
+     * Builds a listing filter from the current settings: the blacklist when there is one, else the whitelist, else an
      * empty filter that lets everything through.
      *
-     * @param blacklist the blocked names, or null
-     * @param whitelist the allowed names, or null
+     * @param blacklistKey the settings key of the blocked names
+     * @param whitelistKey the settings key of the allowed names
      * @return a new filter
      */
-    @NonNull private FilterList<Set<String>> buildListFilter(@Nullable JSONArray blacklist, @Nullable JSONArray whitelist) {
-        Set<String> names = new HashSet<>();
-        if (blacklist != null) {
-            extractFilterSetFromJSONArray(blacklist, names);
-            return new FilterList<>(names, false);
+    @NonNull private FilterList<Set<String>> buildListFilter(@NonNull String blacklistKey, @NonNull String whitelistKey) {
+        JSONArray blacklist = latestRetrievedConfiguration.optJSONArray(blacklistKey);
+        JSONArray whitelist = latestRetrievedConfiguration.optJSONArray(whitelistKey);
+        if (blacklist == null && whitelist != null) {
+            return new FilterList<>(namesIn(whitelist), true);
         }
-        if (whitelist != null) {
-            extractFilterSetFromJSONArray(whitelist, names);
-            return new FilterList<>(names, true);
-        }
-        return new FilterList<>(names, false);
+        return new FilterList<>(namesIn(blacklist), false);
     }
 
     /**
-     * Builds the per-event segmentation filter from the server's lists: the blacklist when there is one, else the
-     * whitelist, else an empty filter that lets everything through.
+     * Builds the per-event segmentation filter from the current settings, with the same choice between the blacklist and
+     * the whitelist as {@link #buildListFilter(String, String)}.
      *
-     * @param blacklist the blocked segmentation keys per event, or null
-     * @param whitelist the allowed segmentation keys per event, or null
      * @return a new filter
      */
-    @NonNull private FilterList<Map<String, Set<String>>> buildEventSegmentationFilter(@Nullable JSONObject blacklist, @Nullable JSONObject whitelist) {
-        JSONObject lists = blacklist != null ? blacklist : whitelist;
+    @NonNull private FilterList<Map<String, Set<String>>> buildEventSegmentationFilter() {
+        JSONObject blacklist = latestRetrievedConfiguration.optJSONObject(keyREventSegmentationBlacklist);
+        JSONObject whitelist = latestRetrievedConfiguration.optJSONObject(keyREventSegmentationWhitelist);
+        boolean isWhitelist = blacklist == null && whitelist != null;
+        JSONObject lists = isWhitelist ? whitelist : blacklist;
         Map<String, Set<String>> keysPerEvent = new HashMap<>();
         if (lists != null) {
             Iterator<String> events = lists.keys();
             while (events.hasNext()) {
                 String event = events.next();
-                JSONArray jsonArray = lists.optJSONArray(event);
-                if (jsonArray != null) {
-                    Set<String> filterSet = new HashSet<>();
-                    extractFilterSetFromJSONArray(jsonArray, filterSet);
-                    keysPerEvent.put(event, filterSet);
+                JSONArray keys = lists.optJSONArray(event);
+                if (keys != null) {
+                    keysPerEvent.put(event, namesIn(keys));
                 }
             }
         }
-        return new FilterList<>(keysPerEvent, blacklist == null && whitelist != null);
+        return new FilterList<>(keysPerEvent, isWhitelist);
     }
 
-    private void extractFilterSetFromJSONArray(@Nullable JSONArray jsonArray, @NonNull Set<String> targetSet) {
-        if (jsonArray == null) {
-            return;
+    /**
+     * @param list a list of names in the settings, or null when they do not carry it
+     * @return a new set of the names, empty without a list
+     */
+    @NonNull private static Set<String> namesIn(@Nullable JSONArray list) {
+        Set<String> names = new HashSet<>();
+        if (list == null) {
+            return names;
         }
-        targetSet.clear();
-        for (int i = 0; i < jsonArray.length(); i++) {
-            String item = jsonArray.optString(i, null);
-            if (item != null) {
-                targetSet.add(item);
+        for (int i = 0; i < list.length(); i++) {
+            String name = list.optString(i, null);
+            if (name != null) {
+                names.add(name);
             }
         }
+        return names;
     }
 
     /**
@@ -922,8 +902,7 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
                 return;
             }
 
-            //the app's calls hold the instance, so a device ID, app key or server URL change can not come between these
-            //checks and the answer applied
+            //the app's calls lock the instance too, so no device ID, app key or server URL change comes between a check and its use
             synchronized (_cly) {
                 if (!Objects.equals(requestedForAppKey, baseInfo.getAppKey()) || !Objects.equals(requestedFromServerUrl, baseInfo.getServerURL())) {
                     L.d("[ModuleConfiguration] fetchConfigFromServer, the app key or the server URL changed since the request, its answer is ignored");
@@ -1135,19 +1114,19 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
     }
 
     @Override public FilterList<Set<String>> getEventFilterList() {
-        return currentVEventFilterList.get();
+        return currentVEventFilterList;
     }
 
     @Override public FilterList<Set<String>> getUserPropertyFilterList() {
-        return currentVUserPropertyFilterList.get();
+        return currentVUserPropertyFilterList;
     }
 
     @Override public FilterList<Set<String>> getSegmentationFilterList() {
-        return currentVSegmentationFilterList.get();
+        return currentVSegmentationFilterList;
     }
 
     @Override public FilterList<Map<String, Set<String>>> getEventSegmentationFilterList() {
-        return currentVEventSegmentationFilterList.get();
+        return currentVEventSegmentationFilterList;
     }
 
     @Override public Set<String> getJourneyTriggerEvents() {
