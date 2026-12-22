@@ -307,8 +307,7 @@ public class scRQ_RequestScenarioTests {
                 JSONObject event = events.getJSONObject(i);
                 JSONObject maskedEvent = masked(event, MASKED_EVENT_FIELDS);
                 if ("[CLY]_view".equals(event.optString("key"))) {
-                    // a view's duration is written only when it is above zero (Event.toJSON), so whether a view event
-                    // carries it at all depends on how long the scenario took on the device: it is left out
+                    // written only when it is above zero (Event.toJSON), so it depends on how fast the device is
                     maskedEvent.remove("dur");
                 }
                 result.put(maskedEvent);

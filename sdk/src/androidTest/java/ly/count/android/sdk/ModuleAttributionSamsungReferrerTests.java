@@ -19,7 +19,7 @@ import static org.mockito.Mockito.mock;
 /**
  * The Samsung Galaxy Store install referrer, and the store client handling it shares with HUAWEI's.
  * <p>
- * Request contract (Countly/countly-platform, the referrer signal's store field):
+ * Request contract:
  * attribution={"type":"referrer","store":"samsung","value":raw,"click_ts":seconds,"install_ts":seconds}.
  * Response codes of Samsung's (and HUAWEI's) library: SERVICE_DISCONNECTED -1, OK 0, SERVICE_UNAVAILABLE 1,
  * FEATURE_NOT_SUPPORTED 2 (Galaxy Store older than 4.5.20.1), DEVELOPER_ERROR 3.
@@ -71,6 +71,9 @@ public class ModuleAttributionSamsungReferrerTests {
         boolean storeOnDevice = true;
         int clientsCreated = 0;
 
+        /**
+         * @param client the store's client the reader connects with
+         */
         FakeStoreReader(FakeClient client) {
             this.client = client;
         }
@@ -92,12 +95,18 @@ public class ModuleAttributionSamsungReferrerTests {
 
     List<String> results;
 
+    /**
+     * Starts every test from empty storage
+     */
     @Before
     public void setUp() {
         new CountlyStore(TestUtils.getContext(), mock(ModuleLog.class)).clear();
         results = new ArrayList<>();
     }
 
+    /**
+     * A callback that keeps every answer in {@link #results}
+     */
     InstallReferrerReader.Callback recorder() {
         return new InstallReferrerReader.Callback() {
             @Override public void onResult(int status, InstallReferrerReader.Details details) {
@@ -105,8 +114,6 @@ public class ModuleAttributionSamsungReferrerTests {
             }
         };
     }
-
-    // ------------------------------------------------------------------ the store client, each response code
 
     /**
      * OK: the referrer and both times are read, the connection is ended, the callback comes once even if the
@@ -201,8 +208,9 @@ public class ModuleAttributionSamsungReferrerTests {
         Assert.assertEquals((store ? InstallReferrerReader.STATUS_RETRY : InstallReferrerReader.STATUS_NOT_SUPPORTED) + "|null", results.get(0));
     }
 
-    // ------------------------------------------------------------------ the signal
-
+    /**
+     * A config whose Play and Samsung readers are the given fakes
+     */
     CountlyConfig config(InstallReferrerReader play, InstallReferrerReader samsung) {
         CountlyConfig cc = TestUtils.createAttributionCountlyConfig(false, null, null, null, null, null, null);
         cc.installReferrerReader = play;
@@ -210,12 +218,18 @@ public class ModuleAttributionSamsungReferrerTests {
         return cc;
     }
 
+    /**
+     * A Play reader whose library is not in the app
+     */
     static ModuleAttributionHuaweiReferrerTests.FakeStoreReader noPlay() {
         ModuleAttributionHuaweiReferrerTests.FakeStoreReader play = ModuleAttributionHuaweiReferrerTests.play();
         play.available = false;
         return play;
     }
 
+    /**
+     * The attribution param of every request in the real queue, as sent
+     */
     static List<String> sentAttribution() {
         List<String> out = new ArrayList<>();
         for (Map<String, String> request : TestUtils.getCurrentRQ()) {
@@ -226,6 +240,9 @@ public class ModuleAttributionSamsungReferrerTests {
         return out;
     }
 
+    /**
+     * Checks every field of the signal {@link FakeClient} leads to
+     */
     static void assertSamsungSignal(JSONObject signal) throws Exception {
         Assert.assertEquals("referrer", signal.getString("type"));
         Assert.assertEquals("samsung", signal.getString("store"));

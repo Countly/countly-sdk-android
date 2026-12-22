@@ -234,8 +234,7 @@ public class App extends Application {
             //.setMetricOverride(metricOverride)
             .setWebviewDisplayOption(WebViewDisplayOption.IMMERSIVE)
             .setUserProperties(customUserProperties)
-            //the SDK reads the Play Install Referrer itself (this app includes com.android.installreferrer)
-            //and reports links that open the app; this callback says where to route
+            //called for a link that opens the app and for the first launch, it says where to route
             .setDeepLinkCallback((type, path, url) -> Log.d(Countly.TAG, "Deep link callback, type:[" + type + "], path:[" + path + "], url:[" + url + "]"));
 
         // crash configuration

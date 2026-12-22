@@ -78,9 +78,14 @@ interface StorageProvider {
 
     void setHealthCheckCounterState(String counterState);
 
-    //which attribution signals were already sent, as a JSON object
+    /**
+     * @return which attribution signals were already sent, as a JSON object, or an empty text
+     */
     @NonNull String getAttributionState();
 
+    /**
+     * @param state which attribution signals were already sent, as a JSON object
+     */
     void setAttributionState(@NonNull String state);
 
     /**

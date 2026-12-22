@@ -19,17 +19,28 @@ import static org.mockito.Mockito.mock;
 public class ModuleAttributionAdRevenueTests {
     CountlyStore countlyStore;
 
+    /**
+     * Starts every test from empty storage
+     */
     @Before
     public void setUp() {
         countlyStore = new CountlyStore(TestUtils.getContext(), mock(ModuleLog.class));
         countlyStore.clear();
     }
 
+    /**
+     * Starts an instance
+     *
+     * @param consent the consents given at init, null when consent is not required
+     */
     Countly init(String[] consent) {
         CountlyConfig cc = TestUtils.createAttributionCountlyConfig(consent != null, consent, null, null, null, null, null);
         return new Countly().init(cc);
     }
 
+    /**
+     * The ad revenue events in the event queue, in the order recorded
+     */
     List<JSONObject> adRevenueEvents() throws Exception {
         List<JSONObject> out = new ArrayList<>();
         for (String event : countlyStore.getEvents()) {

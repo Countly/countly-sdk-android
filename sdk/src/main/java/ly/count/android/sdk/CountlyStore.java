@@ -387,8 +387,7 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
                     }
                 }
 
-                //written in the same commit as the request queue: the send-once markers must never outlive the
-                //attribution requests they stand for
+                //in the same commit as the request queue: the sent markers must never outlive the requests they stand for
                 if (esAttributionStateCache != null) {
                     String currentASValue = preferences_.getString(PREFERENCE_ATTRIBUTION_STATE, "");
                     if (!esAttributionStateCache.equals(currentASValue)) {
@@ -1239,8 +1238,12 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
         return maxRequestQueueSize;
     }
 
-    //In explicit storage mode the state is cached and written with the request queue, like the queued attribution
-    //requests themselves: a process death before the write loses both, and the next launch sends them again.
+    /**
+     * Reads which attribution signals were already sent. In explicit storage mode the state is cached and written with
+     * the request queue, so a process death before the write loses both and the next launch sends the signals again.
+     *
+     * @return the state as a JSON object, or an empty text
+     */
     public synchronized @NonNull String getAttributionState() {
         if (explicitStorageModeEnabled) {
             if (esAttributionStateCache == null) {
@@ -1251,6 +1254,11 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
         return preferences_.getString(PREFERENCE_ATTRIBUTION_STATE, "");
     }
 
+    /**
+     * Stores which attribution signals were already sent, see {@link #getAttributionState()}
+     *
+     * @param state the state as a JSON object
+     */
     public synchronized void setAttributionState(@NonNull String state) {
         if (explicitStorageModeEnabled) {
             esAttributionStateCache = state;

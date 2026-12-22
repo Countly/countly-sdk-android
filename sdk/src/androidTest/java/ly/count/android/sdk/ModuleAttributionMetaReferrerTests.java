@@ -20,9 +20,9 @@ import org.junit.runner.RunWith;
 import static org.mockito.Mockito.mock;
 
 /**
- * Phase 2 signals of the Android SDK: the Meta Install Referrer and the Play referrer timestamps.
+ * The Meta Install Referrer and the Play referrer timestamps.
  * <p>
- * Request contract (Countly/countly-platform, plugins/attribution/api/parts/acquisition.js parseOneSignal):
+ * Request contract:
  * attribution={"type":"meta_referrer","value":raw,"ct":0|1,"ts":seconds}, and the Play referrer with
  * click_ts, install_ts, click_ts_server, install_ts_server (seconds); several first launch signals go as a list.
  */
@@ -69,6 +69,9 @@ public class ModuleAttributionMetaReferrerTests {
         }
     }
 
+    /**
+     * Starts every test from empty storage
+     */
     @Before
     public void setUp() {
         countlyStore = new CountlyStore(TestUtils.getContext(), mock(ModuleLog.class));
@@ -76,11 +79,17 @@ public class ModuleAttributionMetaReferrerTests {
         FakeMetaReferrerProvider.reset();
     }
 
+    /**
+     * Clears what the test put in the fake provider
+     */
     @After
     public void tearDown() {
         FakeMetaReferrerProvider.reset();
     }
 
+    /**
+     * A config whose Play and Meta readers are the given fakes
+     */
     CountlyConfig config(InstallReferrerReader play, MetaReferrerReader meta, String fbAppId) {
         CountlyConfig cc = TestUtils.createAttributionCountlyConfig(false, null, null, null, null, null, null);
         cc.installReferrerReader = play;
@@ -102,6 +111,9 @@ public class ModuleAttributionMetaReferrerTests {
         return out;
     }
 
+    /**
+     * Checks every field of a Meta signal
+     */
     static void assertMetaSignal(JSONObject signal, int ct, long ts) throws Exception {
         Assert.assertEquals("meta_referrer", signal.getString("type"));
         Assert.assertEquals(META_RAW, signal.getString("value"));
@@ -110,6 +122,9 @@ public class ModuleAttributionMetaReferrerTests {
         Assert.assertEquals(4, signal.length());
     }
 
+    /**
+     * Checks every field of a Play signal that came with times and the install version
+     */
     static void assertPlaySignalWithTimes(JSONObject signal) throws Exception {
         Assert.assertEquals("referrer", signal.getString("type"));
         Assert.assertEquals(PLAY_RAW, signal.getString("value"));
@@ -120,8 +135,6 @@ public class ModuleAttributionMetaReferrerTests {
         Assert.assertEquals("26.1.6", signal.getString("install_version"));
         Assert.assertEquals(7, signal.length());
     }
-
-    // ------------------------------------------------------------------ Play referrer timestamps
 
     /**
      * The Play referrer carries Play's timestamps under the names the server parses, and the install version
@@ -169,8 +182,6 @@ public class ModuleAttributionMetaReferrerTests {
 
         Assert.assertEquals("{\"type\":\"referrer\",\"value\":\"" + PLAY_RAW + "\"}", queuedAttribution().get(0));
     }
-
-    // ------------------------------------------------------------------ Meta Install Referrer
 
     /**
      * Facebook app id set: the Meta referrer and the Play referrer go in one request, as a list, so the server
@@ -328,8 +339,9 @@ public class ModuleAttributionMetaReferrerTests {
         Assert.assertEquals(FB_APP_ID, FakeMetaReferrerProvider.asked.get(FakeMetaReferrerProvider.AUTHORITY_A));
     }
 
-    // ------------------------------------------------------------------ the reader
-
+    /**
+     * The real reader, asking the two fake providers and one that is not installed
+     */
     ContentProviderMetaReferrerReader testReader() {
         String pkg = TestUtils.getContext().getPackageName();
         return new ContentProviderMetaReferrerReader(new String[][] {
@@ -339,6 +351,9 @@ public class ModuleAttributionMetaReferrerTests {
         }, mock(ModuleLog.class));
     }
 
+    /**
+     * Reads with the given reader and waits for its answer
+     */
     MetaReferrerReader.Result readAndWait(ContentProviderMetaReferrerReader reader) throws Exception {
         final AtomicReference<MetaReferrerReader.Result> answer = new AtomicReference<>();
         final CountDownLatch done = new CountDownLatch(1);
@@ -449,6 +464,9 @@ public class ModuleAttributionMetaReferrerTests {
         Assert.assertArrayEquals(new String[] { "com.facebook.lite.provider.InstallReferrerProvider", "com.facebook.lite" }, ContentProviderMetaReferrerReader.META_PROVIDERS[2]);
     }
 
+    /**
+     * Waits up to five seconds until this many attribution params are in the real queue, and returns those there
+     */
     static List<String> waitForAttribution(int count) throws InterruptedException {
         long until = System.currentTimeMillis() + 5000;
         List<String> sent = queuedAttribution();

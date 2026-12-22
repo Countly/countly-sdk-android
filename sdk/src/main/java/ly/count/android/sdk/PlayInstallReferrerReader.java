@@ -54,6 +54,9 @@ class PlayInstallReferrerReader extends InstallReferrerReader {
         /**
          * The referrer with Play's timestamps and install version. The timestamps of the server (a device clock
          * cannot change them) came in library 2.0; an app on an older library still sends the referrer.
+         *
+         * @param details the library's answer
+         * @return the answer without the library's types, null without one
          */
         @Nullable Details detailsOf(@Nullable ReferrerDetails details) {
             if (details == null) {
@@ -77,6 +80,12 @@ class PlayInstallReferrerReader extends InstallReferrerReader {
             return new Details(referrer, clickTs, installTs, clickTsServer, installTsServer, installVersion);
         }
 
+        /**
+         * Connects to Play, reads the referrer and disconnects
+         *
+         * @param context any context of the app
+         * @param callback gets the status and the answer
+         */
         void read(@NonNull Context context, @NonNull final Callback callback) {
             final InstallReferrerClient client = InstallReferrerClient.newBuilder(context.getApplicationContext()).build();
             client.startConnection(new InstallReferrerStateListener() {

@@ -34,10 +34,19 @@ class ContentProviderMetaReferrerReader extends MetaReferrerReader {
     final ModuleLog L;
     long timeoutMs = DEFAULT_TIMEOUT_MS;
 
+    /**
+     * Reads from the Facebook, Instagram and Facebook Lite apps
+     *
+     * @param L the log of the instance
+     */
     ContentProviderMetaReferrerReader(@NonNull ModuleLog L) {
         this(META_PROVIDERS, L);
     }
 
+    /**
+     * @param providers pairs of a content provider authority and the package that must own it
+     * @param L the log of the instance
+     */
     ContentProviderMetaReferrerReader(@NonNull String[][] providers, @NonNull ModuleLog L) {
         super();
         this.providers = providers.clone();
@@ -65,8 +74,7 @@ class ContentProviderMetaReferrerReader extends MetaReferrerReader {
                 Thread.currentThread().interrupt();
             }
             if (query.isAlive()) {
-                //a provider that hangs: the Play referrer is not held back by it, and what the providers before it
-                //answered is used
+                //the Play referrer is not held back by a provider that hangs, what the ones before it answered is used
                 L.w("[ContentProviderMetaReferrerReader] read, not every provider answered in " + timeoutMs + " ms, going on with what was read");
             }
             callback.onResult(answer.get());
@@ -77,6 +85,10 @@ class ContentProviderMetaReferrerReader extends MetaReferrerReader {
 
     /**
      * Asks every provider, on the calling thread
+     *
+     * @param context any context of the app
+     * @param facebookAppId the app id the referrer is asked for
+     * @return the answer with the latest interaction, null when no provider has one
      */
     @Nullable Result readNow(@NonNull Context context, @NonNull String facebookAppId) {
         return readNow(context, facebookAppId, new AtomicReference<>());
@@ -85,6 +97,11 @@ class ContentProviderMetaReferrerReader extends MetaReferrerReader {
     /**
      * Asks every provider, on the calling thread, keeping the best answer so far in {@code best} after each
      * provider, so a reader that gives up on a provider that hangs still has what the others answered
+     *
+     * @param context any context of the app
+     * @param facebookAppId the app id the referrer is asked for
+     * @param best holds the answer with the latest interaction so far
+     * @return the answer with the latest interaction, null when no provider has one
      */
     @Nullable Result readNow(@NonNull Context context, @NonNull String facebookAppId, @NonNull AtomicReference<Result> best) {
         for (String[] provider : providers) {
@@ -97,6 +114,15 @@ class ContentProviderMetaReferrerReader extends MetaReferrerReader {
         return best.get();
     }
 
+    /**
+     * Asks one provider
+     *
+     * @param context any context of the app
+     * @param authority the authority of the provider
+     * @param expectedPackage the package that must own it
+     * @param facebookAppId the app id the referrer is asked for
+     * @return its answer, null when it has none, is not there or belongs to another app
+     */
     @Nullable Result readProvider(@NonNull Context context, @NonNull String authority, @NonNull String expectedPackage, @NonNull String facebookAppId) {
         if (!ownedBy(context, authority, expectedPackage)) {
             return null;
@@ -114,6 +140,11 @@ class ContentProviderMetaReferrerReader extends MetaReferrerReader {
 
     /**
      * Whether the provider is there and belongs to the expected app
+     *
+     * @param context any context of the app
+     * @param authority the authority of the provider
+     * @param expectedPackage the package that must own it
+     * @return true when the provider can be asked
      */
     boolean ownedBy(@NonNull Context context, @NonNull String authority, @NonNull String expectedPackage) {
         ProviderInfo info;
@@ -133,6 +164,12 @@ class ContentProviderMetaReferrerReader extends MetaReferrerReader {
         return true;
     }
 
+    /**
+     * Reads the answer out of the provider's row
+     *
+     * @param cursor the cursor, on the row
+     * @return the answer, null when the row has no referrer
+     */
     @Nullable static Result resultOf(@NonNull Cursor cursor) {
         String referrer = stringOf(cursor, COLUMN_INSTALL_REFERRER);
         if (isBlank(referrer)) {
@@ -143,16 +180,31 @@ class ContentProviderMetaReferrerReader extends MetaReferrerReader {
         return new Result(referrer, isCt, longOf(cursor, COLUMN_ACTUAL_TIMESTAMP, 0));
     }
 
+    /**
+     * @param cursor the cursor, on the row
+     * @param column the column to read
+     * @return the text, null when the column is missing or empty
+     */
     @Nullable static String stringOf(@NonNull Cursor cursor, @NonNull String column) {
         int index = cursor.getColumnIndex(column);
         return index < 0 || cursor.isNull(index) ? null : cursor.getString(index);
     }
 
+    /**
+     * @param cursor the cursor, on the row
+     * @param column the column to read
+     * @param fallback the value for a missing or empty column
+     * @return the number
+     */
     static long longOf(@NonNull Cursor cursor, @NonNull String column, long fallback) {
         int index = cursor.getColumnIndex(column);
         return index < 0 || cursor.isNull(index) ? fallback : cursor.getLong(index);
     }
 
+    /**
+     * @param value the text to check
+     * @return true for null, an empty text, or only whitespace
+     */
     static boolean isBlank(@Nullable String value) {
         if (value == null) {
             return true;

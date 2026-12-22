@@ -55,6 +55,9 @@ public class ModuleAttributionSignalsTests {
         }
     }
 
+    /**
+     * Starts every test from empty storage
+     */
     @Before
     public void setUp() {
         countlyStore = new CountlyStore(TestUtils.getContext(), mock(ModuleLog.class));
@@ -62,6 +65,12 @@ public class ModuleAttributionSignalsTests {
         callbacks = new ArrayList<>();
     }
 
+    /**
+     * A config with a fake Play reader that records the deep link callback in {@link #callbacks}
+     *
+     * @param rqp a mocked request queue, null for the real one
+     * @param reader the Play reader
+     */
     CountlyConfig config(RequestQueueProvider rqp, InstallReferrerReader reader) {
         CountlyConfig cc = TestUtils.createAttributionCountlyConfig(false, null, null, rqp, null, null, null);
         cc.installReferrerReader = reader;
@@ -69,6 +78,11 @@ public class ModuleAttributionSignalsTests {
         return cc;
     }
 
+    /**
+     * The same config with consent required
+     *
+     * @param consent the consents given at init
+     */
     CountlyConfig consentConfig(RequestQueueProvider rqp, InstallReferrerReader reader, String[] consent) {
         CountlyConfig cc = config(rqp, reader);
         cc.setRequiresConsent(true).setConsentEnabled(consent);
@@ -98,6 +112,9 @@ public class ModuleAttributionSignalsTests {
         return rqp;
     }
 
+    /**
+     * An activity that was started with this intent
+     */
     Activity activityWith(Intent intent) {
         Activity activity = mock(Activity.class);
         when(activity.getIntent()).thenReturn(intent);
@@ -111,8 +128,6 @@ public class ModuleAttributionSignalsTests {
         countly.dispatchActivityResumed(activityWith(new Intent(Intent.ACTION_MAIN)));
         return countly;
     }
-
-    // ------------------------------------------------------------------ install referrer
 
     /**
      * On first launch the raw referrer is sent once, as {"type":"referrer","value":<raw>} in the real request
@@ -247,8 +262,6 @@ public class ModuleAttributionSignalsTests {
         verify(rqp, times(1)).sendAttributionSignal("referrer", RAW_REFERRER);
         Assert.assertEquals("DEFERRED|/product/42|" + RAW_REFERRER, callbacks.get(0));
     }
-
-    // ------------------------------------------------------------------ deep links
 
     /**
      * recordDeepLink sends the full URL as a deeplink signal (real queue) and reports OPENED with the path
@@ -406,8 +419,6 @@ public class ModuleAttributionSignalsTests {
         Assert.assertFalse(ModuleAttribution.isAttributionLink(Uri.parse("https://h/x?dl=%2Fy")));
     }
 
-    // ------------------------------------------------------------------ channel
-
     /**
      * The build channel is sent once (real queue), and again only when it changes.
      */
@@ -433,8 +444,6 @@ public class ModuleAttributionSignalsTests {
         new Countly().init(config(null, reader));
         Assert.assertEquals(2, queuedSignals().size());
     }
-
-    // ------------------------------------------------------------------ first launch waits for the launch intent
 
     /**
      * Init in Application.onCreate, before any activity, without the referrer library: the first launch is not
@@ -555,8 +564,6 @@ public class ModuleAttributionSignalsTests {
         Assert.assertEquals(1, callbacks.size());
     }
 
-    // ------------------------------------------------------------------ tracking disabled
-
     /**
      * With tracking disabled in the SDK behavior settings the queue drops the signals, so nothing is marked sent
      * (real queue): once tracking is on again, the next launch sends the referrer and the channel.
@@ -594,8 +601,6 @@ public class ModuleAttributionSignalsTests {
         Assert.assertEquals(2, queuedSignals().size());
     }
 
-    // ------------------------------------------------------------------ explicit storage mode
-
     /**
      * In explicit storage mode the send-once markers are stored together with the queued signals: before the
      * write both are only in memory, so a process death loses both and the next launch sends them again;
@@ -629,8 +634,6 @@ public class ModuleAttributionSignalsTests {
         Assert.assertEquals(2, reader.reads);
         Assert.assertEquals(2, queuedSignals().size());
     }
-
-    // ------------------------------------------------------------------ consent
 
     /**
      * Without the attribution consent nothing is read or sent (deep links still reach the callback); giving
@@ -673,8 +676,6 @@ public class ModuleAttributionSignalsTests {
         //the referrer and the deep link
         Assert.assertEquals(2, queuedSignals().size());
     }
-
-    // ------------------------------------------------------------------ old calls
 
     /**
      * The existing calls produce exactly the requests they did before, and no attribution param.

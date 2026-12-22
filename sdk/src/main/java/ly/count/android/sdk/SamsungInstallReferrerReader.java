@@ -37,6 +37,9 @@ class SamsungInstallReferrerReader extends StoreInstallReferrerReader {
     private static final class Bridge implements StoreClient {
         final InstallReferrerClient client;
 
+        /**
+         * @param context any context of the app
+         */
         Bridge(@NonNull Context context) {
             client = InstallReferrerClient.newBuilder(context.getApplicationContext()).build();
         }

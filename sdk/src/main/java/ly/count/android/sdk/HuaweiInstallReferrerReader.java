@@ -30,6 +30,9 @@ class HuaweiInstallReferrerReader extends StoreInstallReferrerReader {
 
     /**
      * Whether HMS Core with the install referrer service is on the device
+     *
+     * @param context any context of the app
+     * @return true when the service is there
      */
     static boolean hmsServicePresent(@NonNull Context context) {
         try {
@@ -48,6 +51,9 @@ class HuaweiInstallReferrerReader extends StoreInstallReferrerReader {
     private static final class Bridge implements StoreClient {
         final InstallReferrerClient client;
 
+        /**
+         * @param context any context of the app
+         */
         Bridge(@NonNull Context context) {
             client = InstallReferrerClient.newBuilder(context.getApplicationContext()).build();
         }

@@ -19,6 +19,11 @@ abstract class MetaReferrerReader {
         final int isCt;
         final long actualTimestamp;
 
+        /**
+         * @param installReferrer the raw (encrypted) install referrer
+         * @param isCt 1 for a click, 0 for a view
+         * @param actualTimestamp the time of the interaction in seconds, 0 for none
+         */
         Result(@NonNull String installReferrer, int isCt, long actualTimestamp) {
             this.installReferrer = installReferrer;
             this.isCt = isCt;
@@ -36,6 +41,10 @@ abstract class MetaReferrerReader {
     /**
      * Reads the referrer of this Facebook app id and calls the callback exactly once, on another thread.
      * It never blocks the calling thread.
+     *
+     * @param context any context of the app
+     * @param facebookAppId the app id the referrer is asked for
+     * @param callback gets the answer
      */
     abstract void read(@NonNull Context context, @NonNull String facebookAppId, @NonNull Callback callback);
 }

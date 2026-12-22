@@ -17,11 +17,9 @@ import org.junit.runner.RunWith;
 import static org.mockito.Mockito.mock;
 
 /**
- * Phase 3 signals of the Android SDK: the HUAWEI AppGallery install referrer, and the attribution consent sent
- * with the signals.
+ * The HUAWEI AppGallery install referrer, and the attribution consent sent with the signals.
  * <p>
- * Request contract (Countly/countly-platform, plugins/attribution/api/parts/acquisition.js parseOneSignal and
- * consent.js): attribution={"type":"referrer","store":"huawei","value":raw,"click_ts":seconds,"install_ts":seconds};
+ * Request contract: attribution={"type":"referrer","store":"huawei","value":raw,"click_ts":seconds,"install_ts":seconds};
  * consent={"attribution":true} on the same request when the app requires consent.
  */
 @RunWith(AndroidJUnit4.class)
@@ -38,6 +36,9 @@ public class ModuleAttributionHuaweiReferrerTests {
         Details details;
         int reads = 0;
 
+        /**
+         * @param details what the store answers with STATUS_OK
+         */
         FakeStoreReader(Details details) {
             this.details = details;
         }
@@ -52,20 +53,31 @@ public class ModuleAttributionHuaweiReferrerTests {
         }
     }
 
+    /**
+     * HUAWEI's library, answering with both times in seconds
+     */
     static FakeStoreReader huawei() {
-        //HUAWEI gives milliseconds; the reader passes seconds on
         return new FakeStoreReader(new InstallReferrerReader.Details(HUAWEI_RAW, 1_700_000_000L, 1_700_000_090L, 0, 0, null));
     }
 
+    /**
+     * Play's library, answering without times
+     */
     static FakeStoreReader play() {
         return new FakeStoreReader(new InstallReferrerReader.Details(PLAY_RAW));
     }
 
+    /**
+     * Starts every test from empty storage
+     */
     @Before
     public void setUp() {
         new CountlyStore(TestUtils.getContext(), mock(ModuleLog.class)).clear();
     }
 
+    /**
+     * A config whose Play and HUAWEI readers are the given fakes
+     */
     CountlyConfig config(InstallReferrerReader play, InstallReferrerReader huawei) {
         CountlyConfig cc = TestUtils.createAttributionCountlyConfig(false, null, null, null, null, null, null);
         cc.installReferrerReader = play;
@@ -73,6 +85,9 @@ public class ModuleAttributionHuaweiReferrerTests {
         return cc;
     }
 
+    /**
+     * The requests in the real queue that carry an attribution param
+     */
     static List<Map<String, String>> attributionRequests() {
         List<Map<String, String>> out = new ArrayList<>();
         for (Map<String, String> request : TestUtils.getCurrentRQ()) {
@@ -83,6 +98,9 @@ public class ModuleAttributionHuaweiReferrerTests {
         return out;
     }
 
+    /**
+     * Checks every field of the signal {@link #huawei()} leads to
+     */
     static void assertHuaweiSignal(JSONObject signal) throws Exception {
         Assert.assertEquals("referrer", signal.getString("type"));
         Assert.assertEquals("huawei", signal.getString("store"));
@@ -91,8 +109,6 @@ public class ModuleAttributionHuaweiReferrerTests {
         Assert.assertEquals(1_700_000_090L, signal.getLong("install_ts"));
         Assert.assertEquals(5, signal.length());
     }
-
-    // ------------------------------------------------------------------ HUAWEI AppGallery referrer
 
     /**
      * On a device without Play's referrer the HUAWEI referrer goes alone, once, with its store and both times
@@ -242,11 +258,9 @@ public class ModuleAttributionHuaweiReferrerTests {
         Assert.assertEquals(hms ? InstallReferrerReader.STATUS_RETRY : InstallReferrerReader.STATUS_NOT_SUPPORTED, status.get());
     }
 
-    // ------------------------------------------------------------------ consent with the signal
-
     /**
      * When the app requires consent, every attribution signal carries consent={"attribution":true} in the same
-     * request, which the server reads before the profile (consent.js)
+     * request, which the server reads before the profile
      */
     @Test
     public void consent_sentWithSignals() throws Exception {

@@ -27,6 +27,9 @@ public class FakeMetaReferrerProvider extends ContentProvider {
     //authority -> how long that authority alone takes to answer, on top of delayMs
     static final Map<String, Long> delays = new HashMap<>();
 
+    /**
+     * Forgets the answers, the delays and what was asked
+     */
     static synchronized void reset() {
         answers.clear();
         asked.clear();
@@ -38,6 +41,9 @@ public class FakeMetaReferrerProvider extends ContentProvider {
         return true;
     }
 
+    /**
+     * Answers with the row the test set for the authority, after its delay
+     */
     @Nullable @Override
     public Cursor query(@NonNull Uri uri, @Nullable String[] projection, @Nullable String selection, @Nullable String[] selectionArgs, @Nullable String sortOrder) {
         String authority = uri.getAuthority();

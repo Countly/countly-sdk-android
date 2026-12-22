@@ -22,8 +22,14 @@ abstract class StoreInstallReferrerReader extends InstallReferrerReader {
     static final int RESPONSE_DEVELOPER_ERROR = 3;
 
     interface StoreListener {
+        /**
+         * @param responseCode a RESPONSE_ value
+         */
         void onSetupFinished(int responseCode);
 
+        /**
+         * The connection to the store was lost
+         */
         void onDisconnected();
     }
 
@@ -31,10 +37,22 @@ abstract class StoreInstallReferrerReader extends InstallReferrerReader {
      * A store's install referrer client
      */
     interface StoreClient {
+        /**
+         * @param listener gets the answer of the connection
+         */
         void start(@NonNull StoreListener listener);
 
+        /**
+         * Reads the referrer, only after the connection answered RESPONSE_OK
+         *
+         * @return what the store answered, null for nothing
+         * @throws Exception when the store's process fails
+         */
         @Nullable Details referrer() throws Exception;
 
+        /**
+         * Ends the connection
+         */
         void end();
     }
 
@@ -46,12 +64,16 @@ abstract class StoreInstallReferrerReader extends InstallReferrerReader {
     abstract @NonNull Class<?> clientClass();
 
     /**
+     * @param context any context of the app
      * @return whether the store is on this device
      */
     abstract boolean storePresent(@NonNull Context context);
 
     /**
      * Creates the library's client; only called after {@link #isAvailable()} and {@link #storePresent(Context)}
+     *
+     * @param context any context of the app
+     * @return the client, not connected yet
      */
     abstract @NonNull StoreClient newClient(@NonNull Context context);
 
@@ -80,6 +102,12 @@ abstract class StoreInstallReferrerReader extends InstallReferrerReader {
         }
     }
 
+    /**
+     * Wraps a callback so only its first answer counts: a library can report a lost connection after its answer
+     *
+     * @param callback the callback to protect
+     * @return a callback that passes on one answer
+     */
     static @NonNull Callback onceOnly(@NonNull final Callback callback) {
         final AtomicBoolean answered = new AtomicBoolean(false);
         return (status, details) -> {
@@ -91,6 +119,9 @@ abstract class StoreInstallReferrerReader extends InstallReferrerReader {
 
     /**
      * Connects, reads on OK, maps the other codes, and disconnects
+     *
+     * @param client the store's client
+     * @param callback gets the status and the answer
      */
     static void readWith(@NonNull final StoreClient client, @NonNull final Callback callback) {
         client.start(new StoreListener() {
@@ -123,6 +154,9 @@ abstract class StoreInstallReferrerReader extends InstallReferrerReader {
     /**
      * A store too old for the referrer (FEATURE_NOT_SUPPORTED) or an app the store refuses (DEVELOPER_ERROR) never
      * answers; a store that cannot answer now (SERVICE_UNAVAILABLE, a lost connection) is asked on a later launch
+     *
+     * @param responseCode a RESPONSE_ value
+     * @return the STATUS_ value it stands for
      */
     static int statusOf(int responseCode) {
         if (responseCode == RESPONSE_FEATURE_NOT_SUPPORTED || responseCode == RESPONSE_DEVELOPER_ERROR) {

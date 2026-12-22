@@ -27,10 +27,23 @@ abstract class InstallReferrerReader {
         final long installTsServer;
         @Nullable final String installVersion;
 
+        /**
+         * An answer without times
+         *
+         * @param referrer the raw referrer
+         */
         Details(@Nullable String referrer) {
             this(referrer, 0, 0, 0, 0, null);
         }
 
+        /**
+         * @param referrer the raw referrer
+         * @param clickTs when the store link was clicked, by the device's clock
+         * @param installTs when the install began, by the device's clock
+         * @param clickTsServer when the store link was clicked, by the store's clock
+         * @param installTsServer when the install began, by the store's clock
+         * @param installVersion the app version that was installed first
+         */
         Details(@Nullable String referrer, long clickTs, long installTs, long clickTsServer, long installTsServer, @Nullable String installVersion) {
             this.referrer = referrer;
             this.clickTs = clickTs;
@@ -42,8 +55,18 @@ abstract class InstallReferrerReader {
     }
 
     interface Callback {
+        /**
+         * @param status a STATUS_ value
+         * @param details what the store answered, null without an answer
+         */
         void onResult(int status, @Nullable Details details);
 
+        /**
+         * Answers with a referrer that has no times
+         *
+         * @param status a STATUS_ value
+         * @param referrer the raw referrer, null for none
+         */
         default void onResult(int status, @Nullable String referrer) {
             onResult(status, referrer == null ? null : new Details(referrer));
         }
@@ -56,6 +79,9 @@ abstract class InstallReferrerReader {
 
     /**
      * Reads the referrer and calls the callback exactly once, possibly on another thread.
+     *
+     * @param context any context of the app
+     * @param callback gets the status and the answer
      */
     abstract void read(@NonNull Context context, @NonNull Callback callback);
 }

@@ -24,10 +24,10 @@ public class ModuleAttribution extends ModuleBase {
     static final String TYPE_CHANNEL = "channel";
     static final String TYPE_META_REFERRER = "meta_referrer";
 
-    //the reserved event of an ad impression's revenue
+    /** The reserved event of an ad impression's revenue */
     static final String AD_REVENUE_EVENT_KEY = "[CLY]_ad_revenue";
 
-    //keys of the persisted attribution state
+    //keys of the persisted attribution state, the other stores add <store>_referrer_done and <store>_referrer_attempts
     static final String STATE_REFERRER_DONE = "referrer_done";
     static final String STATE_REFERRER_ATTEMPTS = "referrer_attempts";
     static final String STATE_FIRST_LAUNCH_RESOLVED = "first_launch_resolved";
@@ -37,8 +37,7 @@ public class ModuleAttribution extends ModuleBase {
     static final String STATE_DEFERRED_URL = "deferred_url";
     static final String STATE_CHANNEL = "channel";
     static final String STATE_META_DONE = "meta_referrer_done";
-    //the store field of the HUAWEI AppGallery and Samsung Galaxy Store referrer signals; their state keys are
-    //<store>_referrer_done and <store>_referrer_attempts
+    //the store field of the HUAWEI AppGallery and Samsung Galaxy Store referrer signals
     static final String STORE_HUAWEI = "huawei";
     static final String STORE_SAMSUNG = "samsung";
 
@@ -65,8 +64,7 @@ public class ModuleAttribution extends ModuleBase {
     final List<String> pendingDoneKeys = new ArrayList<>();
     //a link opened the app in this process; then the first launch reports no DEFERRED or NONE
     boolean linkOpenedThisProcess = false;
-    //the intent of the first activity of this process was looked at; until then the first launch is not reported,
-    //because that activity may have been opened by a link
+    //until the first activity's intent was looked at the first launch is not reported, a link may have opened it
     boolean launchIntentInspected = false;
     //a first launch result known only in this process (the referrer library is missing, so every launch finds it again)
     boolean firstLaunchPendingInMemory = false;
@@ -91,8 +89,11 @@ public class ModuleAttribution extends ModuleBase {
         attributionInterface = new ModuleAttribution.Attribution();
     }
 
-    // ------------------------------------------------------------------ persisted state
-
+    /**
+     * Reads the persisted attribution state
+     *
+     * @return the stored state, empty when nothing valid is stored
+     */
     @NonNull JSONObject readState() {
         String raw = storageProvider.getAttributionState();
         if (raw != null && !raw.isEmpty()) {
@@ -105,10 +106,21 @@ public class ModuleAttribution extends ModuleBase {
         return new JSONObject();
     }
 
+    /**
+     * Replaces the persisted attribution state
+     *
+     * @param state the whole state to store
+     */
     void writeState(@NonNull JSONObject state) {
         storageProvider.setAttributionState(state.toString());
     }
 
+    /**
+     * Stores one value of the attribution state and keeps the others
+     *
+     * @param key a STATE_ key, or a key of a StoreSource
+     * @param value the value to store
+     */
     void putState(@NonNull String key, @NonNull Object value) {
         JSONObject state = readState();
         try {
@@ -117,8 +129,6 @@ public class ModuleAttribution extends ModuleBase {
         }
         writeState(state);
     }
-
-    // ------------------------------------------------------------------ signals sent once
 
     /**
      * Sends what is sent once per install: the build channel and the install referrer. Runs at init and
@@ -151,6 +161,9 @@ public class ModuleAttribution extends ModuleBase {
         readInstallReferrerAndFlush();
     }
 
+    /**
+     * Reads the Play referrer last, and sends the held signals when none of them can go with it
+     */
     void readInstallReferrerAndFlush() {
         readInstallReferrerIfNeeded();
         if (!referrerReadInProgress) {
@@ -175,7 +188,8 @@ public class ModuleAttribution extends ModuleBase {
      * The held signals are marked sent only when the request was queued: with tracking disabled the queue drops
      * it, and a later launch reads them again.
      *
-     * @return true when the request was queued
+     * @param first the Play referrer signal, or null to send only the held ones
+     * @return true when the request was queued, or there was nothing to send
      */
     boolean sendWithPending(@Nullable JSONObject first) {
         List<JSONObject> signals = new ArrayList<>();
@@ -235,8 +249,11 @@ public class ModuleAttribution extends ModuleBase {
         sendWithPending(null);
     }
 
-    // ------------------------------------------------------------------ Meta Install Referrer
-
+    /**
+     * Tells whether the Meta referrer still has to be read in this process
+     *
+     * @return true when a Facebook app id is set and the referrer was not read before
+     */
     boolean metaReferrerNeeded() {
         if (facebookAppId == null || facebookAppId.isEmpty() || metaResolvedThisProcess) {
             return false;
@@ -244,6 +261,9 @@ public class ModuleAttribution extends ModuleBase {
         return !readState().optBoolean(STATE_META_DONE, false);
     }
 
+    /**
+     * Starts reading the Meta referrer, onMetaReferrerResult goes on with the other stores
+     */
     void readMetaReferrer() {
         if (metaReadInProgress) {
             return;
@@ -264,6 +284,11 @@ public class ModuleAttribution extends ModuleBase {
         }
     }
 
+    /**
+     * Holds the Meta referrer for the request of this first launch and reads the next store
+     *
+     * @param result what a Meta app answered, null when none did
+     */
     void onMetaReferrerResult(@Nullable MetaReferrerReader.Result result) {
         synchronized (_cly) {
             metaReadInProgress = false;
@@ -298,8 +323,6 @@ public class ModuleAttribution extends ModuleBase {
         }
     }
 
-    // ------------------------------------------------------------------ HUAWEI AppGallery and Samsung Galaxy Store referrers
-
     /**
      * Another store's install referrer: read once on first launch, sent as {"type":"referrer","store":store,
      * "value":raw,"click_ts":s,"install_ts":s}
@@ -313,6 +336,11 @@ public class ModuleAttribution extends ModuleBase {
         boolean readInProgress = false;
         boolean resolvedThisProcess = false;
 
+        /**
+         * @param store the store field of the signal, also the prefix of its state keys
+         * @param reader reads the store's referrer
+         * @param library the optional dependency the app needs for it, for the log
+         */
         StoreSource(@NonNull String store, @NonNull InstallReferrerReader reader, @NonNull String library) {
             this.store = store;
             this.reader = reader;
@@ -321,6 +349,11 @@ public class ModuleAttribution extends ModuleBase {
             attemptsKey = store + "_referrer_attempts";
         }
 
+        /**
+         * Tells whether this store's referrer still has to be read in this process
+         *
+         * @return true when it was not read before and the app includes the store's library
+         */
         boolean needed() {
             if (resolvedThisProcess || readState().optBoolean(doneKey, false)) {
                 return false;
@@ -333,6 +366,9 @@ public class ModuleAttribution extends ModuleBase {
             return true;
         }
 
+        /**
+         * Starts reading the referrer, onResult goes on with the next store
+         */
         void read() {
             if (readInProgress) {
                 return;
@@ -352,6 +388,12 @@ public class ModuleAttribution extends ModuleBase {
             }
         }
 
+        /**
+         * Holds the referrer for the request of this first launch, or stores that there is none, and reads the next store
+         *
+         * @param status a STATUS_ value of InstallReferrerReader
+         * @param details what the store answered, null without an answer
+         */
         void onResult(int status, @Nullable InstallReferrerReader.Details details) {
             synchronized (_cly) {
                 readInProgress = false;
@@ -383,6 +425,12 @@ public class ModuleAttribution extends ModuleBase {
             }
         }
 
+        /**
+         * Builds the store's signal and holds it for the request of this first launch
+         *
+         * @param referrer the raw referrer, not empty
+         * @param details the times that came with it
+         */
         void holdStoreSignal(@NonNull String referrer, @NonNull InstallReferrerReader.Details details) {
             JSONObject signal = new JSONObject();
             try {
@@ -402,6 +450,7 @@ public class ModuleAttribution extends ModuleBase {
      * The Play referrer with its timestamps, and the Meta, HUAWEI and Samsung referrers read in this process, in one request.
      * A Play referrer without timestamps alone is sent as before: {"type":"referrer","value":raw}.
      *
+     * @param details what Play answered
      * @return false when the request was not queued, so the referrer is read again on a later launch
      */
     boolean sendInstallReferrer(@NonNull InstallReferrerReader.Details details) {
@@ -431,12 +480,23 @@ public class ModuleAttribution extends ModuleBase {
         return sendWithPending(signal);
     }
 
+    /**
+     * Adds a time to a signal, leaving out one the store did not give
+     *
+     * @param signal the signal to add to
+     * @param name the field name
+     * @param seconds the time in seconds, 0 for none
+     * @throws JSONException when the value can not be added
+     */
     static void putSeconds(@NonNull JSONObject signal, @NonNull String name, long seconds) throws JSONException {
         if (seconds > 0) {
             signal.put(name, seconds);
         }
     }
 
+    /**
+     * Sends the build channel unless this same channel was sent before
+     */
     void sendChannelIfNeeded() {
         if (attributionChannel == null || attributionChannel.isEmpty()) {
             return;
@@ -452,6 +512,10 @@ public class ModuleAttribution extends ModuleBase {
         }
     }
 
+    /**
+     * Starts reading the Play referrer unless it was read before. Without the library the first launch is answered as one
+     * without a deferred deep link.
+     */
     void readInstallReferrerIfNeeded() {
         JSONObject state = readState();
         if (state.optBoolean(STATE_REFERRER_DONE, false)) {
@@ -461,9 +525,8 @@ public class ModuleAttribution extends ModuleBase {
             return;
         }
         if (!installReferrerReader.isAvailable()) {
-            //not marked as done: an app update that adds the library still reads it once
+            //nothing is stored, so an app update that adds the library still reads it once and no init writes for it
             L.i("[ModuleAttribution] readInstallReferrerIfNeeded, the install referrer library ('com.android.installreferrer:installreferrer') is not in the app, the install referrer is not read");
-            //not stored: the next launch finds the library missing again, and storing it would write at every init
             if (!readState().optBoolean(STATE_FIRST_LAUNCH_RESOLVED, false)) {
                 firstLaunchPendingInMemory = true;
                 deliverFirstLaunchIfReady();
@@ -485,6 +548,12 @@ public class ModuleAttribution extends ModuleBase {
         }
     }
 
+    /**
+     * Handles the Play referrer and sends the held signals that did not go with it
+     *
+     * @param status a STATUS_ value of InstallReferrerReader
+     * @param details what Play answered, null without an answer
+     */
     void onInstallReferrerResult(int status, @Nullable InstallReferrerReader.Details details) {
         synchronized (_cly) {
             referrerReadInProgress = false;
@@ -497,6 +566,12 @@ public class ModuleAttribution extends ModuleBase {
         }
     }
 
+    /**
+     * Sends the Play referrer, answers the first launch with it, and stores what has to be tried again
+     *
+     * @param status a STATUS_ value of InstallReferrerReader
+     * @param details what Play answered, null without an answer
+     */
     void handleInstallReferrerResult(int status, @Nullable InstallReferrerReader.Details details) {
         String referrer = details == null ? null : details.referrer;
         L.d("[ModuleAttribution] onInstallReferrerResult, status:[" + status + "], referrer:[" + referrer + "]");
@@ -545,6 +620,9 @@ public class ModuleAttribution extends ModuleBase {
      * (deliverFirstLaunchIfReady): init usually runs in Application.onCreate, before that activity exists, and a
      * link that opened the app replaces it. Kept in storage, so a process without any activity (a push, a
      * service) leaves it for the next one.
+     *
+     * @param deferredPath the deep link of the referrer, null for none
+     * @param referrer the raw referrer the deep link came from
      */
     void resolveFirstLaunch(@Nullable String deferredPath, @Nullable String referrer) {
         JSONObject state = readState();
@@ -563,6 +641,10 @@ public class ModuleAttribution extends ModuleBase {
         deliverFirstLaunchIfReady();
     }
 
+    /**
+     * Reports the recorded first launch result once the launch activity was looked at and the consent is given. A link
+     * that opened the app was already reported and replaces it.
+     */
     void deliverFirstLaunchIfReady() {
         if (!launchIntentInspected) {
             return;
@@ -586,7 +668,6 @@ public class ModuleAttribution extends ModuleBase {
         }
         writeState(state);
 
-        //a link that opened the app was already reported, it is the more specific destination
         if (!linkOpenedThisProcess) {
             if (deferredPath != null && !deferredPath.isEmpty()) {
                 notifyDeepLink(DeepLinkCallback.Type.DEFERRED, deferredPath, referrer);
@@ -596,8 +677,12 @@ public class ModuleAttribution extends ModuleBase {
         }
     }
 
-    // ------------------------------------------------------------------ ad revenue
-
+    /**
+     * Records the reserved ad revenue event
+     *
+     * @param amount the impression's revenue, a negative or not finite one is ignored with a warning
+     * @param details the event's segments, null for none
+     */
     void recordAdRevenueInternal(double amount, @Nullable AdRevenueDetails details) {
         if (Double.isNaN(amount) || Double.isInfinite(amount) || amount < 0) {
             L.w("[ModuleAttribution] recordAdRevenueInternal, the amount must be a number of zero or more, not [" + amount + "], the ad revenue is not recorded");
@@ -615,14 +700,25 @@ public class ModuleAttribution extends ModuleBase {
         eventProvider.recordEventInternal(AD_REVENUE_EVENT_KEY, segmentation, 1, amount, 0, null, null);
     }
 
+    /**
+     * Adds a value to the segmentation unless it is null or empty
+     *
+     * @param segmentation the segmentation to add to
+     * @param name the segment name
+     * @param value the segment value
+     */
     static void putSegment(@NonNull Map<String, Object> segmentation, @NonNull String name, @Nullable String value) {
         if (value != null && !value.isEmpty()) {
             segmentation.put(name, value);
         }
     }
 
-    // ------------------------------------------------------------------ deep links
-
+    /**
+     * Sends a link that opened the app, answers the first launch with it and reports it to the deep link callback
+     *
+     * @param uri the link, a null or empty one is ignored with a warning
+     * @param automatic true for a link read from a launch intent, which is sent only when it is an attribution link
+     */
     void recordDeepLinkInternal(@Nullable Uri uri, boolean automatic) {
         if (uri == null || uri.toString().isEmpty()) {
             L.w("[ModuleAttribution] recordDeepLinkInternal, provided link is not valid. Execution will be aborted.");
@@ -632,8 +728,7 @@ public class ModuleAttribution extends ModuleBase {
         String url = uri.toString();
         L.d("[ModuleAttribution] recordDeepLinkInternal, link:[" + url + "], automatic:[" + automatic + "]");
 
-        //an automatically captured link is only sent when it is an attribution link: an app's own links can
-        //carry one time tokens (password resets, sign in links) that have no business on the server
+        //an app's own links can carry one time tokens (password resets, sign in links), so they are not sent automatically
         if (!automatic || isAttributionLink(uri)) {
             if (consentProvider.getConsent(Countly.CountlyFeatureNames.attribution)) {
                 requestQueueProvider.sendAttributionSignal(TYPE_DEEPLINK, url);
@@ -667,6 +762,11 @@ public class ModuleAttribution extends ModuleBase {
         writeState(state);
     }
 
+    /**
+     * Looks at the intent of an activity for a link, and then reports a first launch result that waited for it
+     *
+     * @param activity the activity that is shown, null is ignored
+     */
     void captureLaunchLink(@Nullable Activity activity) {
         if (activity == null) {
             return;
@@ -676,6 +776,11 @@ public class ModuleAttribution extends ModuleBase {
         deliverFirstLaunchIfReady();
     }
 
+    /**
+     * Records the link in the activity's launch intent, once for each intent
+     *
+     * @param activity the activity that is shown
+     */
     void recordLaunchLinkIfAny(@NonNull Activity activity) {
         Intent intent;
         try {
@@ -694,8 +799,7 @@ public class ModuleAttribution extends ModuleBase {
             if (intent.getBooleanExtra(handledIntentExtra, false)) {
                 return;
             }
-            //marked on the intent itself, so the same link is not recorded again when the activity is
-            //recreated (rotation) or restored after process death
+            //marked on the intent, which outlives the activity on rotation and after process death
             intent.putExtra(handledIntentExtra, true);
         } catch (Exception t) {
             //unparcelable extras from another app; the link is still recorded once for this resume
@@ -704,6 +808,13 @@ public class ModuleAttribution extends ModuleBase {
         recordDeepLinkInternal(data, true);
     }
 
+    /**
+     * Calls the app's deep link callback, an exception it throws is only logged
+     *
+     * @param type what happened
+     * @param path where to route, null for nowhere
+     * @param url the link or the raw referrer, null for none
+     */
     void notifyDeepLink(@NonNull DeepLinkCallback.Type type, @Nullable String path, @Nullable String url) {
         if (deepLinkCallback == null) {
             return;
@@ -715,20 +826,37 @@ public class ModuleAttribution extends ModuleBase {
         }
     }
 
+    /**
+     * Tells links apart from intents that open a document or a resource
+     *
+     * @param scheme the scheme of the intent's data
+     * @return true for a link
+     */
     static boolean isLinkScheme(@Nullable String scheme) {
         if (scheme == null || scheme.isEmpty()) {
             return false;
         }
         String s = scheme.toLowerCase(Locale.ROOT);
-        //opening a document or a resource is not a link
         return !"content".equals(s) && !"file".equals(s) && !"android.resource".equals(s) && !"data".equals(s) && !"javascript".equals(s);
     }
 
+    /**
+     * Tells whether a link is a Countly smart link, {@code /at/<code>} or {@code /at/<app id>/<code>}
+     *
+     * @param uri the link
+     * @return true for a smart link
+     */
     static boolean isSmartLink(@NonNull Uri uri) {
         List<String> segments = uri.isHierarchical() ? uri.getPathSegments() : null;
         return segments != null && segments.size() >= 2 && "at".equals(segments.get(0));
     }
 
+    /**
+     * Tells whether a link names a campaign: a smart link, or one with UTM tags or Countly click parameters
+     *
+     * @param uri the link
+     * @return true when the link is an attribution link
+     */
     static boolean isAttributionLink(@NonNull Uri uri) {
         if (!uri.isHierarchical()) {
             return false;
@@ -745,6 +873,12 @@ public class ModuleAttribution extends ModuleBase {
         return false;
     }
 
+    /**
+     * Tells whether a path segment is an app id
+     *
+     * @param s the segment
+     * @return true for 24 hexadecimal characters
+     */
     static boolean isObjectId(@NonNull String s) {
         return s.matches("[0-9a-fA-F]{24}");
     }
@@ -752,6 +886,9 @@ public class ModuleAttribution extends ModuleBase {
     /**
      * Where a link wants to take the user: its {@code dl} parameter, otherwise for a smart link
      * {@code /at/[<app id>/]<code>/<path>} the path after the code, otherwise the link's path.
+     *
+     * @param uri the link
+     * @return the path, null when there is none
      */
     static @Nullable String deepLinkPath(@NonNull Uri uri) {
         if (!uri.isHierarchical()) {
@@ -769,8 +906,10 @@ public class ModuleAttribution extends ModuleBase {
     }
 
     /**
-     * The path after the campaign code of a smart link's segments ("at", [app id], code, path...), null
-     * when there is none.
+     * The path after the campaign code of a smart link's segments ("at", [app id], code, path...)
+     *
+     * @param segments the path segments of the smart link
+     * @return the path with a leading slash, null when there is none
      */
     static @Nullable String smartLinkPath(@NonNull List<String> segments) {
         int codeIndex = segments.size() >= 3 && isObjectId(segments.get(1)) ? 2 : 1;
@@ -785,7 +924,10 @@ public class ModuleAttribution extends ModuleBase {
     }
 
     /**
-     * The {@code dl} parameter of a raw install referrer ("utm_source=x&cly_clk=y&dl=%2Fproduct").
+     * The {@code dl} parameter of a raw install referrer ("utm_source=x&cly_clk=y&dl=%2Fproduct")
+     *
+     * @param referrer the raw referrer
+     * @return the deep link, null when there is none
      */
     static @Nullable String deepLinkFromReferrer(@NonNull String referrer) {
         try {

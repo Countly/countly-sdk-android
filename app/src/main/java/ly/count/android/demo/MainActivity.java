@@ -29,9 +29,6 @@ public class MainActivity extends AppCompatActivity {
                 AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES);
             }
         });
-
-        // The install referrer is read by the SDK on first launch and sent raw to the server, which parses
-        // utm_*, cly_clk, countly_cid / countly_cuid and dl from it. See setDeepLinkCallback in App.
     }
 
     public void onClickButtonCustomEvents(View v) {

@@ -206,14 +206,11 @@ public class CountlyConfig {
     Map<String, String> iaAttributionValues = null;
     String attributionChannel = null;
     DeepLinkCallback deepLinkCallback = null;
-    //tests replace the Play Install Referrer reader; null means the default one
+    //the readers are replaced by tests, null means the default ones
     InstallReferrerReader installReferrerReader = null;
     String facebookAppId = null;
-    //reads the Meta Install Referrer; tests set their own
     MetaReferrerReader metaReferrerReader = null;
-    //reads the HUAWEI AppGallery install referrer; tests set their own
     InstallReferrerReader huaweiReferrerReader = null;
-    //reads the Samsung Galaxy Store install referrer; tests set their own
     InstallReferrerReader samsungReferrerReader = null;
 
     boolean explicitStorageModeEnabled = false;
