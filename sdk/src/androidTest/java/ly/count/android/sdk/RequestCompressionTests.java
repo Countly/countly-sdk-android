@@ -276,9 +276,10 @@ public class RequestCompressionTests {
         TestServer server = startServer(true);
         Countly countly = new Countly().init(config(server.url).enableRequestCompression());
         Assert.assertTrue(waitUntil(() -> countly.moduleConfiguration.getRequestCompressionEnabled()));
+        //the flag is set before the answer is stored
+        Assert.assertTrue(waitUntil(() -> TestUtils.getCountlyStore().getServerConfig() != null));
 
         String stored = TestUtils.getCountlyStore().getServerConfig();
-        Assert.assertNotNull(stored);
         Assert.assertFalse(stored, new JSONObject(stored).has("gzip"));
     }
 
