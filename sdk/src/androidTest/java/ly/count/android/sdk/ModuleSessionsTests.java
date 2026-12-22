@@ -252,7 +252,7 @@ public class ModuleSessionsTests {
     /**
      * A session that runs when the server turns session tracking off still ends normally, and a new one begins once
      * tracking is back on
-     * - nothing is sent for the time in between
+     * - nothing is sent for the time in between, and it counts no warnings in the health check
      */
     @Test
     public void serverTurnsSessionTrackingOffWhileASessionRuns() throws JSONException {
@@ -263,8 +263,10 @@ public class ModuleSessionsTests {
         countly.dispatchActivityStopped(activity);
         Assert.assertFalse(countly.moduleSessions.sessionIsRunning());
 
+        long warnings = countly.moduleHealthCheck.hCounter.countLogWarning;
         countly.dispatchActivityStarted(activity);
         countly.dispatchActivityStopped(activity);
+        Assert.assertEquals(warnings, countly.moduleHealthCheck.hCounter.countLogWarning);
         validateSessionRequests("begin", "end");
 
         ModuleConfigurationTests.answerSettings(countly, new ServerConfigBuilder());

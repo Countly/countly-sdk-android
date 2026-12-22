@@ -168,7 +168,7 @@ public class ModuleSessions extends ModuleBase {
 
         //the session tracking setting is not checked: a session that runs when the server turns it off still ends normally
         if (!sessionIsRunning()) {
-            L.w("[ModuleSessions] No session is running, this 'endSessionInternal' will be ignored");
+            L.d("[ModuleSessions] No session is running, this 'endSessionInternal' will be ignored");
             return;
         }
 
