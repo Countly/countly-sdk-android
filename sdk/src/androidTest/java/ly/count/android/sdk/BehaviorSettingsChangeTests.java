@@ -1,14 +1,13 @@
 package ly.count.android.sdk;
 
+import android.app.Activity;
 import androidx.annotation.NonNull;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import org.json.JSONException;
-import org.json.JSONObject;
 import org.junit.After;
 import org.junit.Assert;
 import org.junit.Before;
@@ -47,7 +46,7 @@ public class BehaviorSettingsChangeTests {
      */
     @Test
     public void viewTrackingOff_aStoppedViewEndsWithoutAnEvent() throws JSONException {
-        countly = initWithResponse(new ServerConfigBuilder().defaults());
+        countly = initWithResponse(TestUtils.createBaseConfig(), new ServerConfigBuilder().defaults());
         String viewId = countly.views().startView("paused_by_server");
         Assert.assertEquals(1, viewEvents("paused_by_server").size());
 
@@ -58,9 +57,9 @@ public class BehaviorSettingsChangeTests {
         pushResponse(new ServerConfigBuilder().defaults().viewTracking(true));
         countly.views().stopViewWithID(viewId);
 
-        List<Map<String, Object>> events = viewEvents("paused_by_server");
+        List<Event> events = viewEvents("paused_by_server");
         Assert.assertEquals(1, events.size());
-        Assert.assertTrue(events.get(0).containsKey("visit"));
+        Assert.assertTrue(events.get(0).segmentation.containsKey("visit"));
     }
 
     /**
@@ -69,27 +68,8 @@ public class BehaviorSettingsChangeTests {
      */
     @Test
     public void viewTrackingOffInTheBackground_aLaterStopDoesNotCountTheGap() throws Exception {
-        response[0] = new ServerConfigBuilder().defaults().build();
-        CountlyConfig config = TestUtils.createBaseConfig(TestUtils.getContext()).setTrackOrientationChanges(false).enableManualSessionControl();
-        config.immediateRequestGenerator = new ImmediateRequestGenerator() {
-            @Override public ImmediateRequestI CreateImmediateRequestMaker() {
-                return (requestData, customEndpoint, cp, requestShouldBeDelayed, networkingIsEnabled, callback, log) -> {
-                    try {
-                        callback.callback("/o/sdk".equals(customEndpoint) && requestData.contains("method=sc") ? new JSONObject(response[0]) : null);
-                    } catch (JSONException e) {
-                        throw new IllegalStateException(e);
-                    }
-                };
-            }
-
-            @Override public ImmediateRequestI CreatePreflightRequestMaker() {
-                return (requestData, customEndpoint, cp, requestShouldBeDelayed, networkingIsEnabled, callback, log) -> {
-                };
-            }
-        };
-        countly = new Countly().init(config);
-        android.app.Activity activity = mock(android.app.Activity.class);
-        countly.onStart(activity);
+        countly = initWithResponse(TestUtils.createBaseConfig(TestUtils.getContext()).enableManualSessionControl(), new ServerConfigBuilder().defaults());
+        countly.onStart(mock(Activity.class));
         String viewId = countly.views().startView("gap_view");
 
         pushResponse(new ServerConfigBuilder().defaults().viewTracking(false));
@@ -98,22 +78,11 @@ public class BehaviorSettingsChangeTests {
         pushResponse(new ServerConfigBuilder().defaults().viewTracking(true));
         countly.views().stopViewWithID(viewId);
 
-        for (Event event : TestUtils.getCountlyStore().getEventList()) {
-            if (ModuleViews.VIEW_EVENT_KEY.equals(event.key) && event.segmentation != null && "gap_view".equals(event.segmentation.get("name"))) {
-                Assert.assertTrue("an end counted the gap: dur=" + event.dur, event.dur < 2);
-            }
-        }
-        for (Map<String, String> request : TestUtils.getCurrentRQ()) {
-            if (request != null && request.containsKey("events")) {
-                org.json.JSONArray events = new org.json.JSONArray(request.get("events"));
-                for (int a = 0; a < events.length(); a++) {
-                    JSONObject event = events.getJSONObject(a);
-                    if ("gap_view".equals(event.optJSONObject("segmentation") == null ? null : event.getJSONObject("segmentation").optString("name"))) {
-                        Assert.assertTrue("an end counted the gap: " + event, event.optDouble("dur", 0) < 2);
-                    }
-                }
-            }
-        }
+        List<Event> startAndEnd = viewEvents("gap_view");
+        Assert.assertEquals(2, startAndEnd.size());
+        Event end = startAndEnd.get(1);
+        Assert.assertFalse(end.segmentation.containsKey("visit"));
+        Assert.assertTrue("the end counted the gap: dur=" + end.dur, end.dur < 2);
     }
 
     /**
@@ -122,7 +91,7 @@ public class BehaviorSettingsChangeTests {
      */
     @Test
     public void filterChange_aFilterReadBeforeIsLeftAsItWas() throws JSONException {
-        countly = initWithResponse(new ServerConfigBuilder().defaults().eventFilterList(Collections.singleton("allowed_event"), true));
+        countly = initWithResponse(TestUtils.createBaseConfig(), new ServerConfigBuilder().defaults().eventFilterList(Collections.singleton("allowed_event"), true));
         ConfigurationProvider.FilterList<Set<String>> readBefore = countly.moduleConfiguration.getEventFilterList();
         Assert.assertTrue(readBefore.isWhitelist);
 
@@ -145,35 +114,21 @@ public class BehaviorSettingsChangeTests {
     public void explicitStorage_healthCheckCountersAreWrittenByTheNextCacheWrite() throws InterruptedException {
         CountlyConfig config = TestUtils.createBaseConfig().enableExplicitStorageMode();
         //no answer ever comes, so a health check answer can not change the counters between the two writes
-        config.immediateRequestGenerator = new ImmediateRequestGenerator() {
-            @Override public ImmediateRequestI CreateImmediateRequestMaker() {
-                return (requestData, customEndpoint, cp, requestShouldBeDelayed, networkingIsEnabled, callback, log) -> {
-                };
-            }
-
-            @Override public ImmediateRequestI CreatePreflightRequestMaker() {
-                return (requestData, customEndpoint, cp, requestShouldBeDelayed, networkingIsEnabled, callback, log) -> {
-                };
-            }
-        };
+        config.immediateRequestGenerator = SdkLogGatheringTests.createPendingIRG();
         countly = new Countly().init(config);
-        writeCachesOnWorkerThread(countly);
+        writeCachesOnWorkerThread();
 
         HealthTracker tracker = countly.config_.healthTracker;
         tracker.logFailedNetworkRequest(503, "unavailable");
         tracker.saveState();
-        writeCachesOnWorkerThread(countly);
+        writeCachesOnWorkerThread();
 
         String stored = new CountlyStore(TestUtils.getContext(), mock(ModuleLog.class)).getHealthCheckCounterState();
         Assert.assertTrue("stored state: " + stored, stored.contains("503"));
     }
 
-    /**
-     * Writes the explicit storage caches from a worker thread, as an app should, so the test thread does no disk I/O.
-     *
-     * @param countly the instance whose caches are written
-     */
-    private static void writeCachesOnWorkerThread(@NonNull Countly countly) throws InterruptedException {
+    /** Writes the explicit storage caches from a worker thread, as an app should, so the test thread does no disk I/O. */
+    private void writeCachesOnWorkerThread() throws InterruptedException {
         Thread writer = new Thread(() -> countly.requestQueue().esWriteCachesToPersistence());
         writer.start();
         writer.join(5000);
@@ -181,25 +136,10 @@ public class BehaviorSettingsChangeTests {
     }
 
     /** Initialises an instance whose behavior settings fetches are answered with the given response. */
-    private Countly initWithResponse(@NonNull ServerConfigBuilder builder) throws JSONException {
+    private Countly initWithResponse(@NonNull CountlyConfig config, @NonNull ServerConfigBuilder builder) throws JSONException {
         response[0] = builder.build();
-        CountlyConfig config = TestUtils.createBaseConfig().setTrackOrientationChanges(false);
-        config.immediateRequestGenerator = new ImmediateRequestGenerator() {
-            @Override public ImmediateRequestI CreateImmediateRequestMaker() {
-                return (requestData, customEndpoint, cp, requestShouldBeDelayed, networkingIsEnabled, callback, log) -> {
-                    try {
-                        callback.callback("/o/sdk".equals(customEndpoint) && requestData.contains("method=sc") ? new JSONObject(response[0]) : null);
-                    } catch (JSONException e) {
-                        throw new IllegalStateException(e);
-                    }
-                };
-            }
-
-            @Override public ImmediateRequestI CreatePreflightRequestMaker() {
-                return (requestData, customEndpoint, cp, requestShouldBeDelayed, networkingIsEnabled, callback, log) -> {
-                };
-            }
-        };
+        config.setTrackOrientationChanges(false);
+        config.immediateRequestGenerator = SdkLogGatheringTests.createMutableIRG(response);
         return new Countly().init(config);
     }
 
@@ -209,12 +149,12 @@ public class BehaviorSettingsChangeTests {
         countly.moduleConfiguration.fetchConfigFromServer(countly.config_);
     }
 
-    /** The segmentation of every recorded event of the view with the given name, in the order recorded. */
-    private static List<Map<String, Object>> viewEvents(@NonNull String viewName) {
-        List<Map<String, Object>> events = new ArrayList<>();
+    /** The events of the view with the given name that the event queue holds, in the order recorded. */
+    private static List<Event> viewEvents(@NonNull String viewName) {
+        List<Event> events = new ArrayList<>();
         for (Event event : TestUtils.getCountlyStore().getEventList()) {
             if (ModuleViews.VIEW_EVENT_KEY.equals(event.key) && event.segmentation != null && viewName.equals(event.segmentation.get("name"))) {
-                events.add(event.segmentation);
+                events.add(event);
             }
         }
         return events;
