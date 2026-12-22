@@ -596,13 +596,13 @@ public class ConnectionQueueTests {
             }
             return replaced;
         }));
-        queue.removeSentRequest(sent[0]);
+        queue.removeSentRequest();
         Assert.assertArrayEquals(new String[] { "app_key=new&n=2" }, store.getRequests());
 
         store.clear();
         store.addRequest("app_key=old&n=1", false);
         store.addRequest("app_key=new&n=2", false);
-        sent = queue.storedRequestsToSend();
+        queue.storedRequestsToSend();
         Assert.assertTrue(queue.rewriteStoredRequests(requests -> {
             java.util.List<String> kept = new java.util.ArrayList<>();
             for (String request : requests) {
@@ -613,7 +613,7 @@ public class ConnectionQueueTests {
             return kept;
         }));
         store.addRequest("app_key=old&n=1", false);
-        queue.removeSentRequest(sent[0]);
+        queue.removeSentRequest();
         Assert.assertArrayEquals(new String[] { "app_key=new&n=2", "app_key=old&n=1" }, store.getRequests());
 
         Assert.assertFalse(queue.rewriteStoredRequests(requests -> null));

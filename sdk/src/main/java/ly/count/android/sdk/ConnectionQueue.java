@@ -78,10 +78,9 @@ class ConnectionQueue implements RequestQueueProvider {
 
     private Map<String, String> requestHeaderCustomValues;
 
-    //the stored request a processor of this queue sends, and what the queue holds for it after a rewrite, null when a
-    //rewrite removed it; guarded by the store, see rewriteStoredRequests
+    //what the queue holds now for the request this queue's processor sends, null when a rewrite removed it; guarded by
+    //the store, see rewriteStoredRequests
     @Nullable private String requestOnItsWay = null;
-    @Nullable private String requestOnItsWayStoredAs = null;
     Map<String, String> metricOverride = null;
 
     protected ModuleLog L;
@@ -1137,28 +1136,20 @@ class ConnectionQueue implements RequestQueueProvider {
         synchronized (store) {
             String[] storedRequests = store.getRequests();
             requestOnItsWay = storedRequests != null && storedRequests.length > 0 ? storedRequests[0] : null;
-            requestOnItsWayStoredAs = requestOnItsWay;
             return storedRequests;
         }
     }
 
     /**
-     * Removes a request a processor took from the queue, as the queue holds it now: a rewrite since then may have
+     * Removes the request the processor took from the queue, as the queue holds it now: a rewrite since then may have
      * changed it, or removed it already.
-     *
-     * @param request the request as the processor took it from the queue
      */
-    void removeSentRequest(@NonNull String request) {
+    void removeSentRequest() {
         final StorageProvider store = storageProvider;
         synchronized (store) {
-            String storedAs = request;
-            if (request.equals(requestOnItsWay)) {
-                storedAs = requestOnItsWayStoredAs;
+            if (requestOnItsWay != null) {
+                store.removeRequest(requestOnItsWay);
                 requestOnItsWay = null;
-                requestOnItsWayStoredAs = null;
-            }
-            if (storedAs != null) {
-                store.removeRequest(storedAs);
             }
         }
     }
@@ -1183,12 +1174,12 @@ class ConnectionQueue implements RequestQueueProvider {
                 return false;
             }
             store.replaceRequestList(rewritten);
-            if (requestOnItsWayStoredAs != null) {
-                int index = Arrays.asList(storedRequests).indexOf(requestOnItsWayStoredAs);
+            if (requestOnItsWay != null) {
+                int index = Arrays.asList(storedRequests).indexOf(requestOnItsWay);
                 if (rewritten.size() == storedRequests.length && index >= 0) {
-                    requestOnItsWayStoredAs = rewritten.get(index);
-                } else if (!rewritten.contains(requestOnItsWayStoredAs)) {
-                    requestOnItsWayStoredAs = null;
+                    requestOnItsWay = rewritten.get(index);
+                } else if (!rewritten.contains(requestOnItsWay)) {
+                    requestOnItsWay = null;
                 }
             }
             return true;

@@ -764,9 +764,8 @@ public class ConnectionProcessor implements Runnable {
      * @param originalRequest the request as it was taken from the queue
      */
     private void removeSentRequest(@NonNull String originalRequest) {
-        ConnectionQueue requestQueue = queue;
-        if (requestQueue != null) {
-            requestQueue.removeSentRequest(originalRequest);
+        if (queue != null) {
+            queue.removeSentRequest();
         } else {
             storageProvider_.removeRequest(originalRequest);
         }
