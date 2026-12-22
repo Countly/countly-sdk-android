@@ -765,49 +765,82 @@ public class ModuleAttribution extends ModuleBase {
     }
 
     /**
-     * Looks at the intent of an activity for a link, and then reports a first launch result that waited for it
+     * Looks at the intent of an activity that is shown for a link, and then reports a first launch result that waited for it
      *
-     * @param activity the activity that is shown, null is ignored
+     * @param activity the activity that is shown
+     * @param created see recordLaunchLinkIfAny
      */
-    void captureLaunchLink(@Nullable Activity activity) {
-        if (activity == null) {
-            return;
-        }
-        recordLaunchLinkIfAny(activity);
+    void captureLaunchLink(@NonNull Activity activity, boolean created) {
+        recordLaunchLinkIfAny(activity, created);
         launchIntentInspected = true;
         deliverFirstLaunchIfReady();
     }
 
     /**
-     * Records the link in the activity's launch intent, once for each intent
+     * Records the link in the activity's intent, once for each intent
      *
-     * @param activity the activity that is shown
+     * @param activity the activity
+     * @param created true for the intent the activity was created with, false when the activity is shown again and the
+     * intent can be one that the app got in onNewIntent and set
      */
-    void recordLaunchLinkIfAny(@NonNull Activity activity) {
-        Intent intent;
-        try {
-            intent = activity.getIntent();
-        } catch (Exception t) {
+    void recordLaunchLinkIfAny(@NonNull Activity activity, boolean created) {
+        Intent intent = CountlyLifecycleDispatcher.intentOf(activity);
+        if (intent == null) {
             return;
         }
-        if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction())) {
+        Uri link = linkOf(intent);
+        if (link == null || !markHandled(intent, created)) {
             return;
         }
-        Uri data = intent.getData();
-        if (data == null || !isLinkScheme(data.getScheme())) {
+        if (cameBack(intent)) {
+            L.d("[ModuleAttribution] recordLaunchLinkIfAny, the activity came back with a link it was opened with before, not recording it again");
             return;
         }
+        recordDeepLinkInternal(link, true);
+    }
+
+    /**
+     * Reads the link an intent opens
+     *
+     * @param intent the intent of an activity
+     * @return the link, null for an intent that opens none
+     */
+    static @Nullable Uri linkOf(@NonNull Intent intent) {
+        Uri data = Intent.ACTION_VIEW.equals(intent.getAction()) ? intent.getData() : null;
+        return data != null && isLinkScheme(data.getScheme()) ? data : null;
+    }
+
+    /**
+     * Marks an intent as looked at. The mark stays with the intent on a rotation and in a later run of this instance in the
+     * same process.
+     *
+     * @param intent the intent
+     * @param created see recordLaunchLinkIfAny
+     * @return true when the intent was not looked at before
+     */
+    boolean markHandled(@NonNull Intent intent, boolean created) {
         try {
             if (intent.getBooleanExtra(handledIntentExtra, false)) {
-                return;
+                return false;
             }
-            //marked on the intent, which outlives the activity on rotation and after process death
             intent.putExtra(handledIntentExtra, true);
-        } catch (Exception t) {
-            //unparcelable extras from another app; the link is still recorded once for this resume
-            L.w("[ModuleAttribution] captureLaunchLink, could not mark the intent: " + t);
+            return true;
+        } catch (Exception e) {
+            //extras of another app that can not be read: an activity is created once, but every return to it would look again
+            L.w("[ModuleAttribution] markHandled, could not mark the intent: " + e);
+            return created;
         }
-        recordDeepLinkInternal(data, true);
+    }
+
+    /**
+     * Tells whether an activity is back with the intent it was opened with before: the system stopped the app in the
+     * background and restored it, or the user opened it from the list of recent apps after it was closed.
+     *
+     * @param intent the intent of the activity
+     * @return true when the intent did not open the app now
+     */
+    static boolean cameBack(@NonNull Intent intent) {
+        return (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0 || CountlyLifecycleDispatcher.getInstance().isFromEarlierProcess(intent);
     }
 
     /**
@@ -1079,13 +1112,21 @@ public class ModuleAttribution extends ModuleBase {
 
     @Override
     void onInitialActivitySeeded(@NonNull Activity activity) {
-        captureLaunchLink(activity);
+        captureLaunchLink(activity, true);
+    }
+
+    @Override
+    void callbackOnActivityCreated(Activity activity) {
+        synchronized (_cly) {
+            //here and not when it is shown, an activity that only forwards links finishes before that
+            recordLaunchLinkIfAny(activity, true);
+        }
     }
 
     @Override
     void callbackOnActivityResumed(Activity activity) {
         synchronized (_cly) {
-            captureLaunchLink(activity);
+            captureLaunchLink(activity, false);
         }
     }
 

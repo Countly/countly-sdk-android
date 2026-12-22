@@ -1722,9 +1722,6 @@ public class Countly {
      * point of the gate: the alternative was an NPE escaping {@code Activity.onStop}, which Android turns
      * into a host-app crash.
      */
-    //No module consumes these four callbacks - the module loops were already commented out before the
-    //dispatcher existed. They are kept as log-only so the SDK's log output, which support reads off
-    //customer devices, is byte-identical to what the per-instance callbacks produced.
     void dispatchActivityCreated(@NonNull Activity activity) {
         if (tearingDown || !sdkIsInitialised) {
             return;
@@ -1732,8 +1729,14 @@ public class Countly {
         if (L.logEnabled()) {
             L.d("[Countly] onActivityCreated, " + activity.getClass().getSimpleName());
         }
+        for (ModuleBase module : modules) {
+            module.callbackOnActivityCreated(activity);
+        }
     }
 
+    //No module consumes these three callbacks - the module loops were already commented out before the
+    //dispatcher existed. They are kept as log-only so the SDK's log output, which support reads off
+    //customer devices, is byte-identical to what the per-instance callbacks produced.
     void dispatchActivityPaused(@NonNull Activity activity) {
         if (tearingDown || !sdkIsInitialised) {
             return;

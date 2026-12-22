@@ -4,11 +4,14 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
+import android.os.Bundle;
 import android.os.Looper;
 import androidx.annotation.NonNull;
+import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -138,10 +141,27 @@ public class ModuleAttributionSignalsTests {
     }
 
     /**
-     * The launcher activity resumes without a link, as when the user taps the app icon.
+     * The intent of a link
+     */
+    static Intent view(String url) {
+        return new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+    }
+
+    /**
+     * An activity is created with this intent and shown
+     */
+    Activity show(Countly countly, Intent intent) {
+        Activity activity = activityWith(intent);
+        countly.dispatchActivityCreated(activity);
+        countly.dispatchActivityResumed(activity);
+        return activity;
+    }
+
+    /**
+     * The launcher activity is shown without a link, as when the user taps the app icon.
      */
     Countly launch(Countly countly) {
-        countly.dispatchActivityResumed(activityWith(new Intent(Intent.ACTION_MAIN)));
+        show(countly, new Intent(Intent.ACTION_MAIN));
         return countly;
     }
 
@@ -331,7 +351,7 @@ public class ModuleAttributionSignalsTests {
         Countly countly = new Countly().init(config(null, reader));
 
         String url = SMART_LINK + "/product/7?cly_clk=k1&utm_campaign=spring";
-        countly.dispatchActivityResumed(activityWith(new Intent(Intent.ACTION_VIEW, Uri.parse(url))));
+        show(countly, view(url));
 
         List<JSONObject> signals = queuedSignals();
         Assert.assertEquals(1, signals.size());
@@ -411,7 +431,7 @@ public class ModuleAttributionSignalsTests {
         RequestQueueProvider rqp = acceptingQueue();
         FakeReader reader = new FakeReader();
         String url = SMART_LINK + "/checkout?cly_clk=zz9";
-        Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+        Intent intent = view(url);
 
         CountlyConfig cc = config(rqp, reader);
         cc.setInitialActivity(activityWith(intent));
@@ -430,6 +450,91 @@ public class ModuleAttributionSignalsTests {
     }
 
     /**
+     * An activity that only forwards a link finishes in its onCreate and is never shown. Its link is recorded all the
+     * same, and the screen it opens does not answer the first launch again.
+     */
+    @Test
+    public void deepLink_forwardingActivity() {
+        RequestQueueProvider rqp = acceptingQueue();
+        Countly countly = new Countly().init(config(rqp, new FakeReader()));
+        String url = SMART_LINK + "/product/7";
+        countly.dispatchActivityCreated(activityWith(view(url)));
+        show(countly, new Intent());
+
+        verify(rqp, times(1)).sendAttributionSignal("deeplink", url);
+        Assert.assertEquals(Collections.singletonList("OPENED|/product/7|" + url), callbacks());
+    }
+
+    /**
+     * The system stops the app in the background and restores its activity later, in a new process and with the link that
+     * opened it. That is no new opening: nothing is sent or reported, however late the SDK starts.
+     */
+    @Test
+    public void deepLink_restoredActivity_isNotRecordedAgain() {
+        CountlyLifecycleDispatcher dispatcher = CountlyLifecycleDispatcher.getInstance();
+        RequestQueueProvider rqp = acceptingQueue();
+
+        Countly early = new Countly().init(config(rqp, new FakeReader()));
+        Activity restored = activityWith(view(SMART_LINK + "/early"));
+        dispatcher.onActivityCreated(restored, new Bundle());
+        dispatcher.onActivityResumed(restored);
+        early.halt();
+
+        restored = activityWith(view(SMART_LINK + "/late"));
+        dispatcher.onActivityCreated(restored, new Bundle());
+        new Countly().init(config(rqp, new FakeReader()));
+        dispatcher.onActivityResumed(restored);
+
+        //some activities hand super.onCreate null, from API 29 the system tells the real state before that
+        restored = activityWith(view(SMART_LINK + "/null_state"));
+        dispatcher.onActivityPreCreated(restored, new Bundle());
+        dispatcher.onActivityCreated(restored, null);
+        dispatcher.onActivityResumed(restored);
+
+        verify(rqp, never()).sendAttributionSignal(eq("deeplink"), anyString());
+        for (String callback : callbacks()) {
+            Assert.assertFalse(callback, callback.startsWith("OPENED"));
+        }
+    }
+
+    /**
+     * An app that was closed and is opened again from the list of recent apps gets the intent of the link that opened it
+     * before, with a flag of the system
+     */
+    @Test
+    public void deepLink_openedFromRecents_isNotRecordedAgain() {
+        RequestQueueProvider rqp = acceptingQueue();
+        Countly countly = new Countly().init(config(rqp, new FakeReader()));
+        show(countly, view(SMART_LINK).addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY));
+
+        verify(rqp, never()).sendAttributionSignal(eq("deeplink"), anyString());
+        Assert.assertEquals(Collections.singletonList("DEFERRED|/product/42|" + RAW_REFERRER), callbacks());
+    }
+
+    /**
+     * A real activity, opened by a link and rotated before the app starts the SDK, for example after a consent screen. The
+     * system hands the new activity a saved state as it does after a restore, but this process was opened by the link.
+     */
+    @Test
+    public void deepLink_rotatedBeforeInit_isRecorded() {
+        RequestQueueProvider rqp = acceptingQueue();
+        String url = SMART_LINK + "/product/7";
+        Intent link = view(url).setClass(TestUtils.getContext(), ContentOverlayViewTests.OverlayTestActivity.class);
+        try (ActivityScenario<Activity> scenario = ActivityScenario.launch(link)) {
+            scenario.recreate();
+            Countly countly = new Countly().init(config(rqp, new FakeReader()));
+            verify(rqp, times(1)).sendAttributionSignal("deeplink", url);
+            Assert.assertEquals(Collections.singletonList("OPENED|/product/7|" + url), callbacks());
+
+            //neither the running SDK nor its next run in this process records it again
+            scenario.recreate();
+            countly.halt();
+            new Countly().init(config(rqp, new FakeReader()));
+            verify(rqp, times(1)).sendAttributionSignal("deeplink", url);
+        }
+    }
+
+    /**
      * An app's own link opened from the launch intent fires the callback but is not sent: it could carry a
      * one time token. Links with utm_* or cly_clk are sent. Non-link intents are ignored.
      */
@@ -442,17 +547,17 @@ public class ModuleAttributionSignalsTests {
         callbacks().clear();
 
         String own = "https://app.example.com/reset-password?token=secret";
-        countly.dispatchActivityResumed(activityWith(new Intent(Intent.ACTION_VIEW, Uri.parse(own))));
+        show(countly, view(own));
         verify(rqp, never()).sendAttributionSignal(eq("deeplink"), anyString());
         Assert.assertEquals("OPENED|/reset-password|" + own, callbacks().get(0));
 
         String utm = "https://app.example.com/sale?utm_source=mail&utm_campaign=bf";
-        countly.dispatchActivityResumed(activityWith(new Intent(Intent.ACTION_VIEW, Uri.parse(utm))));
+        show(countly, view(utm));
         verify(rqp, times(1)).sendAttributionSignal("deeplink", utm);
 
-        countly.dispatchActivityResumed(activityWith(new Intent(Intent.ACTION_VIEW, Uri.parse("content://media/external/images/1"))));
-        countly.dispatchActivityResumed(activityWith(new Intent(Intent.ACTION_MAIN)));
-        countly.dispatchActivityResumed(activityWith(null));
+        show(countly, view("content://media/external/images/1"));
+        launch(countly);
+        show(countly, null);
         Assert.assertEquals(2, callbacks().size());
         verify(rqp, times(1)).sendAttributionSignal(eq("deeplink"), anyString());
     }
@@ -528,7 +633,7 @@ public class ModuleAttributionSignalsTests {
         Assert.assertEquals(0, callbacks().size());
 
         String url = SMART_LINK + "/checkout?cly_clk=zz9";
-        countly.dispatchActivityResumed(activityWith(new Intent(Intent.ACTION_VIEW, Uri.parse(url))));
+        show(countly, view(url));
         Assert.assertEquals(1, callbacks().size());
         Assert.assertEquals("OPENED|/checkout|" + url, callbacks().get(0));
 
@@ -561,7 +666,7 @@ public class ModuleAttributionSignalsTests {
         Countly countly = new Countly().init(config(rqp, new FakeReader()));
 
         String url = SMART_LINK + "/sale";
-        countly.dispatchActivityResumed(activityWith(new Intent(Intent.ACTION_VIEW, Uri.parse(url))));
+        show(countly, view(url));
         Assert.assertEquals(1, callbacks().size());
         Assert.assertEquals("OPENED|/sale|" + url, callbacks().get(0));
     }
@@ -599,7 +704,7 @@ public class ModuleAttributionSignalsTests {
         reader.status = InstallReferrerReader.STATUS_RETRY;
         Countly first = new Countly().init(config(rqp, reader));
         String url = SMART_LINK + "/checkout?cly_clk=zz9";
-        first.dispatchActivityResumed(activityWith(new Intent(Intent.ACTION_VIEW, Uri.parse(url))));
+        show(first, view(url));
         Assert.assertEquals(1, callbacks().size());
         Assert.assertEquals("OPENED|/checkout|" + url, callbacks().get(0));
 

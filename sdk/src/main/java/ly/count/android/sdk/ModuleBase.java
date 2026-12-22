@@ -120,8 +120,13 @@ abstract class ModuleBase {
     void onActivityDestroyed(@NonNull Activity activity) {
     }
 
-    //void callbackOnActivityCreated(Activity activity) {
-    //}
+    /**
+     * Called when an activity is created, before it is started. An activity that finishes in its onCreate gets no other
+     * call than this one and onActivityDestroyed.
+     */
+    void callbackOnActivityCreated(Activity activity) {
+    }
+
     //
     //void callbackOnActivityStarted(Activity activity) {
     //}
