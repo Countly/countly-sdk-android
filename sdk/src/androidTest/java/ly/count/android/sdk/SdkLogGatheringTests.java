@@ -780,6 +780,38 @@ public class SdkLogGatheringTests {
     }
 
     /**
+     * A device ID change without merge that the app makes while the periodic update builds its request waits for the
+     * request, so the answer still counts as the one of the user before the change and does not arm gathering for the
+     * next user.
+     */
+    @Test
+    public void logGathering_deviceIdChangeWhileTheRequestIsBuilt_doesNotArmTheNextUser() throws Exception {
+        final List<ImmediateRequestMaker.InternalImmediateRequestCallback> heldAnswers = new CopyOnWriteArrayList<>();
+        final Thread[] change = { null };
+        final boolean[] armed = { false };
+        RequestQueueProvider rqp = acceptingRequestQueue(new CopyOnWriteArrayList<>());
+        when(rqp.prepareServerConfigRequest()).thenAnswer(invocation -> {
+            if (armed[0]) {
+                armed[0] = false;
+                change[0] = callFromAnotherThread(() -> countly.deviceId().changeWithoutMerge("cly_new_device_id"));
+            }
+            return "method=sc";
+        });
+        CountlyConfig config = TestUtils.createConsentCountlyConfig(false, null, null, rqp).setLoggingEnabled(false);
+        config.immediateRequestGenerator = createHeldIRG(heldAnswers);
+        countly = new Countly().init(config);
+
+        armed[0] = true;
+        countly.moduleConfiguration.fetchConfigFromServer(config);
+        change[0].join(5000);
+        Assert.assertEquals(2, heldAnswers.size());
+        heldAnswers.get(1).callback(new JSONObject(gatheringResponse(false).build()));
+
+        Assert.assertEquals("cly_new_device_id", countly.deviceId().getID());
+        assertDecidedAgainstGathering();
+    }
+
+    /**
      * An answer and an app key change the app makes on another thread go one after the other: the answer is stored
      * while the key it was requested for is still the current one, never after the change.
      */
