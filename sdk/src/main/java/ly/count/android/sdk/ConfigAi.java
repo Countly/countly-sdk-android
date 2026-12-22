@@ -156,7 +156,7 @@ public class ConfigAi {
 
     /**
      * Sets the provider of the app's own ID of the current run. The SDK asks it once for each model call recorded without a
-     * run ID; null or an empty answer makes the SDK generate one.
+     * run ID, for a timer when the timer starts; null or an empty answer makes the SDK generate one.
      *
      * @param provider run ID provider
      * @return this object, for chaining calls

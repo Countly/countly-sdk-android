@@ -138,18 +138,21 @@ public class ModuleAi extends ModuleBase {
     static final class TimerValues {
         final @Nullable String model;
         final @Nullable String provider;
+        final @NonNull String runId;
         final @NonNull Double latencyMs;
         final @Nullable Double timeToFirstTokenMs;
 
         /**
          * @param model the model the timer was started with
          * @param provider the provider the timer was started with
+         * @param runId the run that was open when the timer was started
          * @param latencyMs the measured latency
          * @param timeToFirstTokenMs the measured time to first token, or null when no first token was marked
          */
-        TimerValues(@Nullable String model, @Nullable String provider, @NonNull Double latencyMs, @Nullable Double timeToFirstTokenMs) {
+        TimerValues(@Nullable String model, @Nullable String provider, @NonNull String runId, @NonNull Double latencyMs, @Nullable Double timeToFirstTokenMs) {
             this.model = model;
             this.provider = provider;
+            this.runId = runId;
             this.latencyMs = latencyMs;
             this.timeToFirstTokenMs = timeToFirstTokenMs;
         }
@@ -173,10 +176,7 @@ public class ModuleAi extends ModuleBase {
         }
         String runId = rawText(interaction.getRunId());
         if (runId == null) {
-            runId = providedRunId(method);
-        }
-        if (runId == null) {
-            runId = newId();
+            runId = timer != null ? timer.runId : runIdForNewCall(method);
         }
         Call call = new Call(method, instant(interaction.getEndedAt(), method), runId, text(interaction.getThreadId(), method));
         List<AiToolCall> tools = validTools(interaction.getTools(), method);
@@ -560,18 +560,21 @@ public class ModuleAi extends ModuleBase {
     }
 
     /**
-     * @return the answer of the run ID provider of the config, or null when there is none or it failed
+     * The run of a model call that starts now and that the app gave no run ID.
+     *
+     * @param method the public method, for the log
+     * @return the answer of the run ID provider of the config, or a new ID when there is none or it failed
      */
-    private @Nullable String providedRunId(@NonNull String method) {
-        if (runIdProvider == null) {
-            return null;
+    @NonNull String runIdForNewCall(@NonNull String method) {
+        String provided = null;
+        if (runIdProvider != null) {
+            try {
+                provided = rawText(runIdProvider.getRunId());
+            } catch (Exception e) {
+                L.w(TAG + method + ", the run ID provider threw, a new run ID is used, [" + e + "]");
+            }
         }
-        try {
-            return rawText(runIdProvider.getRunId());
-        } catch (Exception e) {
-            L.w(TAG + method + ", the run ID provider threw, a new run ID is used, [" + e + "]");
-            return null;
-        }
+        return provided != null ? provided : newId();
     }
 
     /**

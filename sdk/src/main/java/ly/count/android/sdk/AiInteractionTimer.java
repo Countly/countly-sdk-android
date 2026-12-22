@@ -16,11 +16,14 @@ public class AiInteractionTimer {
     private final @NonNull ModuleAi module;
     private final @Nullable String model;
     private final @Nullable String provider;
+    private final @NonNull String runId;
     private final long startedAt;
     private Long firstTokenAt;
     private boolean ended;
 
     /**
+     * Starts the timer. The run of the call is settled here, because the next run can have begun when the call ends.
+     *
      * @param module the AI module of the SDK that starts the timer
      * @param model the model that is called
      * @param provider the provider of the model, or null
@@ -29,6 +32,7 @@ public class AiInteractionTimer {
         this.module = module;
         this.model = model;
         this.provider = provider;
+        this.runId = module.runIdForNewCall("startInteraction");
         this.startedAt = UtilsTime.monotonicTimeMs();
     }
 
@@ -93,7 +97,7 @@ public class AiInteractionTimer {
             }
             ended = true;
             long now = UtilsTime.monotonicTimeMs();
-            measured = new ModuleAi.TimerValues(model, provider, (double) (now - startedAt), firstTokenAt == null ? null : (double) (firstTokenAt - startedAt));
+            measured = new ModuleAi.TimerValues(model, provider, runId, (double) (now - startedAt), firstTokenAt == null ? null : (double) (firstTokenAt - startedAt));
         }
         return module.record(interaction, method, measured);
     }

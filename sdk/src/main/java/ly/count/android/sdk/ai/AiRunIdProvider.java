@@ -7,8 +7,8 @@ import androidx.annotation.Nullable;
  */
 public interface AiRunIdProvider {
     /**
-     * Called once for each model call recorded without a run ID. It runs on the thread that records the call and should
-     * return quickly.
+     * Called once for each model call recorded without a run ID, on the thread that records the call, and once for each timer,
+     * on the thread that starts it. It should return quickly.
      *
      * @return the run ID, or null to let the SDK generate one
      */

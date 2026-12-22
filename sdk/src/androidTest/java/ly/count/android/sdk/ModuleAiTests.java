@@ -1079,6 +1079,36 @@ public class ModuleAiTests {
     }
 
     /**
+     * The run of a timed call is settled when the call starts, because the next run can have begun when it ends: the run ID
+     * provider is asked then, once. A run ID the app gives at the end wins.
+     */
+    @Test
+    public void timer_belongsToTheRunThatWasOpenWhenItStarted() throws JSONException {
+        Iterator<Object> answers = Arrays.<Object>asList("turn-1", "turn-1", "turn-2", null, new RuntimeException("app bug")).iterator();
+        initWithLevel(0, config -> config.ai.setRunIdProvider(() -> {
+            Object answer = answers.next();
+            if (answer instanceof RuntimeException) {
+                throw (RuntimeException) answer;
+            }
+            return (String) answer;
+        }));
+
+        AiInteractionTimer first = countly.ai().startInteraction("gpt-4o", null);
+        AiInteractionTimer given = countly.ai().startInteraction("gpt-4o", null);
+        AiInteractionTimer second = countly.ai().startInteraction("gpt-4o", null);
+        AiInteractionTimer unnamed = countly.ai().startInteraction("gpt-4o", null);
+        AiInteractionTimer failed = countly.ai().startInteraction("gpt-4o", null);
+        Assert.assertFalse(answers.hasNext());
+
+        Assert.assertEquals("turn-2", second.fail(null).getRunId());
+        Assert.assertEquals("turn-1", first.end(null, AiStatus.SUCCESS).getRunId());
+        Assert.assertEquals("own-run", given.end(new AiInteraction().setRunId("own-run")).getRunId());
+        Assert.assertNotNull(UUID.fromString(unnamed.end(null, AiStatus.SUCCESS).getRunId()));
+        Assert.assertNotNull(UUID.fromString(failed.end(null, AiStatus.SUCCESS).getRunId()));
+        Assert.assertEquals(Arrays.asList("turn-2", "turn-1", "own-run"), values(byKey(aiEvents(), INTERACTION), "run_id").subList(0, 3));
+    }
+
+    /**
      * Values the app gives at the end win over the timer's, the rest comes from the timer; a timer ends once.
      */
     @Test
