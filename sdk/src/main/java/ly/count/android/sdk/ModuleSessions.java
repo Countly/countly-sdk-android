@@ -222,7 +222,7 @@ public class ModuleSessions extends ModuleBase {
 
     /**
      * Whether sessions can be tracked now: the sessions consent is given and the behavior settings allow session tracking.
-     * A manual session call that is out of order is reported only then, as it would be ignored anyway otherwise.
+     * An out of order "beginSession" or "updateSession" is reported only then, as it would be ignored anyway otherwise.
      *
      * @return true when session calls are not ignored for consent or the behavior settings
      */
@@ -387,7 +387,8 @@ public class ModuleSessions extends ModuleBase {
                     return;
                 }
 
-                if (sessionsCanBeTracked() && !sessionIsRunning()) {
+                //the session tracking setting is not checked, as "endSession" also works while the server has it off
+                if (consentProvider.getConsent(Countly.CountlyFeatureNames.sessions) && !sessionIsRunning()) {
                     L.w("[Sessions] 'endSession' will be ignored, no session is running");
                     healthTracker.recordLogCode("w760", "sessions");
                     return;

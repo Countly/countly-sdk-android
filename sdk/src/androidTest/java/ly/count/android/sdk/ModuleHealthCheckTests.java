@@ -494,6 +494,27 @@ public class ModuleHealthCheckTests {
     }
 
     /**
+     * "endSession" without a running session records w760 also while the server has session tracking off, as it works
+     * without that setting. "beginSession" and "updateSession" are ignored for the setting then and record nothing.
+     */
+    @Test
+    public void logCodes_endSessionWithoutASessionWhileSessionTrackingIsOff() throws JSONException {
+        Countly countly = ModuleConfigurationTests.initWithEmptySettings(manualSessionsConfig());
+        HealthCheckCounter counter = countly.moduleHealthCheck.hCounter;
+        countly.sessions().beginSession();
+        ModuleConfigurationTests.answerSettings(countly, new ServerConfigBuilder().sessionTracking(false));
+        counter.clearValues();
+
+        countly.sessions().endSession();
+        countly.sessions().beginSession();
+        countly.sessions().updateSession();
+        Assert.assertEquals(0, code(counter, "w760"));
+
+        countly.sessions().endSession();
+        Assert.assertEquals(1, code(counter, "w760"));
+    }
+
+    /**
      * A manual session call while the SDK tracks sessions automatically is ignored and reported as
      * w740.
      */
