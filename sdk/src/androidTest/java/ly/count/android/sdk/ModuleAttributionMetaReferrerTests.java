@@ -40,13 +40,14 @@ public class ModuleAttributionMetaReferrerTests {
      */
     static class FakeMetaReader extends MetaReferrerReader {
         Result result = new Result(META_RAW, 1, 1_700_000_000L);
+        boolean complete = true;
         int reads = 0;
         String askedAppId;
 
         @Override void read(@NonNull Context context, @NonNull String facebookAppId, @NonNull Callback callback) {
             reads++;
             askedAppId = facebookAppId;
-            callback.onResult(result);
+            callback.onResult(result, complete);
         }
     }
 
@@ -264,7 +265,7 @@ public class ModuleAttributionMetaReferrerTests {
     }
 
     /**
-     * No Meta app answered: nothing extra is sent and Meta is not asked again
+     * No Meta app has a referrer: nothing extra is sent and Meta is not asked again
      */
     @Test
     public void meta_noAnswer_nothingSent_readOnce() throws Exception {
@@ -277,6 +278,45 @@ public class ModuleAttributionMetaReferrerTests {
 
         Assert.assertEquals(0, queuedAttribution().size());
         Assert.assertEquals(1, meta.reads);
+    }
+
+    /**
+     * A Meta app that does not answer in time is asked again on the next launch, and its referrer is sent then
+     */
+    @Test
+    public void meta_slowApp_isAskedAgain() throws Exception {
+        DetailsReader play = new DetailsReader();
+        FakeMetaReader meta = new FakeMetaReader();
+        MetaReferrerReader.Result answer = meta.result;
+        meta.result = null;
+        meta.complete = false;
+        new Countly().init(config(play, meta, FB_APP_ID));
+        Assert.assertEquals(1, queuedAttribution().size());
+        assertPlaySignalWithTimes(new JSONObject(queuedAttribution().get(0)));
+
+        meta.result = answer;
+        new Countly().init(config(play, meta, FB_APP_ID));
+        new Countly().init(config(play, meta, FB_APP_ID));
+        Assert.assertEquals(2, meta.reads);
+        Assert.assertEquals(2, queuedAttribution().size());
+        assertMetaSignal(new JSONObject(queuedAttribution().get(1)), 1, 1_700_000_000L);
+    }
+
+    /**
+     * A Meta app that never answers is asked on three launches, as the stores are
+     */
+    @Test
+    public void meta_neverAnswers_isAskedOnThreeLaunches() {
+        DetailsReader play = new DetailsReader();
+        play.available = false;
+        FakeMetaReader meta = new FakeMetaReader();
+        meta.result = null;
+        meta.complete = false;
+        for (int launch = 1; launch <= 5; launch++) {
+            new Countly().init(config(play, meta, FB_APP_ID));
+            Assert.assertEquals(Math.min(launch, 3), meta.reads);
+        }
+        Assert.assertEquals(0, queuedAttribution().size());
     }
 
     /**
@@ -353,15 +393,20 @@ public class ModuleAttributionMetaReferrerTests {
 
     /**
      * Reads with the given reader and waits for its answer
+     *
+     * @param expectComplete whether the reader has to tell that every provider answered
      */
-    MetaReferrerReader.Result readAndWait(ContentProviderMetaReferrerReader reader) throws Exception {
+    MetaReferrerReader.Result readAndWait(ContentProviderMetaReferrerReader reader, boolean expectComplete) throws Exception {
         final AtomicReference<MetaReferrerReader.Result> answer = new AtomicReference<>();
+        final AtomicReference<Boolean> allAnswered = new AtomicReference<>();
         final CountDownLatch done = new CountDownLatch(1);
-        reader.read(TestUtils.getContext(), FB_APP_ID, result -> {
+        reader.read(TestUtils.getContext(), FB_APP_ID, (result, complete) -> {
             answer.set(result);
+            allAnswered.set(complete);
             done.countDown();
         });
         Assert.assertTrue(done.await(10, TimeUnit.SECONDS));
+        Assert.assertEquals(expectComplete, allAnswered.get());
         return answer.get();
     }
 
@@ -371,7 +416,8 @@ public class ModuleAttributionMetaReferrerTests {
     @Test
     public void reader_readsColumns() throws Exception {
         FakeMetaReferrerProvider.answers.put(FakeMetaReferrerProvider.AUTHORITY_A, new Object[] { META_RAW, 0, 1_700_000_000L });
-        MetaReferrerReader.Result result = readAndWait(testReader());
+        FakeMetaReferrerProvider.answers.put(FakeMetaReferrerProvider.AUTHORITY_B, new Object[0]);
+        MetaReferrerReader.Result result = readAndWait(testReader(), true);
         Assert.assertNotNull(result);
         Assert.assertEquals(META_RAW, result.installReferrer);
         Assert.assertEquals(0, result.isCt);
@@ -386,23 +432,27 @@ public class ModuleAttributionMetaReferrerTests {
     public void reader_latestWins() throws Exception {
         FakeMetaReferrerProvider.answers.put(FakeMetaReferrerProvider.AUTHORITY_A, new Object[] { "older", 1, 1_700_000_000L });
         FakeMetaReferrerProvider.answers.put(FakeMetaReferrerProvider.AUTHORITY_B, new Object[] { "newer", 0, 1_700_000_500L });
-        MetaReferrerReader.Result result = readAndWait(testReader());
+        MetaReferrerReader.Result result = readAndWait(testReader(), true);
         Assert.assertEquals("newer", result.installReferrer);
         Assert.assertEquals(0, result.isCt);
     }
 
     /**
-     * No row, an empty referrer, or missing is_ct and actual_timestamp
+     * No cursor is no answer. No row, an empty referrer, or missing is_ct and actual_timestamp are one.
      */
     @Test
     public void reader_emptyAndMissingColumns() throws Exception {
-        Assert.assertNull(readAndWait(testReader()));
+        FakeMetaReferrerProvider.answers.put(FakeMetaReferrerProvider.AUTHORITY_B, new Object[0]);
+        Assert.assertNull(readAndWait(testReader(), false));
+
+        FakeMetaReferrerProvider.answers.put(FakeMetaReferrerProvider.AUTHORITY_A, new Object[0]);
+        Assert.assertNull(readAndWait(testReader(), true));
 
         FakeMetaReferrerProvider.answers.put(FakeMetaReferrerProvider.AUTHORITY_A, new Object[] { " ", 1, 1_700_000_000L });
-        Assert.assertNull(readAndWait(testReader()));
+        Assert.assertNull(readAndWait(testReader(), true));
 
         FakeMetaReferrerProvider.answers.put(FakeMetaReferrerProvider.AUTHORITY_A, new Object[] { META_RAW, null, null });
-        MetaReferrerReader.Result result = readAndWait(testReader());
+        MetaReferrerReader.Result result = readAndWait(testReader(), true);
         Assert.assertEquals(1, result.isCt);
         Assert.assertEquals(0, result.actualTimestamp);
     }
@@ -416,7 +466,7 @@ public class ModuleAttributionMetaReferrerTests {
         ContentProviderMetaReferrerReader reader = new ContentProviderMetaReferrerReader(new String[][] {
             { FakeMetaReferrerProvider.AUTHORITY_A, "com.facebook.katana" },
         }, mock(ModuleLog.class));
-        Assert.assertNull(readAndWait(reader));
+        Assert.assertNull(readAndWait(reader, true));
         Assert.assertFalse(FakeMetaReferrerProvider.asked.containsKey(FakeMetaReferrerProvider.AUTHORITY_A));
     }
 
@@ -430,7 +480,7 @@ public class ModuleAttributionMetaReferrerTests {
         ContentProviderMetaReferrerReader reader = testReader();
         reader.timeoutMs = 200;
         long start = System.currentTimeMillis();
-        Assert.assertNull(readAndWait(reader));
+        Assert.assertNull(readAndWait(reader, false));
         Assert.assertTrue(System.currentTimeMillis() - start < 2000);
     }
 
@@ -445,7 +495,7 @@ public class ModuleAttributionMetaReferrerTests {
         ContentProviderMetaReferrerReader reader = testReader();
         reader.timeoutMs = 500;
         long start = System.currentTimeMillis();
-        MetaReferrerReader.Result result = readAndWait(reader);
+        MetaReferrerReader.Result result = readAndWait(reader, false);
         Assert.assertTrue(System.currentTimeMillis() - start < 2000);
         Assert.assertNotNull(result);
         Assert.assertEquals(META_RAW, result.installReferrer);

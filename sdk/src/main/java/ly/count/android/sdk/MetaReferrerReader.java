@@ -33,9 +33,10 @@ abstract class MetaReferrerReader {
 
     interface Callback {
         /**
-         * @param result the referrer, or null when no Meta app answered
+         * @param result the referrer, or null when no Meta app gave one
+         * @param complete whether every Meta app on the device answered; when not, a later read can still find a referrer
          */
-        void onResult(@Nullable Result result);
+        void onResult(@Nullable Result result, boolean complete);
     }
 
     /**

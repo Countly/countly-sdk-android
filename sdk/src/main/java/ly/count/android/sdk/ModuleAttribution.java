@@ -42,11 +42,12 @@ public class ModuleAttribution extends ModuleBase {
     static final String STATE_DEFERRED_URL = "deferred_url";
     static final String STATE_CHANNEL = "channel";
     static final String STATE_META_DONE = "meta_referrer_done";
+    static final String STATE_META_ATTEMPTS = "meta_referrer_attempts";
     //the store field of the HUAWEI AppGallery and Samsung Galaxy Store referrer signals
     static final String STORE_HUAWEI = "huawei";
     static final String STORE_SAMSUNG = "samsung";
 
-    //a store that keeps saying "try later" (no Play Store, for one) is asked on this many launches only
+    //a store that keeps saying "try later", or a Meta app that does not answer, is asked on this many launches only
     static final int MAX_REFERRER_ATTEMPTS = 3;
 
     final Context context;
@@ -315,16 +316,17 @@ public class ModuleAttribution extends ModuleBase {
             metaReferrerReader.read(context, facebookAppId, this::onMetaReferrerResult);
         } catch (Exception e) {
             L.w("[ModuleAttribution] readMetaReferrer, reading failed: " + e);
-            onMetaReferrerResult(null);
+            onMetaReferrerResult(null, false);
         }
     }
 
     /**
      * Holds the Meta referrer for the request of this first launch and reads the next store
      *
-     * @param result what a Meta app answered, null when none did
+     * @param result what a Meta app answered, null when none gave a referrer
+     * @param complete whether every Meta app answered, otherwise they are asked again on a later launch
      */
-    void onMetaReferrerResult(@Nullable MetaReferrerReader.Result result) {
+    void onMetaReferrerResult(@Nullable MetaReferrerReader.Result result, boolean complete) {
         synchronized (_cly) {
             metaReadInProgress = false;
             if (instanceStopped.get() || metaResolvedThisProcess) {
@@ -337,8 +339,12 @@ public class ModuleAttribution extends ModuleBase {
             }
             metaResolvedThisProcess = true;
             if (result == null) {
-                L.d("[ModuleAttribution] onMetaReferrerResult, no Meta app answered");
-                putState(STATE_META_DONE, true);
+                L.d("[ModuleAttribution] onMetaReferrerResult, no referrer, every Meta app answered:[" + complete + "]");
+                if (complete) {
+                    putState(STATE_META_DONE, true);
+                } else {
+                    countFailedRead(STATE_META_DONE, STATE_META_ATTEMPTS);
+                }
             } else {
                 L.d("[ModuleAttribution] onMetaReferrerResult, is_ct:[" + result.isCt + "], actual_timestamp:[" + result.actualTimestamp + "]");
                 JSONObject signal = new JSONObject();
@@ -355,6 +361,21 @@ public class ModuleAttribution extends ModuleBase {
                 }
             }
             readStoreReferrers();
+        }
+    }
+
+    /**
+     * Counts a read without an answer. The referrer is read again on the next launches, on MAX_REFERRER_ATTEMPTS at most.
+     *
+     * @param doneKey the state key that marks the referrer as done
+     * @param attemptsKey the state key of the count
+     */
+    void countFailedRead(@NonNull String doneKey, @NonNull String attemptsKey) {
+        int attempts = readState().optInt(attemptsKey, 0) + 1;
+        if (attempts >= MAX_REFERRER_ATTEMPTS) {
+            putState(doneKey, true);
+        } else {
+            putState(attemptsKey, attempts);
         }
     }
 
@@ -443,13 +464,7 @@ public class ModuleAttribution extends ModuleBase {
                 String referrer = details == null ? null : details.referrer;
                 L.d("[ModuleAttribution] StoreSource, " + store + " status:[" + status + "], referrer:[" + referrer + "]");
                 if (status == InstallReferrerReader.STATUS_RETRY) {
-                    //the store could not answer now: asked on MAX_REFERRER_ATTEMPTS launches at most
-                    int attempts = readState().optInt(attemptsKey, 0) + 1;
-                    if (attempts >= MAX_REFERRER_ATTEMPTS) {
-                        putState(doneKey, true);
-                    } else {
-                        putState(attemptsKey, attempts);
-                    }
+                    countFailedRead(doneKey, attemptsKey);
                 } else if (status == InstallReferrerReader.STATUS_OK && referrer != null && !referrer.isEmpty()) {
                     holdStoreSignal(referrer, details);
                 } else {

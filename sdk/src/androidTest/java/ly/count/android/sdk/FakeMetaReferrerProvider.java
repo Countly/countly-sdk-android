@@ -19,7 +19,7 @@ public class FakeMetaReferrerProvider extends ContentProvider {
     static final String AUTHORITY_A = "ly.count.android.sdk.test.metareferrer.a";
     static final String AUTHORITY_B = "ly.count.android.sdk.test.metareferrer.b";
 
-    //authority -> {install_referrer, is_ct, actual_timestamp}; null row values are null columns
+    //authority -> {install_referrer, is_ct, actual_timestamp}; null row values are null columns, an empty row is no row
     static final Map<String, Object[]> answers = new HashMap<>();
     //authority -> the last path asked for
     static final Map<String, String> asked = new HashMap<>();
@@ -63,7 +63,9 @@ public class FakeMetaReferrerProvider extends ContentProvider {
             return null;
         }
         MatrixCursor cursor = new MatrixCursor(new String[] { "install_referrer", "is_ct", "actual_timestamp" });
-        cursor.addRow(row);
+        if (row.length > 0) {
+            cursor.addRow(row);
+        }
         return cursor;
     }
 

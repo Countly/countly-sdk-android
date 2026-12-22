@@ -6,6 +6,7 @@ import android.database.Cursor;
 import android.net.Uri;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -57,9 +58,10 @@ class ContentProviderMetaReferrerReader extends MetaReferrerReader {
     void read(@NonNull final Context context, @NonNull final String facebookAppId, @NonNull final Callback callback) {
         final Context appContext = context.getApplicationContext() != null ? context.getApplicationContext() : context;
         final AtomicReference<Result> answer = new AtomicReference<>();
+        final AtomicBoolean allAnswered = new AtomicBoolean(false);
         final Thread query = new Thread(() -> {
             try {
-                readNow(appContext, facebookAppId, answer);
+                allAnswered.set(readNow(appContext, facebookAppId, answer));
             } catch (Exception e) {
                 L.w("[ContentProviderMetaReferrerReader] read, reading failed: " + e);
             }
@@ -77,21 +79,12 @@ class ContentProviderMetaReferrerReader extends MetaReferrerReader {
                 //the Play referrer is not held back by a provider that hangs, what the ones before it answered is used
                 L.w("[ContentProviderMetaReferrerReader] read, not every provider answered in " + timeoutMs + " ms, going on with what was read");
             }
-            callback.onResult(answer.get());
+            //read before the answer: when all answered, the answer is final
+            boolean complete = allAnswered.get();
+            callback.onResult(answer.get(), complete);
         }, "Countly-MetaReferrer");
         waiter.setDaemon(true);
         waiter.start();
-    }
-
-    /**
-     * Asks every provider, on the calling thread
-     *
-     * @param context any context of the app
-     * @param facebookAppId the app id the referrer is asked for
-     * @return the answer with the latest interaction, null when no provider has one
-     */
-    @Nullable Result readNow(@NonNull Context context, @NonNull String facebookAppId) {
-        return readNow(context, facebookAppId, new AtomicReference<>());
     }
 
     /**
@@ -101,17 +94,16 @@ class ContentProviderMetaReferrerReader extends MetaReferrerReader {
      * @param context any context of the app
      * @param facebookAppId the app id the referrer is asked for
      * @param best holds the answer with the latest interaction so far
-     * @return the answer with the latest interaction, null when no provider has one
+     * @return true when every provider on the device answered
      */
-    @Nullable Result readNow(@NonNull Context context, @NonNull String facebookAppId, @NonNull AtomicReference<Result> best) {
+    boolean readNow(@NonNull Context context, @NonNull String facebookAppId, @NonNull AtomicReference<Result> best) {
+        boolean allAnswered = true;
         for (String[] provider : providers) {
-            Result result = readProvider(context, provider[0], provider[1], facebookAppId);
-            Result current = best.get();
-            if (result != null && (current == null || result.actualTimestamp > current.actualTimestamp)) {
-                best.set(result);
+            if (ownedBy(context, provider[0], provider[1])) {
+                allAnswered &= readProvider(context, provider[0], facebookAppId, best);
             }
         }
-        return best.get();
+        return allAnswered;
     }
 
     /**
@@ -119,22 +111,29 @@ class ContentProviderMetaReferrerReader extends MetaReferrerReader {
      *
      * @param context any context of the app
      * @param authority the authority of the provider
-     * @param expectedPackage the package that must own it
      * @param facebookAppId the app id the referrer is asked for
-     * @return its answer, null when it has none, is not there or belongs to another app
+     * @param best replaced with its answer when that has the latest interaction so far
+     * @return true when it answered, also when it has no referrer
      */
-    @Nullable Result readProvider(@NonNull Context context, @NonNull String authority, @NonNull String expectedPackage, @NonNull String facebookAppId) {
-        if (!ownedBy(context, authority, expectedPackage)) {
-            return null;
-        }
+    boolean readProvider(@NonNull Context context, @NonNull String authority, @NonNull String facebookAppId, @NonNull AtomicReference<Result> best) {
         Uri uri = Uri.parse("content://" + authority + "/" + facebookAppId);
         String[] projection = { COLUMN_INSTALL_REFERRER, COLUMN_IS_CT, COLUMN_ACTUAL_TIMESTAMP };
         try (Cursor cursor = context.getContentResolver().query(uri, projection, null, null, null)) {
-            return cursor != null && cursor.moveToFirst() ? resultOf(cursor) : null;
+            if (cursor == null) {
+                //Android gives no cursor also when the provider's process died
+                L.d("[ContentProviderMetaReferrerReader] readProvider, [" + authority + "] gave no answer");
+                return false;
+            }
+            Result result = cursor.moveToFirst() ? resultOf(cursor) : null;
+            Result current = best.get();
+            if (result != null && (current == null || result.actualTimestamp > current.actualTimestamp)) {
+                best.set(result);
+            }
+            return true;
         } catch (Exception e) {
-            //SecurityException when the provider refuses this app, or a provider process that died
+            //SecurityException when the provider refuses this app
             L.d("[ContentProviderMetaReferrerReader] readProvider, [" + authority + "] did not answer: " + e);
-            return null;
+            return false;
         }
     }
 
