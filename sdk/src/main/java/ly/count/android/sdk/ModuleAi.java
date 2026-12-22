@@ -298,8 +298,14 @@ public class ModuleAi extends ModuleBase {
         fields.put("parent_event_key", INTERACTION);
         fields.put("generation_index", index(it.getGenerationIndex(), method));
         put(fields, "parent_prompt_id", text(it.getParentRunId(), method));
-        String model = rawText(it.getModel() != null || timer == null ? it.getModel() : timer.model);
-        String givenProvider = rawText(it.getProvider() != null || timer == null ? it.getProvider() : timer.provider);
+        String model = rawText(it.getModel());
+        if (model == null && timer != null) {
+            model = rawText(timer.model);
+        }
+        String givenProvider = rawText(it.getProvider());
+        if (givenProvider == null && timer != null) {
+            givenProvider = rawText(timer.provider);
+        }
         String provider = UtilsAi.normalizeProvider(givenProvider);
         if (provider == null) {
             provider = UtilsAi.providerFromModel(model);
@@ -337,7 +343,10 @@ public class ModuleAi extends ModuleBase {
             fields.put("provider_metadata", metadata);
         }
         put(fields, "api_host", host[1] != null ? cut(host[1], method) : null);
-        Double latency = number(it.getLatencyMs() != null || timer == null ? it.getLatencyMs() : timer.latencyMs, "latencyMs", method);
+        Double latency = number(it.getLatencyMs(), "latencyMs", method);
+        if (latency == null && timer != null) {
+            latency = timer.latencyMs;
+        }
         Double runLatency = number(it.getRunLatencyMs(), "runLatencyMs", method);
         put(fields, "latency_total", latency);
         put(fields, "run_latency_total", runLatency != null ? runLatency : latency);
@@ -361,7 +370,11 @@ public class ModuleAi extends ModuleBase {
         if (finishReason[1] != null) {
             fields.put("finish_reason_raw", cut(finishReason[1], method));
         }
-        put(fields, "latency_ttft", number(it.getTimeToFirstTokenMs() != null || timer == null ? it.getTimeToFirstTokenMs() : timer.timeToFirstTokenMs, "timeToFirstTokenMs", method));
+        Double timeToFirstToken = number(it.getTimeToFirstTokenMs(), "timeToFirstTokenMs", method);
+        if (timeToFirstToken == null && timer != null) {
+            timeToFirstToken = timer.timeToFirstTokenMs;
+        }
+        put(fields, "latency_ttft", timeToFirstToken);
         fields.putAll(requestFields(it.getRequestConfig(), method));
         put(fields, "error", text(it.getError(), method));
         if (!tools.isEmpty()) {

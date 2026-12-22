@@ -709,6 +709,24 @@ public class ModuleAiTests {
     }
 
     /**
+     * A value the module ignores, such as a blank model or a negative latency, counts as missing: the timer's own value is used.
+     */
+    @Test
+    public void timer_fillsInForValuesThatAreIgnored() throws JSONException {
+        init(TestUtils.createBaseConfig());
+
+        AiInteractionTimer timer = countly.ai().startInteraction("gemini-2.5-flash", "google");
+        timer.firstToken();
+        timer.end(new AiInteraction().setModel(" ").setProvider("").setLatencyMs(-5.0).setTimeToFirstTokenMs(Double.NaN));
+
+        JSONObject row = byKey(aiEvents(), INTERACTION).get(0);
+        Assert.assertEquals("gemini-2.5-flash", row.getString("model"));
+        Assert.assertEquals("google", row.getString("provider"));
+        Assert.assertTrue(row.getLong("latency_total") >= 0);
+        Assert.assertTrue(row.getLong("latency_ttft") >= 0);
+    }
+
+    /**
      * A timer of an SDK that was stopped since it started records nothing, also after the SDK was started again.
      */
     @Test
