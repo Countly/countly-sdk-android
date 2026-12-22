@@ -1054,7 +1054,7 @@ class ConnectionQueue implements RequestQueueProvider {
             shared = sharedSendingByNamespace.get(storageNamespace);
         }
         synchronized (shared) {
-            if (shared.owner != null && shared.owner != processorStop_) {
+            if (shared.owner != null && !processorStop_.equals(shared.owner)) {
                 shared.owner.set(true);
             }
             shared.owner = processorStop_;
@@ -1193,7 +1193,7 @@ class ConnectionQueue implements RequestQueueProvider {
      */
     private boolean isOnItsWayFromEarlierQueue(@Nullable String[] storedRequests) {
         return !processorStop_.get() && storedRequests != null && sharedSending.requestOnItsWay != null
-            && sharedSending.sender != processorStop_ && Arrays.asList(storedRequests).contains(sharedSending.requestOnItsWay);
+            && !processorStop_.equals(sharedSending.sender) && Arrays.asList(storedRequests).contains(sharedSending.requestOnItsWay);
     }
 
     /**
@@ -1203,7 +1203,7 @@ class ConnectionQueue implements RequestQueueProvider {
     void removeSentRequest() {
         final SharedSending shared = sharedSending;
         synchronized (shared) {
-            if (shared.sender == processorStop_ && shared.requestOnItsWay != null) {
+            if (processorStop_.equals(shared.sender) && shared.requestOnItsWay != null) {
                 storageProvider.removeRequest(shared.requestOnItsWay);
                 shared.requestOnItsWay = null;
             }
@@ -1217,7 +1217,7 @@ class ConnectionQueue implements RequestQueueProvider {
     void processorEnded() {
         final SharedSending shared = sharedSending;
         synchronized (shared) {
-            if (shared.sender == processorStop_) {
+            if (processorStop_.equals(shared.sender)) {
                 shared.requestOnItsWay = null;
                 shared.notifyAll();
             }
