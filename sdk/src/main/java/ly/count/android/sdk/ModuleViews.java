@@ -256,14 +256,16 @@ public class ModuleViews extends ModuleBase implements ViewIdProvider {
             return null;
         }
 
-        if (!configProvider.getViewTrackingEnabled()) {
-            L.d("[ModuleViews] startViewInternal, View tracking is disabled, ignoring call, view will not be started view name:[" + viewName + "]");
-            return null;
-        }
-
         if (viewName == null || viewName.isEmpty()) {
             L.w("[ModuleViews] startViewInternal, Trying to record view with null or empty view name, ignoring request");
             healthTracker.recordLogCode("w710", "views");
+            return null;
+        }
+
+        if (!configProvider.getViewTrackingEnabled()) {
+            L.d("[ModuleViews] startViewInternal, View tracking is disabled, ignoring call, view will not be started view name:[" + viewName + "]");
+            //the user left the screen of the running auto-stopped view all the same, so it ends, without an event
+            autoCloseRequiredViews(false, null);
             return null;
         }
 

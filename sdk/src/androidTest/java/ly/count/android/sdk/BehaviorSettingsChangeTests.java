@@ -141,6 +141,47 @@ public class BehaviorSettingsChangeTests {
     }
 
     /**
+     * The next screen ends the running auto-stopped view also while view tracking is off, without an event, so the time
+     * on the screens after it is never counted for it. A start without a view name is no next screen.
+     */
+    @Test
+    public void viewTrackingOff_theNextScreenEndsTheAutoStoppedView() throws JSONException {
+        countly = initWithResponse(TestUtils.createBaseConfig(), new ServerConfigBuilder().defaults());
+        String firstId = countly.views().startAutoStoppedView("first_screen");
+
+        setViewTracking(false);
+        Assert.assertNull(countly.views().startAutoStoppedView(""));
+        Assert.assertEquals(Collections.singleton(firstId), countly.moduleViews.viewDataMap.keySet());
+        Assert.assertNull(countly.views().startAutoStoppedView("second_screen"));
+        setViewTracking(true);
+        letTimePass(5);
+        String thirdId = countly.views().startAutoStoppedView("third_screen");
+
+        Assert.assertEquals(1, viewEvents("first_screen").size());
+        Assert.assertTrue(viewEvents("second_screen").isEmpty());
+        Assert.assertEquals(Collections.singleton(thirdId), countly.moduleViews.viewDataMap.keySet());
+    }
+
+    /** With automatic view tracking, the view of a screen the user leaves while view tracking is off ends as well. */
+    @Test
+    public void viewTrackingOff_theNextActivityEndsTheAutomaticView() throws JSONException {
+        CountlyConfig config = TestUtils.createBaseConfig(TestUtils.getContext()).enableManualSessionControl().enableAutomaticViewTracking();
+        countly = initWithResponse(config, new ServerConfigBuilder().defaults().automaticViewTracking(true));
+        Activity first = mock(TestUtils.Activity2.class);
+        countly.onStart(first);
+        Assert.assertEquals(1, viewEvents(first.getClass().getName()).size());
+
+        pushResponse(new ServerConfigBuilder().defaults().automaticViewTracking(true).viewTracking(false));
+        countly.onStart(mock(TestUtils.Activity3.class));
+        countly.onStop();
+        Assert.assertTrue(countly.moduleViews.viewDataMap.isEmpty());
+        countly.onStop();
+
+        Assert.assertEquals(1, viewEvents(first.getClass().getName()).size());
+        assertNoViewMisuseReported();
+    }
+
+    /**
      * While view tracking is off no automatic view is open that going to the background could stop. The app did nothing
      * wrong, so the health check reports no misuse of the view calls.
      */

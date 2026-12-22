@@ -7,6 +7,7 @@
 * Mitigated an issue where a view left open while SDK behavior settings turned view tracking off and on again counted the time in between.
 * Mitigated an issue where pausing or resuming a view was ignored while SDK behavior settings had view tracking turned off, so its duration was wrong once view tracking was back on.
 * Mitigated an issue where, with automatic view tracking, going to the background with no view open was reported in the health check as a wrong use of the view calls.
+* Mitigated an issue where an automatic or auto-stopped view that was open when SDK behavior settings turned view tracking off could count the time on the screens after it. It now ends when the next screen opens.
 * Mitigated an issue where full screen content and feedback widgets were shifted toward the display cutout, or pushed against it, on devices with a cutout on the left or top of the screen.
 * Mitigated an issue where content and feedback widgets could leave a thin strip uncovered at the right or bottom edge of the screen, or of the safe area when they are shown in the safe area.
 * Mitigated an issue where the star rating dialog brought back the status and navigation bars when shown over a full screen activity. The dialog now keeps hidden the bars the activity hides.
