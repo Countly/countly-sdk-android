@@ -1317,7 +1317,9 @@ public class ModuleAttribution extends ModuleBase {
         /**
          * Report a link that opened the app, for example from {@code onNewIntent} of an activity that is already
          * running. The link an activity is started with is captured automatically, unless the app itself started
-         * the activity while it was open. Reporting a captured link as well does not count it twice.
+         * the activity while it was open. Reporting a captured link as well does not count it twice, as long as it is
+         * reported before something covers the activity, for example a permission dialog. After that it counts as the same
+         * link opened again.
          * The link is sent when the "attribution" consent is given; the deep link callback is called either way.
          *
          * @param uri the link that opened the app
