@@ -894,13 +894,62 @@ public class ModuleAttributionSignalsTests {
 
         String utm = "https://app.example.com/sale?utm_source=mail&utm_campaign=bf";
         show(view(utm));
-        verify(rqp, times(1)).sendAttributionSignal("deeplink", utm);
+        verify(rqp, times(1)).sendAttributionSignal("deeplink", "https://app.example.com/?utm_source=mail&utm_campaign=bf");
+        Assert.assertEquals("OPENED|/sale|" + utm, callbacks().get(1));
 
         show(view("content://media/external/images/1"));
         launch(countly);
         show(null);
         Assert.assertEquals(2, callbacks().size());
         verify(rqp, times(1)).sendAttributionSignal(eq("deeplink"), anyString());
+    }
+
+    /**
+     * A mail tool adds UTM tags to every link of a mail, a password reset too. The SDK sends of such a link only what names
+     * the campaign: the rest can hold a one time token. The app still gets the whole link.
+     */
+    @Test
+    public void deepLink_captured_isSentWithoutTheAppsOwnParts() {
+        RequestQueueProvider rqp = acceptingQueue();
+        start(config(rqp, null));
+
+        String reset = "https://user:pw@app.example.com:8443/reset/SECRET?token=SECRET&utm_source=mail&utm_campaign=spring%20sale%26more&utm_id=7#access_token=SECRET";
+        show(view(reset));
+        verify(rqp, times(1)).sendAttributionSignal("deeplink", "https://app.example.com/?utm_source=mail&utm_campaign=spring%20sale%26more&utm_id=7");
+
+        String ownScheme = "myapp://settings/SECRET?gclid=g1&session=SECRET";
+        show(view(ownScheme));
+        verify(rqp, times(1)).sendAttributionSignal("deeplink", "myapp://settings/?gclid=g1");
+
+        //a smart link is the campaign's own
+        String smart = SMART_LINK + "/product/7?color=red&utm_source=ig";
+        show(view(smart));
+        verify(rqp, times(1)).sendAttributionSignal("deeplink", smart);
+
+        verify(rqp, times(3)).sendAttributionSignal(eq("deeplink"), anyString());
+        Assert.assertEquals(Arrays.asList("OPENED|/reset/SECRET|" + reset, "OPENED|/SECRET|" + ownScheme, "OPENED|/product/7|" + smart), callbacks());
+    }
+
+    /**
+     * The log can be uploaded, so it holds no link that is not sent: neither one the SDK captured, nor one the app reports
+     * without the consent
+     */
+    @Test
+    public void deepLink_notSent_isNotInTheLog() {
+        List<String> log = new CopyOnWriteArrayList<>();
+        CountlyConfig cc = consentConfig(acceptingQueue(), null, new String[] { Countly.CountlyFeatureNames.sessions });
+        cc.setLogListener((message, level) -> log.add(message));
+        Countly countly = start(cc);
+
+        show(view("https://app.example.com/reset/SECRET?token=SECRET&utm_source=mail#SECRET"));
+        countly.attribution().recordDeepLink(Uri.parse("https://app.example.com/sign-in/SECRET"));
+        countly.attribution().recordDeepLink(Uri.parse("otpauth:SECRET"));
+
+        Assert.assertEquals(3, callbacks().size());
+        Assert.assertTrue(log.toString(), log.toString().contains("https://app.example.com/?utm_source=mail"));
+        for (String line : log) {
+            Assert.assertFalse(line, line.contains("SECRET"));
+        }
     }
 
     /**

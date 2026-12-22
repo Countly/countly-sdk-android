@@ -763,7 +763,8 @@ public class ModuleAttribution extends ModuleBase {
      * sent, and only when it was not sent the first time.
      *
      * @param uri the link, a null or empty one is ignored with a warning
-     * @param automatic true for a link read from a launch intent, which is sent only when it is an attribution link
+     * @param automatic true for a link read from a launch intent, of which only the campaign part is sent, and only when it is
+     * an attribution link
      */
     void recordDeepLinkInternal(@Nullable Uri uri, boolean automatic) {
         if (uri == null || uri.toString().isEmpty()) {
@@ -772,14 +773,14 @@ public class ModuleAttribution extends ModuleBase {
             return;
         }
         String url = uri.toString();
-        L.d("[ModuleAttribution] recordDeepLinkInternal, link:[" + url + "], automatic:[" + automatic + "]");
+        String campaignPart = campaignPartOf(uri);
+        L.d("[ModuleAttribution] recordDeepLinkInternal, link without what belongs to the app:[" + campaignPart + "], automatic:[" + automatic + "]");
 
         boolean repeated = url.equals(lastLink) && automatic != lastLinkAutomatic && !lastLinkCanComeAgain;
         boolean sent = repeated && lastLinkSent;
-        //an app's own links can carry one time tokens (password resets, sign in links), so they are not sent automatically
         if (!sent && (!automatic || isAttributionLink(uri))) {
             if (consentProvider.getConsent(Countly.CountlyFeatureNames.attribution)) {
-                sent = requestQueueProvider.sendAttributionSignal(TYPE_DEEPLINK, url);
+                sent = requestQueueProvider.sendAttributionSignal(TYPE_DEEPLINK, automatic ? campaignPart : url);
             } else {
                 L.d("[ModuleAttribution] recordDeepLinkInternal, no 'attribution' consent, the link is not sent");
             }
@@ -906,6 +907,30 @@ public class ModuleAttribution extends ModuleBase {
             }
         }
         return false;
+    }
+
+    /**
+     * What names the campaign in a link. A smart link is the campaign's own, so that is all of it. Every other link belongs to
+     * the app, its path and parameters can hold a one time token (password resets, sign in links): only the scheme, the host
+     * and the campaign parameters are left.
+     *
+     * @param uri the link
+     * @return the link without what belongs to the app
+     */
+    static @NonNull String campaignPartOf(@NonNull Uri uri) {
+        if (isSmartLink(uri)) {
+            return uri.toString();
+        }
+        Uri.Builder part = new Uri.Builder().scheme(uri.getScheme());
+        if (uri.isHierarchical()) {
+            part.encodedAuthority(uri.getHost()).path("/");
+            for (String name : uri.getQueryParameterNames()) {
+                if (isCampaignParameter(name)) {
+                    part.appendQueryParameter(name, uri.getQueryParameter(name));
+                }
+            }
+        }
+        return part.toString();
     }
 
     /**
@@ -1235,6 +1260,8 @@ public class ModuleAttribution extends ModuleBase {
          * reported before something covers the activity, for example a permission dialog. After that it counts as the same
          * link opened again.
          * The link is sent when the "attribution" consent is given; the deep link callback is called either way.
+         * It is sent as it is, so take a one time token out of it first. Of a captured link that is no Countly smart link the
+         * SDK sends only the host and the campaign parameters.
          *
          * @param uri the link that opened the app
          */
