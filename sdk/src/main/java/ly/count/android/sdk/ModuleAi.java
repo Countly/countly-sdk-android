@@ -598,22 +598,27 @@ public class ModuleAi extends ModuleBase {
     }
 
     /**
-     * @return the tool calls that have a name, in their order
+     * @return the tool calls that have a name, in their order, none when the app's list throws while it is read
      */
     private @NonNull List<AiToolCall> validTools(@Nullable List<AiToolCall> tools, @NonNull String method) {
         List<AiToolCall> valid = new ArrayList<>();
         if (tools == null) {
             return valid;
         }
-        for (AiToolCall tool : tools) {
-            if (tool != null && rawText(tool.getName()) != null) {
-                valid.add(tool);
+        try {
+            for (AiToolCall tool : tools) {
+                if (tool != null && rawText(tool.getName()) != null) {
+                    valid.add(tool);
+                }
             }
+            if (valid.size() < tools.size()) {
+                warn(method, "a tool that is missing or has no name is left out", "w700");
+            }
+            return valid;
+        } catch (RuntimeException e) {
+            warn(method, "the tools can not be read and are left out, [" + e + "]", "w206");
+            return new ArrayList<>();
         }
-        if (valid.size() < tools.size()) {
-            warn(method, "a tool that is missing or has no name is left out", "w700");
-        }
-        return valid;
     }
 
     /**

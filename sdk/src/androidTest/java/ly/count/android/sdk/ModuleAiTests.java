@@ -880,6 +880,27 @@ public class ModuleAiTests {
     }
 
     /**
+     * A tool list of the app that throws while it is read is left out too, and the call is recorded.
+     */
+    @Test
+    public void aToolListThatThrowsWhileItIsRead_doesNotLoseTheCall() throws JSONException {
+        initWithLevel(2, null);
+        List<AiToolCall> changing = new ArrayList<AiToolCall>(Collections.singletonList(new AiToolCall("search"))) {
+            @Override
+            public Iterator<AiToolCall> iterator() {
+                throw new ConcurrentModificationException();
+            }
+        };
+
+        Assert.assertNotNull(countly.ai().recordInteraction(new AiInteraction().setModel("gpt-4o").setTools(changing)));
+
+        List<JSONObject> events = aiEvents();
+        Assert.assertEquals(Collections.singletonList(INTERACTION), keys(events));
+        Assert.assertFalse(events.get(0).getJSONObject("segmentation").has("tools_requested"));
+        Assert.assertEquals(1, code("w206"));
+    }
+
+    /**
      * The entries of a JSON object are the named arguments of a call, like the ones of a map.
      */
     @Test
