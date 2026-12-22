@@ -450,6 +450,19 @@ public class UtilsAiTests {
     }
 
     /**
+     * A reasoning rate of 0 bills the reasoning tokens at 0 instead of as output, also when it replaces the table's.
+     */
+    @Test
+    public void aReasoningRateOf0_billsReasoningAt0() {
+        UtilsAi.UsageSplit split = UtilsAi.splitUsage(new AiUsage().setInput(1_000_000).setOutput(1_000_000).setReasoning(400_000));
+
+        Map<String, AiModelPrice> free = Collections.singletonMap("m", new AiModelPrice().setInputPerMillion(1.0).setOutputPerMillion(2.0).setReasoningPerMillion(0.0));
+        assertCosts(map("cost_input", 1.0, "cost_output", 1.2, "cost_total", 2.2), UtilsAiCost.calculateCost("m", split, free).fields());
+        Map<String, AiModelPrice> tableRateReplaced = Collections.singletonMap("gemini-2.5-flash", new AiModelPrice().setReasoningPerMillion(0.0));
+        assertCosts(map("cost_input", 0.3, "cost_output", 1.5, "cost_total", 1.8), UtilsAiCost.calculateCost("gemini-2.5-flash", split, tableRateReplaced).fields());
+    }
+
+    /**
      * The first gpt-4o costs twice as much as the ones after it, and its cached input has no discount.
      */
     @Test

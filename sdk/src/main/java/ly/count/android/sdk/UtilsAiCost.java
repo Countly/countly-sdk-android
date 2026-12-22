@@ -296,10 +296,9 @@ final class UtilsAiCost {
         parts.put("cost_cache_read", usage.part("cache_read") * cacheReadRate / PER_TOKEN);
         parts.put("cost_cache_write", usage.part("cache_write") * cacheWriteRate / PER_TOKEN);
         if (usage.output != null) {
-            boolean ownReasoningRate = price.reasoning != null && price.reasoning != 0;
-            long reasoning = ownReasoningRate ? usage.part("reasoning") : 0;
+            long reasoning = price.reasoning != null ? usage.part("reasoning") : 0;
             parts.put("cost_output", (usage.output - reasoning) * price.output / PER_TOKEN);
-            parts.put("cost_reason", reasoning * (ownReasoningRate ? price.reasoning : 0) / PER_TOKEN);
+            parts.put("cost_reason", reasoning * (price.reasoning != null ? price.reasoning : 0) / PER_TOKEN);
         }
         parts.put("cost_cache_saved", usage.part("cache_read") * Math.max(price.input - cacheReadRate, 0) / PER_TOKEN);
         double total = 0;
