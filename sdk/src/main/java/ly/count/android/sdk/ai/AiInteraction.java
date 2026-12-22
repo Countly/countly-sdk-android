@@ -155,7 +155,7 @@ public class AiInteraction {
     }
 
     /**
-     * Sets how long the first token of the answer took.
+     * Sets how long the first token of the answer took; a token of the reasoning counts too.
      *
      * @param timeToFirstTokenMs milliseconds, at least 0
      * @return this object, for chaining calls
@@ -332,8 +332,9 @@ public class AiInteraction {
     }
 
     /**
-     * Sets the tool calls the model asked for. Their names are always sent; from observability level 1 each call is also
-     * recorded as a tool event, and at level 2 its error text and each argument too.
+     * Sets the tool calls the model asked for, each with its outcome when the app saw it. Their names are always sent; from
+     * observability level 1 each call is also recorded as a tool event, and at level 2 its error text and each argument too. Do
+     * not record them with {@link ly.count.android.sdk.ModuleAi.Ai#recordToolCalls(AiToolRun)} again, or they count twice.
      *
      * @param tools tool calls
      * @return this object, for chaining calls

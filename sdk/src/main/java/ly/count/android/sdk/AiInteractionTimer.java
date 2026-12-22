@@ -40,7 +40,8 @@ public class AiInteractionTimer {
     }
 
     /**
-     * Marks the moment the first token of the answer arrived, for the time to first token. Only the first call counts.
+     * Marks the moment the first token of the answer or of its reasoning arrived, for the time to first token. Only the first
+     * call counts.
      *
      * @return this timer, for chaining calls
      */

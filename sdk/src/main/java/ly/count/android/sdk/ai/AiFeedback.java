@@ -9,6 +9,8 @@ import androidx.annotation.Nullable;
  * To rate a whole run (one turn of a conversation), give its run ID as the prompt ID. To rate one model call, give the event
  * ID of the call as the prompt ID and its run ID with {@link #setRunId(String)}. Both come from {@link AiPromptInfo}, or
  * from the backend that recorded the call.
+ * <p>
+ * Only a thumbs up and a thumbs down count in the satisfaction that the server's AI analytics shows, not a label of its own.
  */
 public class AiFeedback {
     private final String promptId;
