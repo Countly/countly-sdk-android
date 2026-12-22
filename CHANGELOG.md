@@ -3,7 +3,7 @@
   Such a connection can answer with the `X-Countly-Final-Refusal` header (`ConnectionFactory.FINAL_REFUSAL_HEADER`) to have the SDK drop a request that can never be accepted instead of retrying it. The SDK ignores this header on connections it opens itself.
 
 * Mitigated an issue where a view stopped while SDK behavior settings turned view tracking off stayed open. Once view tracking was back on, stopping it again reported the time in between. Such a view now ends without an event.
-* Mitigated an issue where an SDK behavior settings answer that arrived while the app changed the device ID without merge could start log gathering for the new user. The answer now applies before or after the change, as one step.
+* Mitigated an issue where an SDK behavior settings answer could start log gathering for the new user, when the app changed the device ID without merge while the settings were being requested or the answer was arriving. The change now comes before or after each of the two, as one step.
 * Mitigated an issue where an event, user property or segmentation filter changed in SDK behavior settings could, for a moment, be read with the type of the filter before it. An allowed event could then be blocked, or a blocked one recorded.
 * Mitigated an issue where log gathering dropped long log lines before they were sent, when the lines held reached the 128K character limit before the batch size. A batch is now also sent when its lines reach 64K characters.
 * Mitigated an issue where, in explicit storage mode, health check counters were written only together with a change of the request or event queue, so they could be lost when the app closed, or reported again after they were sent.

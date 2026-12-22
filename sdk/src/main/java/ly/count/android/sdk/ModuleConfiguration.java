@@ -856,7 +856,24 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
     }
 
     /**
-     * Perform network request for retrieving latest config
+     * Requests the latest config from the server, unless the instance was stopped. The periodic update and the start of
+     * the first activity call this without the instance lock. It is taken here, so that no device ID, app key or server
+     * URL change comes between building the request and noting what it was requested for.
+     *
+     * @param config the config of this instance
+     */
+    void fetchConfigFromServer(@NonNull CountlyConfig config) {
+        synchronized (_cly) {
+            if (instanceStopped.get()) {
+                L.d("[ModuleConfiguration] fetchConfigFromServer, the instance was stopped or halted, nothing is requested");
+                return;
+            }
+            sendConfigRequest(config);
+        }
+    }
+
+    /**
+     * Perform network request for retrieving latest config, the caller holds the instance lock
      * If valid config is downloaded, save it, and update the values
      * Example response:
      * {
@@ -874,7 +891,7 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
      * "lg":{"e":true,"i":"gatherId","l":"ewidv","b":100}
      * }
      */
-    void fetchConfigFromServer(@NonNull CountlyConfig config) {
+    private void sendConfigRequest(@NonNull CountlyConfig config) {
         L.v("[ModuleConfiguration] fetchConfigFromServer");
         if (serverConfigRequestsDisabled) {
             L.v("[ModuleConfiguration] fetchConfigFromServer, fetch config from the server is aborted, server config requests are disabled");

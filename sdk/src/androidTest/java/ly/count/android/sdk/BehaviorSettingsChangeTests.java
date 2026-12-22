@@ -212,6 +212,22 @@ public class BehaviorSettingsChangeTests {
         Assert.assertNull(TestUtils.getCountlyStore().getServerConfig());
     }
 
+    /** A periodic update that waited for the app's "halt()" call to end requests nothing for the halted instance. */
+    @Test
+    public void periodicUpdate_requestsNothingAfterHalt() {
+        List<ImmediateRequestMaker.InternalImmediateRequestCallback> heldAnswers = new CopyOnWriteArrayList<>();
+        CountlyConfig config = TestUtils.createBaseConfig();
+        config.immediateRequestGenerator = SdkLogGatheringTests.createHeldIRG(heldAnswers);
+        countly = new Countly().init(config);
+        Assert.assertEquals(1, heldAnswers.size());
+        ModuleConfiguration haltedModule = countly.moduleConfiguration;
+
+        countly.halt();
+        haltedModule.fetchConfigFromServer(config);
+
+        Assert.assertEquals(1, heldAnswers.size());
+    }
+
     /** An answer for a run that was stopped changes neither the stored settings nor the limits of the next run. */
     @Test
     public void lateAnswer_ofAStoppedRunLeavesTheNextRunAlone() throws JSONException {
