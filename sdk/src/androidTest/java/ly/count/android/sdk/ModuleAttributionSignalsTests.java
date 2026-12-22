@@ -919,7 +919,9 @@ public class ModuleAttributionSignalsTests {
         Assert.assertNull(ModuleAttribution.deepLinkFromReferrer(""));
 
         Assert.assertTrue(ModuleAttribution.isAttributionLink(Uri.parse("https://h/at/" + APP_ID + "/code1")));
-        Assert.assertTrue(ModuleAttribution.isAttributionLink(Uri.parse("https://h/x?countly_cid=1")));
+        for (String name : new String[] { "utm_source", "cly_clk", "cly_id", "countly_cid", "countly_cuid", "gclid", "fbclid", "msclkid", "ttclid", "twclid", "li_fat_id" }) {
+            Assert.assertTrue(name, ModuleAttribution.isAttributionLink(Uri.parse("https://h/x?a=1&" + name + "=1")));
+        }
         Assert.assertFalse(ModuleAttribution.isAttributionLink(Uri.parse("https://h/attic/x")));
         Assert.assertFalse(ModuleAttribution.isAttributionLink(Uri.parse("https://h/x?dl=%2Fy")));
     }

@@ -7,11 +7,13 @@ import android.os.Handler;
 import android.os.Looper;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -41,6 +43,10 @@ public class ModuleAttribution extends ModuleBase {
     //the store field of the HUAWEI AppGallery and Samsung Galaxy Store referrer signals
     static final String STORE_HUAWEI = "huawei";
     static final String STORE_SAMSUNG = "samsung";
+
+    //the link parameters that name a campaign, its click or its user, besides utm_*. The server reads exactly these names.
+    private static final Set<String> CAMPAIGN_PARAMETERS = new HashSet<>(Arrays.asList(
+        "cly_clk", "cly_id", "cly_uid", "countly_cid", "countly_cuid", "gclid", "fbclid", "msclkid", "ttclid", "twclid", "li_fat_id"));
 
     //a store that keeps saying "try later", or a Meta app that does not answer, is asked on this many launches only
     static final int MAX_REFERRER_ATTEMPTS = 3;
@@ -872,7 +878,17 @@ public class ModuleAttribution extends ModuleBase {
     }
 
     /**
-     * Tells whether a link names a campaign: a smart link, or one with UTM tags or Countly click parameters
+     * Tells whether a link parameter names a campaign: a UTM tag, a Countly click parameter or the click id of an ad platform
+     *
+     * @param name the parameter name
+     * @return true for a campaign parameter
+     */
+    static boolean isCampaignParameter(@NonNull String name) {
+        return name.startsWith("utm_") || CAMPAIGN_PARAMETERS.contains(name);
+    }
+
+    /**
+     * Tells whether a link names a campaign: a smart link, or one with a campaign parameter
      *
      * @param uri the link
      * @return true when the link is an attribution link
@@ -885,8 +901,7 @@ public class ModuleAttribution extends ModuleBase {
             return true;
         }
         for (String name : uri.getQueryParameterNames()) {
-            String n = name.toLowerCase(Locale.ROOT);
-            if (n.startsWith("utm_") || "cly_clk".equals(n) || "countly_cid".equals(n) || "countly_cuid".equals(n)) {
+            if (isCampaignParameter(name)) {
                 return true;
             }
         }
