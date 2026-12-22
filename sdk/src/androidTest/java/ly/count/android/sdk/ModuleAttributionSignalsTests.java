@@ -934,6 +934,36 @@ public class ModuleAttributionSignalsTests {
     }
 
     /**
+     * An app that used the SDK before updates to this version. Its users installed it long ago, so there is no first launch
+     * to answer, with or without a deep link in the referrer. The referrer itself is sent.
+     */
+    @Test
+    public void firstLaunch_appUpdate_isNone() {
+        countlyStore.setDataSchemaVersion(MigrationHelper.DATA_SCHEMA_VERSIONS);
+        RequestQueueProvider rqp = acceptingQueue();
+        launch(new Countly().init(config(rqp, new FakeReader())));
+        launch(new Countly().init(config(rqp, null)));
+
+        verify(rqp, times(1)).sendAttributionSignal("referrer", RAW_REFERRER);
+        Assert.assertEquals(0, callbacks().size());
+    }
+
+    /**
+     * A new install whose user gives the consent on the second launch: the first launch is still open. The app sets up push
+     * before the SDK, so there is push data in the storage already when the SDK starts for the first time.
+     */
+    @Test
+    public void firstLaunch_consentOnTheSecondLaunch_isAnswered() {
+        CountlyStore.storeMessagingProvider(1, TestUtils.getContext());
+        RequestQueueProvider rqp = acceptingQueue();
+        launch(new Countly().init(consentConfig(rqp, new FakeReader(), new String[] { Countly.CountlyFeatureNames.sessions })));
+        Assert.assertEquals(0, callbacks().size());
+
+        launch(new Countly().init(consentConfig(rqp, new FakeReader(), new String[] { Countly.CountlyFeatureNames.attribution })));
+        Assert.assertEquals(Collections.singletonList("DEFERRED|/product/42|" + RAW_REFERRER), callbacks());
+    }
+
+    /**
      * The first launch result waits for the attribution consent: removed after the referrer was read, nothing is
      * reported when the launch activity resumes; given again, DEFERRED is reported once, although the referrer was
      * already sent and is not read again.

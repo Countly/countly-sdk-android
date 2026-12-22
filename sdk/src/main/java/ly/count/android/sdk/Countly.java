@@ -235,6 +235,9 @@ public class Countly {
     //fields are still being published.
     volatile boolean sdkIsInitialised = false;
 
+    //true when the current run is the first one of this instance in this install, set by init before it creates the modules
+    boolean newInstall = false;
+
     BaseInfoProvider baseInfoProvider;
     RequestQueueProvider requestQueueProvider;
 
@@ -1015,6 +1018,9 @@ public class Countly {
                 config.locationLocation = locationFallback[2];
                 config.locationIpAddress = locationFallback[3];
             }
+
+            //read before the migration, which stores its version also in a new install
+            newInstall = !countlyStore.anythingSetByInstance();
 
             //perform data migration if needed
             try {

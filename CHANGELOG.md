@@ -21,7 +21,7 @@
   * `OPENED`: a link opened the app. It is called also without the `attribution` consent.
   * `DEFERRED`: first launch, the app was installed from a link with a deep link.
   * `NONE`: first launch, no link.
-  * The first launch is answered once, when the launch activity resumes and the `attribution` consent is given.
+  * The first launch is answered once, when the launch activity resumes and the `attribution` consent is given. The first launch after an update of an app that already used the SDK is none.
 * Added "attribution().recordAdRevenue(amount, AdRevenueDetails)" to record the revenue of one paid ad impression from the ad mediation SDK's impression callback.
   * It records the `[CLY]_ad_revenue` event with the amount as its sum. The network, placement, format, currency and precision set on "AdRevenueDetails" are its segments, each optional. It needs the `events` consent.
   * Send the amount in the currency the app records purchases in, the SDK converts nothing. For AdMob, divide the micros by 1,000,000.

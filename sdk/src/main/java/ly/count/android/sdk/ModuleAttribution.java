@@ -34,6 +34,7 @@ public class ModuleAttribution extends ModuleBase {
     //keys of the persisted attribution state, the other stores add <store>_referrer_done and <store>_referrer_attempts
     static final String STATE_REFERRER_DONE = "referrer_done";
     static final String STATE_REFERRER_ATTEMPTS = "referrer_attempts";
+    //true once the first launch was answered, with a deep link callback it is false from the first run on
     static final String STATE_FIRST_LAUNCH_RESOLVED = "first_launch_resolved";
     //the first launch result, kept until the launch activity was looked at
     static final String STATE_FIRST_LAUNCH_PENDING = "first_launch_pending";
@@ -98,7 +99,29 @@ public class ModuleAttribution extends ModuleBase {
         storeSources.add(new StoreSource(STORE_SAMSUNG, config.samsungReferrerReader != null ? config.samsungReferrerReader : new SamsungInstallReferrerReader(),
             "store.galaxy.samsung.installreferrer:samsung_galaxystore_install_referrer"));
 
+        openFirstLaunch();
         attributionInterface = new ModuleAttribution.Attribution();
+    }
+
+    /**
+     * Stores in the first run whether there is a first launch to answer. An app update that brings this version finds an
+     * install that ran the SDK before, whose first launch is long over, so it counts as answered. In a new install the
+     * answer can take several launches, until the store answered and the consent is given. Without a deep link callback
+     * nobody gets the answer, so init stores nothing.
+     */
+    void openFirstLaunch() {
+        if (deepLinkCallback == null) {
+            return;
+        }
+        JSONObject state = readState();
+        if (state.has(STATE_FIRST_LAUNCH_RESOLVED)) {
+            return;
+        }
+        try {
+            state.put(STATE_FIRST_LAUNCH_RESOLVED, !_cly.newInstall);
+        } catch (JSONException ignored) {
+        }
+        writeState(state);
     }
 
     /**

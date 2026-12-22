@@ -19,7 +19,8 @@ public interface DeepLinkCallback {
          */
         OPENED,
         /**
-         * First launch after an install from a link: the install referrer carried a {@code dl} deep link.
+         * First launch after an install from a link: the install referrer carried a {@code dl} deep link. The first launch
+         * after an update of an app that already used the SDK is none.
          */
         DEFERRED,
         /**
