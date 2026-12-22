@@ -1734,9 +1734,6 @@ public class Countly {
         }
     }
 
-    //No module consumes these three callbacks - the module loops were already commented out before the
-    //dispatcher existed. They are kept as log-only so the SDK's log output, which support reads off
-    //customer devices, is byte-identical to what the per-instance callbacks produced.
     void dispatchActivityPaused(@NonNull Activity activity) {
         if (tearingDown || !sdkIsInitialised) {
             return;
@@ -1744,8 +1741,14 @@ public class Countly {
         if (L.logEnabled()) {
             L.d("[Countly] onActivityPaused, " + activity.getClass().getSimpleName());
         }
+        for (ModuleBase module : modules) {
+            module.callbackOnActivityPaused(activity);
+        }
     }
 
+    //No module consumes these two callbacks - the module loops were already commented out before the
+    //dispatcher existed. They are kept as log-only so the SDK's log output, which support reads off
+    //customer devices, is byte-identical to what the per-instance callbacks produced.
     void dispatchActivitySaveInstanceState(@NonNull Activity activity) {
         if (tearingDown || !sdkIsInitialised) {
             return;

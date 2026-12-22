@@ -72,6 +72,12 @@ public class ModuleAttribution extends ModuleBase {
     boolean linkOpenedThisProcess = false;
     //the app comes from a stopped state and nothing opened it yet: a link that arrives now opens it, whoever started it
     boolean appOpening = true;
+    //the last link recorded, until the app is in the background or the same link came from the other side, see recordDeepLinkInternal
+    String lastLink = null;
+    boolean lastLinkAutomatic = false;
+    boolean lastLinkSent = false;
+    //an activity was paused after the last link and none was created since, only then a running activity can get the same link again
+    boolean lastLinkCanComeAgain = false;
     //until the first activity's intent was looked at the first launch is not reported, a link may have opened it
     boolean launchIntentInspected = false;
     //a first launch result known only in this process (the referrer library is missing, so every launch finds it again)
@@ -720,7 +726,9 @@ public class ModuleAttribution extends ModuleBase {
     }
 
     /**
-     * Sends a link that opened the app, answers the first launch with it and reports it to the deep link callback
+     * Sends a link that opened the app, answers the first launch with it and reports it to the deep link callback. An app can
+     * report the link of an intent that the SDK captures too, in either order. That is one link: the second time it is only
+     * sent, and only when it was not sent the first time.
      *
      * @param uri the link, a null or empty one is ignored with a warning
      * @param automatic true for a link read from a launch intent, which is sent only when it is an attribution link
@@ -734,13 +742,23 @@ public class ModuleAttribution extends ModuleBase {
         String url = uri.toString();
         L.d("[ModuleAttribution] recordDeepLinkInternal, link:[" + url + "], automatic:[" + automatic + "]");
 
+        boolean repeated = url.equals(lastLink) && automatic != lastLinkAutomatic && !lastLinkCanComeAgain;
+        boolean sent = repeated && lastLinkSent;
         //an app's own links can carry one time tokens (password resets, sign in links), so they are not sent automatically
-        if (!automatic || isAttributionLink(uri)) {
+        if (!sent && (!automatic || isAttributionLink(uri))) {
             if (consentProvider.getConsent(Countly.CountlyFeatureNames.attribution)) {
-                requestQueueProvider.sendAttributionSignal(TYPE_DEEPLINK, url);
+                sent = requestQueueProvider.sendAttributionSignal(TYPE_DEEPLINK, url);
             } else {
                 L.d("[ModuleAttribution] recordDeepLinkInternal, no 'attribution' consent, the link is not sent");
             }
+        }
+        lastLink = repeated ? null : url;
+        lastLinkAutomatic = automatic;
+        lastLinkSent = sent;
+        lastLinkCanComeAgain = false;
+        if (repeated) {
+            L.d("[ModuleAttribution] recordDeepLinkInternal, this link was reported already");
+            return;
         }
 
         appOpening = false;
@@ -1160,6 +1178,8 @@ public class ModuleAttribution extends ModuleBase {
         synchronized (_cly) {
             //here and not when it is shown, an activity that only forwards links finishes before that
             recordLaunchLinkIfAny(activity, true);
+            //the screen after a splash screen can report the link that opened the splash screen
+            lastLinkCanComeAgain = false;
         }
     }
 
@@ -1171,11 +1191,20 @@ public class ModuleAttribution extends ModuleBase {
     }
 
     @Override
+    void callbackOnActivityPaused(Activity activity) {
+        synchronized (_cly) {
+            //a running activity is paused before it gets another link, which can be the same one opened again
+            lastLinkCanComeAgain = true;
+        }
+    }
+
+    @Override
     void callbackOnActivityStopped(Activity activity) {
         //a rotation stops the activity too, but the app stays open
         if (_cly.getActivityCount() == 0 && !activity.isChangingConfigurations()) {
             synchronized (_cly) {
                 appOpening = true;
+                lastLink = null;
             }
         }
     }
@@ -1253,7 +1282,7 @@ public class ModuleAttribution extends ModuleBase {
         /**
          * Report a link that opened the app, for example from {@code onNewIntent} of an activity that is already
          * running. The link an activity is started with is captured automatically, unless the app itself started
-         * the activity while it was open.
+         * the activity while it was open. Reporting a captured link as well does not count it twice.
          * The link is sent when the "attribution" consent is given; the deep link callback is called either way.
          *
          * @param uri the link that opened the app

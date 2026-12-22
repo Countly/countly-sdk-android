@@ -134,10 +134,12 @@ abstract class ModuleBase {
     void callbackOnActivityResumed(Activity activity) {
     }
 
-    //
-    //void callbackOnActivityPaused(Activity activity) {
-    //}
-    //
+    /**
+     * Called when an activity is paused, also right before a running activity gets a new intent
+     */
+    void callbackOnActivityPaused(Activity activity) {
+    }
+
     void callbackOnActivityStopped(Activity activity) {
     }
     //

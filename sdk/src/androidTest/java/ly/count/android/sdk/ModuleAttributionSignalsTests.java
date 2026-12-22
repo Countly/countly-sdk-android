@@ -666,6 +666,92 @@ public class ModuleAttributionSignalsTests {
     }
 
     /**
+     * An app that reports the links of its activities itself, as it has to in onNewIntent, and keeps the new intent with
+     * setIntent: the link is recorded once, in whatever order the SDK and the app come
+     */
+    @Test
+    public void deepLink_reportedByTheAppToo_isRecordedOnce() {
+        RequestQueueProvider rqp = acceptingQueue();
+        Countly countly = new Countly().init(config(rqp, new FakeReader()));
+
+        //in onCreate, after super.onCreate
+        Activity screen = activityWith(view(SMART_LINK + "/after"));
+        countly.dispatchActivityCreated(screen);
+        countly.attribution().recordDeepLink(Uri.parse(SMART_LINK + "/after"));
+        countly.dispatchActivityResumed(screen);
+
+        //in onNewIntent of an activity that is shown
+        countly.dispatchActivityPaused(screen);
+        countly.attribution().recordDeepLink(Uri.parse(SMART_LINK + "/new_intent"));
+        when(screen.getIntent()).thenReturn(view(SMART_LINK + "/new_intent"));
+        countly.dispatchActivityResumed(screen);
+
+        //a push that the SDK showed, in onNewIntent too
+        countly.dispatchActivityPaused(screen);
+        countly.attribution().recordDeepLink(Uri.parse(SMART_LINK + "/push"));
+        when(screen.getIntent()).thenReturn(view(SMART_LINK + "/push").putExtra(CountlyPush.EXTRA_ACTION_INDEX, 0));
+        countly.dispatchActivityResumed(screen);
+
+        //in the screen that comes after the splash screen
+        Activity splash = show(countly, view(SMART_LINK + "/splash"));
+        countly.dispatchActivityPaused(splash);
+        countly.dispatchActivityCreated(activityWith(new Intent()));
+        countly.attribution().recordDeepLink(Uri.parse(SMART_LINK + "/splash"));
+
+        List<String> expected = new ArrayList<>();
+        for (String path : new String[] { "/after", "/new_intent", "/push", "/splash" }) {
+            expected.add("OPENED|" + path + "|" + SMART_LINK + path);
+            verify(rqp, times(1)).sendAttributionSignal("deeplink", SMART_LINK + path);
+        }
+        Assert.assertEquals(expected, callbacks());
+    }
+
+    /**
+     * A link the SDK reported without sending it, because it names no campaign, is sent when the app reports it
+     */
+    @Test
+    public void deepLink_heldBackAndReportedByTheApp_isSentOnce() {
+        RequestQueueProvider rqp = acceptingQueue();
+        Countly countly = new Countly().init(config(rqp, new FakeReader()));
+        String own = "https://app.example.com/news/7";
+        countly.dispatchActivityCreated(activityWith(view(own)));
+        verify(rqp, never()).sendAttributionSignal(eq("deeplink"), anyString());
+
+        countly.attribution().recordDeepLink(Uri.parse(own));
+        verify(rqp, times(1)).sendAttributionSignal("deeplink", own);
+        Assert.assertEquals(Collections.singletonList("OPENED|/news/7|" + own), callbacks());
+    }
+
+    /**
+     * The same link opened again is a new opening, and an app that reports a link twice means two
+     */
+    @Test
+    public void deepLink_openedAgain_isRecordedAgain() {
+        RequestQueueProvider rqp = acceptingQueue();
+        Countly countly = new Countly().init(config(rqp, new FakeReader()));
+        Activity screen = show(countly, view(SMART_LINK));
+        countly.dispatchActivityPaused(screen);
+        countly.attribution().recordDeepLink(Uri.parse(SMART_LINK));
+        verify(rqp, times(2)).sendAttributionSignal("deeplink", SMART_LINK);
+
+        countly.attribution().recordDeepLink(Uri.parse(SMART_LINK));
+        verify(rqp, times(3)).sendAttributionSignal("deeplink", SMART_LINK);
+
+        //a new activity gets it
+        countly.dispatchActivityPaused(screen);
+        screen = show(countly, view(SMART_LINK));
+        verify(rqp, times(4)).sendAttributionSignal("deeplink", SMART_LINK);
+
+        //after the background another screen, for example one of the app's own pushes, reports it
+        countly.dispatchActivityStarted(screen);
+        countly.dispatchActivityStopped(screen);
+        countly.dispatchActivityCreated(activityWith(new Intent()));
+        countly.attribution().recordDeepLink(Uri.parse(SMART_LINK));
+        verify(rqp, times(5)).sendAttributionSignal("deeplink", SMART_LINK);
+        Assert.assertEquals(5, callbacks().size());
+    }
+
+    /**
      * An app's own link opened from the launch intent fires the callback but is not sent: it could carry a
      * one time token. Links with utm_* or cly_clk are sent. Non-link intents are ignored.
      */
