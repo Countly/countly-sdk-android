@@ -116,22 +116,16 @@ public class ModuleAi extends ModuleBase {
             this.runId = runId;
             this.threadId = threadId;
         }
-    }
-
-    /**
-     * One AI event that is ready to be recorded.
-     */
-    private static final class AiEvent {
-        final @NonNull String key;
-        final @NonNull Map<String, Object> fields;
 
         /**
          * @param key one of the AI event keys
          * @param fields the segmentation
+         * @return an event of the call
          */
-        AiEvent(@NonNull String key, @NonNull Map<String, Object> fields) {
-            this.key = key;
-            this.fields = fields;
+        @NonNull Event event(@NonNull String key, @NonNull Map<String, Object> fields) {
+            Event event = new Event(key, instant.timestampMs, instant.hour, instant.dow);
+            event.segmentation = fields;
+            return event;
         }
     }
 
@@ -185,10 +179,10 @@ public class ModuleAi extends ModuleBase {
         List<AiToolCall> tools = validTools(interaction.getTools(), method);
         Map<String, Object> fields = interactionFields(interaction, call, tools, timer);
         String eventId = (String) fields.get("event_id");
-        List<AiEvent> events = new ArrayList<>();
-        events.add(new AiEvent(INTERACTION, fields));
+        List<Event> events = new ArrayList<>();
+        events.add(call.event(INTERACTION, fields));
         events.addAll(toolEvents(tools, call, eventId, INTERACTION, context(interaction.getAgentName(), interaction.getWorkflowName(), interaction.getTraceId(), method)));
-        if (!emit(events, call)) {
+        if (!emit(events, method)) {
             return null;
         }
         return new AiPromptInfo(runId, eventId, (Integer) fields.get("generation_index"), (String) fields.get("provider"), (String) fields.get("model"), interaction.getStatus(), call.threadId);
@@ -219,7 +213,7 @@ public class ModuleAi extends ModuleBase {
             return;
         }
         Call call = new Call(method, instant(run.getEndedAt(), method), runId, text(run.getThreadId(), method));
-        emit(toolEvents(tools, call, runId, RUN, context(run.getAgentName(), run.getWorkflowName(), run.getTraceId(), method)), call);
+        emit(toolEvents(tools, call, runId, RUN, context(run.getAgentName(), run.getWorkflowName(), run.getTraceId(), method)), method);
     }
 
     /**
@@ -270,7 +264,7 @@ public class ModuleAi extends ModuleBase {
         put(fields, "model", text(feedback.getModel(), method));
         put(fields, "provider", UtilsAi.normalizeProvider(text(feedback.getProvider(), method)));
         fields.putAll(context(feedback.getAgentName(), feedback.getWorkflowName(), feedback.getTraceId(), method));
-        emit(Collections.singletonList(new AiEvent(FEEDBACK, fields)), call);
+        emit(Collections.singletonList(call.event(FEEDBACK, fields)), method);
     }
 
     /**
@@ -426,8 +420,8 @@ public class ModuleAi extends ModuleBase {
      * @return one tool event for each tool call from observability level 1, and at level 2 its error text and one event for each
      * argument, up to the limit: the model picks the arguments
      */
-    private @NonNull List<AiEvent> toolEvents(@NonNull List<AiToolCall> tools, @NonNull Call call, @NonNull String parentId, @NonNull String parentKey, @NonNull Map<String, Object> context) {
-        List<AiEvent> events = new ArrayList<>();
+    private @NonNull List<Event> toolEvents(@NonNull List<AiToolCall> tools, @NonNull Call call, @NonNull String parentId, @NonNull String parentKey, @NonNull Map<String, Object> context) {
+        List<Event> events = new ArrayList<>();
         if (level < 1) {
             return events;
         }
@@ -449,7 +443,7 @@ public class ModuleAi extends ModuleBase {
             if (level >= 2) {
                 put(fields, "error", text(tool.getError(), method));
             }
-            events.add(new AiEvent(TOOL_USED, fields));
+            events.add(call.event(TOOL_USED, fields));
         }
         if (level < 2) {
             return events;
@@ -475,7 +469,7 @@ public class ModuleAi extends ModuleBase {
                 if (value.truncated) {
                     fields.put("param_value_length", UtilsAi.length(text));
                 }
-                events.add(new AiEvent(TOOL_PARAMETER, fields));
+                events.add(call.event(TOOL_PARAMETER, fields));
             }
         }
         return events;
@@ -550,15 +544,13 @@ public class ModuleAi extends ModuleBase {
      *
      * @return false when the events module is gone, because the SDK is being stopped
      */
-    private boolean emit(@NonNull List<AiEvent> aiEvents, @NonNull Call call) {
-        ModuleEvents events = _cly.moduleEvents;
-        if (events == null) {
-            L.w(TAG + call.method + ", the events module is gone, the call is not recorded");
+    private boolean emit(@NonNull List<Event> events, @NonNull String method) {
+        ModuleEvents eventsModule = _cly.moduleEvents;
+        if (eventsModule == null) {
+            L.w(TAG + method + ", the events module is gone, the call is not recorded");
             return false;
         }
-        for (AiEvent event : aiEvents) {
-            events.recordAiEventInternal(event.key, event.fields, call.instant);
-        }
+        eventsModule.recordAiEventsInternal(events);
         return true;
     }
 

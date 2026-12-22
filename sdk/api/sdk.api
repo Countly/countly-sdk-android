@@ -412,6 +412,7 @@ public class ly.count.android.sdk.CountlyStore implements ly.count.android.sdk.S
   public synchronized void setRemoteConfigValues(java.lang.String);
   public synchronized void setStarRatingPreferences(java.lang.String);
   public void recordEventToEventQueue(java.lang.String, java.util.Map<java.lang.String, java.lang.Object>, int, double, double, long, int, int, java.lang.String, java.lang.String, java.lang.String, java.lang.String);
+  public void recordEventsToEventQueue(java.util.List<ly.count.android.sdk.Event>);
   public void setConfigurationProvider(ly.count.android.sdk.ConfigurationProvider);
   public void setContentTriggerGaps(java.lang.String);
   public void setDataSchemaVersion(int);

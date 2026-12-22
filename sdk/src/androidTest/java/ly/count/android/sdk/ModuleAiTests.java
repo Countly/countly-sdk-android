@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 import ly.count.android.sdk.ai.AiFeedback;
 import ly.count.android.sdk.ai.AiInteraction;
 import ly.count.android.sdk.ai.AiModelPrice;
@@ -1022,6 +1023,60 @@ public class ModuleAiTests {
         Assert.assertEquals(4_000_000_000L, row.getLong("usage_total"));
         Assert.assertEquals("unpriced_model", row.getString("cost_priced"));
         Assert.assertEquals(0, only(row, "cost_").length() - 1);
+    }
+
+    /**
+     * The events of one call are stored with one write, because each write holds the whole queue: with one write for each of the
+     * 100 arguments a call would block the app for a second.
+     */
+    @Test
+    public void aCall_isStoredWithOneWrite() throws JSONException {
+        AtomicInteger writes = new AtomicInteger();
+        CountlyConfig config = TestUtils.createBaseConfig();
+        config.ai.setObservabilityLevel(2);
+        config.setCountlyStore(new CountlyStore(TestUtils.getContext(), new ModuleLog()) {
+            @Override
+            void writeEventDataToStorage(String eventData) {
+                writes.incrementAndGet();
+                super.writeEventDataToStorage(eventData);
+            }
+        });
+        init(config);
+        writes.set(0);
+
+        countly.ai().recordInteraction(interaction().setTools(Collections.singletonList(new AiToolCall("search").setArguments(TestUtils.map("a", 1, "b", 2, "c", 3)))));
+
+        Assert.assertEquals(1, writes.get());
+        Assert.assertEquals(Arrays.asList(INTERACTION, TOOL_USED, PARAM, PARAM, PARAM), keys(aiEvents()));
+    }
+
+    /**
+     * A call with more events than the event queue sends at once fills several requests, as custom events do, and loses none.
+     */
+    @Test
+    public void aCallWithManyEvents_fillsSeveralRequests() throws JSONException {
+        initWithLevel(2, config -> config.setEventQueueSizeToSend(4));
+        countly.events().recordEvent("before");
+
+        countly.ai().recordInteraction(interaction().setTools(Arrays.asList(
+            new AiToolCall("first").setArguments(TestUtils.map("a", 1, "b", 2, "c", 3)), new AiToolCall("second").setArguments(TestUtils.map("d", 4, "e", 5)))));
+
+        List<Integer> sizes = new ArrayList<>();
+        for (Map<String, String> request : TestUtils.getCurrentRQ()) {
+            if (request.containsKey("events")) {
+                sizes.add(new JSONArray(request.get("events")).length());
+            }
+        }
+        Assert.assertEquals(Arrays.asList(4, 4), sizes);
+        Assert.assertEquals(1, countly.countlyStore.getEventQueueSize());
+        List<JSONObject> events = aiEvents();
+        Assert.assertEquals(Arrays.asList(INTERACTION, TOOL_USED, TOOL_USED, PARAM, PARAM, PARAM, PARAM, PARAM), keys(events));
+        Assert.assertEquals(new HashSet<Object>(Arrays.asList("a", "b", "c", "d", "e")), new HashSet<>(values(byKey(events, PARAM), "param_name")));
+        Set<String> ids = new HashSet<>();
+        for (JSONObject event : events) {
+            ids.add(event.getString("id"));
+        }
+        Assert.assertEquals(events.size(), ids.size());
     }
 
     /**

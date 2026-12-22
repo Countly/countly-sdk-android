@@ -801,22 +801,31 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
      *
      * @param event event to be added to the local store, must not be null
      */
-    // TODO:
-    synchronized void addEvent(final Event event) {
+    void addEvent(final Event event) {
+        addEvents(Collections.singletonList(event));
+    }
+
+    /**
+     * Adds events to the local store with one write.
+     *
+     * @param added events to be added to the local store
+     */
+    private synchronized void addEvents(@NonNull List<Event> added) {
         long tsStart = 0L;
         if (pcc != null) {
             tsStart = UtilsTime.getNanoTime();
         }
 
         if (configurationProvider != null && !configurationProvider.getTrackingEnabled()) {
-            L.w("[CountlyStore] addEvent, Tracking config is disabled, event will not be added to the request queue.");
+            L.w("[CountlyStore] addEvents, Tracking config is disabled, events will not be added to the event queue.");
             recordLogCode("w505", 1);
             return;
         }
 
         final List<Event> events = getEventList();
-        if (events.size() < MAX_EVENTS) {//todo looks weird
-            events.add(event);
+        final int room = MAX_EVENTS - events.size();
+        if (room > 0) {
+            events.addAll(added.subList(0, Math.min(room, added.size())));
             writeEventDataToStorage(joinEvents(events, DELIMITER, pcc, L));
         }
 
@@ -930,6 +939,14 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
         if (pcc != null) {
             pcc.TrackCounterTimeNs("CountlyStore_recordEventToEventQueue", UtilsTime.getNanoTime() - tsStart);
         }
+    }
+
+    @Override
+    public void recordEventsToEventQueue(@NonNull List<Event> events) {
+        for (Event event : events) {
+            L.d("[CountlyStore] recordEventsToEventQueue, key[" + event.key + "], segmentation[" + event.segmentation + "], timestamp[" + event.timestamp + "], eventID[" + event.id + "], currentViewId[" + event.cvid + "]");
+        }
+        addEvents(events);
     }
 
     /**

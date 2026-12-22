@@ -4,6 +4,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import ly.count.android.sdk.messaging.ModulePush;
 
@@ -368,31 +369,44 @@ public class ModuleEvents extends ModuleBase implements EventProvider {
     }
 
     /**
-     * Records an event of the AI module ({@link ModuleAi}). It is an internal event: the AI module has checked the "events"
-     * consent and the tracking switch, and applied its own caps, so the custom event switch, the event and segmentation
-     * filters and the internal limits do not apply, and it does not move the chain of previous event IDs. Recording it
-     * through the key-based branches of {@link #recordEventInternal} would also change the raw events an app records with
-     * these keys.
+     * Records the events of one call of the AI module ({@link ModuleAi}), with as few writes as the event queue allows: each
+     * write holds the whole queue. They are internal events: the AI module has checked the "events" consent and the tracking
+     * switch, and applied its own caps, so the custom event switch, the event and segmentation filters and the internal limits
+     * do not apply, and they do not move the chain of previous event IDs. Recording them through the key-based branches of
+     * {@link #recordEventInternal} would also change the raw events an app records with these keys.
      *
-     * @param key one of the AI event keys
-     * @param segmentation the segmentation of the event, used as it is
-     * @param instant the time of the event, which every event of one AI call shares
+     * @param events the events with their key, time and segmentation, which are used as they are
      */
-    void recordAiEventInternal(@NonNull final String key, @NonNull final Map<String, Object> segmentation, @NonNull final UtilsTime.Instant instant) {
-        L.d("[ModuleEvents] recordAiEventInternal, key:[" + key + "] segmentation entries:[" + segmentation.size() + "]");
+    void recordAiEventsInternal(@NonNull final List<Event> events) {
+        L.d("[ModuleEvents] recordAiEventsInternal, events:[" + events.size() + "]");
 
         ModuleUserProfile userProfileModule = _cly.moduleUserProfile;
         if (userProfileModule != null) {
             userProfileModule.saveInternal();
         }
 
-        if (visibilityTracking) {
-            segmentation.put(VISIBILITY_KEY, "true".equals(deviceInfo.isInBackground()) ? 0 : 1);
+        for (Event event : events) {
+            if (visibilityTracking) {
+                event.segmentation.put(VISIBILITY_KEY, "true".equals(deviceInfo.isInBackground()) ? 0 : 1);
+            }
+            event.count = 1;
+            event.id = safeEventIDGenerator.GenerateValue();
+            event.cvid = viewIdProvider.getCurrentViewId();
         }
 
-        eventQueueProvider.recordEventToEventQueue(key, segmentation, 1, 0, 0, instant.timestampMs, instant.hour, instant.dow, safeEventIDGenerator.GenerateValue(), null, viewIdProvider.getCurrentViewId(), null);
-        sendEventsIfNeededWhenPossible(false);
-        notifyContentTrigger(ContentTriggers.Trigger.event(key, false));
+        int stored = 0;
+        while (stored < events.size()) {
+            // not more than the queue takes until it is sent, so that every request has the size the app or the server set
+            int room = Math.max(1, _cly.EVENT_QUEUE_SIZE_THRESHOLD - storageProvider.getEventQueueSize());
+            int end = Math.min(events.size(), stored + room);
+            eventQueueProvider.recordEventsToEventQueue(events.subList(stored, end));
+            sendEventsIfNeededWhenPossible(false);
+            stored = end;
+        }
+
+        for (Event event : events) {
+            notifyContentTrigger(ContentTriggers.Trigger.event(event.key, false));
+        }
     }
 
     boolean startEventInternal(final String key) {
