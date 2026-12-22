@@ -5,6 +5,18 @@
   Each is a `[CLY]_action` event with the current view, the place of the first tap and the class and ID of the view that reacts to it, never its text. At most 10 are recorded while the user stays on a view, and taps in dialogs are not followed.
   Put `cly_frustration_ignore` in the tag of a view that is tapped fast on purpose, such as a quantity button, to leave it out. A Jetpack Compose screen is one view for the SDK, so there the tag leaves out the whole screen.
 
+* Mitigated an issue where a view stopped while SDK behavior settings turned view tracking off stayed open. Once view tracking was back on, stopping it again reported the time in between. Such a view now ends without an event.
+* Mitigated an issue where an SDK behavior settings answer could start log gathering for the new user, when the app changed the device ID without merge while the settings were being requested or the answer was arriving. The change now comes before or after each of the two, as one step.
+* Mitigated an issue where an event, user property or segmentation filter changed in SDK behavior settings could, for a moment, be read with the type of the filter before it. An allowed event could then be blocked, or a blocked one recorded.
+* Mitigated an issue where log gathering dropped long log lines before they were sent, when the lines held reached the 128K character limit before the batch size. A batch is now also sent when its lines reach 64K characters.
+* Mitigated an issue where, in explicit storage mode, health check counters were written only together with a change of the request or event queue, so they could be lost when the app closed, or reported again after they were sent.
+* Mitigated an issue where a view left open while SDK behavior settings turned view tracking off and on again counted the time in between.
+* Mitigated an issue where pausing or resuming a view was ignored while SDK behavior settings had view tracking turned off, so its duration was wrong once view tracking was back on.
+* Mitigated an issue where, with automatic view tracking, going to the background with no view open was reported in the health check as a wrong use of the view calls.
+* Mitigated an issue where an automatic or auto-stopped view that was open when SDK behavior settings turned view tracking off could count the time on the screens after it. It now ends when the next screen opens.
+* Mitigated an issue where an SDK behavior settings answer that arrived after "halt()" or "stop()" was still stored and applied, so the next run could use the settings of the run before it. Such an answer is now ignored.
+* Mitigated an issue where an SDK behavior settings request that failed after the app key or the server URL changed was taken as a failure for the new one. Log lines held until the new settings arrive were then dropped, and content triggered before that was not requested.
+* Mitigated an issue where an empty blacklist in SDK behavior settings turned off the whitelist sent with it, so everything was recorded. An empty list is now ignored.
 * Mitigated an issue where full screen content and feedback widgets were shifted toward the display cutout, or pushed against it, on devices with a cutout on the left or top of the screen.
 * Mitigated an issue where requests recorded in temporary device ID mode were sent under a wrong device ID when the ID given later had characters such as "+", "&" or a space. The server then kept a separate user for them.
 * Mitigated an issue where an initialization after "halt()" or "stop()" recorded a second app start, measured from the start of the process. Each instance now records the app start once per process.
@@ -17,6 +29,7 @@
 * Mitigated an issue where pausing a view after the app went to the background recorded a second end for it, with the time in the background counted.
 * Mitigated an issue where content and feedback widgets could leave a thin strip uncovered at the right or bottom edge of the screen, or of the safe area when they are shown in the safe area.
 * Mitigated an issue where remote config values requested for one user were stored for the next one when the device ID changed before the server answered. The answer is now dropped, and the download callbacks get an error.
+* Mitigated an issue where content requested for one user could be shown to the next one when the device ID changed without merge before the server answered. Content that arrives after such a change, after "exitContentZone()" or after the "content" consent was removed is now dropped.
 * Mitigated an issue where the star rating dialog brought back the status and navigation bars when shown over a full screen activity. The dialog now keeps hidden the bars the activity hides.
 * Mitigated an issue where the dialog shown for a push with a picture while the app is in the foreground left out the push's text on a screen held sideways. The picture now takes at most half of the screen's height, and the dialog scrolls when its text does not fit.
 * Mitigated an issue where a consent requirement the server turned on or off in SDK behavior settings took effect only in part while the SDK was running. Turning it on now also ends the session and the running views, and lifting it starts a session.
@@ -34,6 +47,13 @@
 * Mitigated an issue where feature interfaces the app kept from before "stop()" or "halt()", such as the one "events()" returns, recorded events that the next run sent, changed the request and event queues of the next run, or crashed the app. These calls are now ignored.
 * Mitigated an issue where a content zone interval of 15 seconds, set with "setZoneTimerInterval" or in SDK behavior settings, was ignored. 15 seconds is the smallest valid interval.
 * Mitigated an issue where presenting a feedback widget could crash the app when its preflight request could not be prepared.
+* Mitigated an issue where custom request headers and forced HTTP POST stayed in use after "halt()" or "stop()". The next initialization now takes both from its own config.
+* Mitigated an issue where "disableSDKLoggingInProduction()" did not turn off console logging that the app turned on with "setLoggingEnabled" before initialization.
+* Mitigated an issue where an initialization that ended temporary device ID mode downloaded the remote config values twice with automatic triggers, and called the download callbacks twice.
+* Mitigated an issue where a request could be sent twice when "overwriteAppKeys()" or "eraseWrongAppKeyRequests()" ran, or temporary device ID mode ended, while requests were being sent. With "overwriteAppKeys()", the second copy went to the app of the new key.
+* Mitigated an issue where a request timeout longer than about 24 days, set with "setRequestTimeoutDuration", overflowed: requests then failed, or timed out far too early. Such a timeout is now the longest one that fits.
+* Mitigated an issue where an initialization after "stop()" could send a request again while the stopped run was still sending it. With a new app key and "overwriteAppKeys()", the second copy went to the new app. The new run now waits for the answer to that request.
+* Mitigated an issue where events sent by content were recorded without their duration, which left the average visible time of in-app messages and the average completion time of surveys empty.
 
 ## 26.8.1
 * Added content triggers. While the content zone is entered, an event, view, session, user property, handled exception or consent change that starts a journey or campaign with content now requests that content immediately. Turn them off with "disableAutoContentTriggers()" on the content config.

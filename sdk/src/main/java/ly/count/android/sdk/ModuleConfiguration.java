@@ -4,13 +4,13 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import org.json.JSONArray;
@@ -127,10 +127,11 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
     int currentVUserPropertyCacheLimit = userPropertyCacheLimitDefault;
 
     // FILTERS
+    //replaced whole, never changed in place, so a thread that filters reads the list and its type of one filter
     FilterList<Set<String>> currentVEventFilterList = new FilterList<>(new HashSet<>(), false);
     FilterList<Set<String>> currentVUserPropertyFilterList = new FilterList<>(new HashSet<>(), false);
     FilterList<Set<String>> currentVSegmentationFilterList = new FilterList<>(new HashSet<>(), false);
-    FilterList<Map<String, Set<String>>> currentVEventSegmentationFilterList = new FilterList<>(new ConcurrentHashMap<>(), false);
+    FilterList<Map<String, Set<String>>> currentVEventSegmentationFilterList = new FilterList<>(new HashMap<>(), false);
     Set<String> currentVJourneyTriggerEvents = new HashSet<>();
     Set<String> currentVJourneyTriggerViews = new HashSet<>();
     final AtomicReference<ContentTriggers> currentVContentTriggers = new AtomicReference<>(null);
@@ -576,89 +577,13 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
             "Event Segmentation Filter List: " + currentVEventSegmentationFilterList.filterList + ", isWhitelist: " + currentVEventSegmentationFilterList.isWhitelist + "\n" +
             "Journey Trigger Events: " + currentVJourneyTriggerEvents + "\n" +
             "Journey Trigger Views: " + currentVJourneyTriggerViews);
-        JSONArray eventBlacklistJSARR = latestRetrievedConfiguration.optJSONArray(keyREventBlacklist);
-        JSONArray eventWhitelistJSARR = latestRetrievedConfiguration.optJSONArray(keyREventWhitelist);
-        JSONArray userPropertyBlacklistJSARR = latestRetrievedConfiguration.optJSONArray(keyRUserPropertyBlacklist);
-        JSONArray userPropertyWhitelistJSARR = latestRetrievedConfiguration.optJSONArray(keyRUserPropertyWhitelist);
-        JSONArray segmentationBlacklistJSARR = latestRetrievedConfiguration.optJSONArray(keyRSegmentationBlacklist);
-        JSONArray segmentationWhitelistJSARR = latestRetrievedConfiguration.optJSONArray(keyRSegmentationWhitelist);
-        JSONObject eventSegmentationBlacklistJSOBJ = latestRetrievedConfiguration.optJSONObject(keyREventSegmentationBlacklist);
-        JSONObject eventSegmentationWhitelistJSOBJ = latestRetrievedConfiguration.optJSONObject(keyREventSegmentationWhitelist);
-        JSONArray journeyTriggerEventsJSARR = latestRetrievedConfiguration.optJSONArray(keyRJourneyTriggerEvents);
-        JSONArray journeyTriggerViewsJSARR = latestRetrievedConfiguration.optJSONArray(keyRJourneyTriggerViews);
 
-        if (eventBlacklistJSARR != null) {
-            extractFilterSetFromJSONArray(eventBlacklistJSARR, currentVEventFilterList.filterList);
-            currentVEventFilterList.isWhitelist = false;
-        } else if (eventWhitelistJSARR != null) {
-            extractFilterSetFromJSONArray(eventWhitelistJSARR, currentVEventFilterList.filterList);
-            currentVEventFilterList.isWhitelist = true;
-        } else {
-            clearFilter(currentVEventFilterList);
-        }
-
-        if (userPropertyBlacklistJSARR != null) {
-            extractFilterSetFromJSONArray(userPropertyBlacklistJSARR, currentVUserPropertyFilterList.filterList);
-            currentVUserPropertyFilterList.isWhitelist = false;
-        } else if (userPropertyWhitelistJSARR != null) {
-            extractFilterSetFromJSONArray(userPropertyWhitelistJSARR, currentVUserPropertyFilterList.filterList);
-            currentVUserPropertyFilterList.isWhitelist = true;
-        } else {
-            clearFilter(currentVUserPropertyFilterList);
-        }
-
-        if (segmentationBlacklistJSARR != null) {
-            extractFilterSetFromJSONArray(segmentationBlacklistJSARR, currentVSegmentationFilterList.filterList);
-            currentVSegmentationFilterList.isWhitelist = false;
-        } else if (segmentationWhitelistJSARR != null) {
-            extractFilterSetFromJSONArray(segmentationWhitelistJSARR, currentVSegmentationFilterList.filterList);
-            currentVSegmentationFilterList.isWhitelist = true;
-        } else {
-            clearFilter(currentVSegmentationFilterList);
-        }
-
-        if (eventSegmentationBlacklistJSOBJ != null) {
-            currentVEventSegmentationFilterList.filterList.clear();
-            currentVEventSegmentationFilterList.isWhitelist = false;
-            Iterator<String> keys = eventSegmentationBlacklistJSOBJ.keys();
-            while (keys.hasNext()) {
-                String key = keys.next();
-                JSONArray jsonArray = eventSegmentationBlacklistJSOBJ.optJSONArray(key);
-                if (jsonArray != null) {
-                    Set<String> filterSet = new HashSet<>();
-                    extractFilterSetFromJSONArray(jsonArray, filterSet);
-                    currentVEventSegmentationFilterList.filterList.put(key, filterSet);
-                }
-            }
-        } else if (eventSegmentationWhitelistJSOBJ != null) {
-            currentVEventSegmentationFilterList.filterList.clear();
-            currentVEventSegmentationFilterList.isWhitelist = true;
-            Iterator<String> keys = eventSegmentationWhitelistJSOBJ.keys();
-            while (keys.hasNext()) {
-                String key = keys.next();
-                JSONArray jsonArray = eventSegmentationWhitelistJSOBJ.optJSONArray(key);
-                if (jsonArray != null) {
-                    Set<String> filterSet = new HashSet<>();
-                    extractFilterSetFromJSONArray(jsonArray, filterSet);
-                    currentVEventSegmentationFilterList.filterList.put(key, filterSet);
-                }
-            }
-        } else {
-            currentVEventSegmentationFilterList.filterList.clear();
-            currentVEventSegmentationFilterList.isWhitelist = false;
-        }
-
-        if (journeyTriggerEventsJSARR != null) {
-            extractFilterSetFromJSONArray(journeyTriggerEventsJSARR, currentVJourneyTriggerEvents);
-        } else {
-            currentVJourneyTriggerEvents.clear();
-        }
-
-        if (journeyTriggerViewsJSARR != null) {
-            extractFilterSetFromJSONArray(journeyTriggerViewsJSARR, currentVJourneyTriggerViews);
-        } else {
-            currentVJourneyTriggerViews.clear();
-        }
+        currentVEventFilterList = buildListFilter(keyREventBlacklist, keyREventWhitelist);
+        currentVUserPropertyFilterList = buildListFilter(keyRUserPropertyBlacklist, keyRUserPropertyWhitelist);
+        currentVSegmentationFilterList = buildListFilter(keyRSegmentationBlacklist, keyRSegmentationWhitelist);
+        currentVEventSegmentationFilterList = buildEventSegmentationFilter();
+        currentVJourneyTriggerEvents = namesIn(latestRetrievedConfiguration.optJSONArray(keyRJourneyTriggerEvents));
+        currentVJourneyTriggerViews = namesIn(latestRetrievedConfiguration.optJSONArray(keyRJourneyTriggerViews));
 
         L.d("[ModuleConfiguration] updateListingFilters, current listing filters after updating: \n" +
             "Event Filter List: " + currentVEventFilterList.filterList + ", isWhitelist: " + currentVEventFilterList.isWhitelist + "\n" +
@@ -670,26 +595,73 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
     }
 
     /**
-     * Turns a filter off: an empty blacklist lets everything through
+     * Builds a listing filter from the current settings: the blacklist when it has names, else the whitelist when it has
+     * names, else an empty filter that lets everything through.
      *
-     * @param filter the filter the configuration no longer carries
+     * @param blacklistKey the settings key of the blocked names
+     * @param whitelistKey the settings key of the allowed names
+     * @return a new filter
      */
-    private void clearFilter(@NonNull FilterList<Set<String>> filter) {
-        filter.filterList.clear();
-        filter.isWhitelist = false;
+    @NonNull private FilterList<Set<String>> buildListFilter(@NonNull String blacklistKey, @NonNull String whitelistKey) {
+        Set<String> blocked = namesIn(latestRetrievedConfiguration.optJSONArray(blacklistKey));
+        if (!blocked.isEmpty()) {
+            return new FilterList<>(blocked, false);
+        }
+        Set<String> allowed = namesIn(latestRetrievedConfiguration.optJSONArray(whitelistKey));
+        return new FilterList<>(allowed, !allowed.isEmpty());
     }
 
-    private void extractFilterSetFromJSONArray(@Nullable JSONArray jsonArray, @NonNull Set<String> targetSet) {
-        if (jsonArray == null) {
-            return;
+    /**
+     * Builds the per-event segmentation filter from the current settings, with the same choice between the blacklist and
+     * the whitelist as {@link #buildListFilter(String, String)}.
+     *
+     * @return a new filter
+     */
+    @NonNull private FilterList<Map<String, Set<String>>> buildEventSegmentationFilter() {
+        Map<String, Set<String>> blocked = namesPerEventIn(latestRetrievedConfiguration.optJSONObject(keyREventSegmentationBlacklist));
+        if (!blocked.isEmpty()) {
+            return new FilterList<>(blocked, false);
         }
-        targetSet.clear();
-        for (int i = 0; i < jsonArray.length(); i++) {
-            String item = jsonArray.optString(i, null);
-            if (item != null) {
-                targetSet.add(item);
+        Map<String, Set<String>> allowed = namesPerEventIn(latestRetrievedConfiguration.optJSONObject(keyREventSegmentationWhitelist));
+        return new FilterList<>(allowed, !allowed.isEmpty());
+    }
+
+    /**
+     * @param lists a list of names per event in the settings, or null when they do not carry it
+     * @return a new map of the names per event, without the events whose list is empty
+     */
+    @NonNull private static Map<String, Set<String>> namesPerEventIn(@Nullable JSONObject lists) {
+        Map<String, Set<String>> namesPerEvent = new HashMap<>();
+        if (lists == null) {
+            return namesPerEvent;
+        }
+        Iterator<String> events = lists.keys();
+        while (events.hasNext()) {
+            String event = events.next();
+            Set<String> names = namesIn(lists.optJSONArray(event));
+            if (!names.isEmpty()) {
+                namesPerEvent.put(event, names);
             }
         }
+        return namesPerEvent;
+    }
+
+    /**
+     * @param list a list of names in the settings, or null when they do not carry it
+     * @return a new set of the names, empty without a list
+     */
+    @NonNull private static Set<String> namesIn(@Nullable JSONArray list) {
+        Set<String> names = new HashSet<>();
+        if (list == null) {
+            return names;
+        }
+        for (int i = 0; i < list.length(); i++) {
+            String name = list.optString(i, null);
+            if (name != null) {
+                names.add(name);
+            }
+        }
+        return names;
     }
 
     /**
@@ -884,7 +856,24 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
     }
 
     /**
-     * Perform network request for retrieving latest config
+     * Requests the latest config from the server, unless the instance was stopped. The periodic update and the start of
+     * the first activity call this without the instance lock. It is taken here, so that no device ID, app key or server
+     * URL change comes between building the request and noting what it was requested for.
+     *
+     * @param config the config of this instance
+     */
+    void fetchConfigFromServer(@NonNull CountlyConfig config) {
+        synchronized (_cly) {
+            if (instanceStopped.get()) {
+                L.d("[ModuleConfiguration] fetchConfigFromServer, the instance was stopped or halted, nothing is requested");
+                return;
+            }
+            sendConfigRequest(config);
+        }
+    }
+
+    /**
+     * Perform network request for retrieving latest config, the caller holds the instance lock
      * If valid config is downloaded, save it, and update the values
      * Example response:
      * {
@@ -902,7 +891,7 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
      * "lg":{"e":true,"i":"gatherId","l":"ewidv","b":100}
      * }
      */
-    void fetchConfigFromServer(@NonNull CountlyConfig config) {
+    private void sendConfigRequest(@NonNull CountlyConfig config) {
         L.v("[ModuleConfiguration] fetchConfigFromServer");
         if (serverConfigRequestsDisabled) {
             L.v("[ModuleConfiguration] fetchConfigFromServer, fetch config from the server is aborted, server config requests are disabled");
@@ -933,54 +922,88 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
         final String requestedFromServerUrl = baseInfo.getServerURL();
 
         immediateRequestGenerator.CreateImmediateRequestMaker().doWork(requestData, "/o/sdk", cp, false, true, checkResponse -> {
-            if (checkResponse == null) {
-                L.d("[ModuleConfiguration] Not possible to retrieve configuration data. Probably due to lack of connection to the server");
-                decideLogGatheringOffIfUndecided("server config fetch failed");
-                notifyBehaviorSettingsSettled(false);
-                return;
-            }
-
-            if (!Objects.equals(requestedForAppKey, baseInfo.getAppKey()) || !Objects.equals(requestedFromServerUrl, baseInfo.getServerURL())) {
-                L.d("[ModuleConfiguration] fetchConfigFromServer, the app key or the server URL changed since the request, its answer is ignored");
-                return;
-            }
-
-            L.d("[ModuleConfiguration] Retrieved configuration response: [" + checkResponse + "]");
-
-            //read only here, from a live response, and stripped before the config is cached
-            long fetchLatencyMs = (System.nanoTime() - fetchStartNs) / 1_000_000L;
-            boolean connectionTestArmed = extractConnectionTestFlag(checkResponse);
-            boolean gzipAccepted = extractGzipFlag(checkResponse);
-            if (requestCompressionEnabled) {
-                gzipAcceptingServerUrl.set(gzipAccepted ? requestedFromServerUrl : null);
-                if (gzipAccepted && requestCompressionBlocked.compareAndSet(true, false)) {
-                    L.i("[ModuleConfiguration] fetchConfigFromServer, a behavior settings answer says that the server reads compressed bodies, requests are compressed again");
+            //the app's calls lock the instance too, so no device ID, app key or server URL change comes between a check and its use
+            synchronized (_cly) {
+                if (instanceStopped.get()) {
+                    L.d("[ModuleConfiguration] fetchConfigFromServer, the instance was stopped or halted since the request, its answer is ignored");
+                    return;
                 }
-                L.d("[ModuleConfiguration] fetchConfigFromServer, the server " + (gzipAccepted ? "reads" : "does not say it reads") + " compressed request bodies");
-            }
 
-            //a gather is armed for the device the request was made for, not for whoever the device ID is by now
-            final boolean sameDevice = Objects.equals(requestedForDeviceId, deviceIdProvider.getDeviceId());
-            if (!sameDevice) {
-                L.d("[ModuleConfiguration] fetchConfigFromServer, the device ID changed since the request, its log gathering directive is ignored");
-            }
+                if (!Objects.equals(requestedForAppKey, baseInfo.getAppKey()) || !Objects.equals(requestedFromServerUrl, baseInfo.getServerURL())) {
+                    L.d("[ModuleConfiguration] fetchConfigFromServer, the app key or the server URL changed since the request, its answer is ignored");
+                    return;
+                }
 
-            saveAndStoreDownloadedConfig(checkResponse);
-            updateConfigVariables(config, checkResponse, sameDevice);
-            notifyBehaviorSettingsSettled(latestRetrievedConfigurationFull != null);
+                if (checkResponse == null) {
+                    L.d("[ModuleConfiguration] Not possible to retrieve configuration data. Probably due to lack of connection to the server");
+                    decideLogGatheringOffIfUndecided("server config fetch failed");
+                    notifyBehaviorSettingsSettled(false);
+                    return;
+                }
 
-            //the report goes under the fetch-time ID, so after a merge, which folds that user away, the test does not run
-            if (connectionTestArmed && connectionTestMergesSoFar() == mergesAtRequest) {
-                notifyConnectionTestArmed(fetchLatencyMs, requestedForDeviceId, mergesAtRequest);
-            } else if (connectionTestArmed) {
-                L.d("[ModuleConfiguration] fetchConfigFromServer, the device ID was changed with merge since the request, skipping the connection test armed for it");
-            }
+                L.d("[ModuleConfiguration] Retrieved configuration response: [" + checkResponse + "]");
 
-            if (!sameDevice && currentVLogGatheringState == LogGatheringState.UNDECIDED) {
-                L.d("[ModuleConfiguration] fetchConfigFromServer, log gathering is still undecided, fetching again for the current device ID");
-                fetchConfigFromServer(config);
+                long fetchLatencyMs = (System.nanoTime() - fetchStartNs) / 1_000_000L;
+                noteRequestCompressionSupport(checkResponse, requestedFromServerUrl);
+                applyConfigResponse(config, checkResponse, requestedForDeviceId, mergesAtRequest, fetchLatencyMs);
             }
         }, L);
+    }
+
+    /**
+     * Notes whether the server that answered reads compressed request bodies. Its 'gzip' flag is removed from the answer
+     * also when request compression is off, so that it is never cached.
+     *
+     * @param checkResponse the SDK behavior settings answer
+     * @param serverUrl the server URL the answer came from
+     */
+    private void noteRequestCompressionSupport(@NonNull JSONObject checkResponse, @NonNull String serverUrl) {
+        boolean gzipAccepted = extractGzipFlag(checkResponse);
+        if (requestCompressionEnabled) {
+            gzipAcceptingServerUrl.set(gzipAccepted ? serverUrl : null);
+            if (gzipAccepted && requestCompressionBlocked.compareAndSet(true, false)) {
+                L.i("[ModuleConfiguration] fetchConfigFromServer, a behavior settings answer says that the server reads compressed bodies, requests are compressed again");
+            }
+            L.d("[ModuleConfiguration] fetchConfigFromServer, the server " + (gzipAccepted ? "reads" : "does not say it reads") + " compressed request bodies");
+        }
+    }
+
+    /**
+     * Stores and uses the settings of an answer, then runs the connection test if the server armed it. When the device ID
+     * changed since the request and log gathering is still undecided, the settings are requested again.
+     * The caller holds the instance lock.
+     *
+     * @param config the config of this instance
+     * @param checkResponse the SDK behavior settings answer
+     * @param requestedForDeviceId the device ID the settings were requested for
+     * @param mergesAtRequest value of 'connectionTestMergesSoFar' when the settings were requested
+     * @param fetchLatencyMs how long the server took to answer
+     */
+    private void applyConfigResponse(@NonNull CountlyConfig config, @NonNull JSONObject checkResponse, @Nullable String requestedForDeviceId, int mergesAtRequest, long fetchLatencyMs) {
+        //read only here, from a live response, and stripped before the config is cached
+        boolean connectionTestArmed = extractConnectionTestFlag(checkResponse);
+
+        //a gather is armed for the device the request was made for, not for whoever the device ID is by now
+        final boolean sameDevice = Objects.equals(requestedForDeviceId, deviceIdProvider.getDeviceId());
+        if (!sameDevice) {
+            L.d("[ModuleConfiguration] fetchConfigFromServer, the device ID changed since the request, its log gathering directive is ignored");
+        }
+
+        saveAndStoreDownloadedConfig(checkResponse);
+        updateConfigVariables(config, checkResponse, sameDevice);
+        notifyBehaviorSettingsSettled(latestRetrievedConfigurationFull != null);
+
+        //the report goes under the fetch-time ID, so after a merge, which folds that user away, the test does not run
+        if (connectionTestArmed && connectionTestMergesSoFar() == mergesAtRequest) {
+            notifyConnectionTestArmed(fetchLatencyMs, requestedForDeviceId, mergesAtRequest);
+        } else if (connectionTestArmed) {
+            L.d("[ModuleConfiguration] fetchConfigFromServer, the device ID was changed with merge since the request, skipping the connection test armed for it");
+        }
+
+        if (!sameDevice && currentVLogGatheringState == LogGatheringState.UNDECIDED) {
+            L.d("[ModuleConfiguration] fetchConfigFromServer, log gathering is still undecided, fetching again for the current device ID");
+            fetchConfigFromServer(config);
+        }
     }
 
     /**
@@ -1141,7 +1164,8 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
     }
 
     @Override public int getRequestTimeoutDurationMillis() {
-        return _cly.config_.requestTimeoutDuration * 1000;
+        //over about 24 days the milliseconds do not fit an int, so such a timeout is the longest one that does
+        return (int) Math.min(_cly.config_.requestTimeoutDuration * 1000L, Integer.MAX_VALUE);
     }
 
     @Override public int getUserPropertyCacheLimit() {

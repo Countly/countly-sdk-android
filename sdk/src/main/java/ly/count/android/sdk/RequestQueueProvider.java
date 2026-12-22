@@ -92,4 +92,13 @@ interface RequestQueueProvider {
     String prepareFetchContents(int portraitWidth, int portraitHeight, int landscapeWidth, int landscapeHeight, String[] categories, String language, String deviceType, @Nullable String contentId);
 
     void registerInternalGlobalRequestCallbackAction(Runnable runnable);
+
+    /**
+     * Replaces the stored requests with what the rewrite gives for them, as one step against the requests sent and
+     * recorded meanwhile.
+     *
+     * @param rewrite gives the requests to store in place of the stored ones
+     * @return true when the rewritten requests were stored, false when the rewrite gave null and nothing was written
+     */
+    boolean rewriteStoredRequests(@NonNull StoredRequestsRewrite rewrite);
 }

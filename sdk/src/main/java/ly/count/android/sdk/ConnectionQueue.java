@@ -29,6 +29,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -67,8 +68,12 @@ class ConnectionQueue implements RequestQueueProvider {
     private final AtomicBoolean tornDown_ = new AtomicBoolean(false);
     /** Set when this queue's processor has to stop before its next request, see {@link #claimStorage(String)}. */
     final AtomicBoolean processorStop_ = new AtomicBoolean(false);
-    //the processor stop flag of the newest queue per storage namespace
-    private static final Map<String, AtomicBoolean> processorStopByNamespace = new ConcurrentHashMap<>();
+    private static final ConcurrentMap<String, SharedSending> sharedSendingByNamespace = new ConcurrentHashMap<>();
+    /** What this queue shares with the other queues over its storage, see {@link #claimStorage(String)}. */
+    private SharedSending sharedSending = new SharedSending();
+    //how long a processor waits for the answer to a request an earlier queue has on its way, in milliseconds: the default
+    //connect and read timeouts together, so a transport that never answers does not hold the queue back; tests shorten it
+    static long earlierQueueWaitMs = 60_000;
     //how long a push token request waits before it is queued, in milliseconds; tests shorten it
     static long tokenRequestDelayMs = 10_000;
 
@@ -77,6 +82,7 @@ class ConnectionQueue implements RequestQueueProvider {
     public PerformanceCounterCollector pcc;
 
     private Map<String, String> requestHeaderCustomValues;
+
     Map<String, String> metricOverride = null;
 
     protected ModuleLog L;
@@ -1034,16 +1040,40 @@ class ConnectionQueue implements RequestQueueProvider {
 
     /**
      * Makes this queue the sender for a storage namespace. A processor that an earlier queue started on the same storage,
-     * such as a stopped instance's that is still sending what its teardown queued, stops before its next request, so
-     * the two do not send the same stored requests side by side.
+     * such as a stopped instance's that is still sending what its teardown queued, stops before its next request, and
+     * this queue's processor waits for the answer to the one it has on its way, so the two do not send the same stored
+     * requests side by side.
      *
      * @param storageNamespace the namespace of the storage this queue sends from
      */
     void claimStorage(@NonNull String storageNamespace) {
-        AtomicBoolean previous = processorStopByNamespace.put(storageNamespace, processorStop_);
-        if (previous != null && previous != processorStop_) {
-            previous.set(true);
+        //ConcurrentMap's own putIfAbsent, as computeIfAbsent and the one of Map need API 24
+        SharedSending shared = sharedSendingByNamespace.get(storageNamespace);
+        if (shared == null) {
+            sharedSendingByNamespace.putIfAbsent(storageNamespace, new SharedSending());
+            shared = sharedSendingByNamespace.get(storageNamespace);
         }
+        synchronized (shared) {
+            if (shared.owner != null && !processorStop_.equals(shared.owner)) {
+                shared.owner.set(true);
+            }
+            shared.owner = processorStop_;
+        }
+        sharedSending = shared;
+    }
+
+    /**
+     * What the queues over one storage share, as a stopped instance's queue may still wait for an answer when the next
+     * init builds a queue over the same stored requests. Its monitor guards the fields and is taken before the store's.
+     * A queue is known by its stop flag, so that a discarded one is not kept in memory.
+     */
+    private static final class SharedSending {
+        /** The queue that sends from the storage, see {@link #claimStorage(String)}. */
+        @Nullable AtomicBoolean owner;
+        /** The queue whose processor took the request on its way. */
+        @Nullable AtomicBoolean sender;
+        /** What the storage holds now for the request on its way, null when there is none or a rewrite removed it. */
+        @Nullable String requestOnItsWay;
     }
 
     /**
@@ -1117,7 +1147,116 @@ class ConnectionQueue implements RequestQueueProvider {
         cp.stopRequested = processorStop_;
         cp.baseInfoProvider = baseInfoProvider;
         cp.connectionFactory = connectionFactory_;
+        cp.queue = this;
         return cp;
+    }
+
+    /**
+     * Reads the stored requests for a processor that sends the first of them, and notes that one as on its way, so a
+     * rewrite of the queue before its answer can follow it. While an earlier queue over the same storage has a stored
+     * request on its way, this waits for the answer: the request is sent again only when that attempt failed.
+     *
+     * @return the stored requests, oldest first
+     */
+    @Nullable String[] storedRequestsToSend() {
+        final SharedSending shared = sharedSending;
+        synchronized (shared) {
+            final long waitingSince = UtilsTime.getNanoTime();
+            String[] storedRequests = storageProvider.getRequests();
+            while (isOnItsWayFromEarlierQueue(storedRequests)) {
+                long waitMs = earlierQueueWaitMs - TimeUnit.NANOSECONDS.toMillis(UtilsTime.getNanoTime() - waitingSince);
+                if (waitMs <= 0) {
+                    L.w("[ConnectionQueue] storedRequestsToSend, no answer yet to the request an earlier queue has on its way, sending it again");
+                    break;
+                }
+                L.d("[ConnectionQueue] storedRequestsToSend, an earlier queue has a stored request on its way, waiting for its answer");
+                try {
+                    shared.wait(waitMs);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+                storedRequests = storageProvider.getRequests();
+            }
+            //a stopped queue sends no more, and the one that took over may have a request on its way already
+            if (!processorStop_.get()) {
+                shared.sender = processorStop_;
+                shared.requestOnItsWay = storedRequests != null && storedRequests.length > 0 ? storedRequests[0] : null;
+            }
+            return storedRequests;
+        }
+    }
+
+    /**
+     * Tells whether an earlier queue over the same storage waits for the answer to one of the stored requests. The caller
+     * holds the monitor of {@link #sharedSending}. A stopped queue has nothing to wait for, as it sends no more.
+     */
+    private boolean isOnItsWayFromEarlierQueue(@Nullable String[] storedRequests) {
+        return !processorStop_.get() && storedRequests != null && sharedSending.requestOnItsWay != null
+            && !processorStop_.equals(sharedSending.sender) && Arrays.asList(storedRequests).contains(sharedSending.requestOnItsWay);
+    }
+
+    /**
+     * Removes the request the processor took from the queue, as the queue holds it now: a rewrite since then may have
+     * changed it, or removed it already.
+     */
+    void removeSentRequest() {
+        final SharedSending shared = sharedSending;
+        synchronized (shared) {
+            if (processorStop_.equals(shared.sender) && shared.requestOnItsWay != null) {
+                storageProvider.removeRequest(shared.requestOnItsWay);
+                shared.requestOnItsWay = null;
+            }
+        }
+    }
+
+    /**
+     * Called when this queue's processor ended, so it waits for no answer any more: a queue that took over the storage
+     * goes on, with the request that was on its way when its attempt failed.
+     */
+    void processorEnded() {
+        final SharedSending shared = sharedSending;
+        synchronized (shared) {
+            if (processorStop_.equals(shared.sender)) {
+                shared.requestOnItsWay = null;
+                shared.notifyAll();
+            }
+        }
+    }
+
+    /**
+     * {@inheritDoc}
+     * <p>
+     * The store's methods lock on the store, so holding it keeps the read and the write together: a new request can not
+     * come in between, and neither can a processor's removal, which takes the shared monitor. The request on its way,
+     * this queue's or an earlier one's, is followed to what the rewrite stores for it.
+     */
+    @Override
+    public boolean rewriteStoredRequests(@NonNull StoredRequestsRewrite rewrite) {
+        final SharedSending shared = sharedSending;
+        final StorageProvider store = storageProvider;
+        synchronized (shared) {
+            synchronized (store) {
+                String[] storedRequests = store.getRequests();
+                if (storedRequests == null) {
+                    storedRequests = new String[0];
+                }
+                List<String> rewritten = rewrite.rewrite(storedRequests);
+                if (rewritten == null) {
+                    return false;
+                }
+                store.replaceRequestList(rewritten);
+                if (shared.requestOnItsWay != null) {
+                    int index = Arrays.asList(storedRequests).indexOf(shared.requestOnItsWay);
+                    if (rewritten.size() == storedRequests.length && index >= 0) {
+                        shared.requestOnItsWay = rewritten.get(index);
+                    } else if (!rewritten.contains(shared.requestOnItsWay)) {
+                        shared.requestOnItsWay = null;
+                    }
+                }
+                return true;
+            }
+        }
     }
 
     /** @return the SSL socket factory this queue's requests go through, null for the platform default */

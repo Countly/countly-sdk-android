@@ -573,4 +573,119 @@ public class ConnectionQueueTests {
             otherInstance.shutdownExecutors();
         }
     }
+
+    /**
+     * The request on its way is followed through a rewrite of the queue: replaced, its sender removes the new form;
+     * erased, its sender removes nothing, so no other request goes with it.
+     */
+    @Test
+    public void rewriteWhileARequestIsOnItsWay_theSenderRemovesWhatTheQueueHoldsForIt() {
+        CountlyStore store = new CountlyStore(TestUtils.getContext(), mock(ModuleLog.class));
+        store.clear();
+        ConnectionQueue queue = new ConnectionQueue();
+        queue.setStorageProvider(store);
+
+        store.addRequest("app_key=old&n=1", false);
+        store.addRequest("app_key=old&n=2", false);
+        String[] sent = queue.storedRequestsToSend();
+        Assert.assertEquals("app_key=old&n=1", sent[0]);
+        Assert.assertTrue(queue.rewriteStoredRequests(requests -> {
+            java.util.List<String> replaced = new java.util.ArrayList<>();
+            for (String request : requests) {
+                replaced.add(request.replace("app_key=old", "app_key=new"));
+            }
+            return replaced;
+        }));
+        queue.removeSentRequest();
+        Assert.assertArrayEquals(new String[] { "app_key=new&n=2" }, store.getRequests());
+
+        store.clear();
+        store.addRequest("app_key=old&n=1", false);
+        store.addRequest("app_key=new&n=2", false);
+        queue.storedRequestsToSend();
+        Assert.assertTrue(queue.rewriteStoredRequests(requests -> {
+            java.util.List<String> kept = new java.util.ArrayList<>();
+            for (String request : requests) {
+                if (request.contains("app_key=new")) {
+                    kept.add(request);
+                }
+            }
+            return kept;
+        }));
+        store.addRequest("app_key=old&n=1", false);
+        queue.removeSentRequest();
+        Assert.assertArrayEquals(new String[] { "app_key=new&n=2", "app_key=old&n=1" }, store.getRequests());
+
+        Assert.assertFalse(queue.rewriteStoredRequests(requests -> null));
+        store.clear();
+    }
+
+    /**
+     * A stopped queue reads the stored requests once more before its processor ends. The request the queue after it has
+     * on its way stays that queue's, so it is removed with its answer.
+     */
+    @Test
+    public void storedRequestsToSend_stoppedQueue_leavesTheRequestOfTheNextQueueAlone() {
+        CountlyStore store = storeWithTwoRequests();
+        ConnectionQueue stopped = queueThatSendsFrom(store);
+        ConnectionQueue next = queueThatSendsFrom(store);
+        try {
+            Assert.assertEquals("n=1", next.storedRequestsToSend()[0]);
+            stopped.storedRequestsToSend();
+            stopped.processorEnded();
+
+            next.removeSentRequest();
+            Assert.assertArrayEquals(new String[] { "n=2" }, store.getRequests());
+        } finally {
+            stopped.shutdownExecutors();
+            next.shutdownExecutors();
+            store.clear();
+        }
+    }
+
+    /**
+     * A request of an earlier queue that gets no answer holds the next queue back for a limited time. The next queue
+     * then sends it itself, and an answer the earlier one still gets removes nothing.
+     */
+    @Test
+    public void storedRequestsToSend_noAnswerForAnEarlierQueue_goesOnAfterTheWait() {
+        long originalWaitMs = ConnectionQueue.earlierQueueWaitMs;
+        CountlyStore store = storeWithTwoRequests();
+        ConnectionQueue earlier = queueThatSendsFrom(store);
+        earlier.storedRequestsToSend();
+        ConnectionQueue next = queueThatSendsFrom(store);
+        try {
+            ConnectionQueue.earlierQueueWaitMs = 100;
+            Assert.assertEquals("n=1", next.storedRequestsToSend()[0]);
+
+            earlier.removeSentRequest();
+            earlier.processorEnded();
+            Assert.assertEquals(2, store.getRequests().length);
+            next.removeSentRequest();
+            Assert.assertArrayEquals(new String[] { "n=2" }, store.getRequests());
+        } finally {
+            ConnectionQueue.earlierQueueWaitMs = originalWaitMs;
+            earlier.shutdownExecutors();
+            next.shutdownExecutors();
+            store.clear();
+        }
+    }
+
+    /** The default storage with the requests "n=1" and "n=2" only. */
+    private static CountlyStore storeWithTwoRequests() {
+        CountlyStore store = new CountlyStore(TestUtils.getContext(), mock(ModuleLog.class));
+        store.clear();
+        store.addRequest("n=1", false);
+        store.addRequest("n=2", false);
+        return store;
+    }
+
+    /** A new queue that takes over sending from the given store, all under one namespace. */
+    private static ConnectionQueue queueThatSendsFrom(CountlyStore store) {
+        ConnectionQueue queue = new ConnectionQueue();
+        queue.L = mock(ModuleLog.class);
+        queue.setStorageProvider(store);
+        queue.claimStorage("sharedSendingTest");
+        return queue;
+    }
 }

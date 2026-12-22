@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 import ly.count.android.sdk.internal.RemoteConfigHelper;
 import ly.count.android.sdk.internal.RemoteConfigValueStore;
 import org.json.JSONException;
@@ -30,10 +31,13 @@ public class ModuleRemoteConfig extends ModuleBase {
     private final Object remoteConfigLock = new Object();
     //how often the device ID changed, which unlike the ID also shows a change and a change back. Written under remoteConfigLock and
     //read without it: a download call holds the instance lock, and storing an answer holds remoteConfigLock while the log listener runs
-    private volatile int deviceIdChangeCount = 0;
+    private final AtomicInteger deviceIdChangeCount = new AtomicInteger(0);
 
     //if set to true, it will automatically download remote configs on module startup
     boolean automaticDownloadTriggersEnabled;
+
+    //an init that leaves temporary ID mode starts its download before this module's initFinished
+    private boolean automaticDownloadStarted = false;
 
     // if set to true we should add 'oi=1' to our RC download call
     boolean autoEnrollEnabled;
@@ -74,13 +78,11 @@ public class ModuleRemoteConfig extends ModuleBase {
     void updateRemoteConfigValues(@Nullable final String[] requestedKeysOnly, @Nullable final String[] requestedKeysExcept, @Nullable final RCDownloadCallback devProvidedCallback) {
         L.d("[ModuleRemoteConfig] Updating remote config values");
         //read before the device ID goes into the request, so a change that lands while the request is built is noticed
-        final int requestedAtDeviceIdChangeCount = deviceIdChangeCount;
+        final int requestedAtDeviceIdChangeCount = deviceIdChangeCount.get();
 
         String[] preparedKeys = RemoteConfigHelper.prepareKeysIncludeExclude(requestedKeysOnly, requestedKeysExcept, L);
-        boolean fullUpdate = (preparedKeys[0] == null || preparedKeys[0].length() == 0) && (preparedKeys[1] == null || preparedKeys[1].length() == 0);
         //no valid key left makes it a download of every value, which replaces them all
-        final String[] keysOnly = fullUpdate ? null : requestedKeysOnly;
-        final String[] keysExcept = fullUpdate ? null : requestedKeysExcept;
+        boolean fullUpdate = (preparedKeys[0] == null || preparedKeys[0].length() == 0) && (preparedKeys[1] == null || preparedKeys[1].length() == 0);
 
         try {
             // checks
@@ -128,32 +130,44 @@ public class ModuleRemoteConfig extends ModuleBase {
                     return;
                 }
 
-                String error = null;
-                Map<String, RCData> newRC = RemoteConfigHelper.DownloadedValuesIntoMap(checkResponse, L);
-
-                try {
-                    boolean clearOldValues = keysExcept == null && keysOnly == null;
-                    synchronized (remoteConfigLock) {
-                        if (requestedAtDeviceIdChangeCount != deviceIdChangeCount) {
-                            L.d("[ModuleRemoteConfig] the device ID changed before the remote config response arrived, dropping it");
-                            error = "The device ID changed before the remote config response arrived";
-                            newRC = null;
-                        } else if (!mergeCheckResponseIntoCurrentValues(clearOldValues, newRC)) {
-                            error = "The instance was stopped before the remote config response arrived";
-                        }
-                    }
-                } catch (Exception ex) {
-                    L.e("[ModuleRemoteConfig] updateRemoteConfigValues - execute, Encountered internal issue while trying to download remote config information from the server, [" + ex.toString() + "]");
-                    error = "Encountered internal issue while trying to download remote config information from the server, [" + ex.toString() + "]";
-                }
-
-                NotifyDownloadCallbacks(devProvidedCallback, error == null ? RequestResult.Success : RequestResult.Error, error, fullUpdate, newRC);
+                storeDownloadedValuesAndNotify(checkResponse, requestedAtDeviceIdChangeCount, fullUpdate, devProvidedCallback);
             }, L);
         } catch (Exception ex) {
             L.e("[ModuleRemoteConfig] Encountered internal error while trying to perform a remote config update. " + ex.toString());
             healthTracker.recordLogCode("e901");
             NotifyDownloadCallbacks(devProvidedCallback, RequestResult.Error, "Encountered internal error while trying to perform a remote config update", fullUpdate, null);
         }
+    }
+
+    /**
+     * Stores the values of a remote config response and reports the result to the download callbacks.
+     * The values are dropped when the device ID changed after they were requested, they belong to the previous user then.
+     *
+     * @param checkResponse the response of the server
+     * @param requestedAtDeviceIdChangeCount value of 'deviceIdChangeCount' when the values were requested
+     * @param fullUpdate if true, every value was requested and the response replaces all stored values
+     * @param devProvidedCallback dev provided callback that is called after the update is done
+     */
+    private void storeDownloadedValuesAndNotify(@NonNull JSONObject checkResponse, int requestedAtDeviceIdChangeCount, boolean fullUpdate, @Nullable RCDownloadCallback devProvidedCallback) {
+        String error = null;
+        Map<String, RCData> newRC = RemoteConfigHelper.DownloadedValuesIntoMap(checkResponse, L);
+
+        try {
+            synchronized (remoteConfigLock) {
+                if (requestedAtDeviceIdChangeCount != deviceIdChangeCount.get()) {
+                    L.d("[ModuleRemoteConfig] the device ID changed before the remote config response arrived, dropping it");
+                    error = "The device ID changed before the remote config response arrived";
+                    newRC = null;
+                } else if (!mergeCheckResponseIntoCurrentValues(fullUpdate, newRC)) {
+                    error = "The instance was stopped before the remote config response arrived";
+                }
+            }
+        } catch (Exception ex) {
+            L.e("[ModuleRemoteConfig] updateRemoteConfigValues - execute, Encountered internal issue while trying to download remote config information from the server, [" + ex.toString() + "]");
+            error = "Encountered internal issue while trying to download remote config information from the server, [" + ex.toString() + "]";
+        }
+
+        NotifyDownloadCallbacks(devProvidedCallback, error == null ? RequestResult.Success : RequestResult.Error, error, fullUpdate, newRC);
     }
 
     /**
@@ -409,7 +423,7 @@ public class ModuleRemoteConfig extends ModuleBase {
         L.v("[RemoteConfig] Clearing remote config values and preparing to download after ID update");
 
         synchronized (remoteConfigLock) {
-            deviceIdChangeCount++;
+            deviceIdChangeCount.incrementAndGet();
             CacheOrClearRCValuesIfNeeded();
         }
 
@@ -444,6 +458,7 @@ public class ModuleRemoteConfig extends ModuleBase {
 
         if (automaticDownloadTriggersEnabled && consentProvider.getConsent(Countly.CountlyFeatureNames.remoteConfig)) {
             L.d("[RemoteConfig] Automatically updating remote config values");
+            automaticDownloadStarted = true;
             updateRemoteConfigValues(null, null, null);
         } else {
             L.v("[RemoteConfig] Automatic RC update trigger skipped");
@@ -468,7 +483,7 @@ public class ModuleRemoteConfig extends ModuleBase {
         //counted and cleared once more now that the new ID is stored: a download that started during the change asked for
         //the previous ID, and its answer may already be stored
         synchronized (remoteConfigLock) {
-            deviceIdChangeCount++;
+            deviceIdChangeCount.incrementAndGet();
             CacheOrClearRCValuesIfNeeded();
         }
 
@@ -481,7 +496,9 @@ public class ModuleRemoteConfig extends ModuleBase {
     @Override
     public void initFinished(@NonNull CountlyConfig config) {
         //update remote config_ values if automatic update is enabled and we are not in temporary id mode
-        if (!deviceIdProvider.isTemporaryIdEnabled()) {
+        if (automaticDownloadStarted) {
+            L.d("[RemoteConfig] initFinished, an automatic download already started during init, not starting another");
+        } else if (!deviceIdProvider.isTemporaryIdEnabled()) {
             RCAutomaticDownloadTrigger(false);
         }
     }

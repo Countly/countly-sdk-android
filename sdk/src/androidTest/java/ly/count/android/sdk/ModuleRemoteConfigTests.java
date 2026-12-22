@@ -107,6 +107,38 @@ public class ModuleRemoteConfigTests {
     }
 
     /**
+     * A partial download with keys changes only the values in the answer: every other stored value stays, and the
+     * callback does not report a full update.
+     */
+    @Test
+    public void partialDownloadWithKeys_keepsTheOtherValues() throws JSONException {
+        List<ImmediateRequestMaker.InternalImmediateRequestCallback> pending = new ArrayList<>();
+        CountlyConfig config = new CountlyConfig(TestUtils.getContext(), "appkey", "http://test.count.ly").setDeviceId("1234").setLoggingEnabled(true);
+        config.immediateRequestGenerator = createIRGThatHoldsDownloads(pending);
+        Countly countly = new Countly().init(config);
+
+        for (int a = 0; a < 2; a++) {
+            String[] rcArr = { rcEStr("a", 123), rcEStr("b", "fg") };
+            countlyStore.setRemoteConfigValues(RemoteConfigValueStore.dataFromString(rcArrIntoJSON(rcArr), false, new ModuleLog()).dataToString());
+            final Boolean[] fullUpdate = { null };
+            RCDownloadCallback callback = (rResult, rError, fullValueUpdate, downloadedValues) -> fullUpdate[0] = fullValueUpdate;
+            if (a == 0) {
+                countly.remoteConfig().downloadSpecificKeys(new String[] { "a" }, callback);
+            } else {
+                countly.remoteConfig().downloadOmittingKeys(new String[] { "b" }, callback);
+            }
+            pending.get(a).callback(new JSONObject("{\"a\":3}"));
+
+            Assert.assertEquals(Boolean.FALSE, fullUpdate[0]);
+            Map<String, RCData> values = countly.remoteConfig().getValues();
+            Assert.assertEquals(values.toString(), 2, values.size());
+            Assert.assertEquals(3, values.get("a").value);
+            Assert.assertEquals("fg", values.get("b").value);
+        }
+        countly.halt();
+    }
+
+    /**
      * Making sure that automatic RC is triggered on the right requests
      * Some differences apply depending on if consent is required or isn't
      */
@@ -639,6 +671,45 @@ public class ModuleRemoteConfigTests {
                 Assert.assertTrue(entry.getValue().isCurrentUsersData);
             }
         }
+    }
+
+    /**
+     * An init that gives a device ID after a run in temporary ID mode downloads the values once with automatic
+     * triggers, and calls the download callback once.
+     */
+    @Test
+    public void initLeavingTemporaryIdMode_downloadsOnce() throws JSONException {
+        Countly previousRun = new Countly().init(new CountlyConfig(TestUtils.getContext(), "appkey", "http://test.count.ly").enableTemporaryDeviceIdMode());
+        Assert.assertTrue(previousRun.moduleDeviceId.isTemporaryIdEnabled());
+        previousRun.stop();
+
+        final int[] downloads = { 0 };
+        final int[] callbacks = { 0 };
+        final JSONObject answer = new JSONObject("{\"a\":1}");
+        CountlyConfig config = new CountlyConfig(TestUtils.getContext(), "appkey", "http://test.count.ly").setDeviceId("1234").setLoggingEnabled(true);
+        config.enableRemoteConfigAutomaticTriggers();
+        config.RemoteConfigRegisterGlobalCallback(createCallback(0, callbacks));
+        config.immediateRequestGenerator = new ImmediateRequestGenerator() {
+            @Override public ImmediateRequestI CreateImmediateRequestMaker() {
+                return (requestData, customEndpoint, cp, requestShouldBeDelayed, networkingIsEnabled, callback, log) -> {
+                    if (requestData.contains("method=rc")) {
+                        downloads[0]++;
+                        callback.callback(answer);
+                    }
+                };
+            }
+
+            @Override public ImmediateRequestI CreatePreflightRequestMaker() {
+                return (requestData, customEndpoint, cp, requestShouldBeDelayed, networkingIsEnabled, callback, log) -> {
+                };
+            }
+        };
+        Countly countly = new Countly().init(config);
+
+        Assert.assertFalse(countly.moduleDeviceId.isTemporaryIdEnabled());
+        Assert.assertEquals(1, downloads[0]);
+        Assert.assertEquals(1, callbacks[0]);
+        countly.halt();
     }
 
     /**
