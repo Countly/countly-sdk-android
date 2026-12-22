@@ -102,6 +102,43 @@ public class BehaviorSettingsChangeTests {
         assertEndedAfter(9, "left_open");
     }
 
+    /** A view paused while view tracking is off stays paused once it is back on, so no time is counted for it. */
+    @Test
+    public void viewTrackingOff_aPausedViewStaysPaused() throws JSONException {
+        countly = initWithResponse(TestUtils.createBaseConfig(), new ServerConfigBuilder().defaults());
+        String viewId = countly.views().startView("paused_while_off");
+
+        setViewTracking(false);
+        countly.views().pauseViewWithID(viewId);
+        letTimePass(10);
+        setViewTracking(true);
+        letTimePass(5);
+        countly.views().stopViewWithID(viewId);
+
+        assertEndedAfter(0, "paused_while_off");
+    }
+
+    /** A paused view resumed while view tracking is off counts its time from the moment view tracking is back on. */
+    @Test
+    public void viewTrackingOff_aResumedViewRunsOnceItIsBackOn() throws JSONException {
+        countly = initWithResponse(TestUtils.createBaseConfig(), new ServerConfigBuilder().defaults());
+        String viewId = countly.views().startView("resumed_while_off");
+        countly.views().pauseViewWithID(viewId);
+        assertEndedAfter(0, "resumed_while_off");
+
+        setViewTracking(false);
+        letTimePass(5);
+        countly.views().resumeViewWithID(viewId);
+        letTimePass(10);
+        setViewTracking(true);
+        letTimePass(5);
+        countly.views().stopViewWithID(viewId);
+
+        List<Event> events = viewEvents("resumed_while_off");
+        Assert.assertEquals(3, events.size());
+        Assert.assertEquals(5, events.get(2).dur, 2);
+    }
+
     /**
      * A listing filter the server changes is replaced whole: a thread that read the filter before the change keeps a
      * list and a type that belong together, and never the new list with the old type.
