@@ -138,6 +138,30 @@ public class Utils {
     }
 
     /**
+     * Text that UTF-8 can hold. An emoji, like many other characters, is two chars in Java; one of them without the other, as a
+     * cut in the middle leaves it, becomes U+FFFD.
+     *
+     * @param text the text
+     * @return the text, the same instance when it has no half of a character
+     */
+    static @NonNull String wholeCharacters(@NonNull String text) {
+        StringBuilder fixed = null;
+        int i = 0;
+        while (i < text.length()) {
+            // a char that is one half by itself comes back as it is, a whole character as one number above the halves
+            int character = text.codePointAt(i);
+            if (character >= Character.MIN_SURROGATE && character <= Character.MAX_SURROGATE) {
+                if (fixed == null) {
+                    fixed = new StringBuilder(text);
+                }
+                fixed.setCharAt(i, '\uFFFD');
+            }
+            i += Character.charCount(character);
+        }
+        return fixed == null ? text : fixed.toString();
+    }
+
+    /**
      * Joins all the strings in the specified collection into a single string with the specified delimiter.
      * Used in countlyStore
      */

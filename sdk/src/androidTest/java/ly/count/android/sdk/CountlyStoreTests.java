@@ -833,6 +833,51 @@ public class CountlyStoreTests {
         assertEquals(10, TestUtils.getCurrentRQ().length);
     }
 
+    /**
+     * Older Android versions can not write half of an emoji into a preferences file and then save nothing of that file. In any
+     * text the SDK stores it becomes U+FFFD, so what is next to it is saved.
+     */
+    @Test
+    public void halfACharacter_keepsNothingFromBeingSaved() {
+        CountlyStore own = new CountlyStore(TestUtils.getContext(), new ModuleLog());
+        HashMap<String, Object> segmentation = new HashMap<>();
+        segmentation.put("text", "a\uD83D");
+        segmentation.put("whole", "\uD83D\uDE00");
+        SharedPreferences file = TestUtils.getContext().getSharedPreferences(countlyStoreName, Context.MODE_PRIVATE);
+
+        own.recordEventToEventQueue("half", segmentation, 1, 0, 0, 1000L, 0, 0, "id1", null, null, null);
+        assertTrue(file.edit().putString("probe", "1").commit());
+        own.recordEventToEventQueue("after", null, 1, 0, 0, 1001L, 0, 0, "id2", null, null, null);
+        own.setDeviceID("user\uD83D");
+        own.setRemoteConfigValues("{\"a\":\"\uD83D\"}");
+        own.setServerConfig("{\"b\":\"\uD83D\"}");
+        own.setStarRatingPreferences("{\"c\":\"\uD83D\"}");
+        own.setContentTriggerGaps("{\"\uD83D\":1}");
+        own.setHealthCheckCounterState("{\"d\":\"\uD83D\"}");
+        assertTrue(file.edit().putString("probe", "2").commit());
+
+        List<Event> events = own.getEventList();
+        assertEquals(2, events.size());
+        assertEquals("a\uFFFD", events.get(0).segmentation.get("text"));
+        assertEquals("\uD83D\uDE00", events.get(0).segmentation.get("whole"));
+        assertEquals("user\uFFFD", own.getDeviceID());
+        assertEquals("{\"a\":\"\uFFFD\"}", own.getRemoteConfigValues());
+        assertEquals("{\"b\":\"\uFFFD\"}", own.getServerConfig());
+        assertEquals("{\"c\":\"\uFFFD\"}", own.getStarRatingPreferences());
+        assertEquals("{\"\uFFFD\":1}", own.getContentTriggerGaps());
+        assertEquals("{\"d\":\"\uFFFD\"}", own.getHealthCheckCounterState());
+
+        CountlyStore explicit = new CountlyStore(TestUtils.getContext(), new ModuleLog(), true);
+        explicit.recordEventToEventQueue("explicit", segmentation, 1, 0, 0, 1002L, 0, 0, "id3", null, null, null);
+        explicit.setHealthCheckCounterState("{\"e\":\"\uD83D\"}");
+        explicit.esWriteCacheToStorage(null);
+        assertTrue(file.edit().putString("probe", "3").commit());
+
+        CountlyStore afterwards = new CountlyStore(TestUtils.getContext(), new ModuleLog());
+        assertEquals("a\uFFFD", afterwards.getEventList().get(2).segmentation.get("text"));
+        assertEquals("{\"e\":\"\uFFFD\"}", afterwards.getHealthCheckCounterState());
+    }
+
     private void addRequests(int count, CountlyStore countlyStore) {
         for (int i = 0; i < count; i++) {
             countlyStore.addRequest("request" + i, false);

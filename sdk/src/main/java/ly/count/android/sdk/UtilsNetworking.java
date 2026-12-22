@@ -77,7 +77,7 @@ public class UtilsNetworking {
         String result = "";
 
         try {
-            result = java.net.URLEncoder.encode(givenValue, "UTF-8");
+            result = java.net.URLEncoder.encode(Utils.wholeCharacters(givenValue), "UTF-8");
         } catch (UnsupportedEncodingException ignored) {
             // should never happen because Android guarantees UTF-8 support
         }

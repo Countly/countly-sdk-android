@@ -945,6 +945,29 @@ public class ModuleAiTests {
     }
 
     /**
+     * Half of an emoji in any text of a call is sent as U+FFFD, and everything recorded is sent.
+     */
+    @Test
+    public void halfACharacter_isReplaced_andEverythingRecordedIsSent() throws JSONException {
+        initWithLevel(2, null);
+
+        countly.ai().recordFeedback(new AiFeedback("run-1", AiRating.THUMBS_UP).setComment("half \uD83D"));
+        countly.ai().recordInteraction(new AiInteraction().setModel("gpt-4o").setTextOutput("both halves \uD83D\uDE00")
+            .setProviderMetadata(Collections.singletonMap("note", "\uD83D"))
+            .setTools(Collections.singletonList(new AiToolCall("say").setArguments(TestUtils.map("text", "\uDE00 half")))));
+        countly.ai().recordFeedback(new AiFeedback("run-2", AiRating.THUMBS_UP).setComment("after"));
+
+        List<JSONObject> events = aiEvents();
+        Assert.assertEquals(Arrays.asList(FEEDBACK, INTERACTION, TOOL_USED, PARAM, FEEDBACK), keys(events));
+        Assert.assertEquals("half \uFFFD", events.get(0).getJSONObject("segmentation").getString("comment"));
+        JSONObject interaction = events.get(1).getJSONObject("segmentation");
+        Assert.assertEquals("both halves \uD83D\uDE00", interaction.getString("text_output_preview"));
+        Assert.assertEquals("\uFFFD", interaction.getJSONObject("provider_metadata").getString("note"));
+        Assert.assertEquals("\uFFFD half", events.get(3).getJSONObject("segmentation").getString("param_value"));
+        Assert.assertEquals("after", events.get(4).getJSONObject("segmentation").getString("comment"));
+    }
+
+    /**
      * The tool calls of a run without a model call point at the run; observability level 0 records none.
      */
     @Test

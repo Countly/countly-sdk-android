@@ -2,6 +2,11 @@ package ly.count.android.sdk;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import java.net.URL;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLSocketFactory;
@@ -51,6 +56,44 @@ public class UtilsNetworkingTest {
         String b = "%26%23%28%25%5E%24%28%26%23%5E%40%24%25%24%26%21_%29%40%28_%24";
 
         Assert.assertEquals(UtilsNetworking.urlEncodeString(a), b);
+    }
+
+    /**
+     * Half of an emoji is encoded as U+FFFD, and a whole emoji as it is.
+     */
+    @Test
+    public void urlEncodeString_replacesHalfACharacter() {
+        Assert.assertEquals("a%EF%BF%BDb%F0%9F%98%80", UtilsNetworking.urlEncodeString("a\uD83Db\uD83D\uDE00"));
+    }
+
+    /**
+     * Half of an emoji in any text the app gives is sent as U+FFFD: in an event, a user property, a crash, a metric and the
+     * device ID.
+     */
+    @Test
+    public void halfACharacter_isSentAsTheReplacementCharacter() {
+        CountlyStore store = new CountlyStore(TestUtils.getContext(), new ModuleLog());
+        store.clear();
+        Countly countly = new Countly().init(new CountlyConfig(TestUtils.getApplication(), "appkey", "http://test.count.ly").setDeviceId("user\uD83D")
+            .setMetricOverride(Collections.singletonMap("_app_version", "1\uD83D")).enableManualSessionControl());
+        try {
+            countly.sessions().beginSession();
+            Map<String, Object> half = new HashMap<>();
+            half.put("text", "a\uD83D");
+            countly.events().recordEvent("half", half);
+            countly.userProfile().setProperty("text", "a\uD83D");
+            countly.userProfile().save();
+            countly.crashes().recordHandledException(new IllegalStateException("a\uD83D"));
+
+            String requests = store.getRequestQueueRaw();
+            for (String param : new String[] { "events", "user_details", "crash", "metrics", "device_id", "av" }) {
+                Matcher value = Pattern.compile("(?:^|[&:])" + param + "=([^&:]*)").matcher(requests);
+                Assert.assertTrue(param, value.find());
+                Assert.assertTrue(param + ": " + value.group(1), value.group(1).contains("%EF%BF%BD"));
+            }
+        } finally {
+            countly.halt();
+        }
     }
 
     @Test

@@ -334,4 +334,19 @@ public class UtilsTests {
         Assert.assertTrue(out.contains("tel"));
         Assert.assertFalse(out.contains("HTTPS"));
     }
+
+    /**
+     * An emoji is two chars in Java. One of them alone, as a cut in the middle leaves it, can not be written as UTF-8 and becomes
+     * U+FFFD; both together stay the emoji, and a text without a half is returned as it is.
+     */
+    @Test
+    public void wholeCharacters_replacesHalves() {
+        for (String whole : new String[] { "", "plain", "\u00e7\uff0c", "a\uD83D\uDE00b", "\uD83D\uDE00\uD83D\uDE00" }) {
+            Assert.assertSame(whole, Utils.wholeCharacters(whole));
+        }
+        Assert.assertEquals("a\uFFFD", Utils.wholeCharacters("a\uD83D"));
+        Assert.assertEquals("\uFFFDa", Utils.wholeCharacters("\uDE00a"));
+        Assert.assertEquals("\uFFFD\uFFFD", Utils.wholeCharacters("\uDE00\uD83D"));
+        Assert.assertEquals("\uFFFD\uD83D\uDE00\uFFFD", Utils.wholeCharacters("\uD83D\uD83D\uDE00\uDE00"));
+    }
 }

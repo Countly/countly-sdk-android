@@ -26,7 +26,6 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import java.io.UnsupportedEncodingException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -322,7 +321,8 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
         return ret;
     }
 
-    private void storageWriteEventQueue(@Nullable String eventQueue, boolean writeInSync) {
+    private void storageWriteEventQueue(@NonNull String events, boolean writeInSync) {
+        String eventQueue = Utils.wholeCharacters(events);
         long tsStart = 0L;
         if (pcc != null) {
             tsStart = UtilsTime.getNanoTime();
@@ -381,7 +381,7 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
                     String currentHCValue = preferences_.getString(PREFERENCE_HEALTH_CHECK_STATE, "");
                     if (!esHealthCheckCache.equals(currentHCValue)) {
                         writePerformed = true;
-                        spe.putString(PREFERENCE_HEALTH_CHECK_STATE, esHealthCheckCache);
+                        spe.putString(PREFERENCE_HEALTH_CHECK_STATE, Utils.wholeCharacters(esHealthCheckCache));
                     }
                 }
 
@@ -403,10 +403,21 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
         }
     }
 
+    /**
+     * Stores a text. Half of a character is replaced before: older Android versions can not write it, and then nothing of the
+     * file is saved.
+     *
+     * @param key the name of the preference
+     * @param text the text, null to remove the preference
+     */
+    private void storageWriteText(@NonNull String key, @Nullable String text) {
+        preferences_.edit().putString(key, text == null ? null : Utils.wholeCharacters(text)).apply();
+    }
+
     @Override
     public void setServerConfig(String config) {
         //PREFERENCE_SERVER_CONFIG
-        preferences_.edit().putString(PREFERENCE_SERVER_CONFIG, config).apply();
+        storageWriteText(PREFERENCE_SERVER_CONFIG, config);
     }
 
     @Override
@@ -416,7 +427,7 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
 
     @Override
     public void setContentTriggerGaps(@NonNull String gaps) {
-        preferences_.edit().putString(PREFERENCE_CONTENT_TRIGGER_GAPS, gaps).apply();
+        storageWriteText(PREFERENCE_CONTENT_TRIGGER_GAPS, gaps);
     }
 
     @Override
@@ -537,16 +548,9 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
             eventArray.put(e.toJSON(L));
         }
 
-        String result = eventArray.toString();
+        String result = UtilsNetworking.urlEncodeString(eventArray.toString());
 
         removeEvents(events);//todo instead of removing, should just set to empty
-
-        try {
-            result = java.net.URLEncoder.encode(result, "UTF-8");
-        } catch (UnsupportedEncodingException e) {
-            // should never happen because Android guarantees UTF-8 support
-            L.w("[CountlyStore] getEventsForRequestAndEmptyEventQueue, why is this even happening?");
-        }
 
         if (pcc != null) {
             pcc.TrackCounterTimeNs("CountlyStore_getEventsForRequestAndEmptyEventQueue", UtilsTime.getNanoTime() - tsStart);
@@ -834,7 +838,7 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
      * Set the preferences that are used for the star rating
      */
     public synchronized void setStarRatingPreferences(String prefs) {
-        preferences_.edit().putString(STAR_RATING_PREFERENCE, prefs).apply();
+        storageWriteText(STAR_RATING_PREFERENCE, prefs);
     }
 
     /**
@@ -845,7 +849,7 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
     }
 
     public synchronized void setRemoteConfigValues(String values) {
-        preferences_.edit().putString(REMOTE_CONFIG_VALUES, values).apply();
+        storageWriteText(REMOTE_CONFIG_VALUES, values);
     }
 
     public synchronized String getRemoteConfigValues() {
@@ -1065,11 +1069,7 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
     }
 
     public void setDeviceID(String id) {
-        if (id == null) {
-            preferences_.edit().remove(PREFERENCE_KEY_ID_ID).apply();
-        } else {
-            preferences_.edit().putString(PREFERENCE_KEY_ID_ID, id).apply();
-        }
+        storageWriteText(PREFERENCE_KEY_ID_ID, id);
     }
 
     public void setDeviceIDType(String type) {
@@ -1180,9 +1180,7 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
             esHealthCheckCache = counterState;
         } else {
             L.v("[CountlyStore] Writing health check state to preferences");
-            SharedPreferences.Editor editor = preferences_.edit().putString(PREFERENCE_HEALTH_CHECK_STATE, counterState);
-
-            editor.apply();
+            storageWriteText(PREFERENCE_HEALTH_CHECK_STATE, counterState);
         }
     }
 
