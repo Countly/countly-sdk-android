@@ -639,10 +639,7 @@ public class ChangeServerUrlAndAppKeyTests {
     }
 
     /** True when the instance has no request queue processor running. */
-    private static boolean countlyFinishedSending(@Nullable Countly countly) {
-        if (countly == null) {
-            return false;
-        }
+    private static boolean countlyFinishedSending(@NonNull Countly countly) {
         Future<?> future = countly.connectionQueue_.getConnectionProcessorFuture();
         return future == null || future.isDone();
     }
@@ -793,10 +790,7 @@ public class ChangeServerUrlAndAppKeyTests {
 
     /** Waits up to 30 seconds for the running request queue processor to finish. */
     private static boolean waitForProcessorToFinish(@NonNull Countly countly) throws Exception {
-        return waitUntil(() -> {
-            Future<?> future = countly.connectionQueue_.getConnectionProcessorFuture();
-            return future == null || future.isDone();
-        });
+        return waitUntil(() -> countlyFinishedSending(countly));
     }
 
     /** Starts a server that answers with the given code, and stops it after the test. */

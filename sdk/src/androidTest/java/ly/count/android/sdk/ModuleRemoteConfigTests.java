@@ -656,7 +656,7 @@ public class ModuleRemoteConfigTests {
         final JSONObject answer = new JSONObject("{\"a\":1}");
         CountlyConfig config = new CountlyConfig(TestUtils.getContext(), "appkey", "http://test.count.ly").setDeviceId("1234").setLoggingEnabled(true);
         config.enableRemoteConfigAutomaticTriggers();
-        config.RemoteConfigRegisterGlobalCallback((rResult, rError, fullValueUpdate, downloadedValues) -> callbacks[0]++);
+        config.RemoteConfigRegisterGlobalCallback(createCallback(0, callbacks));
         config.immediateRequestGenerator = new ImmediateRequestGenerator() {
             @Override public ImmediateRequestI CreateImmediateRequestMaker() {
                 return (requestData, customEndpoint, cp, requestShouldBeDelayed, networkingIsEnabled, callback, log) -> {
