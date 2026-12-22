@@ -45,6 +45,8 @@ public class ModuleViews extends ModuleBase implements ViewIdProvider {
     //background and reopened on foreground gets a fresh ID, so without this the ID the host saved stops resolving.
     final Map<String, String> restartedViewIDs = new ConcurrentHashMap<>();
 
+    long viewTrackingOffSinceSeconds = 0; // on UtilsTime.monotonicTimeSeconds(); 0 while view tracking is on
+
     SafeIDGenerator safeViewIDGenerator;
 
     String[] reservedSegmentationKeysViews = { "name", "visit", "start", "segment" };
@@ -679,6 +681,32 @@ public class ModuleViews extends ModuleBase implements ViewIdProvider {
                 updateOrientation(orient);
             }
         }
+    }
+
+    /**
+     * Keeps the time view tracking is off out of the views that run through it: once it is back on, their start moves
+     * forward by that time.
+     */
+    @Override
+    void onSdkConfigurationChanged(@NonNull CountlyConfig config) {
+        long now = UtilsTime.monotonicTimeSeconds();
+        if (!configProvider.getViewTrackingEnabled()) {
+            if (viewTrackingOffSinceSeconds == 0) {
+                viewTrackingOffSinceSeconds = now;
+            }
+            return;
+        }
+
+        if (viewTrackingOffSinceSeconds == 0) {
+            return;
+        }
+
+        for (ViewData vd : viewDataMap.values()) {
+            if (vd.viewStartTimeSeconds > 0) {
+                vd.viewStartTimeSeconds += now - viewTrackingOffSinceSeconds;
+            }
+        }
+        viewTrackingOffSinceSeconds = 0;
     }
 
     @Override

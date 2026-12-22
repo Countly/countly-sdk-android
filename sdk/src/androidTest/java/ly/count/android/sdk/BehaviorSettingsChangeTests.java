@@ -50,11 +50,11 @@ public class BehaviorSettingsChangeTests {
         String viewId = countly.views().startView("paused_by_server");
         Assert.assertEquals(1, viewEvents("paused_by_server").size());
 
-        pushResponse(new ServerConfigBuilder().defaults().viewTracking(false));
+        setViewTracking(false);
         countly.views().stopViewWithID(viewId);
         Assert.assertTrue(countly.moduleViews.viewDataMap.isEmpty());
 
-        pushResponse(new ServerConfigBuilder().defaults().viewTracking(true));
+        setViewTracking(true);
         countly.views().stopViewWithID(viewId);
 
         List<Event> events = viewEvents("paused_by_server");
@@ -67,22 +67,39 @@ public class BehaviorSettingsChangeTests {
      * time view tracking was off and the app was in the background.
      */
     @Test
-    public void viewTrackingOffInTheBackground_aLaterStopDoesNotCountTheGap() throws Exception {
+    public void viewTrackingOffInTheBackground_aLaterStopDoesNotCountTheGap() throws JSONException {
         countly = initWithResponse(TestUtils.createBaseConfig(TestUtils.getContext()).enableManualSessionControl(), new ServerConfigBuilder().defaults());
         countly.onStart(mock(Activity.class));
         String viewId = countly.views().startView("gap_view");
 
-        pushResponse(new ServerConfigBuilder().defaults().viewTracking(false));
+        setViewTracking(false);
         countly.onStop();
-        Thread.sleep(2500);
-        pushResponse(new ServerConfigBuilder().defaults().viewTracking(true));
+        letTimePass(10);
+        setViewTracking(true);
         countly.views().stopViewWithID(viewId);
 
-        List<Event> startAndEnd = viewEvents("gap_view");
-        Assert.assertEquals(2, startAndEnd.size());
-        Event end = startAndEnd.get(1);
-        Assert.assertFalse(end.segmentation.containsKey("visit"));
-        Assert.assertTrue("the end counted the gap: dur=" + end.dur, end.dur < 2);
+        assertEndedAfter(0, "gap_view");
+    }
+
+    /**
+     * A view left open while view tracking is turned off and on again counts the time before and after, not the time in
+     * between, also when another setting changes while view tracking is off.
+     */
+    @Test
+    public void viewTrackingOff_aViewLeftOpenCountsOnlyTheTimeItIsOn() throws JSONException {
+        countly = initWithResponse(TestUtils.createBaseConfig(), new ServerConfigBuilder().defaults());
+        String viewId = countly.views().startView("left_open");
+        letTimePass(4);
+
+        setViewTracking(false);
+        letTimePass(5);
+        pushResponse(new ServerConfigBuilder().defaults().viewTracking(false).requestQueueSize(1500));
+        letTimePass(5);
+        setViewTracking(true);
+        letTimePass(5);
+        countly.views().stopViewWithID(viewId);
+
+        assertEndedAfter(9, "left_open");
     }
 
     /**
@@ -147,6 +164,33 @@ public class BehaviorSettingsChangeTests {
     private void pushResponse(@NonNull ServerConfigBuilder builder) throws JSONException {
         response[0] = builder.build();
         countly.moduleConfiguration.fetchConfigFromServer(countly.config_);
+    }
+
+    /** Answers the next behavior settings fetch with view tracking turned on or off, and fetches. */
+    private void setViewTracking(boolean enabled) throws JSONException {
+        pushResponse(new ServerConfigBuilder().defaults().viewTracking(enabled));
+    }
+
+    /** Moves the start of the running views, and of the time view tracking is off, back as if the seconds had passed. */
+    private void letTimePass(long seconds) {
+        ModuleViews views = countly.moduleViews;
+        for (ModuleViews.ViewData view : views.viewDataMap.values()) {
+            if (view.viewStartTimeSeconds > 0) {
+                view.viewStartTimeSeconds -= seconds;
+            }
+        }
+        if (views.viewTrackingOffSinceSeconds > 0) {
+            views.viewTrackingOffSinceSeconds -= seconds;
+        }
+    }
+
+    /** Checks that the view with the given name has a start event and one end event, of about the given duration. */
+    private static void assertEndedAfter(double seconds, @NonNull String viewName) {
+        List<Event> startAndEnd = viewEvents(viewName);
+        Assert.assertEquals(2, startAndEnd.size());
+        Event end = startAndEnd.get(1);
+        Assert.assertFalse(end.segmentation.containsKey("visit"));
+        Assert.assertEquals(seconds, end.dur, 2);
     }
 
     /** The events of the view with the given name that the event queue holds, in the order recorded. */
