@@ -407,11 +407,72 @@ public class UtilsAiTests {
     }
 
     /**
-     * The price table has the 47 models of the other Countly SDKs.
+     * The first gpt-4o costs twice as much as the ones after it, and its cached input has no discount.
      */
     @Test
-    public void thePriceTable_hasTheModelsOfTheOtherSdks() {
-        Assert.assertEquals(47, UtilsAiCost.PRICES.size());
+    public void theFirstGpt4o_hasItsOwnPrice() {
+        AiUsage usage = new AiUsage().setInput(1_000_000).setOutput(1_000_000).setCacheRead(400_000);
+        for (String model : new String[] { "gpt-4o-2024-05-13", "azure/gpt-4o-2024-05-13" }) {
+            UtilsAiCost.CostResult cost = UtilsAiCost.calculateCost(model, UtilsAi.splitUsage(usage), new HashMap<>());
+            assertCosts(map("cost_input", 3.0, "cost_cache_read", 2.0, "cost_output", 15.0, "cost_total", 20.0), cost.fields());
+        }
+    }
+
+    /**
+     * The current models have the prices of the shared list, a rate the vendor does not have is left out.
+     */
+    @Test
+    public void aCurrentModel_hasItsListedPrice() {
+        Object[][] cases = {
+            { "gpt-6.2-sol", 2.0, 10.0, 0.1, 2.5, null },
+            { "gpt-5.6", 5.0, 30.0, 0.5, 6.25, null },
+            { "o1-pro", 150.0, 600.0, null, null, null },
+            { "gpt-4-0613", 30.0, 60.0, null, null, null },
+            { "gpt-4-0125-preview", 10.0, 30.0, null, null, null },
+            { "claude-opus-5-6", 4.0, 20.0, 0.2, 5.0, null },
+            { "claude-opus-5-6-20261201", 4.0, 20.0, 0.2, 5.0, null },
+            { "us.anthropic.claude-haiku-5-5-v1:0", 0.1, 0.5, 0.01, 0.125, null },
+            { "gemini-4-carbon", 4.0, 20.0, 0.2, null, 20.0 },
+            { "gemini/gemini-3.8-flash", 0.75, 3.75, 0.075, null, 3.75 },
+            { "command-r-plus-08-2024", 2.5, 10.0, null, null, null }
+        };
+        for (Object[] c : cases) {
+            UtilsAiCost.Price price = UtilsAiCost.findPrice((String) c[0], new HashMap<>());
+            Assert.assertNotNull((String) c[0], price);
+            Object[] rates = { price.input, price.output, price.cacheRead, price.cacheWrite, price.reasoning };
+            Assert.assertArrayEquals((String) c[0], Arrays.copyOfRange(c, 1, c.length), rates);
+        }
+    }
+
+    /**
+     * A model that is not listed yet has no price, not the one of the model before it.
+     */
+    @Test
+    public void aModelThatIsNotListedYet_isNotPricedAsTheOneBeforeIt() {
+        String[] models = { "claude-opus-5-7", "claude-fable-5-3", "gpt-5.7", "gpt-6-sol-2", "gpt-4-32k", "jp.anthropic.claude-opus-5-6-v1:0" };
+        for (String model : models) {
+            Assert.assertNull(model, UtilsAiCost.findPrice(model, new HashMap<>()));
+        }
+    }
+
+    /**
+     * Cached input costs the input rate where the vendor gives no discount.
+     */
+    @Test
+    public void cachedInput_costsTheInputRate_whereTheVendorGivesNoDiscount() {
+        AiUsage usage = new AiUsage().setInput(1_000_000).setOutput(0).setCacheRead(1_000_000);
+        for (String model : new String[] { "gpt-5.4-pro", "gpt-5.5-pro" }) {
+            UtilsAiCost.CostResult cost = UtilsAiCost.calculateCost(model, UtilsAi.splitUsage(usage), new HashMap<>());
+            assertCosts(map("cost_input", 0.0, "cost_cache_read", 30.0, "cost_output", 0.0, "cost_total", 30.0), cost.fields());
+        }
+    }
+
+    /**
+     * The price table has the models and rates of the shared price list.
+     */
+    @Test
+    public void thePriceTable_hasTheModelsOfThePriceList() {
+        Assert.assertEquals(134, UtilsAiCost.PRICES.size());
         UtilsAiCost.Price flash = UtilsAiCost.findPrice("gemini-2.5-flash", new HashMap<>());
         Assert.assertEquals(0.3, flash.input, 0);
         Assert.assertEquals(2.5, flash.output, 0);
