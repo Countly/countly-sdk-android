@@ -2,9 +2,6 @@ package ly.count.android.sdk;
 
 import android.app.Activity;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.List;
 import java.util.Map;
 import org.json.JSONException;
 import org.junit.After;
@@ -277,22 +274,25 @@ public class ModuleSessionsTests {
      * @param turnedOff the settings the server answers with while the first session runs
      */
     private void validateSessionsAroundASettingTurnedOff(ServerConfigBuilder turnedOff) throws JSONException {
-        Countly countly = initWithSettings(TestUtils.createBaseConfig());
+        Countly countly = ModuleConfigurationTests.initWithEmptySettings(TestUtils.createBaseConfig());
         Activity activity = mock(Activity.class);
         countly.dispatchActivityStarted(activity);
-        answerSettings(countly, turnedOff);
+        ModuleConfigurationTests.answerSettings(countly, turnedOff);
         countly.dispatchActivityStopped(activity);
         Assert.assertFalse(countly.moduleSessions.sessionIsRunning());
 
         countly.dispatchActivityStarted(activity);
         countly.dispatchActivityStopped(activity);
-        Assert.assertEquals(Arrays.asList("begin", "end"), sessionRequests());
+        TestUtils.assertRQSize(2);
+        validateSessionBeginRequest(0, TestUtils.commonDeviceId);
+        validateSessionEndRequest(1, null, TestUtils.commonDeviceId);
 
-        answerSettings(countly, new ServerConfigBuilder());
+        ModuleConfigurationTests.answerSettings(countly, new ServerConfigBuilder());
         countly.dispatchActivityStarted(activity);
         countly.dispatchActivityStopped(activity);
-        Assert.assertEquals(Arrays.asList("begin", "end", "begin", "end"), sessionRequests());
-        countly.halt();
+        TestUtils.assertRQSize(4);
+        validateSessionBeginRequest(2, TestUtils.commonDeviceId);
+        validateSessionEndRequest(3, null, TestUtils.commonDeviceId);
     }
 
     /**
@@ -301,19 +301,20 @@ public class ModuleSessionsTests {
      */
     @Test
     public void serverTurnsSessionTrackingOffWhileAManualSessionRuns() throws JSONException {
-        Countly countly = initWithSettings(TestUtils.createBaseConfig().enableManualSessionControl());
+        Countly countly = ModuleConfigurationTests.initWithEmptySettings(TestUtils.createBaseConfig().enableManualSessionControl());
         Activity activity = mock(Activity.class);
         countly.dispatchActivityStarted(activity);
         countly.sessions().beginSession();
-        answerSettings(countly, new ServerConfigBuilder().sessionTracking(false));
+        ModuleConfigurationTests.answerSettings(countly, new ServerConfigBuilder().sessionTracking(false));
         countly.dispatchActivityStopped(activity);
         Assert.assertTrue(countly.moduleSessions.sessionIsRunning());
 
         countly.sessions().endSession();
         countly.sessions().beginSession();
         Assert.assertFalse(countly.moduleSessions.sessionIsRunning());
-        Assert.assertEquals(Arrays.asList("begin", "end"), sessionRequests());
-        countly.halt();
+        TestUtils.assertRQSize(2);
+        validateSessionBeginRequest(0, TestUtils.commonDeviceId);
+        validateSessionEndRequest(1, null, TestUtils.commonDeviceId);
     }
 
     /**
@@ -322,52 +323,15 @@ public class ModuleSessionsTests {
      */
     @Test
     public void deviceIdChangeEndsTheSessionBegunBeforeAutomaticTrackingWasTurnedOff() throws JSONException {
-        Countly countly = initWithSettings(TestUtils.createBaseConfig("alice"));
+        Countly countly = ModuleConfigurationTests.initWithEmptySettings(TestUtils.createBaseConfig("alice"));
         countly.dispatchActivityStarted(mock(Activity.class));
-        answerSettings(countly, new ServerConfigBuilder().automaticSessionTracking(false));
+        ModuleConfigurationTests.answerSettings(countly, new ServerConfigBuilder().automaticSessionTracking(false));
 
         countly.deviceId().changeWithoutMerge("bob");
 
         Assert.assertFalse(countly.moduleSessions.sessionIsRunning());
-        Assert.assertEquals(Arrays.asList("begin", "end"), sessionRequests());
-        for (Map<String, String> request : TestUtils.getCurrentRQ()) {
-            if (request.containsKey("end_session")) {
-                Assert.assertEquals("alice", request.get("device_id"));
-            }
-        }
-        countly.halt();
-    }
-
-    /**
-     * Starts an instance whose first behavior settings answer is empty
-     */
-    private static Countly initWithSettings(CountlyConfig config) throws JSONException {
-        config.disableHealthCheck().immediateRequestGenerator = ModuleConfigurationTests.createIRGForSpecificResponse(new ServerConfigBuilder().build());
-        return new Countly().init(config);
-    }
-
-    /**
-     * Lets the SDK fetch the behavior settings again and get the given ones
-     */
-    private static void answerSettings(Countly countly, ServerConfigBuilder settings) throws JSONException {
-        countly.moduleConfiguration.immediateRequestGenerator = ModuleConfigurationTests.createIRGForSpecificResponse(settings.build());
-        countly.moduleConfiguration.fetchConfigFromServer(countly.config_);
-    }
-
-    /**
-     * Lists the queued session requests in their order, "begin", "update" or "end"
-     */
-    private static List<String> sessionRequests() {
-        List<String> requests = new ArrayList<>();
-        for (Map<String, String> request : TestUtils.getCurrentRQ()) {
-            if (request.containsKey("begin_session")) {
-                requests.add("begin");
-            } else if (request.containsKey("end_session")) {
-                requests.add("end");
-            } else if (request.containsKey("session_duration")) {
-                requests.add("update");
-            }
-        }
-        return requests;
+        TestUtils.assertRQSize(2);
+        validateSessionBeginRequest(0, "alice");
+        validateSessionEndRequest(1, null, "alice");
     }
 }

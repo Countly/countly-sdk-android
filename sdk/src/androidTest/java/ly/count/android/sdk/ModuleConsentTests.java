@@ -5,7 +5,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4;
 import java.util.Map;
 import org.json.JSONArray;
 import org.json.JSONException;
-import org.json.JSONObject;
 import org.junit.After;
 import org.junit.Assert;
 import org.junit.Before;
@@ -282,45 +281,41 @@ public class ModuleConsentTests {
     @Test
     public void serverChangesTheConsentRequirementWhileRunning() throws JSONException {
         TestUtils.getCountlyStore().clear();
-        CountlyConfig config = TestUtils.createBaseConfig().setEventQueueSizeToSend(100).disableHealthCheck().setTrackOrientationChanges(false);
-        config.immediateRequestGenerator = ModuleConfigurationTests.createIRGForSpecificResponse(new ServerConfigBuilder().build());
+        CountlyConfig config = TestUtils.createBaseConfig();
         TestLifecycleObserver lifecycle = new TestLifecycleObserver();
         config.lifecycleObserver = lifecycle;
-        Countly countly = new Countly().init(config);
+        Countly countly = ModuleConfigurationTests.initWithEmptySettings(config);
         lifecycle.bringToForeground();
         countly.dispatchActivityStarted(mock(Activity.class));
         countly.views().startView("Checkout");
         Assert.assertTrue(countly.moduleSessions.sessionIsRunning());
-        Assert.assertEquals(1, TestUtils.getCurrentRQ().length);
+        TestUtils.assertRQSize(1);
 
-        answerSettings(countly, new ServerConfigBuilder().consentRequired(true).build());
+        ModuleConfigurationTests.answerSettings(countly, new ServerConfigBuilder().consentRequired(true));
 
         Assert.assertFalse(countly.moduleSessions.sessionIsRunning());
         Assert.assertFalse(countly.consent().getConsent(Countly.CountlyFeatureNames.sessions));
-        Map<String, String>[] requests = TestUtils.getCurrentRQ();
-        Assert.assertEquals(5, requests.length);
-        Assert.assertEquals("1", requests[0].get("begin_session"));
-        JSONArray viewEvents = new JSONArray(requests[1].get("events"));
+        TestUtils.assertRQSize(5);
+        ModuleSessionsTests.validateSessionBeginRequest(0, TestUtils.commonDeviceId);
+        JSONArray viewEvents = new JSONArray(TestUtils.getCurrentRQ()[1].get("events"));
         Assert.assertEquals(2, viewEvents.length());
         Assert.assertEquals("1", viewEvents.getJSONObject(0).getJSONObject("segmentation").getString("visit"));
         Assert.assertFalse(viewEvents.getJSONObject(1).getJSONObject("segmentation").has("visit"));
-        Assert.assertEquals("1", requests[2].get("end_session"));
-        Assert.assertEquals("", requests[3].get("location"));
+        ModuleSessionsTests.validateSessionEndRequest(2, null, TestUtils.commonDeviceId);
+        TestUtils.validateRequest(TestUtils.commonDeviceId, TestUtils.map("location", ""), 3);
         validateConsentRequest(TestUtils.commonDeviceId, 4, new boolean[usedFeatureNames.length]);
 
         countly.events().recordEvent("not recorded");
         countly.dispatchActivityStopped(mock(Activity.class));
         countly.dispatchActivityStarted(mock(Activity.class));
-        Assert.assertEquals(5, TestUtils.getCurrentRQ().length);
-        Assert.assertEquals(0, TestUtils.getCountlyStore().getEventQueueSize());
+        TestUtils.assertQueueSizes(5, 0, TestUtils.getCountlyStore());
 
-        answerSettings(countly, new ServerConfigBuilder().build());
+        ModuleConfigurationTests.answerSettings(countly, new ServerConfigBuilder());
 
         Assert.assertTrue(countly.moduleSessions.sessionIsRunning());
         Assert.assertTrue(countly.consent().getConsent(Countly.CountlyFeatureNames.sessions));
-        Assert.assertEquals(6, TestUtils.getCurrentRQ().length);
-        Assert.assertEquals("1", TestUtils.getCurrentRQ()[5].get("begin_session"));
-        countly.halt();
+        TestUtils.assertRQSize(6);
+        ModuleSessionsTests.validateSessionBeginRequest(5, TestUtils.commonDeviceId);
     }
 
     /**
@@ -331,34 +326,19 @@ public class ModuleConsentTests {
     @Test
     public void serverChangesTheConsentRequirementTheAppSet() throws JSONException {
         TestUtils.getCountlyStore().clear();
-        CountlyConfig config = TestUtils.createBaseConfig().setRequiresConsent(true).setConsentEnabled(new String[] { Countly.CountlyFeatureNames.sessions, Countly.CountlyFeatureNames.location })
-            .disableHealthCheck().setTrackOrientationChanges(false);
-        config.immediateRequestGenerator = ModuleConfigurationTests.createIRGForSpecificResponse(new ServerConfigBuilder().build());
-        Countly countly = new Countly().init(config);
+        Countly countly = ModuleConfigurationTests.initWithEmptySettings(TestUtils.createConsentCountlyConfig(true, new String[] { Countly.CountlyFeatureNames.sessions, Countly.CountlyFeatureNames.location }, null));
         countly.dispatchActivityStarted(mock(Activity.class));
         Assert.assertTrue(countly.moduleSessions.sessionIsRunning());
         int requestsBefore = TestUtils.getCurrentRQ().length;
 
-        answerSettings(countly, new ServerConfigBuilder().consentRequired(false).build());
+        ModuleConfigurationTests.answerSettings(countly, new ServerConfigBuilder().consentRequired(false));
         Assert.assertTrue(countly.consent().getConsent(Countly.CountlyFeatureNames.events));
-        Assert.assertEquals(requestsBefore, TestUtils.getCurrentRQ().length);
+        TestUtils.assertRQSize(requestsBefore);
 
-        answerSettings(countly, new ServerConfigBuilder().build());
+        ModuleConfigurationTests.answerSettings(countly, new ServerConfigBuilder());
         Assert.assertFalse(countly.consent().getConsent(Countly.CountlyFeatureNames.events));
         Assert.assertTrue(countly.moduleSessions.sessionIsRunning());
-        Assert.assertEquals(requestsBefore + 1, TestUtils.getCurrentRQ().length);
-        JSONObject consent = new JSONObject(TestUtils.getCurrentRQ()[requestsBefore].get("consent"));
-        Assert.assertTrue(consent.getBoolean(Countly.CountlyFeatureNames.sessions));
-        Assert.assertTrue(consent.getBoolean(Countly.CountlyFeatureNames.location));
-        Assert.assertFalse(consent.getBoolean(Countly.CountlyFeatureNames.events));
-        countly.halt();
-    }
-
-    /**
-     * Lets the SDK fetch the behavior settings again and get the given answer
-     */
-    private static void answerSettings(Countly countly, String answer) {
-        countly.moduleConfiguration.immediateRequestGenerator = ModuleConfigurationTests.createIRGForSpecificResponse(answer);
-        countly.moduleConfiguration.fetchConfigFromServer(countly.config_);
+        TestUtils.assertRQSize(requestsBefore + 1);
+        validateConsentRequest(TestUtils.commonDeviceId, requestsBefore, new boolean[] { true, false, false, false, false, false, false, false, false, true, false, false, false, false, false, false });
     }
 }
