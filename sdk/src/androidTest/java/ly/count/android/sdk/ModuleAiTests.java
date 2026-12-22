@@ -1009,6 +1009,22 @@ public class ModuleAiTests {
     }
 
     /**
+     * A count and a rate can each be a number while the cost is none. The event is recorded with the counts and without a price.
+     */
+    @Test
+    public void aCostThatNoNumberCanHold_isLeftOut() throws JSONException {
+        initWithLevel(0, config -> config.ai.setModelPrice("huge", new AiModelPrice().setInputPerMillion(1.7e308).setOutputPerMillion(1.0)));
+
+        countly.ai().recordInteraction(new AiInteraction().setModel("huge").setUsage(new AiUsage().setInput(2_000_000_000).setOutput(2_000_000_000)));
+
+        JSONObject row = byKey(aiEvents(), INTERACTION).get(0);
+        Assert.assertEquals(2_000_000_000, row.getLong("usage_input"));
+        Assert.assertEquals(4_000_000_000L, row.getLong("usage_total"));
+        Assert.assertEquals("unpriced_model", row.getString("cost_priced"));
+        Assert.assertEquals(0, only(row, "cost_").length() - 1);
+    }
+
+    /**
      * The tool calls of a run without a model call point at the run; observability level 0 records none.
      */
     @Test

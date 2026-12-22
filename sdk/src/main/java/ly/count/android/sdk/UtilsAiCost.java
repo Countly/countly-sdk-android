@@ -272,7 +272,7 @@ final class UtilsAiCost {
 
     /**
      * Prices a call from its split token counts: every token is billed in exactly one cost part. Without an input count there
-     * is no cost; without an output count only the input is priced.
+     * is no cost; without an output count only the input is priced. A cost that no number can hold counts as no price.
      *
      * @param model model name, as the app gave it, or null
      * @param usage split token counts
@@ -308,6 +308,11 @@ final class UtilsAiCost {
             }
         }
         parts.put("cost_total", total);
+        for (Double part : parts.values()) {
+            if (part.isNaN() || part.isInfinite()) {
+                return new CostResult("unpriced_model", new HashMap<String, Double>());
+            }
+        }
         long modality = usage.part("input_audio") + usage.part("input_image") + usage.part("output_audio") + usage.part("output_image");
         return new CostResult(modality > 0 ? "priced_modality_approx" : "priced", parts);
     }
