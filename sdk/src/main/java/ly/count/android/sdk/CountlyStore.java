@@ -388,13 +388,7 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
                 }
 
                 //in the same commit as the request queue: the sent markers must never outlive the requests they stand for
-                if (esAttributionStateCache != null) {
-                    String currentASValue = preferences_.getString(PREFERENCE_ATTRIBUTION_STATE, "");
-                    if (!esAttributionStateCache.equals(currentASValue)) {
-                        writePerformed = true;
-                        spe.putString(PREFERENCE_ATTRIBUTION_STATE, esAttributionStateCache);
-                    }
-                }
+                writePerformed |= putCachedAttributionState(spe);
 
                 if (writePerformed) {
                     //commit the changes if needed
@@ -1252,6 +1246,20 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
             return esAttributionStateCache;
         }
         return preferences_.getString(PREFERENCE_ATTRIBUTION_STATE, "");
+    }
+
+    /**
+     * Adds the cached attribution state to a write when it differs from the stored one
+     *
+     * @param editor the editor of the write
+     * @return true when it was added
+     */
+    private boolean putCachedAttributionState(@NonNull SharedPreferences.Editor editor) {
+        if (esAttributionStateCache == null || esAttributionStateCache.equals(preferences_.getString(PREFERENCE_ATTRIBUTION_STATE, ""))) {
+            return false;
+        }
+        editor.putString(PREFERENCE_ATTRIBUTION_STATE, esAttributionStateCache);
+        return true;
     }
 
     /**
