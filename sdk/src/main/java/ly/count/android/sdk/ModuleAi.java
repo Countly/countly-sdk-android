@@ -30,7 +30,8 @@ import org.json.JSONObject;
 /**
  * AI observability: records model calls, tool calls and ratings of answers as the four AI events the server's AI analytics
  * reads. The events are internal events under the "events" consent; developer strings follow the internal value limit,
- * while previews and tool argument values have caps of their own.
+ * while previews and tool argument values have caps of their own. Run and prompt IDs are never cut: the server joins the
+ * events of a run by them.
  */
 public class ModuleAi extends ModuleBase {
     static final String EVENT_KEY_PREFIX = "[CLY]_llm_";
@@ -148,7 +149,7 @@ public class ModuleAi extends ModuleBase {
         if (!mayRecord(method)) {
             return null;
         }
-        String runId = text(interaction.getRunId(), method);
+        String runId = rawText(interaction.getRunId());
         if (runId == null) {
             runId = providedRunId(method);
         }
@@ -177,7 +178,7 @@ public class ModuleAi extends ModuleBase {
             warn(method, "the run is missing, the call is ignored", "w700");
             return;
         }
-        String runId = text(run.getRunId(), method);
+        String runId = rawText(run.getRunId());
         List<AiToolCall> tools = validTools(run.getTools(), method);
         if (runId == null || tools.isEmpty()) {
             warn(method, "a run ID and at least one tool are required, the call is ignored", "w700");
@@ -205,7 +206,7 @@ public class ModuleAi extends ModuleBase {
             warn(method, "the feedback is missing, the call is ignored", "w700");
             return;
         }
-        String promptId = text(feedback.getPromptId(), method);
+        String promptId = rawText(feedback.getPromptId());
         String rating = text(feedback.getRating(), method);
         if (promptId == null || rating == null) {
             warn(method, "a prompt ID and a rating are required, the call is ignored", "w700");
@@ -214,7 +215,7 @@ public class ModuleAi extends ModuleBase {
         if (!mayRecord(method)) {
             return;
         }
-        String runId = text(feedback.getRunId(), method);
+        String runId = rawText(feedback.getRunId());
         if (runId == null) {
             runId = promptId;
         }
@@ -298,7 +299,7 @@ public class ModuleAi extends ModuleBase {
         fields.put("prompt_id", fields.get("event_id"));
         fields.put("parent_event_key", INTERACTION);
         fields.put("generation_index", index(it.getGenerationIndex(), method));
-        put(fields, "parent_prompt_id", text(it.getParentRunId(), method));
+        put(fields, "parent_prompt_id", rawText(it.getParentRunId()));
         String model = rawText(it.getModel());
         if (model == null && timer != null) {
             model = rawText(timer.model);
@@ -507,7 +508,7 @@ public class ModuleAi extends ModuleBase {
             return null;
         }
         try {
-            return text(runIdProvider.getRunId(), method);
+            return rawText(runIdProvider.getRunId());
         } catch (Exception e) {
             L.w(TAG + method + ", the run ID provider threw, a new run ID is used, [" + e + "]");
             return null;

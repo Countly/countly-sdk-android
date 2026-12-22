@@ -517,6 +517,51 @@ public class ModuleAiTests {
     }
 
     /**
+     * The IDs that join the events of a run are never cut by the value size limit: the server joins ratings and tool calls to
+     * their model call by them.
+     */
+    @Test
+    public void theIdsThatJoinEvents_areNeverCut() throws JSONException {
+        initWithLevel(2, config -> config.sdkInternalLimits.setMaxValueSize(20));
+        String runId = UUID.randomUUID().toString();
+        String parentId = UUID.randomUUID().toString();
+        List<AiToolCall> tools = Collections.singletonList(new AiToolCall("search").setArguments(TestUtils.map("q", "x")));
+
+        AiPromptInfo info = countly.ai().recordInteraction(interaction().setRunId(runId).setParentRunId(parentId).setTools(tools));
+        countly.ai().recordToolCalls(new AiToolRun(runId, tools));
+        countly.ai().recordFeedback(new AiFeedback(runId, AiRating.THUMBS_UP));
+        countly.ai().recordFeedback(new AiFeedback(info.getEventId(), AiRating.THUMBS_DOWN).setRunId(runId));
+
+        List<JSONObject> events = allEvents();
+        Assert.assertEquals(runId, info.getRunId());
+        Assert.assertEquals(Arrays.asList(INTERACTION, TOOL_USED, PARAM, TOOL_USED, PARAM, FEEDBACK, FEEDBACK), keys(events));
+        List<String> promptIds = new ArrayList<>();
+        for (JSONObject event : events) {
+            Assert.assertEquals(event.getString("key"), runId, event.getJSONObject("segmentation").getString("run_id"));
+            promptIds.add(event.getJSONObject("segmentation").getString("prompt_id"));
+        }
+        Assert.assertEquals(Arrays.asList(info.getEventId(), info.getEventId(), info.getEventId(), runId, runId, runId, info.getEventId()), promptIds);
+        Assert.assertEquals(parentId, byKey(events, INTERACTION).get(0).getString("parent_prompt_id"));
+    }
+
+    /**
+     * An ID from the run ID provider is not cut either.
+     */
+    @Test
+    public void anIdOfTheRunIdProvider_isNeverCut() throws JSONException {
+        String runId = UUID.randomUUID().toString();
+        initWithLevel(1, config -> {
+            config.ai.setRunIdProvider(() -> runId);
+            config.sdkInternalLimits.setMaxValueSize(20);
+        });
+
+        AiPromptInfo info = countly.ai().recordInteraction(interaction());
+
+        Assert.assertEquals(runId, info.getRunId());
+        Assert.assertEquals(runId, byKey(aiEvents(), INTERACTION).get(0).getString("run_id"));
+    }
+
+    /**
      * Every event of one call gets the same time, and a valid end time of the app wins over the time of recording.
      */
     @Test
