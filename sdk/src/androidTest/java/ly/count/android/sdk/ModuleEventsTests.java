@@ -392,6 +392,26 @@ public class ModuleEventsTests {
     }
 
     /**
+     * "startEvent" starts nothing without the "events" consent
+     * - giving the consent before "endEvent" records no event for the time without it
+     * - the same key can be started and recorded once the consent is given
+     */
+    @Test
+    public void timedEvents_notStartedWithoutTheEventsConsent() {
+        Countly countly = new Countly().init(TestUtils.createConsentCountlyConfig(true, new String[] { Countly.CountlyFeatureNames.views }, null));
+        Assert.assertFalse(countly.events().startEvent(eventKey));
+        Assert.assertEquals(0, countly.moduleEvents.timedEvents.size());
+
+        countly.consent().giveConsent(new String[] { Countly.CountlyFeatureNames.events });
+        Assert.assertFalse(countly.events().endEvent(eventKey));
+        Assert.assertEquals(0, countly.countlyStore.getEventQueueSize());
+
+        Assert.assertTrue(countly.events().startEvent(eventKey));
+        Assert.assertTrue(countly.events().endEvent(eventKey));
+        Assert.assertEquals(1, countly.countlyStore.getEventQueueSize());
+    }
+
+    /**
      * A device ID change without merge drops the running timed events of the previous user, also while no consent is
      * required. A change with merge keeps them, as the user stays the same.
      */

@@ -374,6 +374,10 @@ public class ModuleEvents extends ModuleBase implements EventProvider {
             healthTracker.recordLogCode("w700", "events");
             return false;
         }
+        if (!consentProvider.getConsent(Countly.CountlyFeatureNames.events)) {
+            L.d("[ModuleEvents] startEventInternal, no consent given for events, the timed event will not be started. Key:[" + key + "]");
+            return false;
+        }
         if (timedEvents.containsKey(key)) {
             L.w("[ModuleEvents] startEventInternal, a timed event with this key is already running, the call is ignored. Key:[" + key + "]");
             healthTracker.recordLogCode("w722", "events");
@@ -396,13 +400,14 @@ public class ModuleEvents extends ModuleBase implements EventProvider {
             return false;
         }
 
+        if (!consentProvider.getConsent(Countly.CountlyFeatureNames.events)) {
+            L.d("[ModuleEvents] endEventInternal, no consent given for events, the call is ignored. Key:[" + key + "]");
+            return false;
+        }
+
         Event event = timedEvents.remove(key);
 
         if (event != null) {
-            if (!consentProvider.getConsent(Countly.CountlyFeatureNames.events)) {
-                return true;
-            }
-
             if (count < 1) {
                 L.w("[ModuleEvents] endEventInternal, event count should be greater than zero, key [" + key + "], dur:[" + count + "]. Count will be reset to '1'.");
                 healthTracker.recordLogCode("w750", "events");
@@ -426,6 +431,11 @@ public class ModuleEvents extends ModuleBase implements EventProvider {
         if (key == null || key.length() == 0) {
             L.w("[ModuleEvents] Can't cancel event with a null or empty key");
             healthTracker.recordLogCode("w700", "events");
+            return false;
+        }
+
+        if (!consentProvider.getConsent(Countly.CountlyFeatureNames.events)) {
+            L.d("[ModuleEvents] cancelEventInternal, no consent given for events, the call is ignored. Key:[" + key + "]");
             return false;
         }
 
