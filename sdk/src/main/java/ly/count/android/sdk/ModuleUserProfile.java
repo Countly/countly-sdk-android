@@ -58,7 +58,7 @@ public class ModuleUserProfile extends ModuleBase {
             isSynced = true;
             final JSONObject json = toJSON();
             if (json != null) {
-                String result = "&user_details=" + UtilsNetworking.urlEncodeString(json.toString());
+                String result = "&user_details=" + UtilsNetworking.urlEncodeString(Utils.jsonText(json, L));
                 if (picturePath != null) {
                     result += "&" + PICTURE_PATH_KEY + "=" + UtilsNetworking.urlEncodeString(picturePath);
                 }

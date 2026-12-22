@@ -972,7 +972,7 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
 
         final List<String> strings = new ArrayList<>(collection.size());
         for (Event e : collection) {
-            strings.add(e.toJSON(L).toString());
+            strings.add(Utils.jsonText(e.toJSON(L), L));
         }
         String ret = Utils.joinCountlyStore(strings, delimiter);
 

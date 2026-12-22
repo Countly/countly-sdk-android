@@ -17,6 +17,7 @@
 * Mitigated an issue where content and feedback widgets kept their size when the screen changed size without turning, as when a foldable folds or unfolds. They were cut off or covered only part of the screen.
 * Mitigated an issue where a content zone interval of 15 seconds, set with "setZoneTimerInterval" or in SDK behavior settings, was ignored. 15 seconds is the smallest valid interval.
 * Mitigated an issue where half of an emoji in a text, for example after the app or the value size limit cut it, kept the SDK from saving its data on older Android versions, so queued events and a changed device ID were lost when the app stopped.
+* Mitigated an issue where "NaN" or infinity inside a nested value, such as a map in a list, crashed the app when it was in a user property or in the segmentation of a crash.
 * Mitigated an issue where presenting a feedback widget could crash the app when its preflight request could not be prepared.
 
 ## 26.8.1
