@@ -32,6 +32,7 @@ import static org.mockito.Mockito.when;
 public class ModuleAttributionSignalsTests {
     static final String RAW_REFERRER = "utm_source=google&utm_medium=cpc&utm_campaign=spring&cly_clk=c1a2b3&dl=%2Fproduct%2F42";
     static final String APP_ID = "5f2a0c3b9d1e4a6b7c8d9e0f";
+    static final String SMART_LINK = "https://links.example.com/at/" + APP_ID + "/spring24";
 
     CountlyStore countlyStore;
     List<String> callbacks;
@@ -274,7 +275,7 @@ public class ModuleAttributionSignalsTests {
         Countly countly = new Countly().init(config(null, reader));
         callbacks.clear();
 
-        String url = "https://links.example.com/at/" + APP_ID + "/spring24/product/42?utm_source=newsletter";
+        String url = SMART_LINK + "/product/42?utm_source=newsletter";
         countly.attribution().recordDeepLink(Uri.parse(url));
 
         List<JSONObject> signals = queuedSignals();
@@ -297,7 +298,7 @@ public class ModuleAttributionSignalsTests {
         Countly countly = new Countly().init(config(rqp, reader));
         callbacks.clear();
 
-        String url = "https://links.example.com/at/spring24/ignored?dl=%2Fpromo%2Fspring&utm_source=ig";
+        String url = SMART_LINK + "/ignored?dl=%2Fpromo%2Fspring&utm_source=ig";
         countly.attribution().recordDeepLink(Uri.parse(url));
 
         verify(rqp, times(1)).sendAttributionSignal("deeplink", url);
@@ -314,7 +315,7 @@ public class ModuleAttributionSignalsTests {
         reader.referrer = "";
         Countly countly = new Countly().init(config(null, reader));
 
-        String url = "https://links.example.com/at/" + APP_ID + "/spring24/product/7?cly_clk=k1&utm_campaign=spring";
+        String url = SMART_LINK + "/product/7?cly_clk=k1&utm_campaign=spring";
         countly.dispatchActivityResumed(activityWith(new Intent(Intent.ACTION_VIEW, Uri.parse(url))));
 
         List<JSONObject> signals = queuedSignals();
@@ -349,7 +350,7 @@ public class ModuleAttributionSignalsTests {
     public void deepLink_launchIntentCapturedOnce() {
         RequestQueueProvider rqp = acceptingQueue();
         FakeReader reader = new FakeReader();
-        String url = "https://links.example.com/at/spring24/checkout?cly_clk=zz9";
+        String url = SMART_LINK + "/checkout?cly_clk=zz9";
         Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
 
         CountlyConfig cc = config(rqp, reader);
@@ -402,10 +403,8 @@ public class ModuleAttributionSignalsTests {
     @Test
     public void deepLink_paths() {
         Assert.assertEquals("/product/42", ModuleAttribution.deepLinkPath(Uri.parse("https://h/at/" + APP_ID + "/code1/product/42")));
-        Assert.assertEquals("/product/42", ModuleAttribution.deepLinkPath(Uri.parse("https://h/at/code1/product/42")));
         Assert.assertNull(ModuleAttribution.deepLinkPath(Uri.parse("https://h/at/" + APP_ID + "/code1")));
-        Assert.assertNull(ModuleAttribution.deepLinkPath(Uri.parse("https://h/at/code1")));
-        Assert.assertEquals("/promo", ModuleAttribution.deepLinkPath(Uri.parse("https://h/at/code1/product?dl=%2Fpromo")));
+        Assert.assertEquals("/promo", ModuleAttribution.deepLinkPath(Uri.parse("https://h/at/" + APP_ID + "/code1/product?dl=%2Fpromo")));
         Assert.assertEquals("/shop/item", ModuleAttribution.deepLinkPath(Uri.parse("https://h/shop/item?x=1")));
         Assert.assertNull(ModuleAttribution.deepLinkPath(Uri.parse("mailto:a@b.c")));
 
@@ -413,10 +412,23 @@ public class ModuleAttributionSignalsTests {
         Assert.assertNull(ModuleAttribution.deepLinkFromReferrer("utm_source=x"));
         Assert.assertNull(ModuleAttribution.deepLinkFromReferrer(""));
 
-        Assert.assertTrue(ModuleAttribution.isAttributionLink(Uri.parse("https://h/at/code1")));
+        Assert.assertTrue(ModuleAttribution.isAttributionLink(Uri.parse("https://h/at/" + APP_ID + "/code1")));
         Assert.assertTrue(ModuleAttribution.isAttributionLink(Uri.parse("https://h/x?countly_cid=1")));
         Assert.assertFalse(ModuleAttribution.isAttributionLink(Uri.parse("https://h/attic/x")));
         Assert.assertFalse(ModuleAttribution.isAttributionLink(Uri.parse("https://h/x?dl=%2Fy")));
+    }
+
+    /**
+     * A page of any site can live under /at/, the Austrian pages of a shop for example. Without the app id such a link
+     * keeps its whole path and is no attribution link, so it is not sent with what it carries.
+     */
+    @Test
+    public void deepLink_withoutAppId_isNoSmartLink() {
+        for (String path : new String[] { "/at/de", "/at/de/product/42", "/at/reset-password", "/at/" + APP_ID }) {
+            Uri link = Uri.parse("https://shop.example.com" + path + "?token=secret");
+            Assert.assertFalse(path, ModuleAttribution.isAttributionLink(link));
+            Assert.assertEquals(path, ModuleAttribution.deepLinkPath(link));
+        }
     }
 
     /**
@@ -455,7 +467,7 @@ public class ModuleAttributionSignalsTests {
         Countly countly = new Countly().init(config(rqp, null));
         Assert.assertEquals(0, callbacks.size());
 
-        String url = "https://links.example.com/at/spring24/checkout?cly_clk=zz9";
+        String url = SMART_LINK + "/checkout?cly_clk=zz9";
         countly.dispatchActivityResumed(activityWith(new Intent(Intent.ACTION_VIEW, Uri.parse(url))));
         Assert.assertEquals(1, callbacks.size());
         Assert.assertEquals("OPENED|/checkout|" + url, callbacks.get(0));
@@ -488,7 +500,7 @@ public class ModuleAttributionSignalsTests {
         RequestQueueProvider rqp = acceptingQueue();
         Countly countly = new Countly().init(config(rqp, new FakeReader()));
 
-        String url = "https://links.example.com/at/spring24/sale";
+        String url = SMART_LINK + "/sale";
         countly.dispatchActivityResumed(activityWith(new Intent(Intent.ACTION_VIEW, Uri.parse(url))));
         Assert.assertEquals(1, callbacks.size());
         Assert.assertEquals("OPENED|/sale|" + url, callbacks.get(0));
@@ -526,7 +538,7 @@ public class ModuleAttributionSignalsTests {
         FakeReader reader = new FakeReader();
         reader.status = InstallReferrerReader.STATUS_RETRY;
         Countly first = new Countly().init(config(rqp, reader));
-        String url = "https://links.example.com/at/spring24/checkout?cly_clk=zz9";
+        String url = SMART_LINK + "/checkout?cly_clk=zz9";
         first.dispatchActivityResumed(activityWith(new Intent(Intent.ACTION_VIEW, Uri.parse(url))));
         Assert.assertEquals(1, callbacks.size());
         Assert.assertEquals("OPENED|/checkout|" + url, callbacks.get(0));
@@ -648,10 +660,10 @@ public class ModuleAttributionSignalsTests {
         Countly countly = new Countly().init(cc);
 
         Assert.assertEquals(0, reader.reads);
-        countly.attribution().recordDeepLink(Uri.parse("https://h/at/code1/p"));
+        countly.attribution().recordDeepLink(Uri.parse(SMART_LINK + "/p"));
         verify(rqp, never()).sendAttributionSignal(anyString(), anyString());
         Assert.assertEquals(1, callbacks.size());
-        Assert.assertEquals("OPENED|/p|https://h/at/code1/p", callbacks.get(0));
+        Assert.assertEquals("OPENED|/p|" + SMART_LINK + "/p", callbacks.get(0));
 
         countly.consent().giveConsent(new String[] { Countly.CountlyFeatureNames.attribution });
         Assert.assertEquals(1, reader.reads);
@@ -668,11 +680,11 @@ public class ModuleAttributionSignalsTests {
     public void consent_realQueueDropsSignal() throws Exception {
         FakeReader reader = new FakeReader();
         Countly countly = new Countly().init(consentConfig(null, reader, new String[] { Countly.CountlyFeatureNames.sessions }));
-        countly.attribution().recordDeepLink(Uri.parse("https://h/at/code1"));
+        countly.attribution().recordDeepLink(Uri.parse(SMART_LINK));
         Assert.assertEquals(0, queuedSignals().size());
 
         countly.consent().giveConsent(new String[] { Countly.CountlyFeatureNames.attribution });
-        countly.attribution().recordDeepLink(Uri.parse("https://h/at/code1"));
+        countly.attribution().recordDeepLink(Uri.parse(SMART_LINK));
         //the referrer and the deep link
         Assert.assertEquals(2, queuedSignals().size());
     }
@@ -712,7 +724,7 @@ public class ModuleAttributionSignalsTests {
         countlyStore.clear();
         countly.init(config(null, new FakeReader()));
 
-        kept.recordDeepLink(Uri.parse("https://go.example.com/at/abc123/product/7"));
+        kept.recordDeepLink(Uri.parse(SMART_LINK + "/product/7"));
         Assert.assertEquals(0, callbacks.size());
         List<JSONObject> signals = queuedSignals();
         Assert.assertEquals(1, signals.size());

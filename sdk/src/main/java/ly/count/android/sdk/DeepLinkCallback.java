@@ -27,7 +27,7 @@ public interface DeepLinkCallback {
     /**
      * @param type what happened
      * @param path where to route: the {@code dl} parameter when present, otherwise for a Countly smart link
-     * ({@code /at/[<app id>/]<code>/<path>}) the path after the campaign code, otherwise the link's path.
+     * ({@code /at/<app id>/<code>/<path>}) the path after the campaign code, otherwise the link's path.
      * Null when there is nothing to route to (always null for {@link Type#NONE}).
      * @param url the full link that opened the app for {@link Type#OPENED}, the raw install referrer for
      * {@link Type#DEFERRED}, null for {@link Type#NONE}

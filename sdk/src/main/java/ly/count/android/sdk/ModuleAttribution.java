@@ -839,14 +839,15 @@ public class ModuleAttribution extends ModuleBase {
     }
 
     /**
-     * Tells whether a link is a Countly smart link, {@code /at/<code>} or {@code /at/<app id>/<code>}
+     * Tells whether a link is a Countly smart link that opens the app, {@code /at/<app id>/<code>}. A link without the app
+     * id can be any page of any site, for example the Austrian pages of a shop.
      *
      * @param uri the link
      * @return true for a smart link
      */
     static boolean isSmartLink(@NonNull Uri uri) {
         List<String> segments = uri.isHierarchical() ? uri.getPathSegments() : null;
-        return segments != null && segments.size() >= 2 && "at".equals(segments.get(0));
+        return segments != null && segments.size() >= 3 && "at".equals(segments.get(0)) && isObjectId(segments.get(1));
     }
 
     /**
@@ -883,7 +884,7 @@ public class ModuleAttribution extends ModuleBase {
 
     /**
      * Where a link wants to take the user: its {@code dl} parameter, otherwise for a smart link
-     * {@code /at/[<app id>/]<code>/<path>} the path after the code, otherwise the link's path.
+     * {@code /at/<app id>/<code>/<path>} the path after the code, otherwise the link's path.
      *
      * @param uri the link
      * @return the path, null when there is none
@@ -904,19 +905,18 @@ public class ModuleAttribution extends ModuleBase {
     }
 
     /**
-     * The path after the campaign code of a smart link's segments ("at", [app id], code, path...)
+     * The path after the campaign code of a smart link's segments ("at", app id, code, path...)
      *
      * @param segments the path segments of the smart link
      * @return the path with a leading slash, null when there is none
      */
     static @Nullable String smartLinkPath(@NonNull List<String> segments) {
-        int codeIndex = segments.size() >= 3 && isObjectId(segments.get(1)) ? 2 : 1;
-        if (segments.size() <= codeIndex + 1) {
+        if (segments.size() <= 3) {
             return null;
         }
         StringBuilder sb = new StringBuilder();
-        for (int i = codeIndex + 1; i < segments.size(); i++) {
-            sb.append('/').append(segments.get(i));
+        for (String segment : segments.subList(3, segments.size())) {
+            sb.append('/').append(segment);
         }
         return sb.toString();
     }
