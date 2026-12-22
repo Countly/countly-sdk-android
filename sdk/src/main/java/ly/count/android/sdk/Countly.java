@@ -1853,8 +1853,8 @@ public class Countly {
 
         //read once into a local: a teardown on another thread nulls the module fields
         ModuleSessions sessionsModule = moduleSessions;
-        if (startedCount == 0 && sessionsModule != null && sessionsModule.sessionIsEndedBySdk()) {
-            // if automatic session tracking is active, or was when the session began
+        if (startedCount == 0 && sessionsModule != null && sessionsModule.automaticSessionTrackingEnabled()) {
+            // if automatic session tracking is active
             // Called when final Activity is stopped.
             // Sends an end session event to the server, also sends any unsent custom events.
             sessionsModule.endSessionInternal();

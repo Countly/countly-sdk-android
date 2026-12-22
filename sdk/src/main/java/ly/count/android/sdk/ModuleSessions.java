@@ -10,8 +10,7 @@ public class ModuleSessions extends ModuleBase {
     boolean manualSessionControlHybridModeEnabled = false;
     long prevSessionDurationStartTime_ = UtilsTime.monotonicTimeMs();
     boolean sessionRunning = false;
-    //false for a session the app began with "beginSession"
-    private boolean sessionBegunBySdk = false;
+    private boolean sessionStartedAutomatically = false;
     final Sessions sessionInterface;
 
     @Nullable
@@ -81,7 +80,7 @@ public class ModuleSessions extends ModuleBase {
         //prepare metrics
         String preparedMetrics = deviceInfo.getMetrics(_cly.context_, metricOverride, L);
         sessionRunning = true;
-        sessionBegunBySdk = bySdk;
+        sessionStartedAutomatically = automaticSessionTrackingEnabled();
         prevSessionDurationStartTime_ = UtilsTime.monotonicTimeMs();
         if (userProfile != null) {
             userProfile.saveInternal();
@@ -222,16 +221,6 @@ public class ModuleSessions extends ModuleBase {
     }
 
     /**
-     * Whether the SDK ends the running session by itself, when the app leaves the foreground or the user changes. It does
-     * for a session it began, also after the server turned automatic session tracking off.
-     *
-     * @return true when the SDK and not the app ends the session
-     */
-    boolean sessionIsEndedBySdk() {
-        return automaticSessionTrackingEnabled() || (sessionRunning && sessionBegunBySdk);
-    }
-
-    /**
      * Whether sessions can be tracked now: the sessions consent is given and the behavior settings allow session tracking.
      * A manual session call that is out of order is reported only then, as it would be ignored anyway otherwise.
      *
@@ -295,6 +284,22 @@ public class ModuleSessions extends ModuleBase {
                     }
                 }
             }
+        }
+    }
+
+    /**
+     * Brings the session in line with automatic session tracking after the server changed the settings. Once it is on, a
+     * session begins while the app is in the foreground. Once it is off, the session it started ends and the app's own
+     * calls control the sessions.
+     */
+    @Override
+    void onSdkConfigurationChanged(@NonNull CountlyConfig config) {
+        if (automaticSessionTrackingEnabled()) {
+            if (!sessionIsRunning() && _cly.isInitialized() && _cly.lifeCycleAtleastStarted()) {
+                beginSessionInternal();
+            }
+        } else if (sessionIsRunning() && sessionStartedAutomatically) {
+            endSessionInternal();
         }
     }
 

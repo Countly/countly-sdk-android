@@ -256,43 +256,80 @@ public class ModuleSessionsTests {
      */
     @Test
     public void serverTurnsSessionTrackingOffWhileASessionRuns() throws JSONException {
-        validateSessionsAroundASettingTurnedOff(new ServerConfigBuilder().sessionTracking(false));
-    }
-
-    /**
-     * A session the SDK began by itself still ends when the app leaves the foreground after the server turned automatic
-     * session tracking off, and the next one begins once it is back on
-     */
-    @Test
-    public void serverTurnsAutomaticSessionTrackingOffWhileASessionRuns() throws JSONException {
-        validateSessionsAroundASettingTurnedOff(new ServerConfigBuilder().automaticSessionTracking(false));
-    }
-
-    /**
-     * Runs the app to the background and back with a setting turned off, then once more with it back on
-     *
-     * @param turnedOff the settings the server answers with while the first session runs
-     */
-    private void validateSessionsAroundASettingTurnedOff(ServerConfigBuilder turnedOff) throws JSONException {
         Countly countly = ModuleConfigurationTests.initWithEmptySettings(TestUtils.createBaseConfig());
         Activity activity = mock(Activity.class);
         countly.dispatchActivityStarted(activity);
-        ModuleConfigurationTests.answerSettings(countly, turnedOff);
+        ModuleConfigurationTests.answerSettings(countly, new ServerConfigBuilder().sessionTracking(false));
         countly.dispatchActivityStopped(activity);
         Assert.assertFalse(countly.moduleSessions.sessionIsRunning());
 
         countly.dispatchActivityStarted(activity);
         countly.dispatchActivityStopped(activity);
-        TestUtils.assertRQSize(2);
-        validateSessionBeginRequest(0, TestUtils.commonDeviceId);
-        validateSessionEndRequest(1, null, TestUtils.commonDeviceId);
+        validateSessionRequests("begin", "end");
 
         ModuleConfigurationTests.answerSettings(countly, new ServerConfigBuilder());
         countly.dispatchActivityStarted(activity);
         countly.dispatchActivityStopped(activity);
-        TestUtils.assertRQSize(4);
-        validateSessionBeginRequest(2, TestUtils.commonDeviceId);
-        validateSessionEndRequest(3, null, TestUtils.commonDeviceId);
+        validateSessionRequests("begin", "end", "begin", "end");
+    }
+
+    /**
+     * The server turns automatic session tracking off while a session the SDK began runs
+     * - it ends at once, and the next one follows the app's calls only, also when the app leaves the foreground
+     */
+    @Test
+    public void serverTurnsAutomaticSessionTrackingOffWhileASessionRuns() throws JSONException {
+        Countly countly = ModuleConfigurationTests.initWithEmptySettings(TestUtils.createBaseConfig());
+        Activity activity = mock(Activity.class);
+        countly.dispatchActivityStarted(activity);
+        ModuleConfigurationTests.answerSettings(countly, new ServerConfigBuilder().automaticSessionTracking(false));
+        validateSessionRequests("begin", "end");
+
+        countly.sessions().beginSession();
+        countly.dispatchActivityStopped(activity);
+        countly.dispatchActivityStarted(activity);
+        validateSessionRequests("begin", "end", "begin");
+
+        countly.sessions().endSession();
+        validateSessionRequests("begin", "end", "begin", "end");
+    }
+
+    /**
+     * The server turns automatic session tracking on while an app with manual session control is in the foreground
+     * - a session begins at once and ends when the app leaves the foreground
+     */
+    @Test
+    public void serverTurnsAutomaticSessionTrackingOnInTheForeground() throws JSONException {
+        CountlyConfig config = TestUtils.createBaseConfig().enableManualSessionControl();
+        TestLifecycleObserver lifecycle = new TestLifecycleObserver();
+        config.lifecycleObserver = lifecycle;
+        Countly countly = ModuleConfigurationTests.initWithEmptySettings(config);
+        lifecycle.bringToForeground();
+        Activity activity = mock(Activity.class);
+        countly.dispatchActivityStarted(activity);
+        validateSessionRequests();
+
+        ModuleConfigurationTests.answerSettings(countly, new ServerConfigBuilder().automaticSessionTracking(true));
+        validateSessionRequests("begin");
+
+        countly.dispatchActivityStopped(activity);
+        validateSessionRequests("begin", "end");
+    }
+
+    /**
+     * The server turns automatic session tracking on and off again while a session the app began runs
+     * - the session goes on, as only the app's calls control it
+     */
+    @Test
+    public void serverTurnsAutomaticSessionTrackingOnAndOffWhileAManualSessionRuns() throws JSONException {
+        Countly countly = ModuleConfigurationTests.initWithEmptySettings(TestUtils.createBaseConfig().enableManualSessionControl());
+        countly.sessions().beginSession();
+        ModuleConfigurationTests.answerSettings(countly, new ServerConfigBuilder().automaticSessionTracking(true));
+        ModuleConfigurationTests.answerSettings(countly, new ServerConfigBuilder());
+        validateSessionRequests("begin");
+
+        countly.sessions().endSession();
+        validateSessionRequests("begin", "end");
     }
 
     /**
@@ -312,26 +349,22 @@ public class ModuleSessionsTests {
         countly.sessions().endSession();
         countly.sessions().beginSession();
         Assert.assertFalse(countly.moduleSessions.sessionIsRunning());
-        TestUtils.assertRQSize(2);
-        validateSessionBeginRequest(0, TestUtils.commonDeviceId);
-        validateSessionEndRequest(1, null, TestUtils.commonDeviceId);
+        validateSessionRequests("begin", "end");
     }
 
     /**
-     * A device ID change without merge ends the session the SDK began by itself under the old ID, also after the server
-     * turned automatic session tracking off
+     * Checks that the request queue holds exactly the given session requests, in their order
+     *
+     * @param expected "begin" or "end" for each request
      */
-    @Test
-    public void deviceIdChangeEndsTheSessionBegunBeforeAutomaticTrackingWasTurnedOff() throws JSONException {
-        Countly countly = ModuleConfigurationTests.initWithEmptySettings(TestUtils.createBaseConfig("alice"));
-        countly.dispatchActivityStarted(mock(Activity.class));
-        ModuleConfigurationTests.answerSettings(countly, new ServerConfigBuilder().automaticSessionTracking(false));
-
-        countly.deviceId().changeWithoutMerge("bob");
-
-        Assert.assertFalse(countly.moduleSessions.sessionIsRunning());
-        TestUtils.assertRQSize(2);
-        validateSessionBeginRequest(0, "alice");
-        validateSessionEndRequest(1, null, "alice");
+    private static void validateSessionRequests(String... expected) {
+        TestUtils.assertRQSize(expected.length);
+        for (int i = 0; i < expected.length; i++) {
+            if ("begin".equals(expected[i])) {
+                validateSessionBeginRequest(i, TestUtils.commonDeviceId);
+            } else {
+                validateSessionEndRequest(i, null, TestUtils.commonDeviceId);
+            }
+        }
     }
 }
