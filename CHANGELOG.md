@@ -16,6 +16,14 @@
 * Mitigated an issue where remote config values requested for one user were stored for the next one when the device ID changed before the server answered. The answer is now dropped, and the download callbacks get an error.
 * Mitigated an issue where the star rating dialog brought back the status and navigation bars when shown over a full screen activity. The dialog now keeps hidden the bars the activity hides.
 * Mitigated an issue where the dialog shown for a push with a picture while the app is in the foreground left out the push's text on a screen held sideways. The picture now takes at most half of the screen's height, and the dialog scrolls when its text does not fit.
+* Mitigated an issue where a consent requirement the server turned on or off in SDK behavior settings took effect only in part while the SDK was running. Turning it on now also ends the session and the running views, and lifting it starts a session.
+* Mitigated an issue where a running session did not end after the server turned session tracking or automatic session tracking off in SDK behavior settings. Once it was back on, the time in between was added to that session, also the time in the background.
+* Mitigated an issue where "beginSession" was ignored after the server turned automatic session tracking off in SDK behavior settings, as the SDK's own session was still running. That session now ends at once, and turning the setting on in the foreground begins one at once.
+* Mitigated an issue where a device ID change without merge kept the consents of the previous user while the server had lifted the consent requirement in SDK behavior settings. They applied to the new user once consent was required again.
+* Mitigated an issue where timed events that were running when the "events" consent was removed, or when the device ID changed without merge, could still be recorded later, also for the next user. They are now dropped.
+* Mitigated an issue where a timed event started without the "events" consent was recorded when it ended after the consent was given. "startEvent" is now ignored without the consent.
+* Mitigated an issue where crash breadcrumbs stayed after the "crashes" consent was removed and were sent with a later crash report.
+* Mitigated an issue where the breadcrumbs sent with a crash report were sent again with every later one. A crash report now carries only the breadcrumbs added since the previous one.
 * Mitigated an issue where content and feedback widgets kept their size when the screen changed size without turning, as when a foldable folds or unfolds. They were cut off or covered only part of the screen.
 * Mitigated an issue where "NaN" or infinity in the segmentation of an event or a handled exception, or in a custom user property, could crash the app or lose data. These values are now removed with a warning.
 * Mitigated an issue where an event with a NaN or infinite sum lost its duration. A NaN or infinite sum or duration is now ignored with a warning.
@@ -29,6 +37,7 @@
 * Mitigated an issue where a request could be sent twice when "overwriteAppKeys()" or "eraseWrongAppKeyRequests()" ran, or temporary device ID mode ended, while requests were being sent. With "overwriteAppKeys()", the second copy went to the app of the new key.
 * Mitigated an issue where a request timeout longer than about 24 days, set with "setRequestTimeoutDuration", overflowed: requests then failed, or timed out far too early. Such a timeout is now the longest one that fits.
 * Mitigated an issue where an initialization after "stop()" could send a request again while the stopped run was still sending it. With a new app key and "overwriteAppKeys()", the second copy went to the new app. The new run now waits for the answer to that request.
+* Mitigated an issue where events sent by content were recorded without their duration, which left the average visible time of in-app messages and the average completion time of surveys empty.
 
 ## 26.8.1
 * Added content triggers. While the content zone is entered, an event, view, session, user property, handled exception or consent change that starts a journey or campaign with content now requests that content immediately. Turn them off with "disableAutoContentTriggers()" on the content config.

@@ -494,6 +494,51 @@ public class ModuleHealthCheckTests {
     }
 
     /**
+     * Timed event calls without the "events" consent are ignored and raise no warning for the health check, as they are
+     * in order. Once the consent is given, ending or cancelling an event that was not started is reported.
+     */
+    @Test
+    public void logCodes_timedEventCallsWithoutConsentRaiseNoWarning() {
+        Countly countly = initWith(new CapturingIRG(), manualSessionsConfig().setRequiresConsent(true));
+        HealthCheckCounter counter = countly.moduleHealthCheck.hCounter;
+        long warnings = counter.countLogWarning;
+
+        countly.events().startEvent("timed");
+        countly.events().startEvent("timed");
+        countly.events().endEvent("timed");
+        countly.events().cancelEvent("timed");
+        Assert.assertEquals(warnings, counter.countLogWarning);
+
+        countly.consent().giveConsent(new String[] { Countly.CountlyFeatureNames.events });
+        counter.clearValues();
+        countly.events().endEvent("timed");
+        countly.events().cancelEvent("timed");
+        Assert.assertEquals(1, code(counter, "w720"));
+        Assert.assertEquals(1, code(counter, "w721"));
+    }
+
+    /**
+     * "endSession" without a running session records w760 also while the server has session tracking off, as it works
+     * without that setting. "beginSession" and "updateSession" are ignored for the setting then and record nothing.
+     */
+    @Test
+    public void logCodes_endSessionWithoutASessionWhileSessionTrackingIsOff() throws JSONException {
+        Countly countly = ModuleConfigurationTests.initWithEmptySettings(manualSessionsConfig());
+        HealthCheckCounter counter = countly.moduleHealthCheck.hCounter;
+        countly.sessions().beginSession();
+        ModuleConfigurationTests.answerSettings(countly, new ServerConfigBuilder().sessionTracking(false));
+        counter.clearValues();
+
+        countly.sessions().endSession();
+        countly.sessions().beginSession();
+        countly.sessions().updateSession();
+        Assert.assertEquals(0, code(counter, "w760"));
+
+        countly.sessions().endSession();
+        Assert.assertEquals(1, code(counter, "w760"));
+    }
+
+    /**
      * A manual session call while the SDK tracks sessions automatically is ignored and reported as
      * w740.
      */

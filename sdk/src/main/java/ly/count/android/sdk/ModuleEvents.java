@@ -4,6 +4,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import ly.count.android.sdk.messaging.ModulePush;
 
@@ -385,6 +386,10 @@ public class ModuleEvents extends ModuleBase implements EventProvider {
             healthTracker.recordLogCode("w700", "events");
             return false;
         }
+        if (!consentProvider.getConsent(Countly.CountlyFeatureNames.events)) {
+            L.d("[ModuleEvents] startEventInternal, no consent given for events, the timed event will not be started. Key:[" + key + "]");
+            return false;
+        }
         if (timedEvents.containsKey(key)) {
             L.w("[ModuleEvents] startEventInternal, a timed event with this key is already running, the call is ignored. Key:[" + key + "]");
             healthTracker.recordLogCode("w722", "events");
@@ -407,13 +412,14 @@ public class ModuleEvents extends ModuleBase implements EventProvider {
             return false;
         }
 
+        if (!consentProvider.getConsent(Countly.CountlyFeatureNames.events)) {
+            L.d("[ModuleEvents] endEventInternal, no consent given for events, the call is ignored. Key:[" + key + "]");
+            return false;
+        }
+
         Event event = timedEvents.remove(key);
 
         if (event != null) {
-            if (!consentProvider.getConsent(Countly.CountlyFeatureNames.events)) {
-                return true;
-            }
-
             if (count < 1) {
                 L.w("[ModuleEvents] endEventInternal, event count should be greater than zero, key [" + key + "], dur:[" + count + "]. Count will be reset to '1'.");
                 healthTracker.recordLogCode("w750", "events");
@@ -440,6 +446,11 @@ public class ModuleEvents extends ModuleBase implements EventProvider {
             return false;
         }
 
+        if (!consentProvider.getConsent(Countly.CountlyFeatureNames.events)) {
+            L.d("[ModuleEvents] cancelEventInternal, no consent given for events, the call is ignored. Key:[" + key + "]");
+            return false;
+        }
+
         Event event = timedEvents.remove(key);
 
         if (event == null) {
@@ -454,6 +465,29 @@ public class ModuleEvents extends ModuleBase implements EventProvider {
     @Override
     void initFinished(@NonNull CountlyConfig config) {
         checkCachedPushData(_cly.countlyStore);
+    }
+
+    /**
+     * Drops the running timed events once the "events" consent is removed, so that none of them is recorded after the
+     * consent is given again.
+     */
+    @Override
+    void onConsentChanged(@NonNull final List<String> consentChangeDelta, final boolean newConsent, @NonNull final ModuleConsent.ConsentChangeSource changeSource) {
+        if (!newConsent && consentChangeDelta.contains(Countly.CountlyFeatureNames.events)) {
+            L.d("[ModuleEvents] onConsentChanged, the events consent was removed, dropping [" + timedEvents.size() + "] running timed events");
+            timedEvents.clear();
+        }
+    }
+
+    /**
+     * Drops the running timed events of the previous user. A merge keeps them, as the user stays the same.
+     */
+    @Override
+    void deviceIdChanged(boolean withoutMerge) {
+        if (withoutMerge) {
+            L.d("[ModuleEvents] deviceIdChanged, the device ID changed without merge, dropping [" + timedEvents.size() + "] running timed events");
+            timedEvents.clear();
+        }
     }
 
     @Override

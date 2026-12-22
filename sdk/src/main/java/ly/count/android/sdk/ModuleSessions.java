@@ -10,6 +10,7 @@ public class ModuleSessions extends ModuleBase {
     boolean manualSessionControlHybridModeEnabled = false;
     long prevSessionDurationStartTime_ = UtilsTime.monotonicTimeMs();
     boolean sessionRunning = false;
+    private boolean sessionStartedAutomatically = false;
     final Sessions sessionInterface;
 
     @Nullable
@@ -79,6 +80,7 @@ public class ModuleSessions extends ModuleBase {
         //prepare metrics
         String preparedMetrics = deviceInfo.getMetrics(_cly.context_, metricOverride, L);
         sessionRunning = true;
+        sessionStartedAutomatically = automaticSessionTrackingEnabled();
         prevSessionDurationStartTime_ = UtilsTime.monotonicTimeMs();
         if (userProfile != null) {
             userProfile.saveInternal();
@@ -151,7 +153,7 @@ public class ModuleSessions extends ModuleBase {
     }
 
     /**
-     * Ends the running session when consent and the behavior settings allow it, and stores the health check counters, as
+     * Ends the running session when consent allows it, and stores the health check counters, as
      * the end of a session can be the end of the run.
      *
      * @param checkConsent false when the sessions consent was just removed and the session still has to end
@@ -164,12 +166,9 @@ public class ModuleSessions extends ModuleBase {
             return;
         }
 
-        if (!configProvider.getSessionTrackingEnabled()) {
-            return;
-        }
-
+        //the session tracking setting is not checked: a session that runs when the server turns it off still ends normally
         if (!sessionIsRunning()) {
-            L.w("[ModuleSessions] No session is running, this 'endSessionInternal' will be ignored");
+            L.d("[ModuleSessions] No session is running, this 'endSessionInternal' will be ignored");
             return;
         }
 
@@ -223,7 +222,7 @@ public class ModuleSessions extends ModuleBase {
 
     /**
      * Whether sessions can be tracked now: the sessions consent is given and the behavior settings allow session tracking.
-     * A manual session call that is out of order is reported only then, as it would be ignored anyway otherwise.
+     * An out of order "beginSession" or "updateSession" is reported only then, as it would be ignored anyway otherwise.
      *
      * @return true when session calls are not ignored for consent or the behavior settings
      */
@@ -285,6 +284,22 @@ public class ModuleSessions extends ModuleBase {
                     }
                 }
             }
+        }
+    }
+
+    /**
+     * Brings the session in line with automatic session tracking after the server changed the settings. Once it is on, a
+     * session begins while the app is in the foreground. Once it is off, the session it started ends and the app's own
+     * calls control the sessions.
+     */
+    @Override
+    void onSdkConfigurationChanged(@NonNull CountlyConfig config) {
+        if (automaticSessionTrackingEnabled()) {
+            if (!sessionIsRunning() && _cly.isInitialized() && _cly.lifeCycleAtleastStarted()) {
+                beginSessionInternal();
+            }
+        } else if (sessionIsRunning() && sessionStartedAutomatically) {
+            endSessionInternal();
         }
     }
 
@@ -372,7 +387,8 @@ public class ModuleSessions extends ModuleBase {
                     return;
                 }
 
-                if (sessionsCanBeTracked() && !sessionIsRunning()) {
+                //the session tracking setting is not checked, as "endSession" also works while the server has it off
+                if (consentProvider.getConsent(Countly.CountlyFeatureNames.sessions) && !sessionIsRunning()) {
                     L.w("[Sessions] 'endSession' will be ignored, no session is running");
                     healthTracker.recordLogCode("w760", "sessions");
                     return;
