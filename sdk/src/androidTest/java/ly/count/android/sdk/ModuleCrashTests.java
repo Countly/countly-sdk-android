@@ -159,6 +159,33 @@ public class ModuleCrashTests {
         validateCrash(extractStackTrace(throwable), "Breadcrumb_1\nBreadcrumb_2\nBreadcrumb_3\n", true, false, new HashMap<>(), 0, new HashMap<>(), new ArrayList<>());
     }
 
+    /**
+     * Removing the "crashes" consent drops the breadcrumbs, also when a device ID change without merge removes it
+     * - a crash recorded once the consent is given again carries only the breadcrumbs added since then
+     * - removing another consent keeps them
+     */
+    @Test
+    public void breadcrumbs_droppedWithTheCrashesConsent() throws JSONException {
+        String[] crashes = { Countly.CountlyFeatureNames.crashes };
+        Countly countly = new Countly().init(TestUtils.createConsentCountlyConfig(true, new String[] { Countly.CountlyFeatureNames.crashes, Countly.CountlyFeatureNames.events }, null));
+        countly.crashes().addCrashBreadcrumb("before the removal");
+        countly.consent().removeConsent(new String[] { Countly.CountlyFeatureNames.events });
+        Assert.assertEquals(Collections.singletonList("before the removal"), countly.moduleCrash.breadcrumbHelper.getBreadcrumbs());
+
+        countly.consent().removeConsent(crashes);
+        countly.consent().giveConsent(crashes);
+        countly.crashes().addCrashBreadcrumb("of the previous user");
+        Assert.assertEquals(Collections.singletonList("of the previous user"), countly.moduleCrash.breadcrumbHelper.getBreadcrumbs());
+
+        countly.deviceId().changeWithoutMerge("bob");
+        countly.consent().giveConsent(crashes);
+        countly.crashes().addCrashBreadcrumb("of the new user");
+        countly.crashes().recordHandledException(new Throwable("Some message"));
+
+        Map<String, String>[] RQ = TestUtils.getCurrentRQ();
+        Assert.assertEquals("of the new user\n", new JSONObject(RQ[RQ.length - 1].get("crash")).getString("_logs"));
+    }
+
     @Test
     public void addCrashBreadcrumbNullEmpty() throws JSONException {
         CountlyConfig config = TestUtils.createBaseConfig();

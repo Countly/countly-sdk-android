@@ -8,6 +8,7 @@
 * Mitigated an issue where "beginSession" was ignored after the server turned automatic session tracking off in SDK behavior settings, as the SDK's own session was still running. That session now ends at once, and turning the setting on in the foreground begins one at once.
 * Mitigated an issue where a device ID change without merge kept the consents of the previous user while the server had lifted the consent requirement in SDK behavior settings. They applied to the new user once consent was required again.
 * Mitigated an issue where timed events that were running when the "events" consent was removed, or when the device ID changed without merge, could still be recorded later, also for the next user. They are now dropped.
+* Mitigated an issue where crash breadcrumbs stayed after the "crashes" consent was removed and were sent with a later crash report.
 * Mitigated an issue where content and feedback widgets kept their size when the screen changed size without turning, as when a foldable folds or unfolds. They were cut off or covered only part of the screen.
 * Mitigated an issue where a content zone interval of 15 seconds, set with "setZoneTimerInterval" or in SDK behavior settings, was ignored. 15 seconds is the smallest valid interval.
 

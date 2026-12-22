@@ -12,6 +12,7 @@ import java.io.StringWriter;
 import java.lang.ref.WeakReference;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 public class ModuleCrash extends ModuleBase {
@@ -496,6 +497,17 @@ public class ModuleCrash extends ModuleBase {
     @Override
     void onSdkConfigurationChanged(@NonNull CountlyConfig config) {
         installUnhandledCrashHandlerIfEnabled();
+    }
+
+    /**
+     * Drops the breadcrumbs once the "crashes" consent is removed, so that no later crash report carries them.
+     */
+    @Override
+    void onConsentChanged(@NonNull final List<String> consentChangeDelta, final boolean newConsent, @NonNull final ModuleConsent.ConsentChangeSource changeSource) {
+        if (!newConsent && consentChangeDelta.contains(Countly.CountlyFeatureNames.crashes)) {
+            L.d("[ModuleCrash] onConsentChanged, the crashes consent was removed, dropping the breadcrumbs");
+            breadcrumbHelper.clearBreadcrumbs();
+        }
     }
 
     @Override
