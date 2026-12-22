@@ -249,6 +249,29 @@ public class ChangeServerUrlAndAppKeyTests {
     }
 
     /**
+     * With manual session control, the session that goes on under the new key still belongs to the app: it does not end
+     * when the app leaves the foreground, only with "endSession".
+     */
+    @Test
+    public void changeAppKey_manualSessionStaysWithTheApp() throws Exception {
+        Countly countly = new Countly().init(config(TestUtils.commonURL).enableManualSessionControl());
+        Activity activity = mock(Activity.class);
+        countly.dispatchActivityStarted(activity);
+        countly.sessions().beginSession();
+
+        countly.requestQueue().changeAppKey(NEW_APP_KEY);
+        countly.dispatchActivityStopped(activity);
+        TestUtils.assertRQSize(3);
+
+        countly.sessions().endSession();
+        Map<String, String>[] rq = TestUtils.getCurrentRQ();
+        Assert.assertEquals(Arrays.toString(rq), 4, rq.length);
+        assertRequest(rq[1], TestUtils.commonAppKey, "end_session");
+        assertRequest(rq[2], NEW_APP_KEY, "begin_session");
+        assertRequest(rq[3], NEW_APP_KEY, "end_session");
+    }
+
+    /**
      * With automatic sessions and views in the foreground, the activity's view and the session end under the old key
      * and start again under the new one.
      */

@@ -1,7 +1,9 @@
 package ly.count.android.sdk;
 
+import android.app.Activity;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import java.util.Map;
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.junit.After;
 import org.junit.Assert;
@@ -268,4 +270,98 @@ public class ModuleConsentTests {
     // TODO test that consent given / removed triggers are played correctly
     // TODO ?make tests for formatConsentState
     // TODO test give all consent
+
+    /**
+     * The server turning the consent requirement on while the SDK runs acts like removing the consent of every feature
+     * - the running view and session end, then the location is erased and the consent state is sent
+     * - the running timed events and the breadcrumbs are dropped
+     * - nothing is recorded or sent afterwards
+     * The server lifting the requirement acts like giving every consent
+     * - a session begins, as the app is in the foreground, and no consent state is sent
+     */
+    @Test
+    public void serverChangesTheConsentRequirementWhileRunning() throws JSONException {
+        TestUtils.getCountlyStore().clear();
+        CountlyConfig config = TestUtils.createBaseConfig();
+        TestLifecycleObserver lifecycle = new TestLifecycleObserver();
+        config.lifecycleObserver = lifecycle;
+        Countly countly = ModuleConfigurationTests.initWithEmptySettings(config);
+        lifecycle.bringToForeground();
+        countly.dispatchActivityStarted(mock(Activity.class));
+        countly.views().startView("Checkout");
+        countly.events().startEvent("Purchase");
+        countly.crashes().addCrashBreadcrumb("Checkout opened");
+        Assert.assertTrue(countly.moduleSessions.sessionIsRunning());
+        TestUtils.assertRQSize(1);
+
+        ModuleConfigurationTests.answerSettings(countly, new ServerConfigBuilder().consentRequired(true));
+
+        Assert.assertFalse(countly.moduleSessions.sessionIsRunning());
+        Assert.assertFalse(countly.consent().getConsent(Countly.CountlyFeatureNames.sessions));
+        TestUtils.assertRQSize(5);
+        ModuleSessionsTests.validateSessionBeginRequest(0, TestUtils.commonDeviceId);
+        JSONArray viewEvents = new JSONArray(TestUtils.getCurrentRQ()[1].get("events"));
+        Assert.assertEquals(2, viewEvents.length());
+        Assert.assertEquals("1", viewEvents.getJSONObject(0).getJSONObject("segmentation").getString("visit"));
+        Assert.assertFalse(viewEvents.getJSONObject(1).getJSONObject("segmentation").has("visit"));
+        ModuleSessionsTests.validateSessionEndRequest(2, null, TestUtils.commonDeviceId);
+        TestUtils.validateRequest(TestUtils.commonDeviceId, TestUtils.map("location", ""), 3);
+        validateConsentRequest(TestUtils.commonDeviceId, 4, new boolean[usedFeatureNames.length]);
+
+        countly.events().recordEvent("not recorded");
+        countly.dispatchActivityStopped(mock(Activity.class));
+        countly.dispatchActivityStarted(mock(Activity.class));
+        TestUtils.assertQueueSizes(5, 0, TestUtils.getCountlyStore());
+
+        ModuleConfigurationTests.answerSettings(countly, new ServerConfigBuilder());
+
+        Assert.assertTrue(countly.moduleSessions.sessionIsRunning());
+        Assert.assertTrue(countly.consent().getConsent(Countly.CountlyFeatureNames.sessions));
+        TestUtils.assertRQSize(6);
+        ModuleSessionsTests.validateSessionBeginRequest(5, TestUtils.commonDeviceId);
+        Assert.assertFalse(countly.events().endEvent("Purchase"));
+        Assert.assertTrue(countly.moduleCrash.breadcrumbHelper.getBreadcrumbs().isEmpty());
+    }
+
+    /**
+     * The server lifting and restoring a requirement the app set touches only the features without consent
+     * - a session that runs with consent goes on through both changes
+     * - lifting sends nothing, restoring sends the consents the app gave
+     */
+    @Test
+    public void serverChangesTheConsentRequirementTheAppSet() throws JSONException {
+        TestUtils.getCountlyStore().clear();
+        Countly countly = ModuleConfigurationTests.initWithEmptySettings(TestUtils.createConsentCountlyConfig(true, new String[] { Countly.CountlyFeatureNames.sessions, Countly.CountlyFeatureNames.location }, null));
+        countly.dispatchActivityStarted(mock(Activity.class));
+        Assert.assertTrue(countly.moduleSessions.sessionIsRunning());
+        int requestsBefore = TestUtils.getCurrentRQ().length;
+
+        ModuleConfigurationTests.answerSettings(countly, new ServerConfigBuilder().consentRequired(false));
+        Assert.assertTrue(countly.consent().getConsent(Countly.CountlyFeatureNames.events));
+        TestUtils.assertRQSize(requestsBefore);
+
+        ModuleConfigurationTests.answerSettings(countly, new ServerConfigBuilder());
+        Assert.assertFalse(countly.consent().getConsent(Countly.CountlyFeatureNames.events));
+        Assert.assertTrue(countly.moduleSessions.sessionIsRunning());
+        TestUtils.assertRQSize(requestsBefore + 1);
+        validateConsentRequest(TestUtils.commonDeviceId, requestsBefore, new boolean[] { true, false, false, false, false, false, false, false, false, true, false, false, false, false, false, false });
+    }
+
+    /**
+     * The device ID changes without merge while the server has lifted the consent requirement
+     * - once consent is required again, the new user has none of the consents the previous one gave
+     */
+    @Test
+    public void deviceIdChangeWhileTheRequirementIsLiftedForgetsTheConsents() throws JSONException {
+        TestUtils.getCountlyStore().clear();
+        Countly countly = ModuleConfigurationTests.initWithEmptySettings(TestUtils.createConsentCountlyConfig(true, new String[] { Countly.CountlyFeatureNames.sessions, Countly.CountlyFeatureNames.events }, null));
+        ModuleConfigurationTests.answerSettings(countly, new ServerConfigBuilder().consentRequired(false));
+
+        countly.deviceId().changeWithoutMerge("bob");
+        ModuleConfigurationTests.answerSettings(countly, new ServerConfigBuilder());
+
+        Assert.assertFalse(countly.consent().getConsent(Countly.CountlyFeatureNames.sessions));
+        Assert.assertFalse(countly.consent().getConsent(Countly.CountlyFeatureNames.events));
+        validateConsentRequest("bob", TestUtils.getCurrentRQ().length - 1, new boolean[usedFeatureNames.length]);
+    }
 }
