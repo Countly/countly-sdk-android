@@ -31,6 +31,7 @@
 * Mitigated an issue where feature interfaces the app kept from before "stop()" or "halt()", such as the one "events()" returns, recorded events that the next run sent, changed the request and event queues of the next run, or crashed the app. These calls are now ignored.
 * Mitigated an issue where a content zone interval of 15 seconds, set with "setZoneTimerInterval" or in SDK behavior settings, was ignored. 15 seconds is the smallest valid interval.
 * Mitigated an issue where presenting a feedback widget could crash the app when its preflight request could not be prepared.
+* Mitigated an issue where events sent by content were recorded without their duration, which left the average visible time of in-app messages and the average completion time of surveys empty.
 
 ## 26.8.1
 * Added content triggers. While the content zone is entered, an event, view, session, user property, handled exception or consent change that starts a journey or campaign with content now requests that content immediately. Turn them off with "disableAutoContentTriggers()" on the content config.
