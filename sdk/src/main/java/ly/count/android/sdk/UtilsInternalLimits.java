@@ -2,7 +2,10 @@ package ly.count.android.sdk;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import java.util.AbstractList;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -173,11 +176,17 @@ public class UtilsInternalLimits {
 
             if (value instanceof String) {
                 value = truncateValueSize((String) value, limitsConfig.maxValueSize, L, tag);
+            } else {
+                value = withoutNonFiniteNumbers(value);
+                if (!value.equals(entry.getValue())) {
+                    L.w(tag + ": [UtilsSdkInternalLimits] truncateSegmentationKeysValues, removing NaN or infinity from the value, key:[" + entry.getKey() + "]");
+                    L.trackLogCode("w206");
+                }
             }
             if (!truncatedKey.equals(entry.getKey())) {
                 iterator.remove(); // Removes the current entry from the original map
                 gonnaReplace.put(truncatedKey, value); // Store the new entry to be replaced later
-            } else if (value instanceof String && !value.equals(entry.getValue())) {
+            } else if (!value.equals(entry.getValue())) {
                 segmentation.put(truncatedKey, value); // Update value directly
             }
         }
@@ -358,6 +367,13 @@ public class UtilsInternalLimits {
                     }
                 }
                 gonnaReplace.put(key, jsonArray);
+            } else if (value.getClass().isArray()) {
+                Object finiteValue = withoutNonFiniteNumbers(value);
+                if (!finiteValue.equals(value)) {
+                    removedKeys.append("from_array key:[").append(key).append("] NaN or infinity ,");
+                    L.trackLogCode("w206");
+                    gonnaReplace.put(key, finiteValue);
+                }
             }
         }
         String removedKeysStr = removedKeys.toString();
@@ -406,7 +422,98 @@ public class UtilsInternalLimits {
     }
 
     private static boolean isSupportedDataTypeBasic(@Nullable Object value) {
-        return value instanceof String || value instanceof Integer || value instanceof Double || value instanceof Boolean || value instanceof Float || value instanceof Long;
+        return (value instanceof String || value instanceof Integer || value instanceof Double || value instanceof Boolean || value instanceof Float || value instanceof Long) && !isNonFiniteNumber(value);
+    }
+
+    /**
+     * @param value to check
+     * @return true for NaN and infinity. They have no JSON form, and one of them makes the JSON text of everything around it null
+     */
+    static boolean isNonFiniteNumber(@Nullable Object value) {
+        if (!(value instanceof Double || value instanceof Float)) {
+            return false;
+        }
+        double number = ((Number) value).doubleValue();
+        return Double.isNaN(number) || Double.isInfinite(number);
+    }
+
+    /**
+     * Removes NaN and infinity from a list, a JSONArray or an array
+     *
+     * @param value any value of a supported data type
+     * @return the value itself when it holds none of them, otherwise a list of its other elements
+     */
+    static @NonNull Object withoutNonFiniteNumbers(@NonNull Object value) {
+        List<?> elements = elementsThatCanBeNonFinite(value);
+        List<Object> finite = null;
+        for (int i = 0; i < elements.size(); i++) {
+            Object element = elements.get(i);
+            if (isNonFiniteNumber(element)) {
+                if (finite == null) {
+                    finite = new ArrayList<>(elements.subList(0, i));
+                }
+            } else if (finite != null) {
+                finite.add(element);
+            }
+        }
+        return finite == null ? value : finite;
+    }
+
+    /**
+     * @param value any value of a supported data type
+     * @return the elements of a list, a JSONArray or an array that can hold NaN or infinity, as a view that copies
+     * nothing, or an empty list for any other value
+     */
+    private static @NonNull List<?> elementsThatCanBeNonFinite(@NonNull final Object value) {
+        if (value instanceof List) {
+            return (List<?>) value;
+        }
+        if (value instanceof Object[]) {
+            return Arrays.asList((Object[]) value);
+        }
+        if (value instanceof JSONArray) {
+            final JSONArray array = (JSONArray) value;
+            return new AbstractList<Object>() {
+                @Override
+                public Object get(int index) {
+                    return array.opt(index);
+                }
+
+                @Override
+                public int size() {
+                    return array.length();
+                }
+            };
+        }
+        if (value instanceof double[]) {
+            final double[] array = (double[]) value;
+            return new AbstractList<Object>() {
+                @Override
+                public Object get(int index) {
+                    return array[index];
+                }
+
+                @Override
+                public int size() {
+                    return array.length;
+                }
+            };
+        }
+        if (value instanceof float[]) {
+            final float[] array = (float[]) value;
+            return new AbstractList<Object>() {
+                @Override
+                public Object get(int index) {
+                    return array[index];
+                }
+
+                @Override
+                public int size() {
+                    return array.length;
+                }
+            };
+        }
+        return Collections.emptyList();
     }
 
     /**

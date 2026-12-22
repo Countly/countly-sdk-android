@@ -208,7 +208,7 @@ public class ModuleRequestQueue extends ModuleBase implements BaseInfoProvider {
         sendEventsIfNeeded(true);
 
         //save the user profile changes if any
-        ModuleUserProfile userProfileModule = _cly.moduleUserProfile;
+        ModuleUserProfile userProfileModule = sibling(_cly.moduleUserProfile);
         if (userProfileModule != null) {
             userProfileModule.saveInternal();
         }
@@ -402,9 +402,9 @@ public class ModuleRequestQueue extends ModuleBase implements BaseInfoProvider {
             return;
         }
 
-        ModuleViews viewsModule = _cly.moduleViews;
-        ModuleUserProfile userProfileModule = _cly.moduleUserProfile;
-        ModuleSessions sessionsModule = _cly.moduleSessions;
+        ModuleViews viewsModule = sibling(_cly.moduleViews);
+        ModuleUserProfile userProfileModule = sibling(_cly.moduleUserProfile);
+        ModuleSessions sessionsModule = sibling(_cly.moduleSessions);
 
         //views stopped for the background were ended already, they start again under the new key with the foreground
         boolean stopViews = viewsModule != null && !viewsModule.hasViewsWaitingToStartAgain();
@@ -451,9 +451,9 @@ public class ModuleRequestQueue extends ModuleBase implements BaseInfoProvider {
      * @param clearRemoteConfig true to clear the stored remote config values first, or mark them as cached with value caching
      */
     private void catchUpAfterChange(boolean clearRemoteConfig) {
-        ModuleConsent consentModule = _cly.moduleConsent;
-        ModuleConfiguration configurationModule = _cly.moduleConfiguration;
-        ModuleRemoteConfig remoteConfigModule = _cly.moduleRemoteConfig;
+        ModuleConsent consentModule = sibling(_cly.moduleConsent);
+        ModuleConfiguration configurationModule = sibling(_cly.moduleConfiguration);
+        ModuleRemoteConfig remoteConfigModule = sibling(_cly.moduleRemoteConfig);
 
         _cly.resendLastPushToken("the server URL or the app key changed");
 
@@ -530,7 +530,9 @@ public class ModuleRequestQueue extends ModuleBase implements BaseInfoProvider {
         public void flushQueues() {
             synchronized (_cly) {
                 L.v("[RequestQueue] Calling 'flushQueues'");
-                flushQueuesInternal();
+                if (!ignoredAfterStop("[RequestQueue] flushQueues")) {
+                    flushQueuesInternal();
+                }
             }
         }
 
@@ -541,7 +543,9 @@ public class ModuleRequestQueue extends ModuleBase implements BaseInfoProvider {
         public void attemptToSendStoredRequests() {
             synchronized (_cly) {
                 L.v("[RequestQueue] Calling 'attemptToSendStoredRequestsInternal'");
-                attemptToSendStoredRequestsInternal();
+                if (!ignoredAfterStop("[RequestQueue] attemptToSendStoredRequests")) {
+                    attemptToSendStoredRequestsInternal();
+                }
             }
         }
 
@@ -551,7 +555,9 @@ public class ModuleRequestQueue extends ModuleBase implements BaseInfoProvider {
         public void overwriteAppKeys() {
             synchronized (_cly) {
                 L.i("[Countly] Calling overwriteAppKeys");
-                requestQueueOverwriteAppKeysInternal();
+                if (!ignoredAfterStop("[RequestQueue] overwriteAppKeys")) {
+                    requestQueueOverwriteAppKeysInternal();
+                }
             }
         }
 
@@ -561,7 +567,9 @@ public class ModuleRequestQueue extends ModuleBase implements BaseInfoProvider {
         public void eraseWrongAppKeyRequests() {
             synchronized (_cly) {
                 L.i("[Countly] Calling eraseWrongAppKeyRequests");
-                requestQueueEraseAppKeysRequestsInternal();
+                if (!ignoredAfterStop("[RequestQueue] eraseWrongAppKeyRequests")) {
+                    requestQueueEraseAppKeysRequestsInternal();
+                }
             }
         }
 
@@ -582,7 +590,9 @@ public class ModuleRequestQueue extends ModuleBase implements BaseInfoProvider {
         public void addDirectRequest(@NonNull Map<String, String> requestMap) {
             synchronized (_cly) {
                 L.i("[Countly] Calling addDirectRequest");
-                addDirectRequestInternal(requestMap);
+                if (!ignoredAfterStop("[RequestQueue] addDirectRequest")) {
+                    addDirectRequestInternal(requestMap);
+                }
             }
         }
 
@@ -594,14 +604,20 @@ public class ModuleRequestQueue extends ModuleBase implements BaseInfoProvider {
         public void esWriteCachesToPersistence() {
             synchronized (_cly) {
                 L.i("[Countly] Calling esWriteCachesToStorage");
-                esWriteCachesToPersistenceInternal(null);
+                if (!ignoredAfterStop("[RequestQueue] esWriteCachesToPersistence")) {
+                    esWriteCachesToPersistenceInternal(null);
+                }
             }
         }
 
         public void esWriteCachesToPersistence(@Nullable ExplicitStorageCallback callback) {
             synchronized (_cly) {
                 L.i("[Countly] Calling esWriteCachesToStorage");
-                esWriteCachesToPersistenceInternal(callback);
+                if (!ignoredAfterStop("[RequestQueue] esWriteCachesToPersistence")) {
+                    esWriteCachesToPersistenceInternal(callback);
+                } else if (callback != null) {
+                    callback.WriteToStorageFinished(false);
+                }
             }
         }
 
@@ -613,6 +629,9 @@ public class ModuleRequestQueue extends ModuleBase implements BaseInfoProvider {
         public void recordMetrics(@Nullable Map<String, String> metricsOverride) {
             synchronized (_cly) {
                 L.i("[RequestQueue] recordMetrics, Calling recordMetrics");
+                if (ignoredAfterStop("[RequestQueue] recordMetrics")) {
+                    return;
+                }
                 Map<String, String> tempMetricsOverride = metricsOverride;
                 if (tempMetricsOverride == null) {
                     tempMetricsOverride = new ConcurrentHashMap<>();
@@ -634,7 +653,9 @@ public class ModuleRequestQueue extends ModuleBase implements BaseInfoProvider {
         public void addCustomNetworkRequestHeaders(@Nullable Map<String, String> customHeaderValues) {
             synchronized (_cly) {
                 L.i("[RequestQueue] addCustomNetworkRequestHeaders, Calling addCustomNetworkRequestHeaders");
-                _cly.addCustomNetworkRequestHeaders(customHeaderValues);
+                if (!ignoredAfterStop("[RequestQueue] addCustomNetworkRequestHeaders")) {
+                    _cly.addCustomNetworkRequestHeaders(customHeaderValues);
+                }
             }
         }
 
@@ -650,7 +671,8 @@ public class ModuleRequestQueue extends ModuleBase implements BaseInfoProvider {
          */
         public void changeServerUrl(@Nullable String serverUrl) {
             synchronized (_cly) {
-                if (isLiveHandle("changeServerUrl")) {
+                L.i("[RequestQueue] Calling changeServerUrl");
+                if (!ignoredAfterStop("[RequestQueue] changeServerUrl")) {
                     changeServerUrlInternal(serverUrl);
                 }
             }
@@ -672,27 +694,11 @@ public class ModuleRequestQueue extends ModuleBase implements BaseInfoProvider {
          */
         public void changeAppKey(@Nullable String appKey) {
             synchronized (_cly) {
-                if (isLiveHandle("changeAppKey")) {
+                L.i("[RequestQueue] Calling changeAppKey");
+                if (!ignoredAfterStop("[RequestQueue] changeAppKey")) {
                     changeAppKeyInternal(appKey);
                 }
             }
-        }
-
-        /**
-         * Logs a public call and checks that this handle still serves an initialized instance. A handle kept from
-         * before its instance was stopped or halted reaches a module that is torn down, so its calls are ignored.
-         *
-         * @param call the name of the public call, for the log
-         * @return true when the call can go ahead
-         */
-        private boolean isLiveHandle(@NonNull String call) {
-            L.i("[RequestQueue] " + call + ", Calling " + call);
-            if (_cly.isInitialized() && _cly.moduleRequestQueue == ModuleRequestQueue.this) {
-                return true;
-            }
-            L.w("[RequestQueue] " + call + ", the SDK is not initialized or this handle belongs to an instance that was stopped since, the call is ignored");
-            L.trackLogCode("w101");
-            return false;
         }
     }
 }

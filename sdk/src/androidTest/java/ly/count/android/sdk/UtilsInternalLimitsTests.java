@@ -664,4 +664,33 @@ public class UtilsInternalLimitsTests {
         String truncatedStackTrace = UtilsInternalLimits.applyInternalLimitsToStackTraces("", 2, "tag", new ModuleLog());
         Assert.assertTrue(truncatedStackTrace.isEmpty());
     }
+
+    /**
+     * NaN and infinity have no JSON form, so they are removed like the other unsupported values
+     * - as a value, with their key
+     * - inside a list, an array or a JSONArray, alone, and the other elements keep their order
+     */
+    @Test
+    public void removeUnsupportedDataTypes_nonFiniteNumbers() {
+        Map<String, Object> segmentation = TestUtils.map(
+            "nan", Double.NaN, "inf", Double.POSITIVE_INFINITY, "nanF", Float.NaN, "infF", Float.NEGATIVE_INFINITY, "ok", 1.5d,
+            "list", Arrays.asList(1.5d, Double.NaN, "a", Float.POSITIVE_INFINITY, 2),
+            "doubles", new double[] { 1.5d, Double.NaN, 2.5d },
+            "floats", new float[] { Float.NEGATIVE_INFINITY, 2.5f },
+            "boxedDoubles", new Double[] { 1.5d, Double.NEGATIVE_INFINITY },
+            "boxedFloats", new Float[] { Float.NaN, 2.5f },
+            "onlyNaN", new double[] { Double.NaN });
+
+        Assert.assertTrue(UtilsInternalLimits.removeUnsupportedDataTypes(segmentation, Mockito.mock(ModuleLog.class)));
+
+        Map<String, Object> expected = TestUtils.map(
+            "ok", 1.5d,
+            "list", Arrays.asList(1.5d, "a", 2),
+            "doubles", Arrays.asList(1.5d, 2.5d),
+            "floats", Arrays.asList(2.5f),
+            "boxedDoubles", Arrays.asList(1.5d),
+            "boxedFloats", Arrays.asList(2.5f),
+            "onlyNaN", new ArrayList<>());
+        Assert.assertEquals(expected, segmentation);
+    }
 }

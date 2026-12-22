@@ -60,6 +60,7 @@ class ConnectionQueue implements RequestQueueProvider {
     private Future<?> connectionProcessorFuture_;
     private DeviceIdProvider deviceIdProvider_;
     private SSLSocketFactory sslSocketFactory_;
+    private ConnectionFactory connectionFactory_;
     private final ScheduledExecutorService backoffScheduler_ = Executors.newSingleThreadScheduledExecutor();
     private final AtomicBoolean backoff_ = new AtomicBoolean(false);
     /** Set once the owning instance tore this queue down; no processor starts on it after that. */
@@ -140,6 +141,15 @@ class ConnectionQueue implements RequestQueueProvider {
                 flushInternalGlobalRequestCallbackActions();
             }
         });
+    }
+
+    /**
+     * Sets the factory that the connection processors open their server connections through.
+     *
+     * @param connectionFactory the factory to use, or null to open connections directly
+     */
+    void setConnectionFactory(ConnectionFactory connectionFactory) {
+        connectionFactory_ = connectionFactory;
     }
 
     void setupSSLSocketFactory(SSLSocketFactory customSSLSocketFactory) {
@@ -730,7 +740,7 @@ class ConnectionQueue implements RequestQueueProvider {
         // &apm={"type":"device","name":"forLoopProfiling_1","apm_metrics":{"duration": 10, "memory": 200}, "stz": 1584698900, "etz": 1584699900}
         // &timestamp=1584698900&count=1
 
-        String apmData = "{\"type\":\"device\",\"name\":\"" + key + "\", \"apm_metrics\":{\"duration\": " + durationMs + customMetrics + "}, \"stz\": " + startMs + ", \"etz\": " + endMs + "}";
+        String apmData = "{\"type\":\"device\",\"name\":" + Utils.jsonQuote(key) + ", \"apm_metrics\":{\"duration\": " + durationMs + customMetrics + "}, \"stz\": " + startMs + ", \"etz\": " + endMs + "}";
 
         final String data = prepareCommonRequestData()
             + "&count=1"
@@ -758,7 +768,7 @@ class ConnectionQueue implements RequestQueueProvider {
         // &timestamp=1584698900&count=1
 
         String apmMetrics = "{\"response_time\": " + responseTimeMs + ", \"response_payload_size\":" + responsePayloadSize + ", \"response_code\":" + responseCode + ", \"request_payload_size\":" + requestPayloadSize + "}";
-        String apmData = "{\"type\":\"network\",\"name\":\"" + networkTraceKey + "\", \"apm_metrics\":" + apmMetrics + ", \"stz\": " + startMs + ", \"etz\": " + endMs + "}";
+        String apmData = "{\"type\":\"network\",\"name\":" + Utils.jsonQuote(networkTraceKey) + ", \"apm_metrics\":" + apmMetrics + ", \"stz\": " + startMs + ", \"etz\": " + endMs + "}";
 
         final String data = prepareCommonRequestData()
             + "&count=1"
@@ -1111,6 +1121,7 @@ class ConnectionQueue implements RequestQueueProvider {
         cp.pcc = pcc;
         cp.stopRequested = processorStop_;
         cp.baseInfoProvider = baseInfoProvider;
+        cp.connectionFactory = connectionFactory_;
         cp.queue = this;
         return cp;
     }

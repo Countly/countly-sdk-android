@@ -24,6 +24,15 @@ class ConsumersTest(unittest.TestCase):
         for part in ["assembleDebug", "-PagpVersion=7.4.2", "-PconsumerCompileSdk=24", "-PconsumerBuildTools=30.0.3", "-PcountlyRepository=https://maven.test/", "-PcountlyDependency=ly.count.android:sdk:26.2.0", "-PcountlyProbe=sdk"]:
             self.assertIn(part, command)
 
+    def test_hub_builds_with_the_compile_sdk_it_needs(self):
+        hub = plan_for_tag(self.config, "hub-26.3.0").artifacts[0]
+        floor = android_command(FLOOR, "/repo/gradlew", "https://maven.test/", hub, "26.3.0", "9.3.2", ENVIRON)
+        for part in ["-PagpVersion=7.4.2", "-PconsumerCompileSdk=29", "-PcountlyDependency=ly.count.android:sdk-hub:26.3.0", "-PcountlyProbe=hub"]:
+            self.assertIn(part, floor)
+        self.assertNotIn("-PconsumerCompileSdk=24", floor)
+        current = android_command(CURRENT, "/repo/gradlew", "https://maven.test/", hub, "26.3.0", "9.2.0")
+        self.assertIn("-PconsumerCompileSdk=37", current)
+
     def test_plugin_on_the_current_pair_uses_the_checkout_agp(self):
         plugin = plan_for_tag(self.config, "plugin-26.3.0").artifacts[0]
         command = android_command(CURRENT, "/repo/gradlew", "https://maven.test/", plugin, "26.3.0", "9.2.0")

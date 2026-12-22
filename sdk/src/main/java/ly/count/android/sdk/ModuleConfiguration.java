@@ -1028,7 +1028,7 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
      * @param armedForDeviceId the device ID the fetch was made for, which the server armed the test for
      */
     private void notifyConnectionTestArmed(final long fetchLatencyMs, @Nullable final String armedForDeviceId, final int mergesAtRequest) {
-        ModuleConnectionTest connectionTest = _cly.moduleConnectionTest;
+        ModuleConnectionTest connectionTest = sibling(_cly.moduleConnectionTest);
         if (connectionTest == null) {
             L.d("[ModuleConfiguration] notifyConnectionTestArmed, instance torn down before the response arrived, ignoring");
             return;
@@ -1038,7 +1038,7 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
 
     /** @return the device ID changes with merge so far, as the connection test counts them; 0 once it is torn down */
     private int connectionTestMergesSoFar() {
-        ModuleConnectionTest connectionTest = _cly.moduleConnectionTest;
+        ModuleConnectionTest connectionTest = sibling(_cly.moduleConnectionTest);
         return connectionTest == null ? 0 : connectionTest.mergesSoFar();
     }
 
@@ -1184,7 +1184,7 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
      * @param answered true when an answer arrived and was applied
      */
     private void notifyBehaviorSettingsSettled(boolean answered) {
-        ModuleContent contentModule = _cly.moduleContent;
+        ModuleContent contentModule = sibling(_cly.moduleContent);
         if (contentModule != null) {
             contentModule.onBehaviorSettingsSettled(answered);
         }
