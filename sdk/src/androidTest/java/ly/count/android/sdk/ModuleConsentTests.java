@@ -341,4 +341,22 @@ public class ModuleConsentTests {
         TestUtils.assertRQSize(requestsBefore + 1);
         validateConsentRequest(TestUtils.commonDeviceId, requestsBefore, new boolean[] { true, false, false, false, false, false, false, false, false, true, false, false, false, false, false, false });
     }
+
+    /**
+     * The device ID changes without merge while the server has lifted the consent requirement
+     * - once consent is required again, the new user has none of the consents the previous one gave
+     */
+    @Test
+    public void deviceIdChangeWhileTheRequirementIsLiftedForgetsTheConsents() throws JSONException {
+        TestUtils.getCountlyStore().clear();
+        Countly countly = ModuleConfigurationTests.initWithEmptySettings(TestUtils.createConsentCountlyConfig(true, new String[] { Countly.CountlyFeatureNames.sessions, Countly.CountlyFeatureNames.events }, null));
+        ModuleConfigurationTests.answerSettings(countly, new ServerConfigBuilder().consentRequired(false));
+
+        countly.deviceId().changeWithoutMerge("bob");
+        ModuleConfigurationTests.answerSettings(countly, new ServerConfigBuilder());
+
+        Assert.assertFalse(countly.consent().getConsent(Countly.CountlyFeatureNames.sessions));
+        Assert.assertFalse(countly.consent().getConsent(Countly.CountlyFeatureNames.events));
+        validateConsentRequest("bob", TestUtils.getCurrentRQ().length - 1, new boolean[usedFeatureNames.length]);
+    }
 }

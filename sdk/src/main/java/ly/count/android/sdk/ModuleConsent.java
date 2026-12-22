@@ -237,6 +237,12 @@ public class ModuleConsent extends ModuleBase implements ConsentProvider {
     void setConsentInternal(@Nullable final String[] featureNames, final boolean isConsentGiven, final ConsentChangeSource changeSource) {
         L.d("[ModuleConsent] setConsentInternal, featureNames: [" + Arrays.toString(featureNames) + "] to value: [" + isConsentGiven + "], changeSource: [" + changeSource + "]");
         if (!requiresConsent) {
+            if (changeSource == ConsentChangeSource.DeviceIDChangedNotMerged) {
+                //the server can require consent again, and the consents of the previous user must not count for the new one
+                for (String featureName : validFeatureNames) {
+                    featureConsentValues.put(featureName, false);
+                }
+            }
             L.i("[ModuleConsent] setConsentInternal, Consent is not required, ignoring the call");
             return;
         }
