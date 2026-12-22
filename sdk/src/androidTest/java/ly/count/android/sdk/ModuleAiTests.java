@@ -252,6 +252,27 @@ public class ModuleAiTests {
     }
 
     /**
+     * Of developer prices that match a model equally well, the one that was set first wins.
+     */
+    @Test
+    public void ofPricesThatMatchEqually_theFirstOneSetWins() throws JSONException {
+        List<String> prefixes = Arrays.asList("openai/", "azure/", "azure_ai/", "anthropic/", "bedrock/", "google/", "vertex_ai/", "models/");
+        for (int first = 0; first < prefixes.size(); first++) {
+            CountlyConfig config = TestUtils.createBaseConfig();
+            for (int i = 0; i < prefixes.size(); i++) {
+                config.ai.setModelPrice(prefixes.get((first + i) % prefixes.size()) + "house-model", new AiModelPrice().setInputPerMillion(i == 0 ? 7.0 : 1.0));
+            }
+            init(config);
+
+            countly.ai().recordInteraction(new AiInteraction().setModel("house-model").setUsage(new AiUsage().setInput(1_000_000).setOutput(0)));
+
+            Assert.assertEquals(prefixes.get(first), 7.0, byKey(aiEvents(), INTERACTION).get(0).getDouble("cost_input"), 0);
+            countly.halt();
+            TestUtils.getCountlyStore().clear();
+        }
+    }
+
+    /**
      * Provider IDs, finish reasons, endpoint kinds and request settings are normalized; a provider name that was reduced is
      * kept in the provider metadata, and a metadata value that is not JSON is left out with a log code.
      */

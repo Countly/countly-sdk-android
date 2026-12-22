@@ -230,11 +230,128 @@ public class UtilsAiTests {
     }
 
     /**
+     * A dated, numbered or named version of a model costs what the model costs.
+     */
+    @Test
+    public void aVersionOfAModel_hasThePriceOfTheModel() {
+        Object[][] cases = {
+            { "gpt-4o-2024-08-06", 2.5, 10.0 }, { "gemini-2.5-flash-preview-05-20", 0.3, 2.5 }, { "claude-sonnet-4-5@20250929", 3.0, 15.0 },
+            { "us.anthropic.claude-sonnet-4-5-20250929-v1:0", 3.0, 15.0 }, { "claude-sonnet-4-5-v2.1", 3.0, 15.0 }, { "o1-preview", 15.0, 60.0 },
+            { "gpt-5-codex", 1.25, 10.0 }, { "gpt-5.1-codex-max", 1.25, 10.0 }, { "gpt-5-chat-latest", 1.25, 10.0 },
+            { "gpt-5-search-api-2025-10-14", 1.25, 10.0 }, { "gpt-4o-audio-preview", 2.5, 10.0 }, { "gemini-3.1-pro-preview-customtools", 2.0, 12.0 },
+            { "gemini-2.0-flash-exp", 0.1, 0.4 }, { "gemini-2.0-flash-001", 0.1, 0.4 }, { "command-r-08-2024", 0.15, 0.6 },
+            { "OpenAI/GPT-4o-Mini-2024-07-18", 0.15, 0.6 }
+        };
+        for (Object[] c : cases) {
+            assertRates((String) c[0], new HashMap<>(), (Double) c[1], (Double) c[2]);
+        }
+    }
+
+    /**
+     * Another variant can cost many times more or less, so it has no price until the developer sets one.
+     */
+    @Test
+    public void aVariantWithoutAPriceOfItsOwn_isNotPricedAsItsShorterName() {
+        String[] models = {
+            "o1-mini", "gpt-4o-prod", "gpt-4o-", "gpt-4o2", "gpt-5-32k", "gpt-4.1-2", "gpt-4.1-10", "gpt-4o-2024-08", "gpt-4o-123456789",
+            "claude-opus-4-1-2", "claude-sonnet-4-5-6@20250929", "openai/", ""
+        };
+        for (String model : models) {
+            Assert.assertNull(model, UtilsAiCost.findPrice(model, new HashMap<>()));
+            Assert.assertEquals(model, "unpriced_model", UtilsAiCost.calculateCost(model, UtilsAi.splitUsage(new AiUsage().setInput(5).setOutput(5)), new HashMap<>()).priced);
+        }
+    }
+
+    /**
+     * A name with many versions is read at once, however long it is: it can come from a user of the app or from a model
+     * server.
+     */
+    @Test(timeout = 60_000)
+    public void aNameWithManyVersions_isReadAtOnce() {
+        for (String version : new String[] { "-2024-08-06", "-08-06", "-12345678", "-v1", "-v1.2:3", "-preview" }) {
+            String name = "gpt-4o" + repeat(version, 20_000);
+            assertRates(name, new HashMap<>(), 2.5, 10.0);
+            Assert.assertNull(version, UtilsAiCost.findPrice(name + "X", new HashMap<>()));
+        }
+        assertRates("gpt-4o-v1" + repeat(".1", 50_000), new HashMap<>(), 2.5, 10.0);
+        Assert.assertNull(UtilsAiCost.findPrice("gpt-4o-v1" + repeat(".1", 50_000) + ".", new HashMap<>()));
+    }
+
+    /**
+     * Every name in the price table is the one its models are looked up with.
+     */
+    @Test
+    public void everyNameInThePriceTable_isAlreadyNormalized() {
+        for (String name : UtilsAiCost.PRICES.keySet()) {
+            Assert.assertEquals(name, UtilsAi.normalizeModelKey(name));
+        }
+    }
+
+    /**
+     * The name that matches the most of a model decides, a developer's before the table's, and the first one given wins
+     * between two that match the same.
+     */
+    @Test
+    public void theMostExactName_decidesBetweenDeveloperPricesAndTheTable() {
+        Object[][] cases = {
+            { "gpt-5.3-2026-02-10", 7.0, 8.0, "gpt-5.3", 7.0, 8.0 },
+            { "gpt-4o-prod", 7.0, 8.0, "gpt-4o", 7.0, 8.0 },
+            { "gpt-5-mini", 0.25, 2.0, "gpt-5", 7.0, 8.0 },
+            { "gpt-5-mini-2025-08-07", 0.25, 2.0, "gpt-5", 7.0, 8.0 },
+            { "openai/gpt-5-mini-2025-08-07", 0.25, 2.0, "openai/gpt-5", 7.0, 8.0 },
+            { "gpt-5-mini-2025-08-07", 7.0, 8.0, "gpt-5-mini-2025", 7.0, 8.0 },
+            { "gpt-4o-2024-08-06", 7.0, 8.0, "gpt-4o", 1.0, 2.0, "gpt-4o-2024", 3.0, 4.0, "gpt-4o-2024-08-06", 7.0, 8.0 },
+            { "gpt-5.3", 7.0, 8.0, "openai/gpt-5.3", 7.0, 8.0 },
+            { "gpt-5.3-2026-02-10", 7.0, 8.0, "OpenAI/GPT-5.3", 7.0, 8.0 },
+            { "azure/gpt-5.3", 7.0, 8.0, "openai/gpt-5.3", 1.0, 2.0, "azure/gpt-5.3", 7.0, 8.0 },
+            { "azure/gpt-5.3-2026-02-10", 7.0, 8.0, "openai/gpt-5.3", 1.0, 2.0, "azure/gpt-5.3", 7.0, 8.0 },
+            { "gpt-5.3", 1.0, 2.0, "openai/gpt-5.3", 1.0, 2.0, "azure/gpt-5.3", 7.0, 8.0 },
+            { "My-Model-2", 7.0, 8.0, "My-Model", 7.0, 8.0 },
+            { "openai/house-model", 7.0, 8.0, "openai/", 7.0, 8.0 },
+            { "gpt-4o-2024-08-06", 2.5, 10.0, "openai/", 7.0, 8.0 }
+        };
+        for (Object[] c : cases) {
+            Map<String, AiModelPrice> prices = new LinkedHashMap<>();
+            for (int i = 3; i < c.length; i += 3) {
+                prices.put((String) c[i], new AiModelPrice().setInputPerMillion((Double) c[i + 1]).setOutputPerMillion((Double) c[i + 2]));
+            }
+            assertRates((String) c[0], prices, (Double) c[1], (Double) c[2]);
+        }
+        Assert.assertNull(UtilsAiCost.findPrice("other-model", Collections.singletonMap("openai/", new AiModelPrice().setInputPerMillion(7.0))));
+    }
+
+    /**
+     * The rates a developer price leaves out come from the table, also when its name is dated, prefixed or capitalized.
+     */
+    @Test
+    public void theRatesADeveloperPriceLeavesOut_comeFromTheTable() {
+        String[][] cases = {
+            { "openai/gpt-4o", "openai/gpt-4o" }, { "openai/gpt-4o", "gpt-4o-2024-11-20" }, { "gpt-4o-2024-08-06", "gpt-4o-2024-08-06" },
+            { "GPT-4o", "gpt-4o" }, { "GPT-4o", "GPT-4o" }, { "gpt-4o", "gpt-4o-prod" }, { "gpt-4o-", "gpt-4o-2024-11-20" }
+        };
+        for (String[] c : cases) {
+            Map<String, AiModelPrice> prices = Collections.singletonMap(c[0], new AiModelPrice().setOutputPerMillion(8.0));
+            UtilsAiCost.CostResult cost = UtilsAiCost.calculateCost(c[1], UtilsAi.splitUsage(new AiUsage().setInput(1_000_000).setOutput(1_000_000)), prices);
+            assertCosts(map("cost_input", 2.5, "cost_output", 8.0, "cost_total", 10.5), cost.fields());
+        }
+    }
+
+    /**
+     * A rate a developer price leaves out is 0 only for a model that the table does not know.
+     */
+    @Test
+    public void aRateLeftOut_is0OnlyForAModelTheTableDoesNotKnow() {
+        Map<String, AiModelPrice> prices = Collections.singletonMap("gpt-5.3", new AiModelPrice().setOutputPerMillion(8.0));
+        UtilsAiCost.CostResult cost = UtilsAiCost.calculateCost("gpt-5.3-2026-02-10", UtilsAi.splitUsage(new AiUsage().setInput(1_000_000).setOutput(1_000_000)), prices);
+        assertCosts(map("cost_input", 0.0, "cost_output", 8.0, "cost_total", 8.0), cost.fields());
+    }
+
+    /**
      * The price table has the 47 models of the other Countly SDKs.
      */
     @Test
     public void thePriceTable_hasTheModelsOfTheOtherSdks() {
-        Assert.assertEquals(47, UtilsAiCost.priceCount());
+        Assert.assertEquals(47, UtilsAiCost.PRICES.size());
         UtilsAiCost.Price flash = UtilsAiCost.findPrice("gemini-2.5-flash", new HashMap<>());
         Assert.assertEquals(0.3, flash.input, 0);
         Assert.assertEquals(2.5, flash.output, 0);
@@ -312,6 +429,28 @@ public class UtilsAiTests {
         Assert.assertEquals("{\"a\":[1,true]}", UtilsAi.jsonValue(Collections.singletonMap("a", Arrays.asList(1, true))).toString());
         Assert.assertNull(UtilsAi.jsonValue(new Object()));
         Assert.assertNull(UtilsAi.jsonValue(Double.POSITIVE_INFINITY));
+    }
+
+    /**
+     * Asserts the input and output rate a model is priced with.
+     */
+    private static void assertRates(String model, Map<String, AiModelPrice> prices, double input, double output) {
+        String name = model.length() > 60 ? model.substring(0, 60) : model;
+        UtilsAiCost.Price price = UtilsAiCost.findPrice(model, prices);
+        Assert.assertNotNull(name + " has a price", price);
+        Assert.assertEquals(name, input, price.input, 0);
+        Assert.assertEquals(name, output, price.output, 0);
+    }
+
+    /**
+     * A text repeated.
+     */
+    private static String repeat(String text, int times) {
+        StringBuilder out = new StringBuilder(text.length() * times);
+        for (int i = 0; i < times; i++) {
+            out.append(text);
+        }
+        return out.toString();
     }
 
     /**

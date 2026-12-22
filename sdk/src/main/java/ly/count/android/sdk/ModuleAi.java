@@ -5,6 +5,7 @@ import androidx.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -66,7 +67,7 @@ public class ModuleAi extends ModuleBase {
             environment = options.environment;
             source = options.source;
             tags = Collections.unmodifiableList(new ArrayList<>(options.tags));
-            prices = Collections.unmodifiableMap(new HashMap<>(options.modelPrices));
+            prices = Collections.unmodifiableMap(new LinkedHashMap<>(options.modelPrices));
             runIdProvider = options.runIdProvider;
             promptCallback = options.promptCallback;
             for (String warning : options.warnings) {

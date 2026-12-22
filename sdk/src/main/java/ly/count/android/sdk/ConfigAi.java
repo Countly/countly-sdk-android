@@ -3,7 +3,7 @@ package ly.count.android.sdk;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import ly.count.android.sdk.ai.AiModelPrice;
@@ -23,7 +23,7 @@ public class ConfigAi {
     String environment = "production";
     String source = "api";
     List<String> tags = new ArrayList<>();
-    final Map<String, AiModelPrice> modelPrices = new HashMap<>();
+    final Map<String, AiModelPrice> modelPrices = new LinkedHashMap<>();
     AiRunIdProvider runIdProvider;
     AiPromptCallback promptCallback;
     final List<String> warnings = new ArrayList<>();
@@ -128,8 +128,8 @@ public class ConfigAi {
     }
 
     /**
-     * Adds or changes the price of a model. For a model in the SDK's price table, the rates given replace the table's; for
-     * another model, a rate not given is 0. A model name that starts with the given one gets the price too.
+     * Adds or changes the price of a model. The name also covers every longer name, such as a dated version of the model. For
+     * a model in the SDK's price table, the rates given replace the table's; for another model, a rate not given is 0.
      *
      * @param model model name
      * @param price the rates, at least one, each at least 0
