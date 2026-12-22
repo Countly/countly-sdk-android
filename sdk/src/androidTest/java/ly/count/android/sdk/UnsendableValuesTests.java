@@ -141,6 +141,31 @@ public class UnsendableValuesTests {
     }
 
     /**
+     * Events that several threads add at the same time are all stored. The event of a closed feedback widget is added on the
+     * main thread while the app can record on another one.
+     */
+    @Test
+    public void eventsOfSeveralThreads_areAllStored() throws InterruptedException {
+        List<Thread> threads = new ArrayList<>();
+        for (int t = 0; t < 4; t++) {
+            String thread = "thread " + t;
+            threads.add(new Thread(() -> {
+                for (int i = 0; i < 25; i++) {
+                    store.recordEventToEventQueue(thread, null, 1, 0, 0, i, 0, 0, thread + " " + i, null, null, null);
+                }
+            }));
+        }
+        for (Thread thread : threads) {
+            thread.start();
+        }
+        for (Thread thread : threads) {
+            thread.join();
+        }
+
+        Assert.assertEquals(100, store.getEventList().size());
+    }
+
+    /**
      * The config of every test. No consent is needed and nothing is sent, because the server does not exist.
      */
     private static CountlyConfig config() {

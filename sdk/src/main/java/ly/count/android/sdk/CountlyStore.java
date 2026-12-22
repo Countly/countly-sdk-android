@@ -802,7 +802,7 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
      * @param event event to be added to the local store, must not be null
      */
     // TODO:
-    void addEvent(final Event event) {
+    synchronized void addEvent(final Event event) {
         long tsStart = 0L;
         if (pcc != null) {
             tsStart = UtilsTime.getNanoTime();
