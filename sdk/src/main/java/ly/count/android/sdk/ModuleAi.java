@@ -396,7 +396,8 @@ public class ModuleAi extends ModuleBase {
     }
 
     /**
-     * Records one tool event for each tool call from observability level 1, and one event for each argument at level 2.
+     * Records one tool event for each tool call from observability level 1, and at level 2 its error text and one event for
+     * each argument.
      */
     private void toolEvents(@NonNull List<AiToolCall> tools, @NonNull Call call, @NonNull String parentId, @NonNull String parentKey, @NonNull Map<String, Object> context) {
         if (level < 1 || tools.isEmpty()) {
@@ -417,7 +418,9 @@ public class ModuleAi extends ModuleBase {
             }
             fields.put("status", status != null ? status : UtilsAi.UNKNOWN);
             put(fields, "latency", number(tool.getLatencyMs(), "latencyMs", method));
-            put(fields, "error", text(tool.getError(), method));
+            if (level >= 2) {
+                put(fields, "error", text(tool.getError(), method));
+            }
             emit(TOOL_USED, fields, call);
         }
         if (level < 2) {

@@ -71,7 +71,7 @@ public class AiToolCall {
     }
 
     /**
-     * Sets the error the tool returned.
+     * Sets the error the tool returned. It can quote the arguments, so it is sent only at observability level 2.
      *
      * @param error error text
      * @return this object, for chaining calls

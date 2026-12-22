@@ -333,7 +333,7 @@ public class AiInteraction {
 
     /**
      * Sets the tool calls the model asked for. Their names are always sent; from observability level 1 each call is also
-     * recorded as a tool event, and at level 2 each argument too.
+     * recorded as a tool event, and at level 2 its error text and each argument too.
      *
      * @param tools tool calls
      * @return this object, for chaining calls

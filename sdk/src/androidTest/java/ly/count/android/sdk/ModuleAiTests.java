@@ -724,6 +724,33 @@ public class ModuleAiTests {
     }
 
     /**
+     * The error text of a tool can quote its arguments, so it is sent only at level 2. The status of the tool and the error of
+     * the model call are sent below it too.
+     */
+    @Test
+    public void theErrorTextOfATool_isSentOnlyAtLevel2() throws JSONException {
+        List<AiToolCall> failed = Collections.singletonList(
+            new AiToolCall("search_orders").setStatus(AiStatus.ERROR).setError("no order for customer C-1042").setLatencyMs(5.0));
+        for (int level = 1; level <= 2; level++) {
+            initWithLevel(level, null);
+
+            countly.ai().recordInteraction(interaction().setTools(failed).setStatus(AiStatus.ERROR).setError("model overloaded"));
+            countly.ai().recordToolCalls(new AiToolRun("run-9", failed));
+
+            List<JSONObject> events = aiEvents();
+            List<JSONObject> rows = byKey(events, TOOL_USED);
+            Assert.assertEquals(2, rows.size());
+            for (JSONObject row : rows) {
+                Assert.assertEquals("error", row.getString("status"));
+                Assert.assertEquals(level == 2 ? "no order for customer C-1042" : null, row.opt("error"));
+            }
+            Assert.assertEquals("model overloaded", byKey(events, INTERACTION).get(0).getString("error"));
+            countly.halt();
+            TestUtils.getCountlyStore().clear();
+        }
+    }
+
+    /**
      * The tool calls of a run without a model call point at the run; observability level 0 records none.
      */
     @Test
@@ -749,7 +776,6 @@ public class ModuleAiTests {
             "type", "function_call",
             "status", "error",
             "latency", 30,
-            "error", "timeout",
             "agent_name", "router",
             "workflow_name", "wf",
             "trace_id", "tr"), withoutEnvelope(row));
