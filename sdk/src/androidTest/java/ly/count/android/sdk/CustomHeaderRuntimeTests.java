@@ -92,4 +92,22 @@ public class CustomHeaderRuntimeTests {
         Assert.assertNull(after.getRequestProperty("X-Runtime"));
         mCountly.halt();
     }
+
+    /**
+     * Forced HTTP POST belongs to the run that set it: what a stopped run still sends stays POST after the next init,
+     * whose own config does not force it.
+     */
+    @Test
+    public void stop_nextInitDoesNotChangeForcedPostOfTheStoppedRun() {
+        mCountly.halt();
+        mCountly.init(new CountlyConfig(TestUtils.getContext(), "appkey", "http://test.count.ly").setDeviceId("1234").setHttpPostForced(true));
+        RequestInfoProvider stoppedRun = mCountly.connectionQueue_.requestInfoProvider;
+        mCountly.stop();
+
+        mCountly.init(new CountlyConfig(TestUtils.getContext(), "appkey", "http://test.count.ly").setDeviceId("1234"));
+
+        Assert.assertTrue(stoppedRun.isHttpPostForced());
+        Assert.assertFalse(mCountly.connectionQueue_.requestInfoProvider.isHttpPostForced());
+        mCountly.halt();
+    }
 }

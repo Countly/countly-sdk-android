@@ -1122,7 +1122,6 @@ public class Countly {
 
                 connectionQueue_.setRequestHeaderCustomValues(requestHeaderCustomValues);
             } else {
-                //set here and not cleared at teardown: the requests a stopped run still sends keep its headers and POST
                 requestHeaderCustomValues = null;
             }
 
@@ -1195,6 +1194,7 @@ public class Countly {
             connectionQueue_.setContext(context_);
             connectionQueue_.claimStorage(storageNamespace_);
             final String requestSaltSnapshot = config.tamperingProtectionSalt;
+            final boolean httpPostForcedSnapshot = config.httpPostForced;
             connectionQueue_.requestInfoProvider = new RequestInfoProvider() {
                 //These are called from the network thread, outside any try block, for every request the
                 //ConnectionProcessor drains. requestQueue() returns null as soon as sdkIsInitialised is
@@ -1202,7 +1202,8 @@ public class Countly {
                 //deliberately puts one in flight - so read the modules directly and fall back to the
                 //configured values instead of throwing out of run() and stopping the drain.
                 @Override public boolean isHttpPostForced() {
-                    return moduleRequestQueue != null ? moduleRequestQueue.isHttpPostForcedInternal() : isHttpPostForced;
+                    //frozen at init: a stopped run still sends its requests while the next init sets its own value
+                    return httpPostForcedSnapshot;
                 }
 
                 @Override public boolean isDeviceAppCrawler() {
