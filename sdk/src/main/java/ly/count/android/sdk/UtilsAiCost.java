@@ -181,8 +181,10 @@ final class UtilsAiCost {
         double cacheWriteRate = price.cacheWrite != null ? price.cacheWrite : price.input;
         boolean ownReasoningRate = price.reasoning != null && price.reasoning != 0;
         long reasoning = ownReasoningRate ? usage.part("reasoning") : 0;
+        // the table has no audio or image rates, so those input tokens are billed at the text rate
+        long textRateInput = usage.fresh + usage.part("input_audio") + usage.part("input_image");
         Map<String, Double> parts = new LinkedHashMap<>();
-        parts.put("cost_input", usage.fresh * price.input / PER_TOKEN);
+        parts.put("cost_input", textRateInput * price.input / PER_TOKEN);
         parts.put("cost_cache_read", usage.part("cache_read") * cacheReadRate / PER_TOKEN);
         parts.put("cost_cache_write", usage.part("cache_write") * cacheWriteRate / PER_TOKEN);
         parts.put("cost_output", Math.max(usage.output - reasoning, 0) * price.output / PER_TOKEN);
