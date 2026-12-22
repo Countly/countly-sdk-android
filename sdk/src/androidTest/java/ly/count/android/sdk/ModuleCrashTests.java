@@ -1459,6 +1459,27 @@ public class ModuleCrashTests {
     }
 
     /**
+     * NaN and infinity are removed from the crash segmentation, the one of the config and the one of the call, so the
+     * crash is recorded with the rest of it and the call does not throw
+     */
+    @Test
+    public void recordHandledException_nonFiniteNumbersInSegmentation() throws JSONException {
+        CountlyConfig countlyConfig = TestUtils.createBaseConfig();
+        countlyConfig.metricProviderOverride = mmp;
+        countlyConfig.crashes.setCustomCrashSegmentation(TestUtils.map("loads", new double[] { 0.5d, Double.NaN }));
+        Countly countly = new Countly().init(countlyConfig);
+
+        countly.crashes().recordHandledException(new Exception("Some message"), TestUtils.map("price", Double.NaN, "prices", Arrays.asList(1.5d, Double.POSITIVE_INFINITY), "item", "shoe"));
+
+        TestUtils.assertRQSize(1);
+        JSONObject custom = new JSONObject(TestUtils.getCurrentRQ()[0].get("crash")).getJSONObject("_custom");
+        Assert.assertEquals(3, custom.length());
+        Assert.assertEquals("[0.5]", custom.getString("loads"));
+        Assert.assertEquals("[1.5]", custom.getString("prices"));
+        Assert.assertEquals("shoe", custom.getString("item"));
+    }
+
+    /**
      * Issue #130, a fatal crash has to be handed to the storage layer before the SDK hands control back
      * to the previously registered uncaught exception handler. Otherwise the process can die before the
      * crash is stored and the crash is lost. Nothing leaves the device during these tests, and not

@@ -1,12 +1,29 @@
 ## XX.XX.XX
-* Mitigated an issue where events sent by content were recorded without their duration, which left the average visible time of in-app messages and the average completion time of surveys empty.
+* Added a new configuration option `setConnectionFactory(ConnectionFactory)` that sends the SDK's server requests through connections the app creates, for example to pass them to another app on the device that holds the network access, as the new "ly.count.android:sdk-hub" library does.
+  Such a connection can answer with the `X-Countly-Final-Refusal` header (`ConnectionFactory.FINAL_REFUSAL_HEADER`) to have the SDK drop a request that can never be accepted instead of retrying it. The SDK ignores this header on connections it opens itself.
+
 * Mitigated an issue where full screen content and feedback widgets were shifted toward the display cutout, or pushed against it, on devices with a cutout on the left or top of the screen.
 * Mitigated an issue where requests recorded in temporary device ID mode were sent under a wrong device ID when the ID given later had characters such as "+", "&" or a space. The server then kept a separate user for them.
+* Mitigated an issue where an initialization after "halt()" or "stop()" recorded a second app start, measured from the start of the process. Each instance now records the app start once per process.
+* Mitigated an issue where an app the system started in the background recorded an app start that included the time until the user opened it. No automatic app start is recorded when the first screen comes over a minute after the SDK was loaded, unless "setAppStartTimestampOverride" gave the start.
+* Mitigated an issue where, with several activities started before initialization, foreground and background tracking recorded the foreground time when the first of them stopped, while the app was still in the foreground, and nothing for the rest of the run.
+* Mitigated an issue where foreground and background tracking recorded nothing when the app reported its activities with "onStart" and "onStop" itself.
+* Mitigated an issue where a quote or a backslash in a trace name or a custom metric key made the performance monitoring request invalid, so the server could not read the trace.
+* Mitigated an issue where segmentation added to a view with "addSegmentationToViewWithID" or "addSegmentationToViewWithName" was lost after the first time the view restarted on returning to the foreground.
+* Mitigated an issue where "downloadSpecificKeys" or "downloadOmittingKeys" with an empty key array reported a full update but kept the stored values the server no longer returned. Such a download now replaces every stored value.
+* Mitigated an issue where pausing a view after the app went to the background recorded a second end for it, with the time in the background counted.
 * Mitigated an issue where content and feedback widgets could leave a thin strip uncovered at the right or bottom edge of the screen, or of the safe area when they are shown in the safe area.
+* Mitigated an issue where remote config values requested for one user were stored for the next one when the device ID changed before the server answered. The answer is now dropped, and the download callbacks get an error.
 * Mitigated an issue where the star rating dialog brought back the status and navigation bars when shown over a full screen activity. The dialog now keeps hidden the bars the activity hides.
 * Mitigated an issue where the dialog shown for a push with a picture while the app is in the foreground left out the push's text on a screen held sideways. The picture now takes at most half of the screen's height, and the dialog scrolls when its text does not fit.
 * Mitigated an issue where content and feedback widgets kept their size when the screen changed size without turning, as when a foldable folds or unfolds. They were cut off or covered only part of the screen.
+* Mitigated an issue where "NaN" or infinity in the segmentation of an event or a handled exception, or in a custom user property, could crash the app or lose data. These values are now removed with a warning.
+* Mitigated an issue where an event with a NaN or infinite sum lost its duration. A NaN or infinite sum or duration is now ignored with a warning.
+* Mitigated an issue where events recorded within the same few milliseconds could get repeated timestamps and be sent out of order.
+* Mitigated an issue where feature interfaces the app kept from before "stop()" or "halt()", such as the one "events()" returns, recorded events that the next run sent, changed the request and event queues of the next run, or crashed the app. These calls are now ignored.
 * Mitigated an issue where a content zone interval of 15 seconds, set with "setZoneTimerInterval" or in SDK behavior settings, was ignored. 15 seconds is the smallest valid interval.
+* Mitigated an issue where presenting a feedback widget could crash the app when its preflight request could not be prepared.
+* Mitigated an issue where events sent by content were recorded without their duration, which left the average visible time of in-app messages and the average completion time of surveys empty.
 
 ## 26.8.1
 * Added content triggers. While the content zone is entered, an event, view, session, user property, handled exception or consent change that starts a journey or campaign with content now requests that content immediately. Turn them off with "disableAutoContentTriggers()" on the content config.

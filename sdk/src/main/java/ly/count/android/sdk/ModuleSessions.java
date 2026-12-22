@@ -72,9 +72,9 @@ public class ModuleSessions extends ModuleBase {
         //into a local before it is used - reading the field twice could return null after the check. A module
         //that is already gone only costs its own step; the session itself still begins, because a
         //begin_session that never went out would leave a later end_session with nothing to close.
-        ModuleUserProfile userProfile = _cly.moduleUserProfile;
-        ModuleLocation location = _cly.moduleLocation;
-        ModuleViews views = _cly.moduleViews;
+        ModuleUserProfile userProfile = sibling(_cly.moduleUserProfile);
+        ModuleLocation location = sibling(_cly.moduleLocation);
+        ModuleViews views = sibling(_cly.moduleViews);
 
         //prepare metrics
         String preparedMetrics = deviceInfo.getMetrics(_cly.context_, metricOverride, L);
@@ -95,7 +95,7 @@ public class ModuleSessions extends ModuleBase {
             requestQueueProvider.beginSession(false, null, null, null, null, preparedMetrics);
         }
 
-        ModuleContent contentModule = _cly.moduleContent;
+        ModuleContent contentModule = sibling(_cly.moduleContent);
         if (contentModule != null) {
             contentModule.onContentTrigger(ContentTriggers.Trigger.of(ContentTriggers.KEY_SESSION));
         }
@@ -135,7 +135,7 @@ public class ModuleSessions extends ModuleBase {
                 healthTracker.recordUsage("sessions", "update:a");
             }
 
-            ModuleUserProfile userProfile = _cly.moduleUserProfile;
+            ModuleUserProfile userProfile = sibling(_cly.moduleUserProfile);
             if (userProfile != null) {
                 userProfile.saveInternal();
             } else {
@@ -181,9 +181,9 @@ public class ModuleSessions extends ModuleBase {
         //a teardown on another thread nulled moduleViews, and the NPE escaped Activity.onStop. Each sibling is
         //snapshotted and skipped on its own so that end_session still goes out when one of them is already
         //gone - a session left open forever is worse than one that ends without its trailing bookkeeping.
-        ModuleRequestQueue requestQueue = _cly.moduleRequestQueue;
-        ModuleUserProfile userProfile = _cly.moduleUserProfile;
-        ModuleViews views = _cly.moduleViews;
+        ModuleRequestQueue requestQueue = sibling(_cly.moduleRequestQueue);
+        ModuleUserProfile userProfile = sibling(_cly.moduleUserProfile);
+        ModuleViews views = sibling(_cly.moduleViews);
 
         if (requestQueue != null) {
             requestQueue.sendEventsIfNeeded(true);
@@ -269,7 +269,7 @@ public class ModuleSessions extends ModuleBase {
                 }
             } else {
                 L.d("[ModuleSessions] Ending session due to consent change");
-                ModuleLocation location = _cly.moduleLocation;
+                ModuleLocation location = sibling(_cly.moduleLocation);
                 if (!_cly.isBeginSessionSent && location != null) {
                     //if session consent was removed and first begins session was not sent
                     //that means that we might not have sent the initially given location information
@@ -279,7 +279,7 @@ public class ModuleSessions extends ModuleBase {
                 if (sessionIsRunning()) {
                     endSessionInternal(false);
                 } else {
-                    ModuleViews views = _cly.moduleViews;
+                    ModuleViews views = sibling(_cly.moduleViews);
                     if (views != null) {
                         views.resetFirstView();
                     }
