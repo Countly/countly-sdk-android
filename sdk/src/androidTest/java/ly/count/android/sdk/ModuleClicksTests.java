@@ -5,6 +5,7 @@ import android.app.Instrumentation;
 import android.graphics.Rect;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
@@ -41,9 +42,12 @@ public class ModuleClicksTests {
 
     /**
      * A screen with a button that has an ID, an image in a clickable frame without one, and a button that is tapped fast on
-     * purpose. Declared in sdk/src/androidTest/AndroidManifest.xml.
+     * purpose. They are in the middle, away from the system bars, and small enough for any screen. Declared in
+     * sdk/src/androidTest/AndroidManifest.xml.
      */
     public static class TapActivity extends Activity {
+        private static final int WIDTH_PX = 100;
+        private static final int HEIGHT_PX = 60;
         final List<Integer> touches = Collections.synchronizedList(new ArrayList<>());
         Button button;
         ImageView image;
@@ -57,19 +61,18 @@ public class ModuleClicksTests {
             image = new ImageView(this);
             FrameLayout frame = new FrameLayout(this);
             frame.setClickable(true);
-            frame.addView(image, new FrameLayout.LayoutParams(400, 200));
+            frame.addView(image, new FrameLayout.LayoutParams(WIDTH_PX, HEIGHT_PX));
             stepper = new Button(this);
             LinearLayout quantity = new LinearLayout(this);
             quantity.setTag("quantity " + ModuleClicks.IGNORE_TAG);
-            quantity.addView(stepper, new LinearLayout.LayoutParams(400, 200));
+            quantity.addView(stepper, new LinearLayout.LayoutParams(WIDTH_PX, HEIGHT_PX));
 
             LinearLayout root = new LinearLayout(this);
             root.setOrientation(LinearLayout.VERTICAL);
-            //away from the top, where the status bar gets the touches
-            root.setPadding(100, 600, 0, 0);
-            root.addView(button, new LinearLayout.LayoutParams(400, 200));
-            root.addView(frame, new LinearLayout.LayoutParams(400, 200));
-            root.addView(quantity, new LinearLayout.LayoutParams(400, 200));
+            root.setGravity(Gravity.CENTER);
+            root.addView(button, new LinearLayout.LayoutParams(WIDTH_PX, HEIGHT_PX));
+            root.addView(frame, new LinearLayout.LayoutParams(WIDTH_PX, HEIGHT_PX));
+            root.addView(quantity, new LinearLayout.LayoutParams(WIDTH_PX, HEIGHT_PX));
             setContentView(root);
         }
 
