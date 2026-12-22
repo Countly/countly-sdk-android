@@ -45,6 +45,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * Integration tests for multi-instance support: independent Countly instances obtained via
@@ -1491,5 +1492,31 @@ public class MultiInstanceTests {
             Assert.assertTrue("request b_" + i + " was lost by a concurrent writer", finalQueue.contains("b_" + i));
         }
         Assert.assertEquals("no request may be duplicated either", perWriter * 2, finalQueue.size());
+    }
+
+    /**
+     * A link opened the app before it started any instance. Each instance that starts then records the link, once.
+     */
+    @Test
+    public void linkThatOpenedTheApp_isRecordedOnceByEveryInstance() {
+        CountlyLifecycleDispatcher dispatcher = CountlyLifecycleDispatcher.getInstance();
+        Activity screen = mock(Activity.class);
+        when(screen.getIntent()).thenReturn(ModuleAttributionSignalsTests.view(ModuleAttributionSignalsTests.SMART_LINK));
+        dispatcher.onActivityCreated(screen, null);
+        dispatcher.onActivityResumed(screen);
+
+        Countly.sharedInstance().init(baseConfig(APP_KEY_A, DEVICE_A));
+        Countly.instance("instB").init(baseConfig(APP_KEY_B, DEVICE_B));
+        dispatcher.onActivityResumed(screen);
+
+        for (String namespace : new String[] { "", CountlyStore.sanitizeNamespace("instB") }) {
+            int links = 0;
+            for (String request : store(namespace).getRequests()) {
+                if (request.contains("&attribution=") && request.contains("deeplink")) {
+                    links++;
+                }
+            }
+            Assert.assertEquals("links in the queue of [" + namespace + "]", 1, links);
+        }
     }
 }

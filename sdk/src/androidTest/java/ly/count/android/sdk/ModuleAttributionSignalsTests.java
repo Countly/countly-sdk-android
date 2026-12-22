@@ -546,10 +546,126 @@ public class ModuleAttributionSignalsTests {
     }
 
     /**
+     * The app starts the SDK after its splash or consent screen. The link that opened the app is recorded although the
+     * activity that got it is gone by then.
+     */
+    @Test
+    public void deepLink_lateStart_linkOfAClosedActivity_isRecorded() {
+        RequestQueueProvider rqp = acceptingQueue();
+        String url = SMART_LINK + "/product/7";
+        dispatcher.resetForTests();
+        Activity splash = show(view(url));
+        show(new Intent());
+        dispatcher.onActivityDestroyed(splash);
+
+        new Countly().init(config(rqp, new FakeReader()));
+        verify(rqp, times(1)).sendAttributionSignal("deeplink", url);
+        Assert.assertEquals(Collections.singletonList("OPENED|/product/7|" + url), callbacks());
+
+        //the next screens do not bring it back
+        show(new Intent());
+        verify(rqp, times(1)).sendAttributionSignal("deeplink", url);
+        Assert.assertEquals(1, callbacks().size());
+    }
+
+    /**
+     * The same with real activities: the first one opens the next screen and closes before the app starts the SDK
+     */
+    @Test
+    public void deepLink_lateStart_realActivities() {
+        RequestQueueProvider rqp = acceptingQueue();
+        String url = SMART_LINK + "/product/7";
+        Class<? extends Activity> screenClass = ContentOverlayViewTests.OverlayTestActivity.class;
+        Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
+        dispatcher.resetForTests();
+        try (ActivityScenario<Activity> scenario = ActivityScenario.launch(view(url).setClass(TestUtils.getContext(), screenClass))) {
+            Instrumentation.ActivityMonitor monitor = instrumentation.addMonitor(screenClass.getName(), null, false);
+            scenario.onActivity(activity -> {
+                activity.startActivity(new Intent(activity, screenClass));
+                activity.finish();
+            });
+            Activity screen = monitor.waitForActivityWithTimeout(10_000);
+            instrumentation.removeMonitor(monitor);
+            Assert.assertNotNull("the second screen did not open", screen);
+            instrumentation.waitForIdleSync();
+
+            new Countly().init(config(rqp, new FakeReader()));
+            instrumentation.runOnMainSync(screen::finish);
+            verify(rqp, times(1)).sendAttributionSignal("deeplink", url);
+            Assert.assertEquals(Collections.singletonList("OPENED|/product/7|" + url), callbacks());
+        }
+    }
+
+    /**
+     * The app was opened from its icon and shows a screen it opened by a link of its own when it starts the SDK. That link
+     * did not open the app, so the first launch is answered with the referrer.
+     */
+    @Test
+    public void deepLink_lateStart_ownNavigation_isNotRecorded() {
+        RequestQueueProvider rqp = acceptingQueue();
+        dispatcher.resetForTests();
+        show(new Intent(Intent.ACTION_MAIN));
+        Activity screen = ownActivityWith(view(SMART_LINK));
+        dispatcher.onActivityCreated(screen, null);
+        dispatcher.onActivityResumed(screen);
+
+        new Countly().init(config(rqp, new FakeReader()));
+        dispatcher.onActivityResumed(screen);
+        verify(rqp, never()).sendAttributionSignal(eq("deeplink"), anyString());
+        Assert.assertEquals(Collections.singletonList("DEFERRED|/product/42|" + RAW_REFERRER), callbacks());
+    }
+
+    /**
+     * The user leaves a consent screen, to read the privacy policy in the browser for example, and accepts after coming back.
+     * The link that opened the app is still recorded.
+     */
+    @Test
+    public void deepLink_lateStart_afterTheBackground_isRecorded() {
+        RequestQueueProvider rqp = acceptingQueue();
+        String url = SMART_LINK + "/product/7";
+        dispatcher.resetForTests();
+        Activity splash = show(view(url));
+        Activity consentScreen = activityWith(new Intent());
+        dispatcher.onActivityCreated(consentScreen, null);
+        dispatcher.onActivityDestroyed(splash);
+        dispatcher.onActivityStarted(consentScreen);
+        dispatcher.onActivityResumed(consentScreen);
+        dispatcher.onActivityPaused(consentScreen);
+        dispatcher.onActivityStopped(consentScreen);
+        dispatcher.onActivityStarted(consentScreen);
+        dispatcher.onActivityResumed(consentScreen);
+
+        new Countly().init(config(rqp, new FakeReader()));
+        verify(rqp, times(1)).sendAttributionSignal("deeplink", url);
+        Assert.assertEquals(Collections.singletonList("OPENED|/product/7|" + url), callbacks());
+    }
+
+    /**
+     * A splash screen hands a copy of its intent to the next screen, with everything the browser put into it. That is the
+     * same link, not another one from outside.
+     */
+    @Test
+    public void deepLink_handedToTheNextScreen_isRecordedOnce() {
+        RequestQueueProvider rqp = acceptingQueue();
+        start(config(rqp, new FakeReader()));
+        String url = SMART_LINK + "/product/7";
+        Activity splash = show(view(url));
+
+        Activity next = activityWith(new Intent(splash.getIntent()));
+        when(next.getReferrer()).thenReturn(Uri.parse("https://news.example.com"));
+        dispatcher.onActivityCreated(next, null);
+        dispatcher.onActivityResumed(next);
+
+        verify(rqp, times(1)).sendAttributionSignal("deeplink", url);
+        Assert.assertEquals(Collections.singletonList("OPENED|/product/7|" + url), callbacks());
+    }
+
+    /**
      * An activity that the app itself started with this intent
      */
     Activity ownActivityWith(Intent intent) {
         Activity activity = activityWith(intent);
+        when(activity.getPackageName()).thenReturn(TestUtils.getContext().getPackageName());
         when(activity.getReferrer()).thenReturn(Uri.parse("android-app://" + TestUtils.getContext().getPackageName()));
         return activity;
     }

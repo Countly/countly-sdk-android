@@ -2,9 +2,7 @@ package ly.count.android.sdk;
 
 import android.app.Activity;
 import android.content.Context;
-import android.content.Intent;
 import android.net.Uri;
-import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import androidx.annotation.NonNull;
@@ -14,7 +12,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.ArrayList;
 import java.util.HashMap;
-import ly.count.android.sdk.messaging.CountlyPush;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -53,11 +50,12 @@ public class ModuleAttribution extends ModuleBase {
     final InstallReferrerReader installReferrerReader;
     final String attributionChannel;
     final DeepLinkCallback deepLinkCallback;
-    final String handledIntentExtra;
     final String facebookAppId;
     final MetaReferrerReader metaReferrerReader;
     //the other stores' referrers, read after Meta and before Play, in this order
     final List<StoreSource> storeSources = new ArrayList<>();
+    //knows the link that opened the app, also when that was before this instance started
+    private final LaunchLinkFinder launchLinks = CountlyLifecycleDispatcher.getInstance().launchLinks;
     //the deep link callback is posted to it, so the app's code never runs while the SDK holds its lock
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
@@ -71,15 +69,13 @@ public class ModuleAttribution extends ModuleBase {
     final List<String> pendingDoneKeys = new ArrayList<>();
     //a link opened the app in this process; then the first launch reports no DEFERRED or NONE
     boolean linkOpenedThisProcess = false;
-    //the app comes from a stopped state and nothing opened it yet: a link that arrives now opens it, whoever started it
-    boolean appOpening = true;
     //the last link recorded, until the app is in the background or the same link came from the other side, see recordDeepLinkInternal
     String lastLink = null;
     boolean lastLinkAutomatic = false;
     boolean lastLinkSent = false;
     //an activity was paused after the last link and none was created since, only then a running activity can get the same link again
     boolean lastLinkCanComeAgain = false;
-    //until the first activity's intent was looked at the first launch is not reported, a link may have opened it
+    //until the first activity is shown the first launch is not reported, a link may have opened it
     boolean launchIntentInspected = false;
     //a first launch result known only in this process (the referrer library is missing, so every launch finds it again)
     boolean firstLaunchPendingInMemory = false;
@@ -93,7 +89,6 @@ public class ModuleAttribution extends ModuleBase {
         installReferrerReader = config.installReferrerReader != null ? config.installReferrerReader : new PlayInstallReferrerReader();
         attributionChannel = config.attributionChannel;
         deepLinkCallback = config.deepLinkCallback;
-        handledIntentExtra = "ly.count.android.sdk.deeplink_handled." + cly.instanceName_;
         facebookAppId = config.facebookAppId;
         metaReferrerReader = config.metaReferrerReader != null ? config.metaReferrerReader : new ContentProviderMetaReferrerReader(L);
         storeSources.add(new StoreSource(STORE_HUAWEI, config.huaweiReferrerReader != null ? config.huaweiReferrerReader : new HuaweiInstallReferrerReader(), "com.huawei.hms:ads-installreferrer"));
@@ -792,7 +787,8 @@ public class ModuleAttribution extends ModuleBase {
             return;
         }
 
-        appOpening = false;
+        //a link that follows before a screen is shown is started by the app itself
+        launchLinks.opened();
         linkOpenedThisProcess = true;
         markFirstLaunchAnswered();
         notifyDeepLink(DeepLinkCallback.Type.OPENED, deepLinkPath(uri), url);
@@ -817,117 +813,26 @@ public class ModuleAttribution extends ModuleBase {
     }
 
     /**
-     * Looks at the intent of an activity that is shown for a link, and then reports a first launch result that waited for it
-     *
-     * @param activity the activity that is shown
-     * @param created see recordLaunchLinkIfAny
+     * An activity is shown: records the link that opened the app, and then reports a first launch result that waited for it
      */
-    void captureLaunchLink(@NonNull Activity activity, boolean created) {
-        recordLaunchLinkIfAny(activity, created);
-        appOpening = false;
+    void captureLaunchLink() {
+        recordLaunchLink();
         launchIntentInspected = true;
         deliverFirstLaunchIfReady();
     }
 
     /**
-     * Records the link in the activity's intent when it opened the app, looking once at each intent. A link the app starts
-     * itself while it is open is its own navigation.
+     * Records the link that opened the app, unless this instance recorded it before
      *
-     * @param activity the activity
-     * @param created true for the intent the activity was created with, false when the activity is shown again and the
-     * intent can be one that the app got in onNewIntent and set
+     * @return true when there was one to record
      */
-    void recordLaunchLinkIfAny(@NonNull Activity activity, boolean created) {
-        Intent intent = CountlyLifecycleDispatcher.intentOf(activity);
-        if (intent == null) {
-            return;
-        }
-        Uri link = linkOf(intent);
-        if (link == null && Intent.ACTION_MAIN.equals(intent.getAction()) && !cameBack(intent)) {
-            //the app icon opened the app, a link that follows before a screen is shown is started by the app itself
-            appOpening = false;
-        }
-        if (link == null || !markHandled(intent, created)) {
-            return;
-        }
-        if (cameBack(intent)) {
-            L.d("[ModuleAttribution] recordLaunchLinkIfAny, the activity came back with a link it was opened with before, not recording it again");
-            return;
-        }
-        if (!appOpening && !comesFromOutside(activity, intent, created)) {
-            L.d("[ModuleAttribution] recordLaunchLinkIfAny, the app was already open and can have started this link itself, not recording it. A link from outside is recorded with 'recordDeepLink'");
-            return;
+    boolean recordLaunchLink() {
+        Uri link = launchLinks.take(_cly.instanceName_);
+        if (link == null) {
+            return false;
         }
         recordDeepLinkInternal(link, true);
-    }
-
-    /**
-     * Reads the link an intent opens
-     *
-     * @param intent the intent of an activity
-     * @return the link, null for an intent that opens none
-     */
-    static @Nullable Uri linkOf(@NonNull Intent intent) {
-        Uri data = Intent.ACTION_VIEW.equals(intent.getAction()) ? intent.getData() : null;
-        return data != null && isLinkScheme(data.getScheme()) ? data : null;
-    }
-
-    /**
-     * Marks an intent as looked at. The mark stays with the intent on a rotation and in a later run of this instance in the
-     * same process.
-     *
-     * @param intent the intent
-     * @param created see recordLaunchLinkIfAny
-     * @return true when the intent was not looked at before
-     */
-    boolean markHandled(@NonNull Intent intent, boolean created) {
-        try {
-            if (intent.getBooleanExtra(handledIntentExtra, false)) {
-                return false;
-            }
-            intent.putExtra(handledIntentExtra, true);
-            return true;
-        } catch (Exception e) {
-            //extras of another app that can not be read: an activity is created once, but every return to it would look again
-            L.w("[ModuleAttribution] markHandled, could not mark the intent: " + e);
-            return created;
-        }
-    }
-
-    /**
-     * Tells whether an activity is back with the intent it was opened with before: the system stopped the app in the
-     * background and restored it, or the user opened it from the list of recent apps after it was closed.
-     *
-     * @param intent the intent of the activity
-     * @return true when the intent did not open the app now
-     */
-    static boolean cameBack(@NonNull Intent intent) {
-        return (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0 || CountlyLifecycleDispatcher.getInstance().isFromEarlierProcess(intent);
-    }
-
-    /**
-     * Tells whether a link that arrives while the app is open comes from outside it: from another app, or from a push the
-     * SDK showed. Android names who started an activity only when it is created, and from API 22 on.
-     *
-     * @param activity the activity that got the link
-     * @param intent the intent with the link
-     * @param created see recordLaunchLinkIfAny
-     * @return false for a link the app started itself, and when Android does not tell
-     */
-    boolean comesFromOutside(@NonNull Activity activity, @NonNull Intent intent, boolean created) {
-        try {
-            if (intent.hasExtra(CountlyPush.EXTRA_ACTION_INDEX)) {
-                return true;
-            }
-            if (!created || Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP_MR1) {
-                return false;
-            }
-            Uri referrer = activity.getReferrer();
-            return referrer == null || !"android-app".equals(referrer.getScheme()) || !context.getPackageName().equals(referrer.getHost());
-        } catch (Exception e) {
-            //extras that can not be read belong to another app
-            return true;
-        }
+        return true;
     }
 
     /**
@@ -952,20 +857,6 @@ public class ModuleAttribution extends ModuleBase {
                 L.e("[ModuleAttribution] notifyDeepLink, the deep link callback threw: " + e);
             }
         });
-    }
-
-    /**
-     * Tells links apart from intents that open a document or a resource
-     *
-     * @param scheme the scheme of the intent's data
-     * @return true for a link
-     */
-    static boolean isLinkScheme(@Nullable String scheme) {
-        if (scheme == null || scheme.isEmpty()) {
-            return false;
-        }
-        String s = scheme.toLowerCase(Locale.ROOT);
-        return !"content".equals(s) && !"file".equals(s) && !"android.resource".equals(s) && !"data".equals(s) && !"javascript".equals(s);
     }
 
     /**
@@ -1199,7 +1090,10 @@ public class ModuleAttribution extends ModuleBase {
 
     @Override
     void onInitialActivitySeeded(@NonNull Activity activity) {
-        captureLaunchLink(activity, true);
+        //the dispatcher looked at it already, unless the app removed the SDK's provider from its manifest
+        launchLinks.look(activity, true);
+        launchLinks.opened();
+        captureLaunchLink();
     }
 
     /**
@@ -1210,7 +1104,9 @@ public class ModuleAttribution extends ModuleBase {
      */
     void onActivityCreated(@NonNull Activity activity) {
         synchronized (_cly) {
-            recordLaunchLinkIfAny(activity, true);
+            if (!recordLaunchLink() && LaunchLinkFinder.linkOf(LaunchLinkFinder.intentOf(activity)) != null) {
+                L.d("[ModuleAttribution] onActivityCreated, the link of this activity did not open the app: the app started it itself, or the activity came back with it. It is not recorded, a link from outside is recorded with 'recordDeepLink'");
+            }
             //the screen after a splash screen can report the link that opened the splash screen
             lastLinkCanComeAgain = false;
         }
@@ -1219,7 +1115,7 @@ public class ModuleAttribution extends ModuleBase {
     @Override
     void callbackOnActivityResumed(Activity activity) {
         synchronized (_cly) {
-            captureLaunchLink(activity, false);
+            captureLaunchLink();
         }
     }
 
@@ -1237,8 +1133,11 @@ public class ModuleAttribution extends ModuleBase {
         //a rotation stops the activity too, but the app stays open
         if (_cly.getActivityCount() == 0 && !activity.isChangingConfigurations()) {
             synchronized (_cly) {
-                appOpening = true;
                 lastLink = null;
+            }
+            if (!CountlyLifecycleDispatcher.getInstance().hasExactActivityCount()) {
+                //the dispatcher missed activities and can not tell by itself
+                launchLinks.closed();
             }
         }
     }

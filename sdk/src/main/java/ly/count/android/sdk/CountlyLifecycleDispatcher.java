@@ -4,15 +4,12 @@ import android.app.Activity;
 import android.app.Application;
 import android.content.ComponentCallbacks;
 import android.content.Context;
-import android.content.Intent;
 import android.content.res.Configuration;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import java.util.Map;
-import java.util.WeakHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -71,9 +68,8 @@ class CountlyLifecycleDispatcher implements Application.ActivityLifecycleCallbac
     // the Application the callbacks are on; Robolectric builds a new one per test within one process
     private volatile Application registeredApplication;
 
-    // The intents this process created activities with, true for one the system kept from an earlier process. Weak and
-    // compared by identity: a rotation gives the new activity the same intent object. Also its own lock, init reads it.
-    private final Map<Intent, Boolean> createdIntents = new WeakHashMap<>();
+    // Sees every activity from the start of the process, also those before an instance starts
+    final LaunchLinkFinder launchLinks = new LaunchLinkFinder();
 
     private CountlyLifecycleDispatcher() {
     }
@@ -117,6 +113,7 @@ class CountlyLifecycleDispatcher implements Application.ActivityLifecycleCallbac
                 synchronized (stateLock) {
                     startedActivityCount = 0;
                 }
+                launchLinks.reset();
             }
             application.registerActivityLifecycleCallbacks(this);
             application.registerComponentCallbacks(this);
@@ -174,6 +171,7 @@ class CountlyLifecycleDispatcher implements Application.ActivityLifecycleCallbac
             instances.clear();
             startedActivityCount = 0;
         }
+        launchLinks.reset();
     }
 
     /**
@@ -238,62 +236,20 @@ class CountlyLifecycleDispatcher implements Application.ActivityLifecycleCallbac
     }
 
     /**
-     * Reads the intent of an activity. An app can override {@code getIntent}, and one that fails must not stop the
-     * activity from opening.
-     *
-     * @param activity the activity
-     * @return its intent, null when there is none
-     */
-    static @Nullable Intent intentOf(@NonNull Activity activity) {
-        try {
-            return activity.getIntent();
-        } catch (Exception e) {
-            return null;
-        }
-    }
-
-    /**
-     * Remembers the intent an activity is created with. An intent this process already knows keeps its first answer: a
-     * rotation creates the activity again with a saved state, but in the same process.
-     *
-     * @param activity the activity that is being created
-     * @param restored whether the system kept a state for it
-     */
-    private void rememberIntent(@NonNull Activity activity, boolean restored) {
-        Intent intent = intentOf(activity);
-        if (intent == null) {
-            return;
-        }
-        synchronized (createdIntents) {
-            if (!createdIntents.containsKey(intent)) {
-                createdIntents.put(intent, restored);
-            }
-        }
-    }
-
-    /**
-     * Tells whether an activity came back with this intent from an earlier process, after the system stopped the app in
-     * the background.
-     *
-     * @param intent the intent of an activity
-     * @return true when an earlier process was already opened with it
-     */
-    boolean isFromEarlierProcess(@NonNull Intent intent) {
-        synchronized (createdIntents) {
-            return Boolean.TRUE.equals(createdIntents.get(intent));
-        }
-    }
-
-    /**
      * Called on API 29 and later, with the state the system kept. {@link #onActivityCreated} only gets what the activity
      * passes to {@code super.onCreate}, which is null in some apps, those with React Native screens for example.
      */
     @Override public void onActivityPreCreated(@NonNull Activity activity, @Nullable Bundle savedInstanceState) {
-        rememberIntent(activity, savedInstanceState != null);
+        if (savedInstanceState != null) {
+            launchLinks.skip(activity);
+        }
     }
 
     @Override public void onActivityCreated(@NonNull Activity activity, @Nullable Bundle savedInstanceState) {
-        rememberIntent(activity, savedInstanceState != null);
+        if (savedInstanceState != null) {
+            launchLinks.skip(activity);
+        }
+        launchLinks.look(activity, true);
         CountlyActivityHolder.getInstance().setActivity(activity);
         for (Countly countly : instances) {
             countly.dispatchActivityCreated(activity);
@@ -316,6 +272,8 @@ class CountlyLifecycleDispatcher implements Application.ActivityLifecycleCallbac
     }
 
     @Override public void onActivityResumed(@NonNull Activity activity) {
+        launchLinks.look(activity, false);
+        launchLinks.opened();
         CountlyActivityHolder.getInstance().setActivity(activity);
         for (Countly countly : instances) {
             countly.dispatchActivityResumed(activity);
@@ -331,11 +289,17 @@ class CountlyLifecycleDispatcher implements Application.ActivityLifecycleCallbac
     @Override public void onActivityStopped(@NonNull Activity activity) {
         //see onActivityStarted for the count/snapshot pairing
         Object[] toNotify;
+        boolean inBackground;
         synchronized (stateLock) {
             if (startedActivityCount > 0) {
                 startedActivityCount--;
             }
+            inBackground = countExactSinceProcessStart && startedActivityCount == 0;
             toNotify = instances.toArray();
+        }
+        //a rotation stops the activity too, but the app stays open
+        if (inBackground && !activity.isChangingConfigurations()) {
+            launchLinks.closed();
         }
         for (Object countly : toNotify) {
             ((Countly) countly).dispatchActivityStopped(activity);
