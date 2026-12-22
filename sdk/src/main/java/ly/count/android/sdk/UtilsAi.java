@@ -2,9 +2,14 @@ package ly.count.android.sdk;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import java.lang.reflect.Array;
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -26,6 +31,11 @@ final class UtilsAi {
     static final String NOT_REPORTED = "not_reported";
     static final String TRUNCATION_MARKER = "\u2026";
     static final String NAME_COMMA = "\uff0c";
+
+    private static final int MAX_LEVELS = 100;
+    private static final int MAX_DIGITS = 100;
+    private static final BigInteger TOO_LONG = BigInteger.TEN.pow(MAX_DIGITS);
+    private static final Pattern JSON_WORD = Pattern.compile("true|false|null|-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?");
 
     private static final Map<String, String> FINISH_REASONS = new HashMap<>();
     private static final String[][] MODEL_VENDORS = {
@@ -323,31 +333,98 @@ final class UtilsAi {
     }
 
     /**
+     * Copies a value of the app into the types of org.json, so that a later change by the app does not reach it.
+     *
      * @param value a value of the app
-     * @return the value as a JSON value (a string, number, boolean, JSONObject, JSONArray or JSONObject.NULL), or null when
-     * JSON can not hold it
+     * @return a string, number, boolean, JSONObject, JSONArray or JSONObject.NULL, or null when JSON can not hold the value: a
+     * number that is not finite or has more than 100 digits, more than 100 levels, a container that holds itself or throws while
+     * it is read, or any other type
      */
     static @Nullable Object jsonValue(@Nullable Object value) {
-        if (value == null) {
+        try {
+            return jsonValue(value, new IdentityHashMap<>());
+        } catch (JSONException | RuntimeException e) {
+            return null;
+        }
+    }
+
+    /**
+     * @param value a value of the app
+     * @param open the containers the value is in
+     * @return the copy of the value
+     * @throws JSONException when JSON can not hold the value
+     */
+    private static @NonNull Object jsonValue(@Nullable Object value, @NonNull Map<Object, Boolean> open) throws JSONException {
+        if (value == null || value == JSONObject.NULL) {
             return JSONObject.NULL;
         }
-        if (value instanceof String || value instanceof Boolean || value instanceof Integer || value instanceof Long || value instanceof Short || value instanceof Byte) {
+        if (value instanceof String || value instanceof Boolean || isJsonNumber(value)) {
             return value;
+        }
+        if (open.size() == MAX_LEVELS || open.put(value, Boolean.TRUE) != null) {
+            throw new JSONException("too many levels");
+        }
+        Object copy;
+        if (value instanceof Map) {
+            JSONObject object = new JSONObject();
+            for (Map.Entry<?, ?> entry : ((Map<?, ?>) value).entrySet()) {
+                object.put(String.valueOf(entry.getKey()), jsonValue(entry.getValue(), open));
+            }
+            copy = object;
+        } else if (value instanceof JSONObject) {
+            JSONObject object = new JSONObject();
+            for (Iterator<String> names = ((JSONObject) value).keys(); names.hasNext(); ) {
+                String name = names.next();
+                object.put(name, jsonValue(((JSONObject) value).opt(name), open));
+            }
+            copy = object;
+        } else {
+            copy = jsonArray(value, open);
+        }
+        open.remove(value);
+        return copy;
+    }
+
+    /**
+     * @param list a collection, an array or a JSONArray
+     * @param open the containers the items are in
+     * @return the copy of the list
+     * @throws JSONException when JSON can not hold the value
+     */
+    private static @NonNull JSONArray jsonArray(@NonNull Object list, @NonNull Map<Object, Boolean> open) throws JSONException {
+        JSONArray copy = new JSONArray();
+        if (list instanceof Collection) {
+            for (Object item : (Collection<?>) list) {
+                copy.put(jsonValue(item, open));
+            }
+        } else if (list instanceof JSONArray) {
+            for (int i = 0; i < ((JSONArray) list).length(); i++) {
+                copy.put(jsonValue(((JSONArray) list).opt(i), open));
+            }
+        } else if (list.getClass().isArray()) {
+            for (int i = 0; i < Array.getLength(list); i++) {
+                copy.put(jsonValue(Array.get(list, i), open));
+            }
+        } else {
+            throw new JSONException("no type of JSON");
+        }
+        return copy;
+    }
+
+    /**
+     * @param value a value of the app
+     * @return true for a finite number of at most 100 digits
+     */
+    private static boolean isJsonNumber(@NonNull Object value) {
+        if (value instanceof BigInteger || value instanceof BigDecimal) {
+            BigInteger digits = value instanceof BigDecimal ? ((BigDecimal) value).unscaledValue() : (BigInteger) value;
+            return digits.abs().compareTo(TOO_LONG) < 0 && !Double.isInfinite(((Number) value).doubleValue());
         }
         if (value instanceof Double || value instanceof Float) {
             double number = ((Number) value).doubleValue();
-            return Double.isNaN(number) || Double.isInfinite(number) ? null : value;
+            return !Double.isNaN(number) && !Double.isInfinite(number);
         }
-        if (!(value instanceof Map || value instanceof Collection || value.getClass().isArray() || value instanceof JSONObject || value instanceof JSONArray)) {
-            return null;
-        }
-        try {
-            Object wrapped = JSONObject.wrap(value);
-            // toString writes every nested value and gives null when one is not finite
-            return wrapped != null && wrapped.toString() != null ? wrapped : null;
-        } catch (RuntimeException e) {
-            return null;
-        }
+        return value instanceof Integer || value instanceof Long || value instanceof Short || value instanceof Byte;
     }
 
     /**
@@ -558,10 +635,10 @@ final class UtilsAi {
 
     /**
      * @param text a trimmed text
-     * @return true when the whole text is one JSON object or array
+     * @return true when the whole text is one JSON object or array of at most 100 levels, with numbers of at most 100 digits
      */
     private static boolean isJsonContainer(@NonNull String text) {
-        if (!text.startsWith("{") && !text.startsWith("[")) {
+        if (!(text.startsWith("{") || text.startsWith("[")) || !isSafeToParse(text)) {
             return false;
         }
         try {
@@ -571,6 +648,46 @@ final class UtilsAi {
         } catch (JSONException e) {
             return false;
         }
+    }
+
+    /**
+     * Checks a text that a user or a model may have written before org.json parses it: a deeply nested one exhausts the stack
+     * there. What org.json reads beyond JSON (other quotes, comments, bare words) is refused too, because it could hide levels.
+     *
+     * @param text any text
+     * @return false when the text is not JSON, has more than 100 levels or a number of more than 100 digits
+     */
+    private static boolean isSafeToParse(@NonNull String text) {
+        int levels = 0;
+        int i = 0;
+        while (i < text.length()) {
+            char c = text.charAt(i);
+            if (c == '"') {
+                for (i++; i < text.length() && text.charAt(i) != '"'; i++) {
+                    if (text.charAt(i) == '\\') {
+                        i++;
+                    }
+                }
+                i++;
+            } else if (" \t\r\n,:[]{}".indexOf(c) >= 0) {
+                levels += c == '[' || c == '{' ? 1 : c == ']' || c == '}' ? -1 : 0;
+                if (levels > MAX_LEVELS) {
+                    return false;
+                }
+                i++;
+            } else {
+                int start = i;
+                int digits = 0;
+                while (i < text.length() && " \t\r\n,:[]{}\"".indexOf(text.charAt(i)) < 0) {
+                    digits += text.charAt(i) >= '0' && text.charAt(i) <= '9' ? 1 : 0;
+                    i++;
+                }
+                if (digits > MAX_DIGITS || i - start > MAX_DIGITS + 5 || !JSON_WORD.matcher(text.substring(start, i)).matches()) {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     /**

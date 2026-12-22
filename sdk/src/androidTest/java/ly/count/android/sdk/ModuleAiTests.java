@@ -1,6 +1,7 @@
 package ly.count.android.sdk;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Calendar;
@@ -798,6 +799,59 @@ public class ModuleAiTests {
     }
 
     /**
+     * No prompt, answer or argument text loses its call: what is nested too deep or has too many digits is plain text.
+     */
+    @Test(timeout = 120_000)
+    public void noPromptOrAnswer_canLoseItsCall() throws JSONException {
+        String[] texts = {
+            repeat('[', 100_000), repeat('[', 5000) + repeat(']', 5000), "[" + repeat('7', 1_000_000) + "]", "['\"', " + repeat('[', 100_000)
+        };
+        for (String text : texts) {
+            initWithLevel(2, config -> config.ai.setTextPreviewLength(10));
+
+            AiPromptInfo info = countly.ai().recordInteraction(new AiInteraction().setModel("gpt-4o").setTextInput(text).setTextOutput(text)
+                .setTools(Collections.singletonList(new AiToolCall("search").setArguments(TestUtils.map("q", text)))));
+
+            List<JSONObject> events = aiEvents();
+            JSONObject row = byKey(events, INTERACTION).get(0);
+            Assert.assertEquals(info.getEventId(), row.getString("event_id"));
+            Assert.assertEquals(text.substring(0, 9) + MARKER, row.getString("text_input_preview"));
+            Assert.assertEquals(text.substring(0, 9) + MARKER, row.getString("text_output_preview"));
+            Assert.assertEquals(text.length(), byKey(events, PARAM).get(0).getInt("param_value_length"));
+            countly.halt();
+            TestUtils.getCountlyStore().clear();
+        }
+    }
+
+    /**
+     * Values nested too deep or with too many digits are left out, and the call is recorded with the rest.
+     */
+    @Test(timeout = 60_000)
+    public void valuesTooDeepOrTooLongToBeJson_areLeftOut_andTheCallIsRecorded() throws JSONException {
+        initWithLevel(2, null);
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        metadata.put("whole", nested(100));
+        metadata.put("deep", nested(101));
+        metadata.put("deeper", nested(100_000));
+        metadata.put("digits", BigInteger.TEN.pow(100));
+        Map<String, Object> arguments = new LinkedHashMap<>();
+        arguments.put("deep", nested(100_000));
+        arguments.put("q", "x");
+
+        AiPromptInfo info = countly.ai().recordInteraction(new AiInteraction().setModel("gpt-4o").setUsage(new AiUsage().setInput(7).setOutput(5))
+            .setProviderMetadata(metadata).setTools(Collections.singletonList(new AiToolCall("search").setArguments(arguments))));
+
+        List<JSONObject> events = aiEvents();
+        JSONObject row = byKey(events, INTERACTION).get(0);
+        Assert.assertEquals(info.getEventId(), row.getString("event_id"));
+        Assert.assertEquals(1, row.getJSONObject("provider_metadata").length());
+        Assert.assertTrue(row.getJSONObject("provider_metadata").has("whole"));
+        Assert.assertEquals(12, row.getInt("usage_total"));
+        Assert.assertEquals(Collections.<Object>singletonList("q"), values(byKey(events, PARAM), "param_name"));
+        Assert.assertEquals(3, code("w206"));
+    }
+
+    /**
      * The tool calls of a run without a model call point at the run; observability level 0 records none.
      */
     @Test
@@ -1119,6 +1173,17 @@ public class ModuleAiTests {
      */
     private static Map<String, Object> sampleCosts() {
         return TestUtils.map("cost_input", 0.0000264, "cost_cache_read", 0.0000768, "cost_output", 0.000186, "cost_total", 0.0002892, "cost_cache_saved", 0.0000768);
+    }
+
+    /**
+     * Lists inside lists, as many as the levels.
+     */
+    private static Object nested(int levels) {
+        List<Object> value = Collections.emptyList();
+        for (int i = 1; i < levels; i++) {
+            value = Collections.singletonList(value);
+        }
+        return value;
     }
 
     /**

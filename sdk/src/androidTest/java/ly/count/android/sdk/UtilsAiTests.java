@@ -1,13 +1,22 @@
 package ly.count.android.sdk;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import java.math.BigDecimal;
+import java.math.BigInteger;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.ConcurrentModificationException;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import ly.count.android.sdk.ai.AiModelPrice;
 import ly.count.android.sdk.ai.AiUsage;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
 import org.junit.Assert;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -463,6 +472,101 @@ public class UtilsAiTests {
     }
 
     /**
+     * A model or a user can write any text, so a text is JSON up to 100 levels and with numbers of 100 digits: more than that
+     * could exhaust the stack or block the app. The preview of JSON is trimmed, the one of any other text is not.
+     */
+    @Test(timeout = 60_000)
+    public void aText_isJsonUpTo100Levels_andNumbersOf100Digits() {
+        Object[][] cases = {
+            { "{\"a\": [1, -2.5e+3, true, false, null, \"x\"]}", true },
+            { repeat("[", 100) + repeat("]", 100), true },
+            { repeat("[", 101) + repeat("]", 101), false },
+            { repeat("{\"a\":", 101) + "1" + repeat("}", 101), false },
+            { "[" + repeat("\"[{\",", 500) + "1]", true },
+            { "[" + repeat("\"\\\"[[\",", 500) + "1]", true },
+            { "[" + repeat("[],", 500) + "1]", true },
+            { "[" + repeat("7", 100) + "]", true },
+            { "[" + repeat("7", 101) + "]", false },
+            { "[-0." + repeat("7", 100) + "]", false },
+            { "[" + repeat("7", 3_000_000) + "]", false },
+            { "[\"" + repeat("7", 5000) + "\"]", true },
+            { repeat("[", 100_000), false },
+            { "['\"'," + repeat("[", 100_000), false },
+            { "[/*\"*/" + repeat("[", 100_000), false },
+            { "[#\"\n" + repeat("[", 100_000), false },
+            { "[1] [2]", false },
+            { "[\"open", false },
+            { "[\"open\\", false },
+            { "{a: 1}", false },
+            { "not json", false }
+        };
+        for (Object[] c : cases) {
+            String text = (String) c[0];
+            String preview = UtilsAi.preview(" " + text, 10_000_000).text;
+            Assert.assertEquals(text.substring(0, Math.min(12, text.length())), (Boolean) c[1] ? text : " " + text, preview);
+        }
+    }
+
+    /**
+     * A value the app nested deeper than 100 levels, one that holds itself and a number of more than 100 digits have no text;
+     * nothing is thrown.
+     */
+    @Test(timeout = 60_000)
+    public void valuesTooDeepOrTooLongToBeJson_haveNoText() throws JSONException {
+        Assert.assertEquals(repeat("[", 100) + repeat("]", 100), UtilsAi.paramText(nested(100)));
+        Assert.assertEquals(repeat("[", 100) + repeat("]", 100), UtilsAi.paramText(new JSONArray(repeat("[", 100) + repeat("]", 100))));
+        Assert.assertNull(UtilsAi.paramText(nested(101)));
+        Assert.assertNull(UtilsAi.paramText(nested(100_000)));
+        JSONObject deep = new JSONObject();
+        for (int i = 0; i < 100_000; i++) {
+            deep = new JSONObject().put("a", deep);
+        }
+        Assert.assertNull(UtilsAi.paramText(deep));
+        JSONObject itself = new JSONObject();
+        itself.put("a", itself).put("b", itself);
+        Assert.assertNull(UtilsAi.paramText(itself));
+        List<Object> list = new ArrayList<>();
+        list.add(list);
+        list.add(list);
+        Assert.assertNull(UtilsAi.paramText(list));
+        BigInteger digits100 = new BigInteger(repeat("7", 100));
+        Assert.assertEquals(repeat("7", 100), UtilsAi.paramText(digits100));
+        Assert.assertEquals("[" + repeat("7", 100) + ",0.5]", UtilsAi.paramText(Arrays.asList(digits100, new BigDecimal("0.5"))));
+        Assert.assertNull(UtilsAi.paramText(digits100.multiply(BigInteger.TEN)));
+        Assert.assertNull(UtilsAi.paramText(new BigDecimal("0." + repeat("7", 101))));
+        Assert.assertNull(UtilsAi.paramText(new BigDecimal("1e400")));
+        Assert.assertNull(UtilsAi.paramText(BigInteger.ONE.shiftLeft(3_000_000)));
+    }
+
+    /**
+     * A map of the app that throws while it is read, as one that another thread changes does, has no text.
+     */
+    @Test
+    public void aMapThatThrowsWhileItIsRead_hasNoText() {
+        Map<String, Object> changing = new HashMap<String, Object>() {
+            @Override
+            public Set<Entry<String, Object>> entrySet() {
+                throw new ConcurrentModificationException();
+            }
+        };
+        Assert.assertNull(UtilsAi.paramText(changing));
+        Assert.assertNull(UtilsAi.paramText(Collections.singletonList(changing)));
+    }
+
+    /**
+     * A JSON object with an empty value keeps it, the same list twice is no list that holds itself, and a name that is not a
+     * text is written as one.
+     */
+    @Test
+    public void jsonValues_areWrittenWithTheirEmptyValues() throws JSONException {
+        List<Object> twice = Arrays.asList(1, 2);
+        Assert.assertEquals("{\"a\":null}", UtilsAi.paramText(new JSONObject().put("a", JSONObject.NULL)));
+        Assert.assertEquals("[null,{\"b\":[1.5,true]}]", UtilsAi.paramText(new JSONArray().put(JSONObject.NULL).put(new JSONObject().put("b", new JSONArray().put(1.5).put(true)))));
+        Assert.assertEquals("[[1,2],[1,2]]", UtilsAi.paramText(Arrays.asList(twice, twice)));
+        Assert.assertEquals("{\"7\":[2,3]}", UtilsAi.paramText(Collections.singletonMap(7, new int[] { 2, 3 })));
+    }
+
+    /**
      * The first gpt-4o costs twice as much as the ones after it, and its cached input has no discount.
      */
     @Test
@@ -628,6 +732,17 @@ public class UtilsAiTests {
         Assert.assertNotNull(name + " has a price", price);
         Assert.assertEquals(name, input, price.input, 0);
         Assert.assertEquals(name, output, price.output, 0);
+    }
+
+    /**
+     * Lists inside lists, as many as the levels.
+     */
+    private static Object nested(int levels) {
+        List<Object> value = Collections.emptyList();
+        for (int i = 1; i < levels; i++) {
+            value = Collections.singletonList(value);
+        }
+        return value;
     }
 
     /**
