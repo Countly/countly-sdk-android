@@ -988,6 +988,27 @@ public class ModuleAiTests {
     }
 
     /**
+     * An end time that names no date, one in nanoseconds for example, is replaced by the current time with a warning. The last
+     * millisecond of the year 9999 is still a date.
+     */
+    @Test
+    public void anEndTimeThatIsNoDate_isReplacedByTheCurrentTime() throws JSONException {
+        long lastDate = 253_402_300_799_999L;
+        for (long endedAt : new long[] { 1_767_225_600_000_000_000L, Long.MAX_VALUE, lastDate + 1, lastDate }) {
+            initWithLevel(0, null);
+            long now = System.currentTimeMillis();
+
+            countly.ai().recordInteraction(interaction().setEndedAt(endedAt));
+
+            long time = aiEvents().get(0).getLong("timestamp");
+            Assert.assertTrue(endedAt + " became " + time, endedAt == lastDate ? time == lastDate : Math.abs(time - now) < 10_000);
+            Assert.assertEquals(endedAt == lastDate ? 0 : 1, code("w750"));
+            countly.halt();
+            TestUtils.getCountlyStore().clear();
+        }
+    }
+
+    /**
      * The tool calls of a run without a model call point at the run; observability level 0 records none.
      */
     @Test

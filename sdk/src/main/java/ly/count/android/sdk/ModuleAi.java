@@ -46,6 +46,8 @@ public class ModuleAi extends ModuleBase {
     static final String RUN = "run";
     private static final String TAG = "[ModuleAi] ";
     private static final int MAX_ARGUMENTS = 100;
+    // the last millisecond of the year 9999, a later time names no date
+    private static final long LAST_DATE_MS = 253_402_300_799_999L;
     private static final String[] HOST_TYPES = { "vendor_direct", "azure_openai", "gateway", "local_infra", UtilsAi.UNKNOWN };
 
     final Ai aiInterface;
@@ -573,13 +575,13 @@ public class ModuleAi extends ModuleBase {
     }
 
     /**
-     * @return the time of the events of a call: its valid end time, else now
+     * @return the time of the events of a call: its end time when it names a date, else now
      */
     private @NonNull UtilsTime.Instant instant(@Nullable Long endedAt, @NonNull String method) {
         if (endedAt == null) {
             return UtilsTime.getCurrentInstant();
         }
-        if (endedAt <= 0) {
+        if (endedAt <= 0 || endedAt > LAST_DATE_MS) {
             warn(method, "endedAt is not a valid millisecond timestamp, the current time is used", "w750");
             return UtilsTime.getCurrentInstant();
         }
