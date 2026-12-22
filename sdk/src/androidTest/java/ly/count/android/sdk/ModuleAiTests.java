@@ -283,6 +283,23 @@ public class ModuleAiTests {
     }
 
     /**
+     * A price is copied when it is set: a later change of the object the app keeps reaches no call.
+     */
+    @Test
+    public void aPrice_isCopiedWhenItIsSet() throws JSONException {
+        AiModelPrice price = new AiModelPrice().setInputPerMillion(1.0).setOutputPerMillion(2.0);
+        CountlyConfig config = TestUtils.createBaseConfig();
+        config.ai.setModelPrice("house-model", price);
+        price.setCacheReadPerMillion(500.0);
+        init(config);
+
+        price.setInputPerMillion(1000.0).setOutputPerMillion(1000.0);
+        countly.ai().recordInteraction(new AiInteraction().setModel("house-model").setUsage(new AiUsage().setInput(1000).setOutput(500).setCacheRead(400)));
+
+        assertSegmentation(TestUtils.map("cost_input", 0.0006, "cost_cache_read", 0.0004, "cost_output", 0.001, "cost_total", 0.002), costs(byKey(aiEvents(), INTERACTION).get(0)));
+    }
+
+    /**
      * Of developer prices that match a model equally well, the one that was set first wins.
      */
     @Test
