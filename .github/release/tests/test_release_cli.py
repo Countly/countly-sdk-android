@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from plan import plan_for_tag
+from plan import PlanError, plan_for_tag
 from release import SLACK_NOTES_LIMIT
 from tests.support import android_config
 
@@ -37,6 +37,20 @@ def read_outputs(text):
     return values
 
 
+def latest_released_heading(changelog):
+    """The newest changelog heading that is a release tag, past the `## XX.XX.XX` section of changes not released yet."""
+    for line in changelog.splitlines():
+        if not line.startswith("## "):
+            continue
+        heading = line[3:].strip()
+        try:
+            plan_for_tag(android_config(), heading)
+        except PlanError:
+            continue
+        return heading
+    raise AssertionError("the changelog has no section for a released version")
+
+
 class ReleaseCliTest(unittest.TestCase):
     def setUp(self):
         self.folder = Path(tempfile.mkdtemp())
@@ -60,7 +74,7 @@ class ReleaseCliTest(unittest.TestCase):
         line = output.read_text(encoding="utf-8").strip()
         self.assertTrue(line.startswith("tags="), line)
         tags = json.loads(line[len("tags="):])
-        self.assertEqual([plan_for_tag(android_config(), tag).artifacts[0].key for tag in tags], ["sdk", "sdk-native", "sdk-plugin"])
+        self.assertEqual([plan_for_tag(android_config(), tag).artifacts[0].key for tag in tags], ["sdk", "sdk-native", "sdk-plugin", "sdk-hub"])
 
     def test_a_branch_without_releases_gets_the_empty_list_the_workflow_skips_on(self):
         output = self.folder / "output"
@@ -78,7 +92,7 @@ class ReleaseCliTest(unittest.TestCase):
 
     def test_notes_are_one_multiline_output_with_the_latest_changelog_section(self):
         changelog = (RELEASE.parents[2] / "CHANGELOG.md").read_text(encoding="utf-8")
-        tag = next(line[3:].strip() for line in changelog.splitlines() if line.startswith("## "))
+        tag = latest_released_heading(changelog)
         plan = self.folder / "plan.json"
         self.assertEqual(run_cli("plan", "--tag", tag, "--target", "test", "--out", str(plan)).returncode, 0)
         output = self.folder / "output"
@@ -91,6 +105,10 @@ class ReleaseCliTest(unittest.TestCase):
         self.assertFalse([line for line in values["notes"].splitlines() if line.startswith("## ")])
         self.assertLessEqual(len(values["slack_notes"]), SLACK_NOTES_LIMIT)
         self.assertTrue(values["slack_notes"] == values["notes"] or values["slack_notes"].endswith(f"/blob/{tag}/CHANGELOG.md"))
+
+    def test_the_section_of_changes_not_released_yet_is_not_the_latest_release(self):
+        changelog = "## XX.XX.XX\n* Fixed a crash.\n\n## 26.8.1\n* Added a feature.\n\n## 26.8.0\n* Fixed a leak.\n"
+        self.assertEqual(latest_released_heading(changelog), "26.8.1")
 
     def test_production_refuses_a_dry_run_version(self):
         cases = [("0.0.3", "production", 1), ("native-0.0.1", "production", 1), ("plugin-0.1.0", "production", 1), ("0.0.3", "test", 0), ("26.2.0", "production", 0)]

@@ -1,10 +1,7 @@
 package ly.count.android.sdk;
 
 import android.os.SystemClock;
-import java.util.ArrayList;
 import java.util.Calendar;
-import java.util.Collections;
-import java.util.List;
 
 public class UtilsTime {
     protected static int ONE_SECOND_IN_MS = 1000;
@@ -90,8 +87,16 @@ public class UtilsTime {
         return (int) (System.currentTimeMillis() / 1000L);
     }
 
-    private static class TimeUniquesEnsurer {
-        final List<Long> lastTsMs = new ArrayList<>(10);
+    /**
+     * Gives every caller its own millisecond, in the order of the calls. Many calls within one millisecond run ahead of
+     * the clock by a millisecond each, until the clock passes them.
+     */
+    static class TimeUniquesEnsurer {
+        //a clock that moves back by more than this was set back, by less it was only corrected
+        static final long CLOCK_SET_BACK_MS = 1000;
+
+        private long lastClockMs = 0;
+        private long lastUniqueMs = 0;
         final long addition = 0;
 
         long currentTimeMillis() {
@@ -100,25 +105,10 @@ public class UtilsTime {
 
         synchronized long uniqueTimestamp() {
             long ms = currentTimeMillis();
-
-            // change time back case
-            if (lastTsMs.size() > 2) {
-                long min = Collections.min(lastTsMs);
-                if (ms < min) {
-                    lastTsMs.clear();
-                    lastTsMs.add(ms);
-                    return ms;
-                }
-            }
-            // usual case
-            while (lastTsMs.contains(ms)) {
-                ms += 1;
-            }
-            while (lastTsMs.size() >= 10) {
-                lastTsMs.remove(0);
-            }
-            lastTsMs.add(ms);
-            return ms;
+            boolean clockWasSetBack = lastClockMs - ms > CLOCK_SET_BACK_MS;
+            lastUniqueMs = clockWasSetBack ? ms : Math.max(ms, lastUniqueMs + 1);
+            lastClockMs = ms;
+            return lastUniqueMs;
         }
     }
 

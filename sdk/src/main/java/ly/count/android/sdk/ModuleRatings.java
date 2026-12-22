@@ -2,14 +2,20 @@ package ly.count.android.sdk;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.Dialog;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.LayoutInflater;
 import android.view.View;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
@@ -372,13 +378,14 @@ public class ModuleRatings extends ModuleBase {
      * @param cancelText
      * @param isCancellable
      * @param callback
+     * @return the dialog shown, or null when the context is not an activity
      */
-    void showStarRatingCustom(@NonNull final Context context, final String title, final String message, final String cancelText, final boolean isCancellable, @Nullable final StarRatingCallback callback) {
+    @Nullable AlertDialog showStarRatingCustom(@NonNull final Context context, final String title, final String message, final String cancelText, final boolean isCancellable, @Nullable final StarRatingCallback callback) {
         if (!(context instanceof Activity)) {
             L.w("[ModuleRatings] Can't show star rating dialog, the provided context is not based off a activity");
             healthTracker.recordLogCode("w700");
 
-            return;
+            return null;
         }
 
         LayoutInflater inflater = (LayoutInflater) context.getSystemService(Context.LAYOUT_INFLATER_SERVICE);
@@ -409,7 +416,9 @@ public class ModuleRatings extends ModuleBase {
                 }
             });
 
-        final AlertDialog dialog = builder.show();
+        final AlertDialog dialog = builder.create();
+        keepHostSystemBarsHidden((Activity) context, dialog);
+        dialog.show();
 
         ratingBar.setOnRatingBarChangeListener(new RatingBar.OnRatingBarChangeListener() {
             @Override
@@ -431,6 +440,131 @@ public class ModuleRatings extends ModuleBase {
                 }
             }
         });
+        return dialog;
+    }
+
+    /**
+     * Hides on a dialog's window the system bars its host activity hides, so a dialog shown over a
+     * full screen activity keeps the activity full screen. A dialog takes the window focus, and the
+     * focused window decides which system bars are shown. Over an activity that shows its bars,
+     * nothing changes. Call it before the dialog is shown.
+     *
+     * @param host the activity the dialog is shown over
+     * @param dialog the dialog, not shown yet
+     */
+    static void keepHostSystemBarsHidden(@NonNull Activity host, @NonNull Dialog dialog) {
+        Window dialogWindow = dialog.getWindow();
+        HiddenBars hidden = readHiddenBars(host.getWindow());
+        if (dialogWindow == null || hidden == null || !hidden.any()) {
+            return;
+        }
+        applyHiddenBars(dialog, dialogWindow, hidden);
+    }
+
+    /**
+     * The system bars a host activity hides, as {@link #readHiddenBars} reads them before a dialog
+     * is shown over it.
+     */
+    static final class HiddenBars {
+        /** The host's system UI flags when they hide a bar, to copy as they are; 0 otherwise. */
+        int flags;
+        /** Whether the host hides its status bar, by a system UI flag or by a full screen window. */
+        boolean statusBar;
+        /** From Android 11, the WindowInsets types of the bars the host's window sees hidden. */
+        int insetTypes;
+        /** From Android 11, how the host lets its hidden bars come back. */
+        int behavior;
+
+        /**
+         * Whether the host hides any bar.
+         *
+         * @return true when there is something to keep hidden on the dialog
+         */
+        boolean any() {
+            return flags != 0 || statusBar || insetTypes != 0;
+        }
+    }
+
+    /**
+     * Reads which system bars a host window hides: by its system UI flags, by a full screen window
+     * and, from Android 11, as its window insets see them.
+     *
+     * @param hostWindow the host activity's window
+     * @return the hidden bars, or null when there is no window, or no decor view yet, to read
+     */
+    @SuppressWarnings("deprecation")
+    @Nullable
+    static HiddenBars readHiddenBars(@Nullable Window hostWindow) {
+        // peekDecorView leaves the decor view unbuilt: building it early makes a later requestWindowFeature of the host throw on older Android versions
+        View hostDecor = hostWindow == null ? null : hostWindow.peekDecorView();
+        if (hostDecor == null) {
+            return null;
+        }
+        HiddenBars hidden = new HiddenBars();
+        int hostFlags = hostDecor.getSystemUiVisibility();
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            // the window's flags also hold those set on other views of the host, such as its content view
+            hostFlags |= hostDecor.getWindowSystemUiVisibility();
+        }
+        if ((hostFlags & (View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION)) != 0) {
+            hidden.flags = hostFlags;
+        }
+        hidden.statusBar = (hostFlags & View.SYSTEM_UI_FLAG_FULLSCREEN) != 0 || (hostWindow.getAttributes().flags & WindowManager.LayoutParams.FLAG_FULLSCREEN) != 0;
+        readHiddenInsets(hostDecor, hidden);
+        return hidden;
+    }
+
+    /**
+     * From Android 11, adds the bars a host's window insets see hidden, as an app can hide them
+     * through its WindowInsetsController, which leaves no flags to copy.
+     *
+     * @param hostDecor the host window's decor view
+     * @param hidden the hidden bars read so far, which this adds to
+     */
+    private static void readHiddenInsets(@NonNull View hostDecor, @NonNull HiddenBars hidden) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            return;
+        }
+        WindowInsets hostInsets = hostDecor.getRootWindowInsets();
+        WindowInsetsController hostController = hostDecor.getWindowInsetsController();
+        if (hostInsets == null || hostController == null) {
+            return;
+        }
+        if (!hostInsets.isVisible(WindowInsets.Type.statusBars())) {
+            hidden.insetTypes |= WindowInsets.Type.statusBars();
+        }
+        if (!hostInsets.isVisible(WindowInsets.Type.navigationBars())) {
+            hidden.insetTypes |= WindowInsets.Type.navigationBars();
+        }
+        hidden.behavior = hostController.getSystemBarsBehavior();
+    }
+
+    /**
+     * Hides the given bars on a dialog's window before it is shown.
+     *
+     * @param dialog the dialog, not shown yet
+     * @param dialogWindow the dialog's window
+     * @param hidden the bars its host hides
+     */
+    @SuppressWarnings("deprecation")
+    private static void applyHiddenBars(@NonNull Dialog dialog, @NonNull Window dialogWindow, @NonNull HiddenBars hidden) {
+        // Older Android versions refuse the dialog's window features once its decor view exists, so the dialog builds its content first
+        dialog.create();
+        View dialogDecor = dialogWindow.getDecorView();
+        if (hidden.flags != 0) {
+            dialogDecor.setSystemUiVisibility(hidden.flags);
+        }
+        // On older Android versions the status bar flag alone does not keep the status bar hidden while a dialog has the focus
+        if (hidden.statusBar) {
+            dialogWindow.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        }
+        if (hidden.insetTypes != 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            WindowInsetsController dialogController = dialogDecor.getWindowInsetsController();
+            if (dialogController != null) {
+                dialogController.setSystemBarsBehavior(hidden.behavior);
+                dialogController.hide(hidden.insetTypes);
+            }
+        }
     }
 
     /// Countly webDialog user rating

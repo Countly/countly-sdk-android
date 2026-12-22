@@ -4,12 +4,14 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.res.Configuration;
 import android.content.res.Resources;
+import android.graphics.Point;
 import android.graphics.Rect;
 import android.hardware.display.DisplayManager;
 import android.os.Build;
 import android.util.DisplayMetrics;
 import android.view.Display;
 import android.view.DisplayCutout;
+import android.view.Surface;
 import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.WindowMetrics;
@@ -334,5 +336,33 @@ public class UtilsDeviceTests {
             height -= displayCutout.getSafeInsetTop() + displayCutout.getSafeInsetBottom();
         }
         return width + "x" + height;
+    }
+
+    /**
+     * Before Android 11 the measured area starts past the cutout insets, read upright, of the sides
+     * that are on the left and on the top as the display is turned: a notch on the upright top
+     * moves the start down upright, right when turned counterclockwise, not at all when turned
+     * clockwise or upside down.
+     */
+    @Test
+    public void legacyOrigin_followsTheTurnedSides() {
+        Assert.assertEquals("upright", "Point(1, 2)", legacyOrigin(Surface.ROTATION_0, false));
+        Assert.assertEquals("turned counterclockwise", "Point(2, 3)", legacyOrigin(Surface.ROTATION_90, true));
+        Assert.assertEquals("upside down", "Point(3, 4)", legacyOrigin(Surface.ROTATION_180, false));
+        Assert.assertEquals("turned clockwise", "Point(4, 1)", legacyOrigin(Surface.ROTATION_270, true));
+    }
+
+    /**
+     * Where the legacy path puts the start of the measured area for a cutout whose upright insets are
+     * 1 on the left, 2 on the top, 3 on the right and 4 at the bottom.
+     *
+     * @param rotation the display's rotation
+     * @param landscape whether the display is laid out sideways
+     * @return the start as Point.toString gives it
+     */
+    private static String legacyOrigin(int rotation, boolean landscape) {
+        Point origin = new Point();
+        UtilsDevice.legacyOrigin(1, 2, 3, 4, rotation, landscape, origin);
+        return origin.toString();
     }
 }

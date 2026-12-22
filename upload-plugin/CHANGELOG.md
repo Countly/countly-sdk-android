@@ -1,3 +1,6 @@
+## XX.XX.XX
+* Replaced the OkHttp runtime dependency with `HttpURLConnection`, removing OkHttp, Okio and `kotlin-stdlib` from the plugin's classpath.
+
 ## 26.8.0
 * !! Major breaking change !! New plugin versions are published at `https://maven.countly.com` instead of Maven Central. Add the repository to `pluginManagement { repositories { } }` in `settings.gradle`, or to `buildscript { repositories { } }` when the plugin is on the buildscript classpath. Older versions stay on Maven Central.
 * ! Minor breaking change ! The plugin now has its own version number and is released only when it changes. Use its latest version instead of the SDK's version number.

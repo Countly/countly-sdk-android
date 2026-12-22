@@ -1,0 +1,256 @@
+package ly.count.android.sdk;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import org.junit.Assert;
+
+/**
+ * The fixed scenarios every Countly SDK runs. The first five (parity, views, crash, consent and device-id) are the
+ * request tests' scenarios: the request records (scRQ_RequestScenarioTests) and the work counts (scPF_WorkCountTests)
+ * run the same calls. The rest cover each remaining feature once, for the work counts only.
+ */
+final class RequestScenarios {
+
+    private static final int MAX_INT = 2147483647;
+
+    private RequestScenarios() {
+    }
+
+    /**
+     * The calls of a scenario.
+     */
+    interface Calls {
+        /**
+         * Makes the calls of the scenario.
+         *
+         * @param countly the initialized SDK
+         * @throws InterruptedException when waiting for the SDK is interrupted
+         */
+        void run(Countly countly) throws InterruptedException;
+    }
+
+    /**
+     * One scenario: its record name, whether it starts with consent required, and its calls.
+     */
+    static final class Scenario {
+        final String name;
+        final boolean requiresConsent;
+        final Calls calls;
+
+        /**
+         * @param name record name, the file name without .json
+         * @param requiresConsent whether init requires consent
+         * @param calls the calls
+         */
+        Scenario(String name, boolean requiresConsent, Calls calls) {
+            this.name = name;
+            this.requiresConsent = requiresConsent;
+            this.calls = calls;
+        }
+
+        /**
+         * The init config of this scenario.
+         *
+         * @return config
+         */
+        CountlyConfig config() {
+            CountlyConfig config = RequestScenarios.config();
+            if (requiresConsent) {
+                config.setRequiresConsent(true);
+            }
+            return config;
+        }
+    }
+
+    static final Scenario PARITY = new Scenario("parity", false, countly -> {
+        countly.sessions().beginSession();
+        countly.events().recordEvent("purchase", paritySegmentation(), 2, 9.99, 5);
+        Map<String, Object> properties = new HashMap<>();
+        properties.put("name", "John Doe");
+        properties.put("username", "john_d");
+        properties.put("email", "john@example.com");
+        properties.put("organization", "Countly");
+        properties.put("phone", "1234567890");
+        properties.put("picture", "https://example.com/picture.jpg");
+        properties.put("gender", "M");
+        properties.put("byear", 1980);
+        properties.put("tier", "gold");
+        properties.put("age", 30);
+        countly.userProfile().setProperties(properties);
+        countly.userProfile().save();
+        // a session update reports elapsed seconds, so at least one has to pass for it to be sent
+        Thread.sleep(1100);
+        countly.sessions().updateSession();
+        countly.sessions().endSession();
+    });
+
+    static final Scenario VIEWS = new Scenario("views", false, countly -> {
+        countly.sessions().beginSession();
+        Map<String, Object> segmentation = new HashMap<>();
+        segmentation.put("source", "scenario");
+        countly.views().startView("Home", segmentation);
+        countly.views().stopViewWithName("Home");
+        countly.views().startView("Settings");
+        countly.sessions().endSession();
+    });
+
+    static final Scenario CRASH = new Scenario("crash", false, countly -> {
+        countly.crashes().addCrashBreadcrumb("breadcrumb one");
+        Map<String, Object> segmentation = new HashMap<>();
+        segmentation.put("tier", "gold");
+        Exception exception = new Exception("parity crash");
+        // a fixed trace, so a test runner, JUnit or D8 update cannot change the size of what the SDK stores
+        exception.setStackTrace(new StackTraceElement[] { new StackTraceElement("ly.count.android.sdk.RequestScenarios", "crash", "RequestScenarios.java", 1) });
+        countly.crashes().recordHandledException(exception, segmentation);
+    });
+
+    static final Scenario CONSENT = new Scenario("consent", true, countly -> {
+        countly.consent().giveConsent(new String[] { "sessions", "events" });
+        countly.sessions().beginSession();
+        countly.events().recordEvent("consented");
+        settle(countly);
+        countly.consent().removeConsent(new String[] { "events" });
+        countly.events().recordEvent("not_consented");
+        countly.sessions().endSession();
+    });
+
+    static final Scenario DEVICE_ID = new Scenario("device-id", false, countly -> {
+        countly.sessions().beginSession();
+        countly.deviceId().changeWithMerge("parity-device-002");
+        countly.events().recordEvent("after_merge");
+        settle(countly);
+        countly.deviceId().changeWithoutMerge("parity-device-003");
+        countly.events().recordEvent("after_new_id");
+        countly.sessions().endSession();
+    });
+
+    static final Scenario EVENTS = new Scenario("events", false, countly -> {
+        Map<String, Object> segmentation = new HashMap<>();
+        segmentation.put("tier", "gold");
+        countly.events().recordEvent("opened");
+        countly.events().recordEvent("purchase", segmentation, 2, 9.99, 5);
+        countly.events().startEvent("checkout");
+        // a duration under a millisecond is left out of the event, which would change its size from run to run
+        Thread.sleep(50);
+        countly.events().endEvent("checkout", segmentation, 1, 19.99);
+    });
+
+    static final Scenario USER_PROFILE = new Scenario("user-profile", false, countly -> {
+        countly.userProfile().setProperty("tier", "gold");
+        countly.userProfile().increment("visits");
+        countly.userProfile().push("tags", "benchmark");
+        countly.userProfile().pull("tags", "old");
+        countly.userProfile().saveMax("score", 42);
+        countly.userProfile().save();
+    });
+
+    static final Scenario LOCATION = new Scenario("location", false, countly -> {
+        countly.location().setLocation("TR", "Istanbul", "41.0082,28.9784", null);
+        countly.location().disableLocation();
+    });
+
+    static final Scenario APM = new Scenario("apm", false, countly -> {
+        Map<String, Integer> metrics = new HashMap<>();
+        metrics.put("items", 3);
+        countly.apm().startTrace("checkout");
+        countly.apm().endTrace("checkout", metrics);
+        countly.apm().recordNetworkTrace("/api/checkout", 200, 120, 340, 1_700_000_000_000L, 1_700_000_000_250L);
+    });
+
+    static final Scenario ATTRIBUTION = new Scenario("attribution", false, countly -> {
+        countly.attribution().recordDirectAttribution("countly", "{\"cid\":\"parity-campaign\",\"cuid\":\"parity-user\"}");
+        Map<String, String> attribution = new HashMap<>();
+        attribution.put("adid", "parity-advertising-id");
+        countly.attribution().recordIndirectAttribution(attribution);
+    });
+
+    // The push token handed over as CountlyPush does once Firebase gives it one (CountlyPush itself needs Firebase). The
+    // SDK queues the token request 10 seconds later, after the session start. A push action always records through the
+    // shared instance, which this scenario's counted instance is not, so it is timed in the call cost benchmarks only.
+    static final Scenario PUSH = new Scenario("push", false, countly -> {
+        countly.onRegistrationId("parity-push-token", Countly.CountlyMessagingProvider.FCM);
+        Thread.sleep(ConnectionQueue.tokenRequestDelayMs + 500);
+    });
+
+    static final Scenario DIRECT_REQUEST = new Scenario("direct-request", false, countly -> {
+        Map<String, String> request = new HashMap<>();
+        request.put("scenario", "direct_request");
+        countly.requestQueue().addDirectRequest(request);
+    });
+
+    /**
+     * The init config every scenario starts from: manual sessions, the parity device ID and fixed device metrics.
+     *
+     * @return config
+     */
+    static CountlyConfig config() {
+        CountlyConfig config = new CountlyConfig(TestUtils.getApplication(), "parity-app-key", "https://parity.example")
+            .setDeviceId("parity-device-001")
+            .enableManualSessionControl()
+            .setTrackOrientationChanges(false)
+            .setLoggingEnabled(true);
+        config.metricProviderOverride = new MockedMetricProvider();
+        return config;
+    }
+
+    /**
+     * Moves the recorded events into the request queue and waits until the queue stops growing, so that what the calls
+     * before queued stays apart from what follows.
+     *
+     * @param countly the SDK
+     * @throws InterruptedException when waiting is interrupted
+     */
+    static void settle(Countly countly) throws InterruptedException {
+        countly.moduleRequestQueue.sendEventsIfNeeded(true);
+        int count = -1;
+        long quietSince = System.currentTimeMillis();
+        long started = quietSince;
+        while (System.currentTimeMillis() - started < 10_000) {
+            Thread.sleep(50);
+            int queued = TestUtils.getCountlyStore().getRequests().length;
+            if (queued != count) {
+                count = queued;
+                quietSince = System.currentTimeMillis();
+            } else if (System.currentTimeMillis() - quietSince > 500) {
+                return;
+            }
+        }
+        Assert.fail("the request queue kept changing for 10 seconds");
+    }
+
+    /**
+     * The event segmentation of the parity scenario, with one value of every type.
+     *
+     * @return segmentation
+     */
+    private static Map<String, Object> paritySegmentation() {
+        Map<String, Object> segmentation = new HashMap<>();
+        segmentation.put("nar", "uto");
+        segmentation.put("sasuke", MAX_INT);
+        segmentation.put("sakura", false);
+        segmentation.put("itachi", Double.MAX_VALUE);
+        segmentation.put("kakaski", Double.MIN_VALUE);
+        segmentation.put("hashirama", -MAX_INT);
+        Map<String, Object> tobi = new HashMap<>();
+        tobi.put("obito", "uchiha");
+        tobi.put("zetsu", "white");
+        segmentation.put("tobi", tobi);
+        segmentation.put("stringList", Arrays.asList("value1", "value2", "value3"));
+        segmentation.put("intList", Arrays.asList(1, 2, 3));
+        segmentation.put("doubleList", Arrays.asList(1.1, 2.2, 3.3));
+        segmentation.put("boolList", Arrays.asList(true, false, true));
+        segmentation.put("mixedList", Arrays.asList("value1", 2, 3.3, true));
+        List<Map<String, Object>> mapList = new ArrayList<>();
+        for (int i = 1; i <= 3; i++) {
+            Map<String, Object> entry = new HashMap<>();
+            entry.put("key1", "value" + i);
+            entry.put("key2", i + 1);
+            mapList.add(entry);
+        }
+        segmentation.put("mapList", mapList);
+        return segmentation;
+    }
+}

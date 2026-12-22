@@ -6,9 +6,22 @@ import android.content.Context;
 import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
 import android.os.Bundle;
+import android.graphics.Insets;
+import android.graphics.Rect;
+import android.hardware.display.DisplayManager;
+import android.os.Build;
+import android.os.ParcelFileDescriptor;
+import android.util.DisplayMetrics;
+import android.view.Display;
+import android.view.DisplayCutout;
+import android.view.WindowInsets;
+import android.view.WindowMetrics;
+import java.io.FileInputStream;
+import org.junit.Assume;
 import android.os.SystemClock;
 import android.view.Gravity;
 import android.graphics.PixelFormat;
+import android.graphics.Point;
 import android.view.View;
 import android.view.ViewTreeObserver;
 import android.view.WindowManager;
@@ -1166,10 +1179,10 @@ public class ContentOverlayViewTests {
     }
 
     /**
-     * When useSafeArea is false, offsets are NOT applied even if set.
+     * In full screen too, x and y are adjusted by the offsets, where the reported area starts.
      */
     @Test
-    public void createWindowParams_noOffset_whenNotSafeArea() {
+    public void createWindowParams_offsetsApplied_whenNotSafeArea() {
         withActivity(activity -> {
             overlay = createOverlay(activity);
 
@@ -1180,8 +1193,8 @@ public class ContentOverlayViewTests {
 
             try {
                 WindowManager.LayoutParams params = invokeCreateWindowParams(activity, config);
-                Assert.assertEquals("X should NOT include leftOffset", 10, params.x);
-                Assert.assertEquals("Y should NOT include topOffset", 20, params.y);
+                Assert.assertEquals("X should include leftOffset", 10 + 30, params.x);
+                Assert.assertEquals("Y should include topOffset", 20 + 50, params.y);
             } catch (Exception e) {
                 Assert.fail("createWindowParams failed: " + e);
             }
@@ -1495,6 +1508,231 @@ public class ContentOverlayViewTests {
         });
     }
 
+    // ===================== Size in the safe area =====================
+
+    /**
+     * A safe area window the server sizes to the whole safe area, which the SDK reports in whole dp
+     * rounded down, still covers the whole safe area and leaves no strip of it uncovered.
+     */
+    @Test
+    public void safeArea_windowServerSizedToTheSafeAreaCoversIt() {
+        withActivity(activity -> {
+            overlay = createOverlay(activity);
+            SafeAreaDimensions safeArea = SafeAreaCalculator.calculateSafeAreaDimensions(activity, new ModuleLog());
+            boolean landscape = activity.getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+            int safeWidth = landscape ? safeArea.landscapeWidth : safeArea.portraitWidth;
+            int safeHeight = landscape ? safeArea.landscapeHeight : safeArea.portraitHeight;
+            float density = activity.getResources().getDisplayMetrics().density;
+            int serverWidth = serverLength(AREA_IN_DP, safeWidth, density);
+            int serverHeight = serverLength(AREA_IN_DP, safeHeight, density);
+            Assume.assumeTrue("the safe area is a whole number of dp on this screen, so no strip can show", serverWidth < safeWidth || serverHeight < safeHeight);
+
+            TransparentActivityConfig config = new TransparentActivityConfig(0, 0, serverWidth, serverHeight);
+            config.useSafeArea = true;
+            try {
+                TransparentActivityConfig placed = invokeSetupConfig(activity, config);
+                Assert.assertEquals("the window's size, server size " + serverWidth + "x" + serverHeight, safeWidth + "x" + safeHeight, placed.width + "x" + placed.height);
+            } catch (Exception e) {
+                Assert.fail("setupConfig failed: " + e);
+            }
+        });
+    }
+
+    /**
+     * Calls the overlay's setupConfig, which turns the server's config into the one the window is placed with.
+     * @param context the context the overlay measures the screen with
+     * @param config the server's config
+     * @return the config the window is placed with
+     */
+    private TransparentActivityConfig invokeSetupConfig(Context context, TransparentActivityConfig config) throws Exception {
+        Method method = ContentOverlayView.class.getDeclaredMethod("setupConfig", Context.class, TransparentActivityConfig.class);
+        method.setAccessible(true);
+        return (TransparentActivityConfig) method.invoke(overlay, context, config);
+    }
+
+    // ===================== Placement in full screen =====================
+
+    /** A cutout overlay every emulator image has, which puts a tall notch on the upright top side. */
+    private static final String EMULATED_CUTOUT = "com.android.internal.display.cutout.emulation.tall";
+
+    /**
+     * Held sideways with the display cutout on the left, a full screen window starts as far from the
+     * cutout's edge as the server put it from the left edge of the area the SDK reported, which leaves the
+     * cutout out, and not from the screen's corner.
+     */
+    @Test
+    public void fullScreen_landscape_windowStartsWhereTheReportedAreaStarts() throws Exception {
+        assertPlacedInReportedArea(true, 0.05f, 0.1f, 0.8f, 0.6f);
+    }
+
+    /**
+     * Upright, with the display cutout on top, a full screen window starts as far below the cutout as the
+     * server put it from the top edge of the area the SDK reported.
+     */
+    @Test
+    public void fullScreen_portrait_windowStartsWhereTheReportedAreaStarts() throws Exception {
+        assertPlacedInReportedArea(false, 0.1f, 0.05f, 0.6f, 0.8f);
+    }
+
+    /** A full screen window the SDK sizes itself covers exactly the area the SDK reported. */
+    @Test
+    public void fullScreen_landscape_windowSizedBySdkCoversTheReportedArea() throws Exception {
+        assertPlacedInReportedArea(true, 0, 0, 0, 0);
+    }
+
+    /**
+     * A full screen window the server sizes to the whole reported area, which the SDK reports in whole dp
+     * rounded down, still covers the whole area and leaves no strip of the screen uncovered.
+     */
+    @Test
+    public void fullScreen_landscape_windowServerSizedToTheReportedAreaCoversIt() throws Exception {
+        assertPlacedInReportedArea(true, 0, 0, AREA_IN_DP, AREA_IN_DP);
+    }
+
+    /** Stands for the reported area's length in whole dp, turned back into pixels as the SDK does with the server's size. */
+    private static final float AREA_IN_DP = -1f;
+
+    /**
+     * Shows a full screen overlay over a host turned one way, on a display with a cutout, and checks the
+     * overlay window's place and size on the screen against the area the SDK reports to the server: the
+     * window bounds without the display cutout. The server's place and size are given as shares of the
+     * reported area, so the window fits on any screen and Android never moves it back inside.
+     * @param landscape true to turn the host sideways
+     * @param x the server's x as a share of the area's width
+     * @param y the server's y as a share of the area's height
+     * @param width the server's width as a share of the area's width, 0 for the SDK to size the window, or AREA_IN_DP
+     * @param height the server's height as a share of the area's height, 0 for the SDK to size the window, or AREA_IN_DP
+     */
+    private void assertPlacedInReportedArea(boolean landscape, float x, float y, float width, float height) throws Exception {
+        Assume.assumeTrue("the reported area is read from window metrics from API 30", Build.VERSION.SDK_INT >= Build.VERSION_CODES.R);
+        boolean emulated = ensureDisplayCutout();
+        try (ActivityScenario<RotatingTestActivity> rotating = ActivityScenario.launch(RotatingTestActivity.class)) {
+            Activity host = hostOf(rotating);
+            turnHost(host, landscape);
+
+            AtomicReference<Insets> cutout = new AtomicReference<>();
+            AtomicReference<Rect> area = new AtomicReference<>();
+            AtomicReference<String> reported = new AtomicReference<>();
+            AtomicReference<Float> density = new AtomicReference<>();
+            InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+                WindowMetrics metrics = host.getWindowManager().getCurrentWindowMetrics();
+                Insets insets = metrics.getWindowInsets().getInsets(WindowInsets.Type.displayCutout());
+                cutout.set(insets);
+                area.set(new Rect(insets.left, insets.top, metrics.getBounds().width() - insets.right, metrics.getBounds().height() - insets.bottom));
+                DisplayMetrics sent = UtilsDevice.getDisplayMetrics(host.getApplicationContext());
+                reported.set(sent.widthPixels + "x" + sent.heightPixels);
+                density.set(sent.density);
+            });
+            Assert.assertEquals("the area the SDK reports", area.get().width() + "x" + area.get().height(), reported.get());
+            Assert.assertTrue("the display cutout is not on the side under test: " + cutout.get(), landscape ? cutout.get().left > 0 : cutout.get().top > 0);
+
+            int serverX = Math.round(x * area.get().width());
+            int serverY = Math.round(y * area.get().height());
+            int serverWidth = serverLength(width, area.get().width(), density.get());
+            int serverHeight = serverLength(height, area.get().height(), density.get());
+            InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+                TransparentActivityConfig config = new TransparentActivityConfig(serverX, serverY, serverWidth, serverHeight);
+                config.url = "about:blank";
+                overlay = new ContentOverlayView(Countly.sharedInstance(), host, config, config.copy(),
+                    host.getResources().getConfiguration().orientation, null, () -> {
+                }, null, NO_EXTERNAL_BROWSER);
+                createdOverlays.add(overlay);
+                overlay.attachToActivity(host);
+            });
+
+            String expected = "at " + (area.get().left + serverX) + "," + (area.get().top + serverY) + " size "
+                + (serverWidth < 1 || width == AREA_IN_DP ? area.get().width() : serverWidth) + "x" + (serverHeight < 1 || height == AREA_IN_DP ? area.get().height() : serverHeight);
+            boolean placed = waitOnMain(5_000, () -> expected.equals(overlayOnScreen()));
+            AtomicReference<String> actual = new AtomicReference<>();
+            InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> actual.set(overlayOnScreen()));
+            Assert.assertTrue("the overlay window is " + actual.get() + ", expected " + expected + " (server size " + serverWidth + "x" + serverHeight
+                + ") in the reported area " + reported.get(), placed);
+        } finally {
+            if (emulated) {
+                removeEmulatedCutout();
+            }
+        }
+    }
+
+    /**
+     * The length the server gives a window, in pixels.
+     * @param share the share of the area's length, 0 for the SDK to size the window, or AREA_IN_DP
+     * @param areaLength the reported area's length in pixels
+     * @param density the display density
+     * @return the length in pixels, 0 when the SDK sizes the window
+     */
+    private static int serverLength(float share, int areaLength, float density) {
+        if (share == AREA_IN_DP) {
+            return Math.round((int) Math.floor(areaLength / density) * density);
+        }
+        return Math.round(share * areaLength);
+    }
+
+    /**
+     * Turns the emulated display cutout off again and waits until the display has none, so a failing
+     * test never leaves the cutout on the emulator for the tests after it.
+     */
+    private static void removeEmulatedCutout() throws Exception {
+        shell("cmd overlay disable " + EMULATED_CUTOUT);
+        long end = SystemClock.uptimeMillis() + 10_000;
+        while (displayCutout() != null && SystemClock.uptimeMillis() < end) {
+            SystemClock.sleep(100);
+        }
+        Assert.assertNull("the display kept the cutout of " + EMULATED_CUTOUT, displayCutout());
+    }
+
+    /**
+     * The overlay's place and size on the screen.
+     * @return "at X,Y size WxH" in pixels
+     */
+    private String overlayOnScreen() {
+        int[] at = new int[2];
+        overlay.getLocationOnScreen(at);
+        return "at " + at[0] + "," + at[1] + " size " + overlay.getWidth() + "x" + overlay.getHeight();
+    }
+
+    /**
+     * Gives the display the emulator's tall cutout when it has no cutout of its own, and waits until the
+     * display has it.
+     * @return true when the emulated cutout was turned on, so the caller turns it off again
+     */
+    private static boolean ensureDisplayCutout() throws Exception {
+        if (displayCutout() != null) {
+            return false;
+        }
+        shell("cmd overlay enable " + EMULATED_CUTOUT);
+        long end = SystemClock.uptimeMillis() + 10_000;
+        while (displayCutout() == null && SystemClock.uptimeMillis() < end) {
+            SystemClock.sleep(100);
+        }
+        Assert.assertNotNull("the display got no cutout from " + EMULATED_CUTOUT, displayCutout());
+        return true;
+    }
+
+    /**
+     * The default display's cutout.
+     * @return the cutout, or null when the display has none
+     */
+    @Nullable
+    private static DisplayCutout displayCutout() {
+        DisplayManager displays = (DisplayManager) InstrumentationRegistry.getInstrumentation().getTargetContext().getSystemService(Context.DISPLAY_SERVICE);
+        return displays.getDisplay(Display.DEFAULT_DISPLAY).getCutout();
+    }
+
+    /**
+     * Runs a shell command as the shell user and waits until it ends.
+     * @param command the command
+     */
+    private static void shell(String command) throws Exception {
+        try (ParcelFileDescriptor out = InstrumentationRegistry.getInstrumentation().getUiAutomation().executeShellCommand(command);
+             FileInputStream in = new FileInputStream(out.getFileDescriptor())) {
+            byte[] buffer = new byte[1024];
+            while (in.read(buffer) != -1) {
+                // drained, so the command has ended when the stream closes
+            }
+        }
+    }
+
     // ===================== Rotation =====================
 
     /** How long the host window must go without a layout pass to count as settled. */
@@ -1668,9 +1906,29 @@ public class ContentOverlayViewTests {
         });
     }
 
+    /**
+     * Waits until the overlay window covers an area. The page is told the area in whole dp, rounded, so the
+     * window it asks for may end up to one pixel past the area's edge.
+     * @param width the area's width in pixels
+     * @param height the area's height in pixels
+     * @return true when the window covered the area, by at most one pixel more each way, within three seconds
+     */
+    private boolean waitForOverlayCovering(int width, int height) {
+        return waitOnMain(3_000, () -> {
+            WindowManager.LayoutParams params = (WindowManager.LayoutParams) overlay.getLayoutParams();
+            return params.width >= width && params.width <= width + 1 && params.height >= height && params.height <= height + 1;
+        });
+    }
+
     /** A condition checked on the main thread. */
     @FunctionalInterface
     interface MainCondition {
+        boolean holds();
+    }
+
+    /** A condition checked on the test thread. */
+    @FunctionalInterface
+    interface TestCondition {
         boolean holds();
     }
 
@@ -1686,6 +1944,251 @@ public class ContentOverlayViewTests {
         while (SystemClock.uptimeMillis() < end) {
             InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> held.set(condition.holds()));
             if (held.get()) {
+                return true;
+            }
+            SystemClock.sleep(100);
+        }
+        return false;
+    }
+
+    // ===================== Screen size =====================
+
+    /**
+     * When the host's screen changes size and keeps its orientation, as when a foldable folds or unfolds, the
+     * overlay tells its page the new size and takes the size the page answers with. The host handles the change
+     * itself, so the activity and the overlay window stay.
+     */
+    @Test
+    public void screenResize_sameOrientation_hostKept_pageIsToldTheNewSize() throws Exception {
+        try (ActivityScenario<RotatingTestActivity> rotating = ActivityScenario.launch(RotatingTestActivity.class)) {
+            Activity host = hostOf(rotating);
+            turnHost(host, false);
+            attachOverlay(host);
+            recordResizeMessages();
+            try {
+                int widthDp = narrowDisplay(host);
+                awaitHostSettled(host, Configuration.ORIENTATION_PORTRAIT);
+                String told = waitForResizeMessage(widthDp);
+                Assert.assertTrue("the page was not told the new width " + widthDp + " dp, it was told [" + told + "]", told.startsWith(widthDp + "x"));
+
+                int heightDp = Integer.parseInt(told.substring(told.indexOf('x') + 1));
+                answerResize(widthDp, heightDp);
+                AtomicReference<DisplayMetrics> area = new AtomicReference<>();
+                InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> area.set(UtilsDevice.getDisplayMetrics(host)));
+                Assert.assertTrue("the overlay size after the answer is " + overlayWindowSize() + ", expected it to cover the reported area "
+                    + area.get().widthPixels + "x" + area.get().heightPixels, waitForOverlayCovering(area.get().widthPixels, area.get().heightPixels));
+            } finally {
+                shell("wm size reset");
+                awaitHostSettled(host, Configuration.ORIENTATION_PORTRAIT);
+            }
+        }
+    }
+
+    /**
+     * When the host's screen changes size and keeps its orientation, and the host is created again for it, the
+     * overlay reattached to the new host tells its page the new size. The overlay is out of the window while
+     * the host is created again, as the content module takes it out when its host stops, so only the reattach
+     * can tell the page. The test creates the host again itself: Android does so only when the change crosses
+     * a size the app has resources for.
+     */
+    @Test
+    public void screenResize_sameOrientation_hostRecreated_pageIsToldTheNewSize() throws Exception {
+        scenario = ActivityScenario.launch(OverlayTestActivity.class);
+        AtomicReference<Activity> first = new AtomicReference<>();
+        scenario.onActivity(activity -> {
+            first.set(activity);
+            overlay = createOverlay(activity);
+            overlay.attachToActivity(activity);
+        });
+        recordResizeMessages();
+        try {
+            InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> overlay.detachFromWindow());
+            int widthDp = narrowDisplay(first.get());
+            scenario.recreate();
+            AtomicReference<Activity> second = new AtomicReference<>();
+            scenario.onActivity(second::set);
+            Assert.assertNotSame("the host was not created again", first.get(), second.get());
+            scenario.onActivity(activity -> overlay.attachToActivity(activity));
+            String told = waitForResizeMessage(widthDp);
+            Assert.assertTrue("the page was not told the new width " + widthDp + " dp, it was told [" + told + "]", told.startsWith(widthDp + "x"));
+        } finally {
+            shell("wm size reset");
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+        }
+    }
+
+    /**
+     * A feedback widget fills the screen. When the screen changes size and keeps its orientation, as when a
+     * foldable folds or unfolds, the widget's window takes the new width without any answer from its page.
+     */
+    @Test
+    public void feedbackWidget_screenResize_sameOrientation_fillsTheNewScreen() throws Exception {
+        assertWidgetFollowsAResize(false);
+    }
+
+    /** As feedbackWidget_screenResize_sameOrientation_fillsTheNewScreen, for a widget kept inside the safe area. */
+    @Test
+    public void feedbackWidget_safeArea_screenResize_sameOrientation_fillsTheNewScreen() throws Exception {
+        assertWidgetFollowsAResize(true);
+    }
+
+    /** A feedback widget follows its host into landscape and back, filling the area the SDK reports each way. */
+    @Test
+    public void feedbackWidget_rotation_fillsTheReportedArea() throws Exception {
+        try (ActivityScenario<RotatingTestActivity> rotating = ActivityScenario.launch(RotatingTestActivity.class)) {
+            Activity host = hostOf(rotating);
+            turnHost(host, false);
+            attachWidget(host, false);
+            for (boolean landscape : new boolean[] { true, false }) {
+                turnHost(host, landscape);
+                AtomicReference<DisplayMetrics> area = new AtomicReference<>();
+                InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> area.set(UtilsDevice.getDisplayMetrics(host)));
+                String expected = area.get().widthPixels + "x" + area.get().heightPixels;
+                Assert.assertTrue("the widget in " + (landscape ? "landscape" : "portrait") + " is " + overlayWindowSize() + ", expected " + expected,
+                    waitForOverlaySize(expected));
+            }
+        }
+    }
+
+    /**
+     * Shows a feedback widget over an upright host on a narrowed display, widens the display, as a foldable
+     * unfolding, and narrows it again, as it folding, and checks that the widget's window is as wide as the
+     * host's each time.
+     * @param useSafeArea whether the widget stays inside the safe area
+     */
+    private void assertWidgetFollowsAResize(boolean useSafeArea) throws Exception {
+        try (ActivityScenario<RotatingTestActivity> rotating = ActivityScenario.launch(RotatingTestActivity.class)) {
+            Activity host = hostOf(rotating);
+            turnHost(host, false);
+            try {
+                narrowDisplay(host);
+                awaitHostSettled(host, Configuration.ORIENTATION_PORTRAIT);
+                attachWidget(host, useSafeArea);
+                Assert.assertTrue("the widget shown narrow is " + overlayWidth() + " wide, the host " + hostWidth(host), waitForWidgetAsWideAsHost(host));
+                shell("wm size reset");
+                awaitHostSettled(host, Configuration.ORIENTATION_PORTRAIT);
+                Assert.assertTrue("the widget after widening is " + overlayWidth() + " wide, the host " + hostWidth(host), waitForWidgetAsWideAsHost(host));
+                narrowDisplay(host);
+                awaitHostSettled(host, Configuration.ORIENTATION_PORTRAIT);
+                Assert.assertTrue("the widget after narrowing again is " + overlayWidth() + " wide, the host " + hostWidth(host), waitForWidgetAsWideAsHost(host));
+            } finally {
+                shell("wm size reset");
+                awaitHostSettled(host, Configuration.ORIENTATION_PORTRAIT);
+            }
+        }
+    }
+
+    /**
+     * Shows a feedback widget over an activity, configured the way the feedback module configures one.
+     * @param host the activity
+     * @param useSafeArea whether the widget stays inside the safe area
+     */
+    private void attachWidget(Activity host, boolean useSafeArea) {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+            overlay = new ContentOverlayView(Countly.sharedInstance(), host,
+                ModuleFeedback.widgetConfig("about:blank", useSafeArea), ModuleFeedback.widgetConfig("about:blank", useSafeArea),
+                host.getResources().getConfiguration().orientation, null, () -> {
+            }, null, NO_EXTERNAL_BROWSER);
+            createdOverlays.add(overlay);
+            overlay.attachToActivity(host);
+        });
+    }
+
+    /**
+     * Waits until the overlay window is as wide as the host's window.
+     * @param host the host activity
+     * @return true when it was within three seconds
+     */
+    private boolean waitForWidgetAsWideAsHost(Activity host) {
+        return waitOnMain(3_000, () -> ((WindowManager.LayoutParams) overlay.getLayoutParams()).width == host.getWindow().getDecorView().getWidth());
+    }
+
+    /** @return the overlay window's width as WindowManager last laid it out, in pixels */
+    private int overlayWidth() {
+        AtomicInteger width = new AtomicInteger();
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> width.set(((WindowManager.LayoutParams) overlay.getLayoutParams()).width));
+        return width.get();
+    }
+
+    /**
+     * The host window's width.
+     * @param host the host activity
+     * @return the width in pixels
+     */
+    private static int hostWidth(Activity host) {
+        AtomicInteger width = new AtomicInteger();
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> width.set(host.getWindow().getDecorView().getWidth()));
+        return width.get();
+    }
+
+    /**
+     * Makes the display a quarter narrower, still upright, and waits until the host's configuration has the new
+     * width.
+     * @param host the host activity
+     * @return the width the overlay is expected to tell its page, in dp
+     */
+    private static int narrowDisplay(Activity host) throws Exception {
+        Point real = new Point();
+        host.getWindowManager().getDefaultDisplay().getRealSize(real);
+        int width = Math.min(real.x, real.y) * 3 / 4;
+        int height = Math.max(real.x, real.y);
+        int before = host.getResources().getConfiguration().screenWidthDp;
+        float density = host.getResources().getDisplayMetrics().density;
+        shell("wm size " + width + "x" + height);
+        waitOnTest(10_000, () -> host.isDestroyed() || host.getResources().getConfiguration().screenWidthDp != before);
+        return Math.round(width / density);
+    }
+
+    /** Has the overlay's page keep every resize message the SDK posts to it, as "WxH" in dp. */
+    private void recordResizeMessages() {
+        Assert.assertTrue("the overlay's page did not load", waitOnMain(5_000, () -> overlay.webView.getProgress() == 100));
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> overlay.webView.evaluateJavascript(
+            "window.clyResizes = []; window.addEventListener('message', function (m) {"
+                + " if (m.data && m.data.type === 'resize') { window.clyResizes.push(m.data.width + 'x' + m.data.height); } });", null));
+    }
+
+    /**
+     * Waits until the page has received a resize message for a width.
+     * @param widthDp the width in dp
+     * @return the last resize message the page received, "WxH" in dp, or "" when it received none
+     */
+    private String waitForResizeMessage(int widthDp) {
+        AtomicReference<String> last = new AtomicReference<>("");
+        waitOnTest(5_000, () -> {
+            AtomicReference<String> value = new AtomicReference<>();
+            InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> overlay.webView.evaluateJavascript(
+                "window.clyResizes.length ? window.clyResizes[window.clyResizes.length - 1] : ''", value::set));
+            waitOnTest(1_000, () -> value.get() != null);
+            String told = value.get() == null ? "" : value.get().replace("\"", "");
+            last.set(told);
+            return told.startsWith(widthDp + "x");
+        });
+        return last.get();
+    }
+
+    /**
+     * Answers a resize the way the content page does: the size for both orientations, at the screen's corner.
+     * @param widthDp the width in dp
+     * @param heightDp the height in dp
+     */
+    private void answerResize(int widthDp, int heightDp) {
+        String rect = "{\"x\":0,\"y\":0,\"w\":" + widthDp + ",\"h\":" + heightDp + "}";
+        String url = Utils.COMM_URL + "/?cly_x_action_event=1&action=resize_me&resize_me={\"p\":" + rect + ",\"l\":" + rect + "}";
+        AtomicBoolean handled = new AtomicBoolean(false);
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> handled.set(overlay.contentUrlAction(url, overlay.webView)));
+        Assert.assertTrue("the overlay did not take the resize_me answer", handled.get());
+    }
+
+    /**
+     * Checks a condition on the test thread every 100 ms until it holds.
+     * @param timeoutMs how long to keep checking
+     * @param condition the condition
+     * @return true when it held within the time
+     */
+    private static boolean waitOnTest(long timeoutMs, TestCondition condition) {
+        long end = SystemClock.uptimeMillis() + timeoutMs;
+        while (SystemClock.uptimeMillis() < end) {
+            if (condition.holds()) {
                 return true;
             }
             SystemClock.sleep(100);

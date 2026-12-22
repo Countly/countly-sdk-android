@@ -1,7 +1,7 @@
 // Top-level build file where you can add configuration options common to all sub-projects/modules.
 
 buildscript {
-  ext.kotlin_version = '2.4.10'
+  ext.kotlin_version = '2.4.21'
   repositories {
     maven {
       url 'https://developer.huawei.com/repo/'
@@ -16,11 +16,12 @@ buildscript {
   dependencies {
     classpath 'com.android.tools.build:gradle:9.3.2'
 
-    classpath 'com.google.gms:google-services:4.5.0'
+    classpath 'com.google.gms:google-services:4.6.0'
     classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:$kotlin_version"
     classpath 'com.huawei.agconnect:agcp:1.9.6.300'
-    classpath "androidx.navigation:navigation-safe-args-gradle-plugin:2.9.8"
+    classpath "androidx.navigation:navigation-safe-args-gradle-plugin:2.10.2"
     classpath 'org.cyclonedx:cyclonedx-gradle-plugin:3.6.1'
+    classpath 'androidx.benchmark:benchmark-gradle-plugin:1.5.0'
   }
 }
 
@@ -34,12 +35,16 @@ allprojects {
   }
 }
 
-// What every published library module (:sdk, :sdk-native) promises integrators, in one place: 26.1.5
+// What every published library module (:sdk, :sdk-native, :sdk-hub) promises integrators, in one place: 26.1.5
 // shipped with AGP 9 defaults that silently raised what apps had to build with, and the fix landed in
 // one module but not the other. The contract is Java 8 bytecode, no Kotlin standard library in the POM,
 // and an explicitly declared compile floor; verifyConsumerContract fails `check` when any of it drifts.
 subprojects {
   plugins.withId('com.android.library') {
+    // :sdk-benchmark only holds benchmarks of the SDK and is never published, so it makes no promise to integrators
+    if (project.path == ':sdk-benchmark') {
+      return
+    }
     android {
       // No library module has Kotlin sources; AGP 9's built-in Kotlin would still add kotlin-stdlib to
       // the POM at the build's Kotlin version and force that version onto every integrator.

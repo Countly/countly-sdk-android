@@ -103,7 +103,7 @@ public class ModuleEvents extends ModuleBase implements EventProvider {
      * field can go null between a check and a use.
      */
     private void sendEventsIfNeededWhenPossible(boolean sendEvents) {
-        ModuleRequestQueue requestQueueModule = _cly.moduleRequestQueue;
+        ModuleRequestQueue requestQueueModule = sibling(_cly.moduleRequestQueue);
         if (requestQueueModule != null) {
             requestQueueModule.sendEventsIfNeeded(sendEvents);
         } else {
@@ -117,7 +117,7 @@ public class ModuleEvents extends ModuleBase implements EventProvider {
      * @param trigger the recorded event
      */
     private void notifyContentTrigger(@NonNull ContentTriggers.Trigger trigger) {
-        ModuleContent contentModule = _cly.moduleContent;
+        ModuleContent contentModule = sibling(_cly.moduleContent);
         if (contentModule != null) {
             contentModule.onContentTrigger(trigger);
         }
@@ -136,7 +136,13 @@ public class ModuleEvents extends ModuleBase implements EventProvider {
         return false;
     }
 
-    public void recordEventInternal(@Nullable final String key, @Nullable Map<String, Object> segmentation, int count, final double sum, double dur, UtilsTime.Instant instant, final String eventIdOverride) {
+    public void recordEventInternal(@Nullable final String key, @Nullable Map<String, Object> segmentation, int count, final double recordedSum, double dur, UtilsTime.Instant instant, final String eventIdOverride) {
+        //checked here and not in the interface: other modules of a stopped instance record their events through this
+        //method, and the event would be stored for the next run under the consent of the run that ended
+        if (ignoredAfterStop("[ModuleEvents] recordEventInternal, key:[" + key + "]")) {
+            return;
+        }
+
         //assert key != null;
         assert count >= 1;
         assert _cly.isInitialized();
@@ -157,8 +163,14 @@ public class ModuleEvents extends ModuleBase implements EventProvider {
             healthTracker.recordLogCode("w750", "events");
             count = 1;
         }
-        if (dur < 0) {
-            L.w("[ModuleEvents] recordEventInternal, event duration can not be negative, it is ignored. Key:[" + key + "] dur:[" + dur + "]");
+        double sum = recordedSum;
+        if (Double.isNaN(sum) || Double.isInfinite(sum)) {
+            L.w("[ModuleEvents] recordEventInternal, event sum can not be NaN or infinity, it is ignored. Key:[" + key + "] sum:[" + sum + "]");
+            healthTracker.recordLogCode("w750", "events");
+            sum = 0;
+        }
+        if (dur < 0 || Double.isNaN(dur) || Double.isInfinite(dur)) {
+            L.w("[ModuleEvents] recordEventInternal, event duration can not be negative, NaN or infinity, it is ignored. Key:[" + key + "] dur:[" + dur + "]");
             healthTracker.recordLogCode("w750", "events");
             dur = 0;
         }
@@ -201,7 +213,7 @@ public class ModuleEvents extends ModuleBase implements EventProvider {
         //Sibling modules are reached through _cly and teardown nulls those fields. Read once into a local -
         //reading the field twice could return null after the check - and skip only the step that needs the
         //missing module: the event itself is still recorded to the event queue.
-        ModuleViews viewsModule = _cly.moduleViews;
+        ModuleViews viewsModule = sibling(_cly.moduleViews);
 
         if (key.equals(ModuleViews.VIEW_EVENT_KEY)) {
             pvid = viewIdProvider.getPreviousViewId();
@@ -234,7 +246,7 @@ public class ModuleEvents extends ModuleBase implements EventProvider {
         }
 
         //before each event is recorded, check if user profile data needs to be saved
-        ModuleUserProfile userProfileModule = _cly.moduleUserProfile;
+        ModuleUserProfile userProfileModule = sibling(_cly.moduleUserProfile);
         if (userProfileModule != null) {
             userProfileModule.saveInternal();
         } else {

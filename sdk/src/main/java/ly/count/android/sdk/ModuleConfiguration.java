@@ -422,7 +422,7 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
         limits.setMaxBreadcrumbCount(extractValue(keyRLimitBreadcrumb, sb, limits.maxBreadcrumbCount, developerValueOr(developerLimits.maxBreadcrumbCount, 1, Countly.maxBreadcrumbCountDefault), Integer.class, (Integer value) -> value > 0));
         limits.setMaxStackTraceLinesPerThread(extractValue(keyRLimitTraceLine, sb, limits.maxStackTraceLinesPerThread, developerValueOr(developerLimits.maxStackTraceLinesPerThread, 1, Countly.maxStackTraceLinesPerThreadDefault), Integer.class, (Integer value) -> value > 0));
         limits.setMaxStackTraceLineLength(extractValue(keyRLimitTraceLength, sb, limits.maxStackTraceLineLength, developerValueOr(developerLimits.maxStackTraceLineLength, 1, Countly.maxStackTraceLineLengthDefault), Integer.class, (Integer value) -> value > 0));
-        currentVZoneTimerInterval = extractValue(keyRContentZoneInterval, sb, currentVZoneTimerInterval, clyConfig.content.zoneTimerInterval, Integer.class, (Integer value) -> value >= 16);
+        currentVZoneTimerInterval = extractValue(keyRContentZoneInterval, sb, currentVZoneTimerInterval, clyConfig.content.zoneTimerInterval, Integer.class, (Integer value) -> value >= 15);
         currentVRequiresConsent = extractValue(keyRConsentRequired, sb, currentVRequiresConsent, clyConfig.shouldRequireConsent);
         currentVDropAgeHours = extractValue(keyRDropOldRequestTime, sb, currentVDropAgeHours, Math.max(clyConfig.dropAgeHours, 0), Integer.class, (Integer value) -> value >= 0);
 
@@ -769,9 +769,9 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
                     isValid = value instanceof Integer && ((Integer) value) >= 0;
                     break;
 
-                // --- Integer >= 16 ---
+                // --- Integer >= 15 ---
                 case keyRContentZoneInterval:
-                    isValid = value instanceof Integer && ((Integer) value) >= 16;
+                    isValid = value instanceof Integer && ((Integer) value) >= 15;
                     break;
 
                 // --- Double between 0.0 and 1.0 ---
@@ -1028,7 +1028,7 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
      * @param armedForDeviceId the device ID the fetch was made for, which the server armed the test for
      */
     private void notifyConnectionTestArmed(final long fetchLatencyMs, @Nullable final String armedForDeviceId, final int mergesAtRequest) {
-        ModuleConnectionTest connectionTest = _cly.moduleConnectionTest;
+        ModuleConnectionTest connectionTest = sibling(_cly.moduleConnectionTest);
         if (connectionTest == null) {
             L.d("[ModuleConfiguration] notifyConnectionTestArmed, instance torn down before the response arrived, ignoring");
             return;
@@ -1038,7 +1038,7 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
 
     /** @return the device ID changes with merge so far, as the connection test counts them; 0 once it is torn down */
     private int connectionTestMergesSoFar() {
-        ModuleConnectionTest connectionTest = _cly.moduleConnectionTest;
+        ModuleConnectionTest connectionTest = sibling(_cly.moduleConnectionTest);
         return connectionTest == null ? 0 : connectionTest.mergesSoFar();
     }
 
@@ -1183,7 +1183,7 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
      * @param answered true when an answer arrived and was applied
      */
     private void notifyBehaviorSettingsSettled(boolean answered) {
-        ModuleContent contentModule = _cly.moduleContent;
+        ModuleContent contentModule = sibling(_cly.moduleContent);
         if (contentModule != null) {
             contentModule.onBehaviorSettingsSettled(answered);
         }

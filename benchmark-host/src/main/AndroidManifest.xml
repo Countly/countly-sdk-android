@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <application
+        android:name=".HostApplication"
+        android:allowBackup="false"
+        android:usesCleartextTraffic="true"
+        android:label="Countly benchmark host">
+        <!-- lets the macro benchmarks trace a release build of this app -->
+        <profileable android:shell="true" />
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- exported so the macro benchmark, another app, can start it -->
+        <activity
+            android:name=".SecondActivity"
+            android:exported="true" />
+    </application>
+</manifest>

@@ -96,6 +96,11 @@ public class ly.count.android.sdk.ConfigSdkInternalLimits {
 public class ly.count.android.sdk.ConfigurationProvider$FilterList<T> {
 }
 
+public interface ly.count.android.sdk.ConnectionFactory {
+  public abstract java.net.HttpURLConnection openConnection(java.net.URL) throws java.io.IOException;
+  public static final java.lang.String FINAL_REFUSAL_HEADER;
+}
+
 public class ly.count.android.sdk.ConnectionProcessor implements java.lang.Runnable {
   public ly.count.android.sdk.PerformanceCounterCollector pcc;
   public synchronized java.net.URLConnection urlConnectionForPreflightRequest(java.lang.String) throws java.io.IOException;
@@ -244,6 +249,7 @@ public class ly.count.android.sdk.CountlyConfig {
   protected javax.net.ssl.SSLSocketFactory customSSLSocketFactory;
   protected ly.count.android.sdk.BaseInfoProvider baseInfoProvider;
   protected ly.count.android.sdk.ConfigurationProvider configProvider;
+  protected ly.count.android.sdk.ConnectionFactory connectionFactory;
   protected ly.count.android.sdk.ConsentProvider consentProvider;
   protected ly.count.android.sdk.Countly$LifecycleObserver lifecycleObserver;
   protected ly.count.android.sdk.CountlyStore countlyStore;
@@ -302,6 +308,7 @@ public class ly.count.android.sdk.CountlyConfig {
   public synchronized ly.count.android.sdk.CountlyConfig setApplication(android.app.Application);
   public synchronized ly.count.android.sdk.CountlyConfig setAttributionChannel(java.lang.String);
   public synchronized ly.count.android.sdk.CountlyConfig setAutomaticViewTrackingExclusions(java.lang.Class[]);
+  public synchronized ly.count.android.sdk.CountlyConfig setConnectionFactory(ly.count.android.sdk.ConnectionFactory);
   public synchronized ly.count.android.sdk.CountlyConfig setConsentEnabled(java.lang.String[]);
   public synchronized ly.count.android.sdk.CountlyConfig setContext(android.content.Context);
   public synchronized ly.count.android.sdk.CountlyConfig setCustomSSLSocketFactory(javax.net.ssl.SSLSocketFactory);
