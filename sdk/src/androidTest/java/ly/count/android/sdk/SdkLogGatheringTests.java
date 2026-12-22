@@ -1370,7 +1370,7 @@ public class SdkLogGatheringTests {
      * @param heldAnswers collects the callback of each configuration request
      * @return the generator
      */
-    private static ImmediateRequestGenerator createHeldIRG(final List<ImmediateRequestMaker.InternalImmediateRequestCallback> heldAnswers) {
+    static ImmediateRequestGenerator createHeldIRG(final List<ImmediateRequestMaker.InternalImmediateRequestCallback> heldAnswers) {
         return new ImmediateRequestGenerator() {
             @Override public ImmediateRequestI CreateImmediateRequestMaker() {
                 return (requestData, customEndpoint, cp, requestShouldBeDelayed, networkingIsEnabled, callback, log) -> {

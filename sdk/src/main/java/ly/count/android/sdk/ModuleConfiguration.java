@@ -907,6 +907,11 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
         immediateRequestGenerator.CreateImmediateRequestMaker().doWork(requestData, "/o/sdk", cp, false, true, checkResponse -> {
             //the app's calls lock the instance too, so no device ID, app key or server URL change comes between a check and its use
             synchronized (_cly) {
+                if (instanceStopped.get()) {
+                    L.d("[ModuleConfiguration] fetchConfigFromServer, the instance was stopped or halted since the request, its answer is ignored");
+                    return;
+                }
+
                 if (!Objects.equals(requestedForAppKey, baseInfo.getAppKey()) || !Objects.equals(requestedFromServerUrl, baseInfo.getServerURL())) {
                     L.d("[ModuleConfiguration] fetchConfigFromServer, the app key or the server URL changed since the request, its answer is ignored");
                     return;

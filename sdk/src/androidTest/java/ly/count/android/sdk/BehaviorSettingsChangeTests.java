@@ -8,6 +8,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
 import org.json.JSONException;
 import org.junit.After;
 import org.junit.Assert;
@@ -194,6 +195,42 @@ public class BehaviorSettingsChangeTests {
         countly.onStop();
 
         assertNoViewMisuseReported();
+    }
+
+    /** An answer that arrives after "halt()" is ignored, so the settings "halt()" erased are not stored again. */
+    @Test
+    public void lateAnswer_isNotStoredAfterHalt() throws JSONException {
+        List<ImmediateRequestMaker.InternalImmediateRequestCallback> heldAnswers = new CopyOnWriteArrayList<>();
+        CountlyConfig config = TestUtils.createBaseConfig();
+        config.immediateRequestGenerator = SdkLogGatheringTests.createHeldIRG(heldAnswers);
+        countly = new Countly().init(config);
+        Assert.assertEquals(1, heldAnswers.size());
+
+        countly.halt();
+        heldAnswers.get(0).callback(new ServerConfigBuilder().defaults().buildJson());
+
+        Assert.assertNull(TestUtils.getCountlyStore().getServerConfig());
+    }
+
+    /** An answer for a run that was stopped changes neither the stored settings nor the limits of the next run. */
+    @Test
+    public void lateAnswer_ofAStoppedRunLeavesTheNextRunAlone() throws JSONException {
+        List<ImmediateRequestMaker.InternalImmediateRequestCallback> heldAnswers = new CopyOnWriteArrayList<>();
+        CountlyConfig config = TestUtils.createBaseConfig();
+        config.immediateRequestGenerator = SdkLogGatheringTests.createHeldIRG(heldAnswers);
+        countly = new Countly().init(config);
+        Assert.assertEquals(1, heldAnswers.size());
+        countly.stop();
+
+        response[0] = new ServerConfigBuilder().defaults().keyLengthLimit(50).build();
+        CountlyConfig nextConfig = TestUtils.createBaseConfig();
+        nextConfig.immediateRequestGenerator = SdkLogGatheringTests.createMutableIRG(response);
+        countly.init(nextConfig);
+        String storedByTheNextRun = TestUtils.getCountlyStore().getServerConfig();
+        heldAnswers.get(0).callback(new ServerConfigBuilder().defaults().keyLengthLimit(4).buildJson());
+
+        Assert.assertEquals(storedByTheNextRun, TestUtils.getCountlyStore().getServerConfig());
+        Assert.assertEquals(50, countly.sdkInternalLimits_.maxKeyLength.intValue());
     }
 
     /**

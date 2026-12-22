@@ -11,6 +11,7 @@
 * Mitigated an issue where pausing or resuming a view was ignored while SDK behavior settings had view tracking turned off, so its duration was wrong once view tracking was back on.
 * Mitigated an issue where, with automatic view tracking, going to the background with no view open was reported in the health check as a wrong use of the view calls.
 * Mitigated an issue where an automatic or auto-stopped view that was open when SDK behavior settings turned view tracking off could count the time on the screens after it. It now ends when the next screen opens.
+* Mitigated an issue where an SDK behavior settings answer that arrived after "halt()" or "stop()" was still stored and applied, so the next run could use the settings of the run before it. Such an answer is now ignored.
 * Mitigated an issue where an SDK behavior settings request that failed after the app key or the server URL changed was taken as a failure for the new one. Log lines held until the new settings arrive were then dropped, and content triggered before that was not requested.
 * Mitigated an issue where an empty blacklist in SDK behavior settings turned off the whitelist sent with it, so everything was recorded. An empty list is now ignored.
 * Mitigated an issue where full screen content and feedback widgets were shifted toward the display cutout, or pushed against it, on devices with a cutout on the left or top of the screen.
