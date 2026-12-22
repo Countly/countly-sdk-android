@@ -234,6 +234,8 @@ public class App extends Application {
             //.setMetricOverride(metricOverride)
             .setWebviewDisplayOption(WebViewDisplayOption.IMMERSIVE)
             .setUserProperties(customUserProperties)
+            //.setAttributionChannel("partner_store")
+            //.setFacebookAppId("1234567890123456")
             //called for a link that opens the app and for the first launch, it says where to route
             .setDeepLinkCallback((type, path, url) -> Log.d(Countly.TAG, "Deep link callback, type:[" + type + "], path:[" + path + "], url:[" + url + "]"));
 
