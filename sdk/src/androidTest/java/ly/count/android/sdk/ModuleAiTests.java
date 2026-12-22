@@ -909,6 +909,42 @@ public class ModuleAiTests {
     }
 
     /**
+     * What the app passes is copied when the call is recorded, nested values too: a later change by the app reaches no event
+     * that waits.
+     */
+    @Test
+    public void whatTheAppPasses_isCopiedWhenTheCallIsRecorded() throws JSONException {
+        initWithLevel(2, null);
+        List<Object> parts = new ArrayList<>(Collections.singletonList("a"));
+        JSONObject json = new JSONObject().put("list", new JSONArray().put("a"));
+        JSONArray array = new JSONArray().put(json);
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        Map<String, Object> usage = new LinkedHashMap<>();
+        usage.put("parts", parts);
+        usage.put("none", null);
+        metadata.put("usage", usage);
+        metadata.put("json", json);
+        metadata.put("array", array);
+        List<Object> filters = new ArrayList<>(Collections.singletonList("open"));
+
+        countly.ai().recordInteraction(new AiInteraction().setModel("gpt-4o").setProviderMetadata(metadata)
+            .setTools(Collections.singletonList(new AiToolCall("search").setArguments(TestUtils.map("filters", filters)))));
+        Event queued = countly.countlyStore.getEventList().get(0);
+        parts.add("added later");
+        json.put("later", true).getJSONArray("list").put("added later");
+        array.put("added later");
+        metadata.put("later", true);
+        filters.add("added later");
+
+        String expected = "{\"usage\":{\"parts\":[\"a\"],\"none\":null},\"json\":{\"list\":[\"a\"]},\"array\":[{\"list\":[\"a\"]}]}";
+        Assert.assertEquals(INTERACTION, queued.key);
+        Assert.assertEquals(expected, String.valueOf(queued.segmentation.get("provider_metadata")));
+        List<JSONObject> events = aiEvents();
+        Assert.assertEquals(expected, byKey(events, INTERACTION).get(0).getJSONObject("provider_metadata").toString());
+        Assert.assertEquals("[\"open\"]", byKey(events, PARAM).get(0).getString("param_value"));
+    }
+
+    /**
      * The tool calls of a run without a model call point at the run; observability level 0 records none.
      */
     @Test
