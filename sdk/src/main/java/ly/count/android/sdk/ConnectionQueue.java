@@ -29,6 +29,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -67,7 +68,7 @@ class ConnectionQueue implements RequestQueueProvider {
     private final AtomicBoolean tornDown_ = new AtomicBoolean(false);
     /** Set when this queue's processor has to stop before its next request, see {@link #claimStorage(String)}. */
     final AtomicBoolean processorStop_ = new AtomicBoolean(false);
-    private static final Map<String, SharedSending> sharedSendingByNamespace = new ConcurrentHashMap<>();
+    private static final ConcurrentMap<String, SharedSending> sharedSendingByNamespace = new ConcurrentHashMap<>();
     /** What this queue shares with the other queues over its storage, see {@link #claimStorage(String)}. */
     private SharedSending sharedSending = new SharedSending();
     //how long a processor waits for the answer to a request an earlier queue has on its way, in milliseconds: the default
@@ -1046,7 +1047,7 @@ class ConnectionQueue implements RequestQueueProvider {
      * @param storageNamespace the namespace of the storage this queue sends from
      */
     void claimStorage(@NonNull String storageNamespace) {
-        //not computeIfAbsent, which needs API 24
+        //ConcurrentMap's own putIfAbsent, as computeIfAbsent and the one of Map need API 24
         SharedSending shared = sharedSendingByNamespace.get(storageNamespace);
         if (shared == null) {
             sharedSendingByNamespace.putIfAbsent(storageNamespace, new SharedSending());
