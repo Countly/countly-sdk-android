@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.json.JSONObject;
 
 public class ModuleContent extends ModuleBase {
@@ -42,6 +43,8 @@ public class ModuleContent extends ModuleBase {
     private final Handler triggerHandler = new Handler(Looper.getMainLooper());
     private final AtomicBoolean contentZoneWanted = new AtomicBoolean(false);
     private final AtomicBoolean contentZoneExited = new AtomicBoolean(false);
+    //how often the app, a removed consent or a new user ended the zone, so that content requested before is told apart
+    private final AtomicInteger contentZoneExitCount = new AtomicInteger(0);
     private final AtomicBoolean triggersHalted = new AtomicBoolean(false);
     private boolean triggerRoundRunning = false;
     private boolean triggerRoundPending = false;
@@ -242,6 +245,8 @@ public class ModuleContent extends ModuleBase {
             return;
         }
 
+        //read before the device ID goes into the request, so a change that lands while the request is built is noticed
+        final int exitsAtRequest = contentZoneExitCount.get();
         DisplayMetrics displayMetrics = deviceInfo.mp.getDisplayMetrics(_cly.context_);
         String requestData = prepareContentFetchRequest(displayMetrics, categories, contentId);
 
@@ -270,18 +275,7 @@ public class ModuleContent extends ModuleBase {
                         return;
                     }
 
-                    new Handler(Looper.getMainLooper()).post(() -> {
-                        shouldFetchContents = false; // disable fetching contents until the next time, this will disable the timer fetching
-                        isCurrentlyInContentZone = true;
-
-                        Activity heldActivity = getCurrentActivity();
-                        if (heldActivity != null && !heldActivity.isFinishing()) {
-                            showContentOverlay(heldActivity, placementCoordinates);
-                        } else {
-                            L.d("[ModuleContent] fetchContentsInternal, no active activity, buffering content");
-                            pendingContentConfigs = placementCoordinates;
-                        }
-                    });
+                    new Handler(Looper.getMainLooper()).post(() -> showFetchedContent(placementCoordinates, exitsAtRequest));
                 } else {
                     L.w("[ModuleContent] fetchContentsInternal, response is not valid, skipping");
                     if (callbackOnFailure != null) {
@@ -295,6 +289,33 @@ public class ModuleContent extends ModuleBase {
                 }
             }
         }, L);
+    }
+
+    /**
+     * Shows fetched content, or keeps it until an activity is in front. Content requested before the zone was exited is
+     * dropped, it can belong to the previous user. The instance lock is held, so that an exit comes before or after this.
+     *
+     * @param placementCoordinates where and what to show, by orientation
+     * @param exitsAtRequest value of 'contentZoneExitCount' when the content was requested
+     */
+    private void showFetchedContent(@NonNull Map<Integer, TransparentActivityConfig> placementCoordinates, int exitsAtRequest) {
+        synchronized (_cly) {
+            if (exitsAtRequest != contentZoneExitCount.get()) {
+                L.d("[ModuleContent] showFetchedContent, the content zone was exited since the request, dropping the content");
+                return;
+            }
+
+            shouldFetchContents = false; // disable fetching contents until the next time, this will disable the timer fetching
+            isCurrentlyInContentZone = true;
+
+            Activity heldActivity = getCurrentActivity();
+            if (heldActivity != null && !heldActivity.isFinishing()) {
+                showContentOverlay(heldActivity, placementCoordinates);
+            } else {
+                L.d("[ModuleContent] showFetchedContent, no active activity, buffering content");
+                pendingContentConfigs = placementCoordinates;
+            }
+        }
     }
 
     private void enterContentZoneInternal(@Nullable String[] categories, final int initialDelayMS, @Nullable Runnable callbackOnFailure) {
@@ -569,7 +590,7 @@ public class ModuleContent extends ModuleBase {
             if (contentZoneWanted.get()) {
                 contentZoneExited.set(true);
             }
-            exitContentZoneInternal();
+            exitContentZoneAndDropRequested();
         }
     }
 
@@ -580,7 +601,7 @@ public class ModuleContent extends ModuleBase {
             if (contentZoneWanted.get()) {
                 contentZoneExited.set(true);
             }
-            exitContentZoneInternal();
+            exitContentZoneAndDropRequested();
         }
     }
 
@@ -602,6 +623,17 @@ public class ModuleContent extends ModuleBase {
     private Context getSafeAreaContext() {
         Activity heldActivity = getCurrentActivity();
         return (heldActivity != null && !heldActivity.isFinishing()) ? heldActivity : _cly.context_;
+    }
+
+    /**
+     * Exits the content zone, and has content that is still on its way dropped when it arrives. A refresh does not use
+     * this: it exits the zone only to enter it again, and dropped content may not be offered a second time.
+     */
+    private void exitContentZoneAndDropRequested() {
+        synchronized (_cly) {
+            contentZoneExitCount.incrementAndGet();
+            exitContentZoneInternal();
+        }
     }
 
     private void exitContentZoneInternal() {
@@ -933,7 +965,7 @@ public class ModuleContent extends ModuleBase {
             }
 
             contentZoneExited.set(true);
-            exitContentZoneInternal();
+            exitContentZoneAndDropRequested();
         }
 
         /**
