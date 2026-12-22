@@ -954,6 +954,7 @@ public class CountlyConfig {
     /**
      * Set the callback that tells the app where a link wants to take the user: a link that opened the app,
      * a deferred deep link from the install referrer on first launch, or none on first launch.
+     * It is called on the main thread.
      *
      * @param callback the callback, null to remove it
      * @return Returns the same config object for convenient linking

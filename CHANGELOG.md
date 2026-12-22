@@ -17,7 +17,7 @@
     * Its click time is when the install button on the store page was tapped, not the ad click. Samsung has no store-signed times as Play has, so both times are sent as Samsung gives them.
     * The Meta, HUAWEI, Samsung and Play referrers of a first launch go in one request.
   * When the app requires consent, each signal request also carries the `attribution` consent, so a server that stores campaign data only with that consent has it in the same request.
-* Added "setDeepLinkCallback(DeepLinkCallback)" to "CountlyConfig". It tells the app where to route:
+* Added "setDeepLinkCallback(DeepLinkCallback)" to "CountlyConfig". It tells the app where to route, on the main thread:
   * `OPENED`: a link opened the app. It is called also without the `attribution` consent.
   * `DEFERRED`: first launch, the app was installed from a link with a deep link.
   * `NONE`: first launch, no link.

@@ -4,11 +4,17 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
+import android.os.Looper;
 import androidx.annotation.NonNull;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import org.json.JSONObject;
 import org.junit.Assert;
 import org.junit.Before;
@@ -35,7 +41,7 @@ public class ModuleAttributionSignalsTests {
     static final String SMART_LINK = "https://links.example.com/at/" + APP_ID + "/spring24";
 
     CountlyStore countlyStore;
-    List<String> callbacks;
+    List<String> received;
 
     /**
      * Stands in for the Play Install Referrer library.
@@ -63,11 +69,11 @@ public class ModuleAttributionSignalsTests {
     public void setUp() {
         countlyStore = new CountlyStore(TestUtils.getContext(), mock(ModuleLog.class));
         countlyStore.clear();
-        callbacks = new ArrayList<>();
+        received = new CopyOnWriteArrayList<>();
     }
 
     /**
-     * A config with a fake Play reader that records the deep link callback in {@link #callbacks}
+     * A config with a fake Play reader that records the deep link callback, see {@link #callbacks()}
      *
      * @param rqp a mocked request queue, null for the real one
      * @param reader the Play reader
@@ -75,8 +81,17 @@ public class ModuleAttributionSignalsTests {
     CountlyConfig config(RequestQueueProvider rqp, InstallReferrerReader reader) {
         CountlyConfig cc = TestUtils.createAttributionCountlyConfig(false, null, null, rqp, null, null, null);
         cc.installReferrerReader = reader;
-        cc.setDeepLinkCallback((type, path, url) -> callbacks.add(type + "|" + path + "|" + url));
+        cc.setDeepLinkCallback((type, path, url) -> received.add(type + "|" + path + "|" + url));
         return cc;
+    }
+
+    /**
+     * What the deep link callback was called with so far. It is posted to the main thread, so that has to run it first.
+     */
+    List<String> callbacks() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+        });
+        return received;
     }
 
     /**
@@ -162,11 +177,11 @@ public class ModuleAttributionSignalsTests {
         launch(new Countly().init(config(rqp, reader)));
 
         verify(rqp, times(1)).sendAttributionSignal("referrer", RAW_REFERRER);
-        Assert.assertEquals(1, callbacks.size());
-        Assert.assertEquals("DEFERRED|/product/42|" + RAW_REFERRER, callbacks.get(0));
+        Assert.assertEquals(1, callbacks().size());
+        Assert.assertEquals("DEFERRED|/product/42|" + RAW_REFERRER, callbacks().get(0));
 
         launch(new Countly().init(config(rqp, reader)));
-        Assert.assertEquals(1, callbacks.size());
+        Assert.assertEquals(1, callbacks().size());
     }
 
     /**
@@ -180,8 +195,8 @@ public class ModuleAttributionSignalsTests {
         launch(new Countly().init(config(rqp, reader)));
 
         verify(rqp, times(1)).sendAttributionSignal("referrer", "utm_source=google-play&utm_medium=organic");
-        Assert.assertEquals(1, callbacks.size());
-        Assert.assertEquals("NONE|null|null", callbacks.get(0));
+        Assert.assertEquals(1, callbacks().size());
+        Assert.assertEquals("NONE|null|null", callbacks().get(0));
     }
 
     /**
@@ -198,12 +213,12 @@ public class ModuleAttributionSignalsTests {
 
         Assert.assertTrue(countly.moduleAttribution.installReferrerReader instanceof PlayInstallReferrerReader);
         verify(rqp, never()).sendAttributionSignal(anyString(), anyString());
-        Assert.assertEquals(1, callbacks.size());
-        Assert.assertEquals("NONE|null|null", callbacks.get(0));
+        Assert.assertEquals(1, callbacks().size());
+        Assert.assertEquals("NONE|null|null", callbacks().get(0));
 
         //later launches stay quiet
         launch(new Countly().init(config(rqp, null)));
-        Assert.assertEquals(1, callbacks.size());
+        Assert.assertEquals(1, callbacks().size());
     }
 
     /**
@@ -219,8 +234,8 @@ public class ModuleAttributionSignalsTests {
 
         Assert.assertEquals(1, reader.reads);
         verify(rqp, never()).sendAttributionSignal(anyString(), anyString());
-        Assert.assertEquals(1, callbacks.size());
-        Assert.assertEquals("NONE|null|null", callbacks.get(0));
+        Assert.assertEquals(1, callbacks().size());
+        Assert.assertEquals("NONE|null|null", callbacks().get(0));
     }
 
     /**
@@ -236,12 +251,12 @@ public class ModuleAttributionSignalsTests {
         launch(new Countly().init(config(rqp, reader)));
         launch(new Countly().init(config(rqp, reader)));
         Assert.assertEquals(2, reader.reads);
-        Assert.assertEquals(0, callbacks.size());
+        Assert.assertEquals(0, callbacks().size());
 
         launch(new Countly().init(config(rqp, reader)));
         Assert.assertEquals(3, reader.reads);
-        Assert.assertEquals(1, callbacks.size());
-        Assert.assertEquals("NONE|null|null", callbacks.get(0));
+        Assert.assertEquals(1, callbacks().size());
+        Assert.assertEquals("NONE|null|null", callbacks().get(0));
 
         launch(new Countly().init(config(rqp, reader)));
         Assert.assertEquals(3, reader.reads);
@@ -261,7 +276,7 @@ public class ModuleAttributionSignalsTests {
         reader.status = InstallReferrerReader.STATUS_OK;
         launch(new Countly().init(config(rqp, reader)));
         verify(rqp, times(1)).sendAttributionSignal("referrer", RAW_REFERRER);
-        Assert.assertEquals("DEFERRED|/product/42|" + RAW_REFERRER, callbacks.get(0));
+        Assert.assertEquals("DEFERRED|/product/42|" + RAW_REFERRER, callbacks().get(0));
     }
 
     /**
@@ -273,7 +288,7 @@ public class ModuleAttributionSignalsTests {
         FakeReader reader = new FakeReader();
         reader.referrer = "";
         Countly countly = new Countly().init(config(null, reader));
-        callbacks.clear();
+        callbacks().clear();
 
         String url = SMART_LINK + "/product/42?utm_source=newsletter";
         countly.attribution().recordDeepLink(Uri.parse(url));
@@ -282,8 +297,8 @@ public class ModuleAttributionSignalsTests {
         Assert.assertEquals(1, signals.size());
         Assert.assertEquals("deeplink", signals.get(0).getString("type"));
         Assert.assertEquals(url, signals.get(0).getString("value"));
-        Assert.assertEquals(1, callbacks.size());
-        Assert.assertEquals("OPENED|/product/42|" + url, callbacks.get(0));
+        Assert.assertEquals(1, callbacks().size());
+        Assert.assertEquals("OPENED|/product/42|" + url, callbacks().get(0));
     }
 
     /**
@@ -296,14 +311,14 @@ public class ModuleAttributionSignalsTests {
         FakeReader reader = new FakeReader();
         reader.referrer = "";
         Countly countly = new Countly().init(config(rqp, reader));
-        callbacks.clear();
+        callbacks().clear();
 
         String url = SMART_LINK + "/ignored?dl=%2Fpromo%2Fspring&utm_source=ig";
         countly.attribution().recordDeepLink(Uri.parse(url));
 
         verify(rqp, times(1)).sendAttributionSignal("deeplink", url);
-        Assert.assertEquals(1, callbacks.size());
-        Assert.assertEquals("OPENED|/promo/spring|" + url, callbacks.get(0));
+        Assert.assertEquals(1, callbacks().size());
+        Assert.assertEquals("OPENED|/promo/spring|" + url, callbacks().get(0));
     }
 
     /**
@@ -322,7 +337,7 @@ public class ModuleAttributionSignalsTests {
         Assert.assertEquals(1, signals.size());
         Assert.assertEquals("deeplink", signals.get(0).getString("type"));
         Assert.assertEquals(url, signals.get(0).getString("value"));
-        Assert.assertTrue(callbacks.contains("OPENED|/product/7|" + url));
+        Assert.assertTrue(callbacks().contains("OPENED|/product/7|" + url));
     }
 
     /**
@@ -335,10 +350,55 @@ public class ModuleAttributionSignalsTests {
 
         countly.attribution().recordDeepLink(Uri.parse("myapp://settings/profile"));
         verify(rqp, times(1)).sendAttributionSignal("deeplink", "myapp://settings/profile");
-        Assert.assertTrue(callbacks.contains("OPENED|/profile|myapp://settings/profile"));
+        Assert.assertTrue(callbacks().contains("OPENED|/profile|myapp://settings/profile"));
 
         countly.attribution().recordDeepLink(null);
         verify(rqp, times(1)).sendAttributionSignal(eq("deeplink"), anyString());
+    }
+
+    /**
+     * The deep link callback is the app's code: it runs on the main thread, also when the call that led to it did not, and
+     * the SDK holds no lock meanwhile, so another thread the callback waits for can use the SDK.
+     */
+    @Test
+    public void callback_onTheMainThreadWithoutTheLock() throws Exception {
+        AtomicReference<String> seen = new AtomicReference<>();
+        AtomicReference<Countly> started = new AtomicReference<>();
+        CountDownLatch called = new CountDownLatch(1);
+        CountlyConfig cc = config(acceptingQueue(), new FakeReader());
+        cc.setDeepLinkCallback((type, path, url) -> {
+            CountDownLatch recorded = new CountDownLatch(1);
+            new Thread(() -> {
+                started.get().events().recordEvent("deep_link_opened");
+                recorded.countDown();
+            }).start();
+            boolean finished = false;
+            try {
+                finished = recorded.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException ignored) {
+            }
+            seen.set("main:" + (Looper.myLooper() == Looper.getMainLooper()) + " lock:" + Thread.holdsLock(started.get()) + " other thread:" + finished);
+            called.countDown();
+        });
+        started.set(new Countly().init(cc));
+        started.get().attribution().recordDeepLink(Uri.parse(SMART_LINK));
+
+        Assert.assertTrue(called.await(10, TimeUnit.SECONDS));
+        Assert.assertEquals("main:true lock:false other thread:true", seen.get());
+    }
+
+    /**
+     * A callback that was not called before the instance is halted is not called after it
+     */
+    @Test
+    public void callback_notCalledAfterHalt() {
+        Countly countly = new Countly().init(config(acceptingQueue(), new FakeReader()));
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+            countly.attribution().recordDeepLink(Uri.parse(SMART_LINK));
+            countly.halt();
+        });
+
+        Assert.assertEquals(0, callbacks().size());
     }
 
     /**
@@ -360,13 +420,13 @@ public class ModuleAttributionSignalsTests {
         verify(rqp, times(1)).sendAttributionSignal("deeplink", url);
         //the referrer is still sent, but the link that opened the app wins the callback
         verify(rqp, times(1)).sendAttributionSignal("referrer", RAW_REFERRER);
-        Assert.assertEquals(1, callbacks.size());
-        Assert.assertEquals("OPENED|/checkout|" + url, callbacks.get(0));
+        Assert.assertEquals(1, callbacks().size());
+        Assert.assertEquals("OPENED|/checkout|" + url, callbacks().get(0));
 
         countly.dispatchActivityResumed(activityWith(intent));
         countly.dispatchActivityResumed(activityWith(intent));
         verify(rqp, times(1)).sendAttributionSignal("deeplink", url);
-        Assert.assertEquals(1, callbacks.size());
+        Assert.assertEquals(1, callbacks().size());
     }
 
     /**
@@ -379,12 +439,12 @@ public class ModuleAttributionSignalsTests {
         FakeReader reader = new FakeReader();
         reader.referrer = "";
         Countly countly = new Countly().init(config(rqp, reader));
-        callbacks.clear();
+        callbacks().clear();
 
         String own = "https://app.example.com/reset-password?token=secret";
         countly.dispatchActivityResumed(activityWith(new Intent(Intent.ACTION_VIEW, Uri.parse(own))));
         verify(rqp, never()).sendAttributionSignal(eq("deeplink"), anyString());
-        Assert.assertEquals("OPENED|/reset-password|" + own, callbacks.get(0));
+        Assert.assertEquals("OPENED|/reset-password|" + own, callbacks().get(0));
 
         String utm = "https://app.example.com/sale?utm_source=mail&utm_campaign=bf";
         countly.dispatchActivityResumed(activityWith(new Intent(Intent.ACTION_VIEW, Uri.parse(utm))));
@@ -393,7 +453,7 @@ public class ModuleAttributionSignalsTests {
         countly.dispatchActivityResumed(activityWith(new Intent(Intent.ACTION_VIEW, Uri.parse("content://media/external/images/1"))));
         countly.dispatchActivityResumed(activityWith(new Intent(Intent.ACTION_MAIN)));
         countly.dispatchActivityResumed(activityWith(null));
-        Assert.assertEquals(2, callbacks.size());
+        Assert.assertEquals(2, callbacks().size());
         verify(rqp, times(1)).sendAttributionSignal(eq("deeplink"), anyString());
     }
 
@@ -465,15 +525,15 @@ public class ModuleAttributionSignalsTests {
     public void firstLaunch_waitsForLaunchIntent_opened() {
         RequestQueueProvider rqp = acceptingQueue();
         Countly countly = new Countly().init(config(rqp, null));
-        Assert.assertEquals(0, callbacks.size());
+        Assert.assertEquals(0, callbacks().size());
 
         String url = SMART_LINK + "/checkout?cly_clk=zz9";
         countly.dispatchActivityResumed(activityWith(new Intent(Intent.ACTION_VIEW, Uri.parse(url))));
-        Assert.assertEquals(1, callbacks.size());
-        Assert.assertEquals("OPENED|/checkout|" + url, callbacks.get(0));
+        Assert.assertEquals(1, callbacks().size());
+        Assert.assertEquals("OPENED|/checkout|" + url, callbacks().get(0));
 
         launch(countly);
-        Assert.assertEquals(1, callbacks.size());
+        Assert.assertEquals(1, callbacks().size());
     }
 
     /**
@@ -485,11 +545,11 @@ public class ModuleAttributionSignalsTests {
         RequestQueueProvider rqp = acceptingQueue();
         Countly countly = new Countly().init(config(rqp, new FakeReader()));
         verify(rqp, times(1)).sendAttributionSignal("referrer", RAW_REFERRER);
-        Assert.assertEquals(0, callbacks.size());
+        Assert.assertEquals(0, callbacks().size());
 
         launch(countly);
-        Assert.assertEquals(1, callbacks.size());
-        Assert.assertEquals("DEFERRED|/product/42|" + RAW_REFERRER, callbacks.get(0));
+        Assert.assertEquals(1, callbacks().size());
+        Assert.assertEquals("DEFERRED|/product/42|" + RAW_REFERRER, callbacks().get(0));
     }
 
     /**
@@ -502,8 +562,8 @@ public class ModuleAttributionSignalsTests {
 
         String url = SMART_LINK + "/sale";
         countly.dispatchActivityResumed(activityWith(new Intent(Intent.ACTION_VIEW, Uri.parse(url))));
-        Assert.assertEquals(1, callbacks.size());
-        Assert.assertEquals("OPENED|/sale|" + url, callbacks.get(0));
+        Assert.assertEquals(1, callbacks().size());
+        Assert.assertEquals("OPENED|/sale|" + url, callbacks().get(0));
     }
 
     /**
@@ -515,17 +575,17 @@ public class ModuleAttributionSignalsTests {
         RequestQueueProvider rqp = acceptingQueue();
         FakeReader reader = new FakeReader();
         new Countly().init(config(rqp, reader));
-        Assert.assertEquals(0, callbacks.size());
+        Assert.assertEquals(0, callbacks().size());
 
         Countly second = new Countly().init(config(rqp, reader));
         Assert.assertEquals(1, reader.reads);
-        Assert.assertEquals(0, callbacks.size());
+        Assert.assertEquals(0, callbacks().size());
         launch(second);
-        Assert.assertEquals(1, callbacks.size());
-        Assert.assertEquals("DEFERRED|/product/42|" + RAW_REFERRER, callbacks.get(0));
+        Assert.assertEquals(1, callbacks().size());
+        Assert.assertEquals("DEFERRED|/product/42|" + RAW_REFERRER, callbacks().get(0));
 
         launch(new Countly().init(config(rqp, reader)));
-        Assert.assertEquals(1, callbacks.size());
+        Assert.assertEquals(1, callbacks().size());
     }
 
     /**
@@ -540,15 +600,15 @@ public class ModuleAttributionSignalsTests {
         Countly first = new Countly().init(config(rqp, reader));
         String url = SMART_LINK + "/checkout?cly_clk=zz9";
         first.dispatchActivityResumed(activityWith(new Intent(Intent.ACTION_VIEW, Uri.parse(url))));
-        Assert.assertEquals(1, callbacks.size());
-        Assert.assertEquals("OPENED|/checkout|" + url, callbacks.get(0));
+        Assert.assertEquals(1, callbacks().size());
+        Assert.assertEquals("OPENED|/checkout|" + url, callbacks().get(0));
 
         //the next process reads the referrer: it is sent, the first launch is not answered again
         reader.status = InstallReferrerReader.STATUS_OK;
         launch(new Countly().init(config(rqp, reader)));
         Assert.assertEquals(2, reader.reads);
         verify(rqp, times(1)).sendAttributionSignal("referrer", RAW_REFERRER);
-        Assert.assertEquals(1, callbacks.size());
+        Assert.assertEquals(1, callbacks().size());
     }
 
     /**
@@ -565,15 +625,15 @@ public class ModuleAttributionSignalsTests {
 
         countly.consent().removeConsent(new String[] { Countly.CountlyFeatureNames.attribution });
         launch(countly);
-        Assert.assertEquals(0, callbacks.size());
+        Assert.assertEquals(0, callbacks().size());
 
         countly.consent().giveConsent(new String[] { Countly.CountlyFeatureNames.attribution });
         Assert.assertEquals(1, reader.reads);
-        Assert.assertEquals(1, callbacks.size());
-        Assert.assertEquals("DEFERRED|/product/42|" + RAW_REFERRER, callbacks.get(0));
+        Assert.assertEquals(1, callbacks().size());
+        Assert.assertEquals("DEFERRED|/product/42|" + RAW_REFERRER, callbacks().get(0));
 
         launch(countly);
-        Assert.assertEquals(1, callbacks.size());
+        Assert.assertEquals(1, callbacks().size());
     }
 
     /**
@@ -592,8 +652,8 @@ public class ModuleAttributionSignalsTests {
         Assert.assertFalse(state.has(ModuleAttribution.STATE_REFERRER_DONE));
         Assert.assertFalse(state.has(ModuleAttribution.STATE_CHANNEL));
         //the first launch is still answered, the routing does not wait for tracking
-        Assert.assertEquals(1, callbacks.size());
-        Assert.assertEquals("DEFERRED|/product/42|" + RAW_REFERRER, callbacks.get(0));
+        Assert.assertEquals(1, callbacks().size());
+        Assert.assertEquals("DEFERRED|/product/42|" + RAW_REFERRER, callbacks().get(0));
 
         //the server turns tracking on again
         countlyStore.setServerConfig(new ServerConfigBuilder().tracking(true).build());
@@ -605,7 +665,7 @@ public class ModuleAttributionSignalsTests {
         Assert.assertEquals("partner_x", signals.get(0).getString("value"));
         Assert.assertEquals("referrer", signals.get(1).getString("type"));
         Assert.assertEquals(RAW_REFERRER, signals.get(1).getString("value"));
-        Assert.assertEquals(1, callbacks.size());
+        Assert.assertEquals(1, callbacks().size());
 
         //sent: a third launch sends nothing more
         launch(new Countly().init(config(null, reader).setAttributionChannel("partner_x")));
@@ -662,15 +722,15 @@ public class ModuleAttributionSignalsTests {
         Assert.assertEquals(0, reader.reads);
         countly.attribution().recordDeepLink(Uri.parse(SMART_LINK + "/p"));
         verify(rqp, never()).sendAttributionSignal(anyString(), anyString());
-        Assert.assertEquals(1, callbacks.size());
-        Assert.assertEquals("OPENED|/p|" + SMART_LINK + "/p", callbacks.get(0));
+        Assert.assertEquals(1, callbacks().size());
+        Assert.assertEquals("OPENED|/p|" + SMART_LINK + "/p", callbacks().get(0));
 
         countly.consent().giveConsent(new String[] { Countly.CountlyFeatureNames.attribution });
         Assert.assertEquals(1, reader.reads);
         verify(rqp, times(1)).sendAttributionSignal("referrer", RAW_REFERRER);
         verify(rqp, times(1)).sendAttributionSignal("channel", "partner_x");
         //the link that opened the app in this process wins over the deferred one
-        Assert.assertEquals(1, callbacks.size());
+        Assert.assertEquals(1, callbacks().size());
     }
 
     /**
@@ -725,14 +785,14 @@ public class ModuleAttributionSignalsTests {
         countly.init(config(null, new FakeReader()));
 
         kept.recordDeepLink(Uri.parse(SMART_LINK + "/product/7"));
-        Assert.assertEquals(0, callbacks.size());
+        Assert.assertEquals(0, callbacks().size());
         List<JSONObject> signals = queuedSignals();
         Assert.assertEquals(1, signals.size());
         Assert.assertEquals("referrer", signals.get(0).getString("type"));
 
         launch(countly);
-        Assert.assertEquals(1, callbacks.size());
-        Assert.assertEquals("DEFERRED|/product/42|" + RAW_REFERRER, callbacks.get(0));
+        Assert.assertEquals(1, callbacks().size());
+        Assert.assertEquals("DEFERRED|/product/42|" + RAW_REFERRER, callbacks().get(0));
     }
 
     /**

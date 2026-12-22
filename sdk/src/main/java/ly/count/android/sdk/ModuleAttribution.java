@@ -4,6 +4,8 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import java.util.List;
@@ -53,6 +55,8 @@ public class ModuleAttribution extends ModuleBase {
     final MetaReferrerReader metaReferrerReader;
     //the other stores' referrers, read after Meta and before Play, in this order
     final List<StoreSource> storeSources = new ArrayList<>();
+    //the deep link callback is posted to it, so the app's code never runs while the SDK holds its lock
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     boolean referrerReadInProgress = false;
     boolean metaReadInProgress = false;
@@ -807,7 +811,8 @@ public class ModuleAttribution extends ModuleBase {
     }
 
     /**
-     * Calls the app's deep link callback, an exception it throws is only logged
+     * Calls the app's deep link callback on the main thread, once the call that led to it is over. An exception it throws
+     * is only logged.
      *
      * @param type what happened
      * @param path where to route, null for nowhere
@@ -817,11 +822,16 @@ public class ModuleAttribution extends ModuleBase {
         if (deepLinkCallback == null) {
             return;
         }
-        try {
-            deepLinkCallback.onDeepLink(type, path, url);
-        } catch (Exception t) {
-            L.e("[ModuleAttribution] notifyDeepLink, the deep link callback threw: " + t);
-        }
+        mainHandler.post(() -> {
+            if (instanceStopped.get()) {
+                return;
+            }
+            try {
+                deepLinkCallback.onDeepLink(type, path, url);
+            } catch (Exception e) {
+                L.e("[ModuleAttribution] notifyDeepLink, the deep link callback threw: " + e);
+            }
+        });
     }
 
     /**
@@ -1119,6 +1129,7 @@ public class ModuleAttribution extends ModuleBase {
 
     @Override
     public void halt() {
+        mainHandler.removeCallbacksAndMessages(null);
         attributionInterface = null;
     }
 

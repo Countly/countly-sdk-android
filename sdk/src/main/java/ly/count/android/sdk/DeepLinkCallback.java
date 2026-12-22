@@ -6,6 +6,9 @@ import androidx.annotation.Nullable;
 /**
  * Tells the app where a link wants to take the user. Set it with
  * {@link CountlyConfig#setDeepLinkCallback(DeepLinkCallback)}.
+ * <p>
+ * The SDK calls it on the main thread, never inside {@code init} or another call of the app. When the link came to an
+ * activity that finishes at once, for example one that only forwards links, no other activity may be shown yet.
  */
 public interface DeepLinkCallback {
     enum Type {
