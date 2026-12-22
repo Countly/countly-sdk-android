@@ -38,7 +38,7 @@ public class AiToolCall {
 
     /**
      * Sets the named arguments of the call. Their values are sent only at observability level 2, each as text: a string
-     * as it is, any other value (number, boolean, map, list) as JSON.
+     * as it is, any other value (number, boolean, map, list) as JSON. At most 100 of them are sent for one call.
      *
      * @param arguments argument names and values
      * @return this object, for chaining calls

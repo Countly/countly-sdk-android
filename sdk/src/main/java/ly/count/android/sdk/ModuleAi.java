@@ -43,6 +43,7 @@ public class ModuleAi extends ModuleBase {
     static final String MANUAL = "manual";
     static final String RUN = "run";
     private static final String TAG = "[ModuleAi] ";
+    private static final int MAX_ARGUMENTS = 100;
     private static final String[] HOST_TYPES = { "vendor_direct", "azure_openai", "gateway", "local_infra", UtilsAi.UNKNOWN };
 
     final Ai aiInterface;
@@ -397,7 +398,7 @@ public class ModuleAi extends ModuleBase {
 
     /**
      * Records one tool event for each tool call from observability level 1, and at level 2 its error text and one event for
-     * each argument.
+     * each argument, up to the limit: the model picks the arguments.
      */
     private void toolEvents(@NonNull List<AiToolCall> tools, @NonNull Call call, @NonNull String parentId, @NonNull String parentKey, @NonNull Map<String, Object> context) {
         if (level < 1 || tools.isEmpty()) {
@@ -426,13 +427,21 @@ public class ModuleAi extends ModuleBase {
         if (level < 2) {
             return;
         }
+        int most = Math.min(MAX_ARGUMENTS, _cly.sdkInternalLimits_.maxSegmentationValues);
         for (AiToolCall tool : tools) {
             Object arguments = tool.getArguments();
             if (arguments == null || "".equals(arguments)) {
                 continue;
             }
             Map<?, ?> items = arguments instanceof Map ? (Map<?, ?>) arguments : Collections.singletonMap("input", arguments);
+            if (items.size() > most) {
+                warn(method, "a tool call has [" + items.size() + "] arguments, more than the limit of [" + most + "], the rest is left out", "w203");
+            }
+            int read = 0;
             for (Map.Entry<?, ?> item : items.entrySet()) {
+                if (++read > most) {
+                    break;
+                }
                 String text = UtilsAi.paramText(item.getValue());
                 if (text == null) {
                     L.d(TAG + method + ", an argument value can not be written as JSON and is left out");

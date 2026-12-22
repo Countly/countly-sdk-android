@@ -751,6 +751,53 @@ public class ModuleAiTests {
     }
 
     /**
+     * The model picks the arguments of a tool, so one tool call sends at most 100 argument events, and the rest is left out
+     * with a warning.
+     */
+    @Test
+    public void aToolCall_sendsAtMost100Arguments() throws JSONException {
+        initWithLevel(2, null);
+        Map<String, Object> arguments = new LinkedHashMap<>();
+        List<String> expected = new ArrayList<>();
+        for (int i = 0; i < 150; i++) {
+            arguments.put("a" + i, 1);
+            if (i < 100) {
+                expected.add("a" + i);
+            }
+        }
+        AiToolCall wide = new AiToolCall("wide").setArguments(arguments);
+
+        countly.ai().recordToolCalls(new AiToolRun("run-1", Arrays.asList(wide, wide, new AiToolCall("next").setArguments(TestUtils.map("q", "x")))));
+
+        expected.addAll(new ArrayList<>(expected));
+        expected.add("q");
+        Assert.assertEquals(expected, values(byKey(aiEvents(), PARAM), "param_name"));
+        Assert.assertEquals(2, code("w203"));
+    }
+
+    /**
+     * A lower limit for the values of a segmentation also limits the argument events, and exactly 100 arguments are no reason
+     * for a warning.
+     */
+    @Test
+    public void aLowerSegmentationLimit_alsoLimitsTheArguments() throws JSONException {
+        for (int limit : new int[] { 3, 500 }) {
+            initWithLevel(2, config -> config.sdkInternalLimits.setMaxSegmentationValues(limit));
+            Map<String, Object> arguments = new LinkedHashMap<>();
+            for (int i = 0; i < 100; i++) {
+                arguments.put("a" + i, i);
+            }
+
+            countly.ai().recordToolCalls(new AiToolRun("run-1", Collections.singletonList(new AiToolCall("wide").setArguments(arguments))));
+
+            Assert.assertEquals(Math.min(limit, 100), byKey(aiEvents(), PARAM).size());
+            Assert.assertEquals(limit < 100 ? 1 : 0, code("w203"));
+            countly.halt();
+            TestUtils.getCountlyStore().clear();
+        }
+    }
+
+    /**
      * The tool calls of a run without a model call point at the run; observability level 0 records none.
      */
     @Test
@@ -1163,6 +1210,17 @@ public class ModuleAiTests {
             }
         }
         return copy;
+    }
+
+    /**
+     * The values of one field, one for each segmentation, null where it is missing.
+     */
+    private static List<Object> values(List<JSONObject> rows, String name) {
+        List<Object> values = new ArrayList<>();
+        for (JSONObject row : rows) {
+            values.add(row.opt(name));
+        }
+        return values;
     }
 
     /**
