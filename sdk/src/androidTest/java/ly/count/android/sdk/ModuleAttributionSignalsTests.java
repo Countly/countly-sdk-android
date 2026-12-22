@@ -388,6 +388,24 @@ public class ModuleAttributionSignalsTests {
     }
 
     /**
+     * A store library that throws is like a store that says "try later", and the SDK starts.
+     */
+    @Test
+    public void referrer_readingThrows_isAskedOnThreeLaunches() {
+        FakeReader reader = new FakeReader() {
+            @Override void read(@NonNull Context context, @NonNull Callback callback) {
+                reads++;
+                throw new IllegalStateException("store library");
+            }
+        };
+        for (int launch = 1; launch <= 5; launch++) {
+            Assert.assertTrue(launch(start(config(acceptingQueue(), reader))).isInitialized());
+            Assert.assertEquals(Math.min(launch, 3), reader.reads);
+        }
+        Assert.assertEquals(Collections.singletonList("NONE|null|null"), callbacks());
+    }
+
+    /**
      * A store that answers after the time limit while the app still runs: the referrer is sent and routed, and not read again.
      */
     @Test
