@@ -550,7 +550,7 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
 
         String result = UtilsNetworking.urlEncodeString(eventArray.toString());
 
-        removeEvents(events);//todo instead of removing, should just set to empty
+        writeEventDataToStorage("");
 
         if (pcc != null) {
             pcc.TrackCounterTimeNs("CountlyStore_getEventsForRequestAndEmptyEventQueue", UtilsTime.getNanoTime() - tsStart);

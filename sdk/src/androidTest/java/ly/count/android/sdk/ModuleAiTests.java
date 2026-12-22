@@ -968,6 +968,26 @@ public class ModuleAiTests {
     }
 
     /**
+     * A call is sent once: when its events are in a request, or the app drops the queues, the event queue is empty, also when the
+     * call has provider metadata.
+     */
+    @Test
+    public void aCallWithProviderMetadata_leavesTheEventQueue() throws JSONException {
+        init(TestUtils.createBaseConfig());
+        AiInteraction call = interaction().setProviderMetadata(Collections.<String, Object>singletonMap("region", "eu"));
+
+        countly.ai().recordInteraction(call);
+        Assert.assertEquals(1, aiEvents().size());
+        Assert.assertEquals(0, countly.countlyStore.getEventQueueSize());
+        Assert.assertEquals(1, aiEvents().size());
+
+        countly.ai().recordInteraction(call);
+        countly.requestQueue().flushQueues();
+        Assert.assertEquals(0, countly.countlyStore.getEventQueueSize());
+        Assert.assertEquals(0, aiEvents().size());
+    }
+
+    /**
      * The tool calls of a run without a model call point at the run; observability level 0 records none.
      */
     @Test
