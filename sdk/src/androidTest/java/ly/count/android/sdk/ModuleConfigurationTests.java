@@ -1118,6 +1118,22 @@ public class ModuleConfigurationTests {
         };
     }
 
+    /**
+     * Starts an instance whose first behavior settings answer is empty, with the health check and orientation tracking off
+     */
+    static Countly initWithEmptySettings(CountlyConfig config) throws JSONException {
+        config.disableHealthCheck().setTrackOrientationChanges(false).immediateRequestGenerator = createIRGForSpecificResponse(new ServerConfigBuilder().build());
+        return new Countly().init(config);
+    }
+
+    /**
+     * Lets the SDK fetch the behavior settings again and get the given ones
+     */
+    static void answerSettings(Countly countly, ServerConfigBuilder settings) throws JSONException {
+        countly.moduleConfiguration.immediateRequestGenerator = createIRGForSpecificResponse(settings.build());
+        countly.moduleConfiguration.fetchConfigFromServer(countly.config_);
+    }
+
     private void initServerConfigWithValues(BiConsumer<CountlyConfig, String> configSetter) throws JSONException, InterruptedException {
         ServerConfigBuilder builder = new ServerConfigBuilder()
             // Feature flags

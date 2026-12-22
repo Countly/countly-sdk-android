@@ -4,6 +4,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import ly.count.android.sdk.messaging.ModulePush;
 
@@ -102,7 +103,7 @@ public class ModuleEvents extends ModuleBase implements EventProvider {
      * field can go null between a check and a use.
      */
     private void sendEventsIfNeededWhenPossible(boolean sendEvents) {
-        ModuleRequestQueue requestQueueModule = _cly.moduleRequestQueue;
+        ModuleRequestQueue requestQueueModule = sibling(_cly.moduleRequestQueue);
         if (requestQueueModule != null) {
             requestQueueModule.sendEventsIfNeeded(sendEvents);
         } else {
@@ -116,7 +117,7 @@ public class ModuleEvents extends ModuleBase implements EventProvider {
      * @param trigger the recorded event
      */
     private void notifyContentTrigger(@NonNull ContentTriggers.Trigger trigger) {
-        ModuleContent contentModule = _cly.moduleContent;
+        ModuleContent contentModule = sibling(_cly.moduleContent);
         if (contentModule != null) {
             contentModule.onContentTrigger(trigger);
         }
@@ -135,7 +136,13 @@ public class ModuleEvents extends ModuleBase implements EventProvider {
         return false;
     }
 
-    public void recordEventInternal(@Nullable final String key, @Nullable Map<String, Object> segmentation, int count, final double sum, double dur, UtilsTime.Instant instant, final String eventIdOverride) {
+    public void recordEventInternal(@Nullable final String key, @Nullable Map<String, Object> segmentation, int count, final double recordedSum, double dur, UtilsTime.Instant instant, final String eventIdOverride) {
+        //checked here and not in the interface: other modules of a stopped instance record their events through this
+        //method, and the event would be stored for the next run under the consent of the run that ended
+        if (ignoredAfterStop("[ModuleEvents] recordEventInternal, key:[" + key + "]")) {
+            return;
+        }
+
         //assert key != null;
         assert count >= 1;
         assert _cly.isInitialized();
@@ -156,8 +163,14 @@ public class ModuleEvents extends ModuleBase implements EventProvider {
             healthTracker.recordLogCode("w750", "events");
             count = 1;
         }
-        if (dur < 0) {
-            L.w("[ModuleEvents] recordEventInternal, event duration can not be negative, it is ignored. Key:[" + key + "] dur:[" + dur + "]");
+        double sum = recordedSum;
+        if (Double.isNaN(sum) || Double.isInfinite(sum)) {
+            L.w("[ModuleEvents] recordEventInternal, event sum can not be NaN or infinity, it is ignored. Key:[" + key + "] sum:[" + sum + "]");
+            healthTracker.recordLogCode("w750", "events");
+            sum = 0;
+        }
+        if (dur < 0 || Double.isNaN(dur) || Double.isInfinite(dur)) {
+            L.w("[ModuleEvents] recordEventInternal, event duration can not be negative, NaN or infinity, it is ignored. Key:[" + key + "] dur:[" + dur + "]");
             healthTracker.recordLogCode("w750", "events");
             dur = 0;
         }
@@ -200,7 +213,7 @@ public class ModuleEvents extends ModuleBase implements EventProvider {
         //Sibling modules are reached through _cly and teardown nulls those fields. Read once into a local -
         //reading the field twice could return null after the check - and skip only the step that needs the
         //missing module: the event itself is still recorded to the event queue.
-        ModuleViews viewsModule = _cly.moduleViews;
+        ModuleViews viewsModule = sibling(_cly.moduleViews);
 
         if (key.equals(ModuleViews.VIEW_EVENT_KEY)) {
             pvid = viewIdProvider.getPreviousViewId();
@@ -233,7 +246,7 @@ public class ModuleEvents extends ModuleBase implements EventProvider {
         }
 
         //before each event is recorded, check if user profile data needs to be saved
-        ModuleUserProfile userProfileModule = _cly.moduleUserProfile;
+        ModuleUserProfile userProfileModule = sibling(_cly.moduleUserProfile);
         if (userProfileModule != null) {
             userProfileModule.saveInternal();
         } else {
@@ -373,6 +386,10 @@ public class ModuleEvents extends ModuleBase implements EventProvider {
             healthTracker.recordLogCode("w700", "events");
             return false;
         }
+        if (!consentProvider.getConsent(Countly.CountlyFeatureNames.events)) {
+            L.d("[ModuleEvents] startEventInternal, no consent given for events, the timed event will not be started. Key:[" + key + "]");
+            return false;
+        }
         if (timedEvents.containsKey(key)) {
             L.w("[ModuleEvents] startEventInternal, a timed event with this key is already running, the call is ignored. Key:[" + key + "]");
             healthTracker.recordLogCode("w722", "events");
@@ -395,13 +412,14 @@ public class ModuleEvents extends ModuleBase implements EventProvider {
             return false;
         }
 
+        if (!consentProvider.getConsent(Countly.CountlyFeatureNames.events)) {
+            L.d("[ModuleEvents] endEventInternal, no consent given for events, the call is ignored. Key:[" + key + "]");
+            return false;
+        }
+
         Event event = timedEvents.remove(key);
 
         if (event != null) {
-            if (!consentProvider.getConsent(Countly.CountlyFeatureNames.events)) {
-                return true;
-            }
-
             if (count < 1) {
                 L.w("[ModuleEvents] endEventInternal, event count should be greater than zero, key [" + key + "], dur:[" + count + "]. Count will be reset to '1'.");
                 healthTracker.recordLogCode("w750", "events");
@@ -428,6 +446,11 @@ public class ModuleEvents extends ModuleBase implements EventProvider {
             return false;
         }
 
+        if (!consentProvider.getConsent(Countly.CountlyFeatureNames.events)) {
+            L.d("[ModuleEvents] cancelEventInternal, no consent given for events, the call is ignored. Key:[" + key + "]");
+            return false;
+        }
+
         Event event = timedEvents.remove(key);
 
         if (event == null) {
@@ -442,6 +465,29 @@ public class ModuleEvents extends ModuleBase implements EventProvider {
     @Override
     void initFinished(@NonNull CountlyConfig config) {
         checkCachedPushData(_cly.countlyStore);
+    }
+
+    /**
+     * Drops the running timed events once the "events" consent is removed, so that none of them is recorded after the
+     * consent is given again.
+     */
+    @Override
+    void onConsentChanged(@NonNull final List<String> consentChangeDelta, final boolean newConsent, @NonNull final ModuleConsent.ConsentChangeSource changeSource) {
+        if (!newConsent && consentChangeDelta.contains(Countly.CountlyFeatureNames.events)) {
+            L.d("[ModuleEvents] onConsentChanged, the events consent was removed, dropping [" + timedEvents.size() + "] running timed events");
+            timedEvents.clear();
+        }
+    }
+
+    /**
+     * Drops the running timed events of the previous user. A merge keeps them, as the user stays the same.
+     */
+    @Override
+    void deviceIdChanged(boolean withoutMerge) {
+        if (withoutMerge) {
+            L.d("[ModuleEvents] deviceIdChanged, the device ID changed without merge, dropping [" + timedEvents.size() + "] running timed events");
+            timedEvents.clear();
+        }
     }
 
     @Override
