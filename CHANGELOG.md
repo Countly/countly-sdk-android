@@ -9,6 +9,7 @@
 * Mitigated an issue where, with automatic view tracking, going to the background with no view open was reported in the health check as a wrong use of the view calls.
 * Mitigated an issue where an automatic or auto-stopped view that was open when SDK behavior settings turned view tracking off could count the time on the screens after it. It now ends when the next screen opens.
 * Mitigated an issue where an SDK behavior settings request that failed after the app key or the server URL changed was taken as a failure for the new one. Log lines held until the new settings arrive were then dropped, and content triggered before that was not requested.
+* Mitigated an issue where an empty blacklist in SDK behavior settings turned off the whitelist sent with it, so everything was recorded. An empty list is now ignored.
 * Mitigated an issue where full screen content and feedback widgets were shifted toward the display cutout, or pushed against it, on devices with a cutout on the left or top of the screen.
 * Mitigated an issue where content and feedback widgets could leave a thin strip uncovered at the right or bottom edge of the screen, or of the safe area when they are shown in the safe area.
 * Mitigated an issue where the star rating dialog brought back the status and navigation bars when shown over a full screen activity. The dialog now keeps hidden the bars the activity hides.

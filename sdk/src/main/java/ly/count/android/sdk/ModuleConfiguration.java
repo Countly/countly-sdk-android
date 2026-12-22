@@ -595,20 +595,20 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
     }
 
     /**
-     * Builds a listing filter from the current settings: the blacklist when there is one, else the whitelist, else an
-     * empty filter that lets everything through.
+     * Builds a listing filter from the current settings: the blacklist when it has names, else the whitelist when it has
+     * names, else an empty filter that lets everything through.
      *
      * @param blacklistKey the settings key of the blocked names
      * @param whitelistKey the settings key of the allowed names
      * @return a new filter
      */
     @NonNull private FilterList<Set<String>> buildListFilter(@NonNull String blacklistKey, @NonNull String whitelistKey) {
-        JSONArray blacklist = latestRetrievedConfiguration.optJSONArray(blacklistKey);
-        JSONArray whitelist = latestRetrievedConfiguration.optJSONArray(whitelistKey);
-        if (blacklist == null && whitelist != null) {
-            return new FilterList<>(namesIn(whitelist), true);
+        Set<String> blocked = namesIn(latestRetrievedConfiguration.optJSONArray(blacklistKey));
+        if (!blocked.isEmpty()) {
+            return new FilterList<>(blocked, false);
         }
-        return new FilterList<>(namesIn(blacklist), false);
+        Set<String> allowed = namesIn(latestRetrievedConfiguration.optJSONArray(whitelistKey));
+        return new FilterList<>(allowed, !allowed.isEmpty());
     }
 
     /**
@@ -618,22 +618,32 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
      * @return a new filter
      */
     @NonNull private FilterList<Map<String, Set<String>>> buildEventSegmentationFilter() {
-        JSONObject blacklist = latestRetrievedConfiguration.optJSONObject(keyREventSegmentationBlacklist);
-        JSONObject whitelist = latestRetrievedConfiguration.optJSONObject(keyREventSegmentationWhitelist);
-        boolean isWhitelist = blacklist == null && whitelist != null;
-        JSONObject lists = isWhitelist ? whitelist : blacklist;
-        Map<String, Set<String>> keysPerEvent = new HashMap<>();
-        if (lists != null) {
-            Iterator<String> events = lists.keys();
-            while (events.hasNext()) {
-                String event = events.next();
-                JSONArray keys = lists.optJSONArray(event);
-                if (keys != null) {
-                    keysPerEvent.put(event, namesIn(keys));
-                }
+        Map<String, Set<String>> blocked = namesPerEventIn(latestRetrievedConfiguration.optJSONObject(keyREventSegmentationBlacklist));
+        if (!blocked.isEmpty()) {
+            return new FilterList<>(blocked, false);
+        }
+        Map<String, Set<String>> allowed = namesPerEventIn(latestRetrievedConfiguration.optJSONObject(keyREventSegmentationWhitelist));
+        return new FilterList<>(allowed, !allowed.isEmpty());
+    }
+
+    /**
+     * @param lists a list of names per event in the settings, or null when they do not carry it
+     * @return a new map of the names per event, without the events whose list is empty
+     */
+    @NonNull private static Map<String, Set<String>> namesPerEventIn(@Nullable JSONObject lists) {
+        Map<String, Set<String>> namesPerEvent = new HashMap<>();
+        if (lists == null) {
+            return namesPerEvent;
+        }
+        Iterator<String> events = lists.keys();
+        while (events.hasNext()) {
+            String event = events.next();
+            Set<String> names = namesIn(lists.optJSONArray(event));
+            if (!names.isEmpty()) {
+                namesPerEvent.put(event, names);
             }
         }
-        return new FilterList<>(keysPerEvent, isWhitelist);
+        return namesPerEvent;
     }
 
     /**

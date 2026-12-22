@@ -6,6 +6,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4;
 import java.io.IOException;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -1574,6 +1575,39 @@ public class ModuleConfigurationTests {
         Assert.assertEquals(initialQueueSize + 1, countlyStore.getEventQueueSize()); // Still same, blocked
 
         Assert.assertTrue(countlyStore.getEvents()[initialQueueSize].contains("[CLY]_view"));
+    }
+
+    /**
+     * Tests that an empty blacklist is ignored as if it were missing, so the whitelist beside it applies, in all four
+     * listing filters. A segmentation blacklist per event is empty too when the list of every event in it is.
+     */
+    @Test
+    public void listingFilters_emptyBlacklist_whitelistApplies() throws JSONException {
+        //the defaults carry an empty blacklist for each filter
+        ServerConfigBuilder builder = new ServerConfigBuilder().defaults();
+        builder.config.put(ModuleConfiguration.keyREventWhitelist, Collections.singleton("allowed"));
+        builder.config.put(ModuleConfiguration.keyRUserPropertyWhitelist, Collections.singleton("allowed"));
+        builder.config.put(ModuleConfiguration.keyRSegmentationWhitelist, Collections.singleton("allowed"));
+        builder.config.put(ModuleConfiguration.keyREventSegmentationBlacklist, Collections.singletonMap("purchase", Collections.emptySet()));
+        builder.config.put(ModuleConfiguration.keyREventSegmentationWhitelist, Collections.singletonMap("purchase", Collections.singleton("allowed")));
+        CountlyConfig countlyConfig = TestUtils.createBaseConfig();
+        countlyConfig.immediateRequestGenerator = createIRGForSpecificResponse(builder.build());
+        Countly.sharedInstance().init(countlyConfig);
+        ModuleConfiguration settings = Countly.sharedInstance().moduleConfiguration;
+
+        Assert.assertTrue(UtilsListingFilters.applyEventFilter("allowed", settings));
+        Assert.assertFalse(UtilsListingFilters.applyEventFilter("other", settings));
+
+        Assert.assertTrue(UtilsListingFilters.applyUserPropertyFilter("allowed", settings));
+        Assert.assertFalse(UtilsListingFilters.applyUserPropertyFilter("other", settings));
+
+        Map<String, Object> segmentation = TestUtils.map("allowed", 1, "other", 2);
+        UtilsListingFilters.applySegmentationFilter(segmentation, settings, settings.L);
+        Assert.assertEquals(Collections.singleton("allowed"), segmentation.keySet());
+
+        Map<String, Object> eventSegmentation = TestUtils.map("allowed", 1, "other", 2);
+        UtilsListingFilters.applyEventSegmentationFilter("purchase", eventSegmentation, settings, settings.L);
+        Assert.assertEquals(Collections.singleton("allowed"), eventSegmentation.keySet());
     }
 
     // ================ User Property Filter Tests ================
