@@ -959,15 +959,13 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
      */
     private void noteRequestCompressionSupport(@NonNull JSONObject checkResponse, @NonNull String serverUrl) {
         boolean gzipAccepted = extractGzipFlag(checkResponse);
-        if (!requestCompressionEnabled) {
-            return;
+        if (requestCompressionEnabled) {
+            gzipAcceptingServerUrl.set(gzipAccepted ? serverUrl : null);
+            if (gzipAccepted && requestCompressionBlocked.compareAndSet(true, false)) {
+                L.i("[ModuleConfiguration] fetchConfigFromServer, a behavior settings answer says that the server reads compressed bodies, requests are compressed again");
+            }
+            L.d("[ModuleConfiguration] fetchConfigFromServer, the server " + (gzipAccepted ? "reads" : "does not say it reads") + " compressed request bodies");
         }
-
-        gzipAcceptingServerUrl.set(gzipAccepted ? serverUrl : null);
-        if (gzipAccepted && requestCompressionBlocked.compareAndSet(true, false)) {
-            L.i("[ModuleConfiguration] fetchConfigFromServer, a behavior settings answer says that the server reads compressed bodies, requests are compressed again");
-        }
-        L.d("[ModuleConfiguration] fetchConfigFromServer, the server " + (gzipAccepted ? "reads" : "does not say it reads") + " compressed request bodies");
     }
 
     /**
