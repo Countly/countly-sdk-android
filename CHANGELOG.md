@@ -28,6 +28,9 @@
 * Mitigated an issue where remote config values requested for one user were stored for the next one when the device ID changed before the server answered. The answer is now dropped, and the download callbacks get an error.
 * Mitigated an issue where content requested for one user could be shown to the next one when the device ID changed without merge before the server answered. Content that arrives after such a change, after "exitContentZone()" or after the "content" consent was removed is now dropped.
 * Mitigated an issue where the star rating dialog brought back the status and navigation bars when shown over a full screen activity. The dialog now keeps hidden the bars the activity hides.
+* Mitigated an issue where uncaught exceptions were still reported, until the next start, after the server turned crash reporting off in SDK behavior settings.
+* Mitigated an issue where the report of an uncaught exception could be lost when another thread added a breadcrumb at the same moment.
+* Mitigated an issue where lowering the breadcrumb limit in SDK behavior settings left more breadcrumbs in memory than the limit allows, and crashed debug builds of the app at the next breadcrumb.
 * Mitigated an issue where the dialog shown for a push with a picture while the app is in the foreground left out the push's text on a screen held sideways. The picture now takes at most half of the screen's height, and the dialog scrolls when its text does not fit.
 * Mitigated an issue where a consent requirement the server turned on or off in SDK behavior settings took effect only in part while the SDK was running. Turning it on now also ends the session and the running views, and lifting it starts a session.
 * Mitigated an issue where a running session did not end after the server turned session tracking or automatic session tracking off in SDK behavior settings. Once it was back on, the time in between was added to that session, also the time in the background.
