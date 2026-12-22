@@ -957,11 +957,12 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
     }
 
     /**
-     * Converts a collection of Event objects to URL-encoded JSON to a string, with each
-     * event JSON string delimited by the specified delimiter.
+     * Converts a collection of Event objects to a string, with each event JSON string delimited by the specified delimiter.
+     * Two colons in a row are written as ":\\u003a", which JSON reads as the same text, so a text of an event never contains the
+     * delimiter of the stored queue.
      *
      * @param collection events to join into a delimited string
-     * @param delimiter delimiter to use, should not be something that can be found in URL-encoded JSON string
+     * @param delimiter delimiter to use
      */
     @SuppressWarnings("SameParameterValue")
     static String joinEvents(final List<Event> collection, final String delimiter, PerformanceCounterCollector pcc, @NonNull ModuleLog L) {
@@ -972,7 +973,7 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
 
         final List<String> strings = new ArrayList<>(collection.size());
         for (Event e : collection) {
-            strings.add(Utils.jsonText(e.toJSON(L), L));
+            strings.add(Utils.jsonText(e.toJSON(L), L).replace("::", ":\\u003a"));
         }
         String ret = Utils.joinCountlyStore(strings, delimiter);
 

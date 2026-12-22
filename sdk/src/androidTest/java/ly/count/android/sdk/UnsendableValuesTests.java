@@ -102,6 +102,27 @@ public class UnsendableValuesTests {
     }
 
     /**
+     * The stored events are joined with ":::". A text with it, in the key or in the segmentation, is a part of its event, and
+     * the queue holds as many events as were recorded.
+     */
+    @Test
+    public void aTextWithTheDelimiterOfTheQueue_staysInItsEvent() throws JSONException {
+        String[] texts = { ":::", "a:::b", "::::::::", "c::", "::d", "\\:::\\", "\"::\":\"", "std::vector<int>:::x", ":" };
+        for (String text : texts) {
+            countly.events().recordEvent("key " + text, map("text", text, "list", Arrays.asList(text, "x")));
+        }
+
+        Assert.assertEquals(texts.length, store.getEventQueueSize());
+        Map<String, JSONObject> events = byKey(sentEvents());
+        Assert.assertEquals(texts.length, events.size());
+        for (String text : texts) {
+            JSONObject segmentation = events.get("key " + text).getJSONObject("segmentation");
+            Assert.assertEquals(text, segmentation.getString("text"));
+            Assert.assertEquals(text, segmentation.getJSONArray("list").getString(0));
+        }
+    }
+
+    /**
      * The config of every test. No consent is needed and nothing is sent, because the server does not exist.
      */
     private static CountlyConfig config() {
@@ -130,6 +151,32 @@ public class UnsendableValuesTests {
         Assert.assertEquals("[3.5]", sent.getJSONArray("doubles").toString());
         Assert.assertEquals("[4.5]", sent.getJSONArray("floats").toString());
         Assert.assertEquals("[7]", sent.getJSONArray("whole").toString());
+    }
+
+    /**
+     * The events of all requests, after the queued ones were moved into a request. The request queue is empty afterwards.
+     */
+    private List<JSONObject> sentEvents() throws JSONException {
+        countly.moduleRequestQueue.sendEventsIfNeeded(true);
+        List<JSONObject> events = new ArrayList<>();
+        for (String value : sentValues("events")) {
+            JSONArray array = new JSONArray(value);
+            for (int i = 0; i < array.length(); i++) {
+                events.add(array.getJSONObject(i));
+            }
+        }
+        return events;
+    }
+
+    /**
+     * The events by their keys.
+     */
+    private static Map<String, JSONObject> byKey(List<JSONObject> events) throws JSONException {
+        Map<String, JSONObject> byKey = new HashMap<>();
+        for (JSONObject event : events) {
+            byKey.put(event.getString("key"), event);
+        }
+        return byKey;
     }
 
     /**
