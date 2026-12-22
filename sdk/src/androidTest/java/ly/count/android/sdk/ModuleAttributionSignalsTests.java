@@ -1,6 +1,7 @@
 package ly.count.android.sdk;
 
 import android.app.Activity;
+import android.app.Instrumentation;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
@@ -11,6 +12,7 @@ import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -18,6 +20,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import ly.count.android.sdk.messaging.CountlyPush;
 import org.json.JSONObject;
 import org.junit.Assert;
 import org.junit.Before;
@@ -532,6 +535,134 @@ public class ModuleAttributionSignalsTests {
             new Countly().init(config(rqp, new FakeReader()));
             verify(rqp, times(1)).sendAttributionSignal("deeplink", url);
         }
+    }
+
+    /**
+     * An activity that the app itself started with this intent
+     */
+    Activity ownActivityWith(Intent intent) {
+        Activity activity = activityWith(intent);
+        when(activity.getReferrer()).thenReturn(Uri.parse("android-app://" + TestUtils.getContext().getPackageName()));
+        return activity;
+    }
+
+    /**
+     * An app opens one of its own screens by a link, from the callback for example. While the app is open that is its own
+     * navigation: nothing is sent or reported, so a callback that routes with a link does not call itself for ever.
+     */
+    @Test
+    public void deepLink_ownNavigation_isNotRecorded() {
+        RequestQueueProvider rqp = acceptingQueue();
+        Countly countly = launch(new Countly().init(config(rqp, new FakeReader())));
+        callbacks().clear();
+
+        Activity screen = ownActivityWith(view(SMART_LINK));
+        countly.dispatchActivityCreated(screen);
+        countly.dispatchActivityResumed(screen);
+        //an activity that is already running gets the link in onNewIntent and sets it
+        when(screen.getIntent()).thenReturn(view(SMART_LINK));
+        countly.dispatchActivityResumed(screen);
+
+        //later the app is opened again from its icon, with those links still in the activity
+        countly.dispatchActivityStarted(screen);
+        countly.dispatchActivityStopped(screen);
+        countly.dispatchActivityResumed(screen);
+
+        verify(rqp, never()).sendAttributionSignal(eq("deeplink"), anyString());
+        Assert.assertEquals(0, callbacks().size());
+    }
+
+    /**
+     * The same with real activities: Android names this app as the one that started the second one
+     */
+    @Test
+    public void deepLink_ownNavigation_realActivities() {
+        RequestQueueProvider rqp = acceptingQueue();
+        new Countly().init(config(rqp, new FakeReader()));
+        Class<? extends Activity> screenClass = ContentOverlayViewTests.OverlayTestActivity.class;
+        Intent icon = new Intent(Intent.ACTION_MAIN).setClass(TestUtils.getContext(), screenClass);
+        try (ActivityScenario<Activity> scenario = ActivityScenario.launch(icon)) {
+            Assert.assertEquals(Collections.singletonList("DEFERRED|/product/42|" + RAW_REFERRER), callbacks());
+
+            Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
+            Instrumentation.ActivityMonitor monitor = instrumentation.addMonitor(screenClass.getName(), null, false);
+            scenario.onActivity(activity -> activity.startActivity(view(SMART_LINK).setClass(activity, screenClass)));
+            Activity screen = monitor.waitForActivityWithTimeout(10_000);
+            instrumentation.removeMonitor(monitor);
+            Assert.assertNotNull("the screen did not open", screen);
+            instrumentation.waitForIdleSync();
+            instrumentation.runOnMainSync(screen::finish);
+
+            verify(rqp, never()).sendAttributionSignal(eq("deeplink"), anyString());
+            Assert.assertEquals(1, callbacks().size());
+        }
+    }
+
+    /**
+     * The launcher activity opens the first screen by a link before it is shown itself, as a splash screen can: the app was
+     * opened from its icon, so the first launch is answered as one without a link
+     */
+    @Test
+    public void deepLink_startedByTheLauncherActivity_isNotRecorded() {
+        RequestQueueProvider rqp = acceptingQueue();
+        Countly countly = new Countly().init(config(rqp, new FakeReader()));
+        countly.dispatchActivityCreated(activityWith(new Intent(Intent.ACTION_MAIN)));
+        Activity screen = ownActivityWith(view(SMART_LINK));
+        countly.dispatchActivityCreated(screen);
+        countly.dispatchActivityResumed(screen);
+
+        verify(rqp, never()).sendAttributionSignal(eq("deeplink"), anyString());
+        Assert.assertEquals(Collections.singletonList("DEFERRED|/product/42|" + RAW_REFERRER), callbacks());
+    }
+
+    /**
+     * Links that come from outside are recorded also while the app is open: one another app started, and one of a push the
+     * SDK showed, which Android ascribes to this app
+     */
+    @Test
+    public void deepLink_fromOutsideWhileOpen_isRecorded() {
+        RequestQueueProvider rqp = acceptingQueue();
+        Countly countly = launch(new Countly().init(config(rqp, new FakeReader())));
+        callbacks().clear();
+
+        Activity fromBrowser = activityWith(view(SMART_LINK + "/browser"));
+        when(fromBrowser.getReferrer()).thenReturn(Uri.parse("android-app://com.android.chrome"));
+        countly.dispatchActivityCreated(fromBrowser);
+        countly.dispatchActivityResumed(fromBrowser);
+
+        Activity fromPush = ownActivityWith(view(SMART_LINK + "/push").putExtra(CountlyPush.EXTRA_ACTION_INDEX, 0));
+        countly.dispatchActivityCreated(fromPush);
+        countly.dispatchActivityResumed(fromPush);
+
+        Assert.assertEquals(Arrays.asList("OPENED|/browser|" + SMART_LINK + "/browser", "OPENED|/push|" + SMART_LINK + "/push"), callbacks());
+        verify(rqp, times(2)).sendAttributionSignal(eq("deeplink"), anyString());
+    }
+
+    /**
+     * The app is in the background. A link opens it, whoever Android names as the starter (a notification or a widget is the
+     * app itself), and also when it reaches an activity that is already there through onNewIntent and setIntent.
+     */
+    @Test
+    public void deepLink_fromTheBackground_isRecorded() {
+        RequestQueueProvider rqp = acceptingQueue();
+        Countly countly = new Countly().init(config(rqp, new FakeReader()));
+        Activity screen = show(countly, new Intent(Intent.ACTION_MAIN));
+        countly.dispatchActivityStarted(screen);
+        countly.dispatchActivityStopped(screen);
+        callbacks().clear();
+
+        Activity fromNotification = ownActivityWith(view(SMART_LINK + "/notification"));
+        countly.dispatchActivityCreated(fromNotification);
+        countly.dispatchActivityStarted(fromNotification);
+        countly.dispatchActivityResumed(fromNotification);
+        countly.dispatchActivityStopped(fromNotification);
+
+        when(screen.getIntent()).thenReturn(view(SMART_LINK + "/set"));
+        countly.dispatchActivityStarted(screen);
+        countly.dispatchActivityResumed(screen);
+
+        Assert.assertEquals(Arrays.asList("OPENED|/notification|" + SMART_LINK + "/notification", "OPENED|/set|" + SMART_LINK + "/set"), callbacks());
+        verify(rqp, times(2)).sendAttributionSignal(eq("deeplink"), anyString());
     }
 
     /**

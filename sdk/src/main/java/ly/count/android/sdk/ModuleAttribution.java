@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import androidx.annotation.NonNull;
@@ -13,6 +14,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.ArrayList;
 import java.util.HashMap;
+import ly.count.android.sdk.messaging.CountlyPush;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -68,6 +70,8 @@ public class ModuleAttribution extends ModuleBase {
     final List<String> pendingDoneKeys = new ArrayList<>();
     //a link opened the app in this process; then the first launch reports no DEFERRED or NONE
     boolean linkOpenedThisProcess = false;
+    //the app comes from a stopped state and nothing opened it yet: a link that arrives now opens it, whoever started it
+    boolean appOpening = true;
     //until the first activity's intent was looked at the first launch is not reported, a link may have opened it
     boolean launchIntentInspected = false;
     //a first launch result known only in this process (the referrer library is missing, so every launch finds it again)
@@ -739,6 +743,7 @@ public class ModuleAttribution extends ModuleBase {
             }
         }
 
+        appOpening = false;
         linkOpenedThisProcess = true;
         markFirstLaunchAnswered();
         notifyDeepLink(DeepLinkCallback.Type.OPENED, deepLinkPath(uri), url);
@@ -772,12 +777,14 @@ public class ModuleAttribution extends ModuleBase {
      */
     void captureLaunchLink(@NonNull Activity activity, boolean created) {
         recordLaunchLinkIfAny(activity, created);
+        appOpening = false;
         launchIntentInspected = true;
         deliverFirstLaunchIfReady();
     }
 
     /**
-     * Records the link in the activity's intent, once for each intent
+     * Records the link in the activity's intent when it opened the app, looking once at each intent. A link the app starts
+     * itself while it is open is its own navigation.
      *
      * @param activity the activity
      * @param created true for the intent the activity was created with, false when the activity is shown again and the
@@ -789,11 +796,19 @@ public class ModuleAttribution extends ModuleBase {
             return;
         }
         Uri link = linkOf(intent);
+        if (link == null && Intent.ACTION_MAIN.equals(intent.getAction()) && !cameBack(intent)) {
+            //the app icon opened the app, a link that follows before a screen is shown is started by the app itself
+            appOpening = false;
+        }
         if (link == null || !markHandled(intent, created)) {
             return;
         }
         if (cameBack(intent)) {
             L.d("[ModuleAttribution] recordLaunchLinkIfAny, the activity came back with a link it was opened with before, not recording it again");
+            return;
+        }
+        if (!appOpening && !comesFromOutside(activity, intent, created)) {
+            L.d("[ModuleAttribution] recordLaunchLinkIfAny, the app was already open and can have started this link itself, not recording it. A link from outside is recorded with 'recordDeepLink'");
             return;
         }
         recordDeepLinkInternal(link, true);
@@ -841,6 +856,31 @@ public class ModuleAttribution extends ModuleBase {
      */
     static boolean cameBack(@NonNull Intent intent) {
         return (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0 || CountlyLifecycleDispatcher.getInstance().isFromEarlierProcess(intent);
+    }
+
+    /**
+     * Tells whether a link that arrives while the app is open comes from outside it: from another app, or from a push the
+     * SDK showed. Android names who started an activity only when it is created, and from API 22 on.
+     *
+     * @param activity the activity that got the link
+     * @param intent the intent with the link
+     * @param created see recordLaunchLinkIfAny
+     * @return false for a link the app started itself, and when Android does not tell
+     */
+    boolean comesFromOutside(@NonNull Activity activity, @NonNull Intent intent, boolean created) {
+        try {
+            if (intent.hasExtra(CountlyPush.EXTRA_ACTION_INDEX)) {
+                return true;
+            }
+            if (!created || Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP_MR1) {
+                return false;
+            }
+            Uri referrer = activity.getReferrer();
+            return referrer == null || !"android-app".equals(referrer.getScheme()) || !context.getPackageName().equals(referrer.getHost());
+        } catch (Exception e) {
+            //extras that can not be read belong to another app
+            return true;
+        }
     }
 
     /**
@@ -1131,6 +1171,16 @@ public class ModuleAttribution extends ModuleBase {
     }
 
     @Override
+    void callbackOnActivityStopped(Activity activity) {
+        //a rotation stops the activity too, but the app stays open
+        if (_cly.getActivityCount() == 0 && !activity.isChangingConfigurations()) {
+            synchronized (_cly) {
+                appOpening = true;
+            }
+        }
+    }
+
+    @Override
     void onConsentChanged(@NonNull final List<String> consentChangeDelta, final boolean newConsent, @NonNull final ModuleConsent.ConsentChangeSource changeSource) {
         if (newConsent && consentChangeDelta.contains(Countly.CountlyFeatureNames.attribution)) {
             processInstallSignals();
@@ -1201,8 +1251,9 @@ public class ModuleAttribution extends ModuleBase {
         }
 
         /**
-         * Report the link that opened the app, for example from {@code onNewIntent} of an activity that
-         * is already running. Links in the launch intent of an activity are captured automatically.
+         * Report a link that opened the app, for example from {@code onNewIntent} of an activity that is already
+         * running. The link an activity is started with is captured automatically, unless the app itself started
+         * the activity while it was open.
          * The link is sent when the "attribution" consent is given; the deep link callback is called either way.
          *
          * @param uri the link that opened the app

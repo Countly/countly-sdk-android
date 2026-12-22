@@ -14,7 +14,8 @@ public interface DeepLinkCallback {
     enum Type {
         /**
          * The app was opened by a link: automatically from the launch intent, or through
-         * {@code attribution().recordDeepLink(Uri)}.
+         * {@code attribution().recordDeepLink(Uri)}. A link the app starts itself while it is open is not reported, so the
+         * callback can route with such a link.
          */
         OPENED,
         /**
