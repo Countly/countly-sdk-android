@@ -895,17 +895,17 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
         final String requestedFromServerUrl = baseInfo.getServerURL();
 
         immediateRequestGenerator.CreateImmediateRequestMaker().doWork(requestData, "/o/sdk", cp, false, true, checkResponse -> {
-            if (checkResponse == null) {
-                L.d("[ModuleConfiguration] Not possible to retrieve configuration data. Probably due to lack of connection to the server");
-                decideLogGatheringOffIfUndecided("server config fetch failed");
-                notifyBehaviorSettingsSettled(false);
-                return;
-            }
-
             //the app's calls lock the instance too, so no device ID, app key or server URL change comes between a check and its use
             synchronized (_cly) {
                 if (!Objects.equals(requestedForAppKey, baseInfo.getAppKey()) || !Objects.equals(requestedFromServerUrl, baseInfo.getServerURL())) {
                     L.d("[ModuleConfiguration] fetchConfigFromServer, the app key or the server URL changed since the request, its answer is ignored");
+                    return;
+                }
+
+                if (checkResponse == null) {
+                    L.d("[ModuleConfiguration] Not possible to retrieve configuration data. Probably due to lack of connection to the server");
+                    decideLogGatheringOffIfUndecided("server config fetch failed");
+                    notifyBehaviorSettingsSettled(false);
                     return;
                 }
 

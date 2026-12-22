@@ -812,6 +812,26 @@ public class SdkLogGatheringTests {
     }
 
     /**
+     * A failed fetch for the app key used before decides nothing for the new key, whose own fetch is still on its way:
+     * lines stay held for the directive it can bring. Only when that fetch fails too is gathering decided off.
+     */
+    @Test
+    public void behaviorSettings_failedFetchForTheAppKeyBefore_decidesNothing() {
+        final List<ImmediateRequestMaker.InternalImmediateRequestCallback> heldAnswers = new CopyOnWriteArrayList<>();
+        CountlyConfig config = TestUtils.createConsentCountlyConfig(false, null, null, acceptingRequestQueue(new CopyOnWriteArrayList<>())).setLoggingEnabled(false);
+        config.immediateRequestGenerator = createHeldIRG(heldAnswers);
+        countly = new Countly().init(config);
+        countly.requestQueue().changeAppKey("cly_other_app_key");
+        Assert.assertEquals(2, heldAnswers.size());
+
+        heldAnswers.get(0).callback(null);
+        Assert.assertEquals(ModuleConfiguration.LogGatheringState.UNDECIDED, countly.L.logGatheringState);
+
+        heldAnswers.get(1).callback(null);
+        assertDecidedAgainstGathering();
+    }
+
+    /**
      * Long lines gathered with a batch size above the default go out in smaller batches before the buffer's character
      * ceiling would drop them, so every line arrives and none is counted as dropped.
      */
