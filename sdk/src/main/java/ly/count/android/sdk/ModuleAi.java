@@ -2,6 +2,7 @@ package ly.count.android.sdk;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import java.util.AbstractMap;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -112,6 +113,23 @@ public class ModuleAi extends ModuleBase {
     }
 
     /**
+     * One AI event that is ready to be recorded.
+     */
+    private static final class AiEvent {
+        final @NonNull String key;
+        final @NonNull Map<String, Object> fields;
+
+        /**
+         * @param key one of the AI event keys
+         * @param fields the segmentation
+         */
+        AiEvent(@NonNull String key, @NonNull Map<String, Object> fields) {
+            this.key = key;
+            this.fields = fields;
+        }
+    }
+
+    /**
      * What a timer measured and was started with, used for each value the app's interaction leaves unset.
      */
     static final class TimerValues {
@@ -160,11 +178,13 @@ public class ModuleAi extends ModuleBase {
         Call call = new Call(method, instant(interaction.getEndedAt(), method), runId, text(interaction.getThreadId(), method));
         List<AiToolCall> tools = validTools(interaction.getTools(), method);
         Map<String, Object> fields = interactionFields(interaction, call, tools, timer);
-        if (!emit(INTERACTION, fields, call)) {
+        String eventId = (String) fields.get("event_id");
+        List<AiEvent> events = new ArrayList<>();
+        events.add(new AiEvent(INTERACTION, fields));
+        events.addAll(toolEvents(tools, call, eventId, INTERACTION, context(interaction.getAgentName(), interaction.getWorkflowName(), interaction.getTraceId(), method)));
+        if (!emit(events, call)) {
             return null;
         }
-        String eventId = (String) fields.get("event_id");
-        toolEvents(tools, call, eventId, INTERACTION, context(interaction.getAgentName(), interaction.getWorkflowName(), interaction.getTraceId(), method));
         return new AiPromptInfo(runId, eventId, (Integer) fields.get("generation_index"), (String) fields.get("provider"), (String) fields.get("model"), interaction.getStatus(), call.threadId);
     }
 
@@ -193,7 +213,7 @@ public class ModuleAi extends ModuleBase {
             return;
         }
         Call call = new Call(method, instant(run.getEndedAt(), method), runId, text(run.getThreadId(), method));
-        toolEvents(tools, call, runId, RUN, context(run.getAgentName(), run.getWorkflowName(), run.getTraceId(), method));
+        emit(toolEvents(tools, call, runId, RUN, context(run.getAgentName(), run.getWorkflowName(), run.getTraceId(), method)), call);
     }
 
     /**
@@ -244,7 +264,7 @@ public class ModuleAi extends ModuleBase {
         put(fields, "model", text(feedback.getModel(), method));
         put(fields, "provider", UtilsAi.normalizeProvider(text(feedback.getProvider(), method)));
         fields.putAll(context(feedback.getAgentName(), feedback.getWorkflowName(), feedback.getTraceId(), method));
-        emit(FEEDBACK, fields, call);
+        emit(Collections.singletonList(new AiEvent(FEEDBACK, fields)), call);
     }
 
     /**
@@ -397,12 +417,13 @@ public class ModuleAi extends ModuleBase {
     }
 
     /**
-     * Records one tool event for each tool call from observability level 1, and at level 2 its error text and one event for
-     * each argument, up to the limit: the model picks the arguments.
+     * @return one tool event for each tool call from observability level 1, and at level 2 its error text and one event for each
+     * argument, up to the limit: the model picks the arguments
      */
-    private void toolEvents(@NonNull List<AiToolCall> tools, @NonNull Call call, @NonNull String parentId, @NonNull String parentKey, @NonNull Map<String, Object> context) {
-        if (level < 1 || tools.isEmpty()) {
-            return;
+    private @NonNull List<AiEvent> toolEvents(@NonNull List<AiToolCall> tools, @NonNull Call call, @NonNull String parentId, @NonNull String parentKey, @NonNull Map<String, Object> context) {
+        List<AiEvent> events = new ArrayList<>();
+        if (level < 1) {
+            return events;
         }
         String method = call.method;
         for (AiToolCall tool : tools) {
@@ -422,41 +443,56 @@ public class ModuleAi extends ModuleBase {
             if (level >= 2) {
                 put(fields, "error", text(tool.getError(), method));
             }
-            emit(TOOL_USED, fields, call);
+            events.add(new AiEvent(TOOL_USED, fields));
         }
         if (level < 2) {
-            return;
+            return events;
         }
         int most = Math.min(MAX_ARGUMENTS, _cly.sdkInternalLimits_.maxSegmentationValues);
         for (AiToolCall tool : tools) {
-            Object arguments = tool.getArguments();
-            if (arguments == null || "".equals(arguments)) {
-                continue;
+            List<Map.Entry<String, Object>> arguments = arguments(tool.getArguments(), method);
+            if (arguments.size() > most) {
+                warn(method, "a tool call has [" + arguments.size() + "] arguments, more than the limit of [" + most + "], the rest is left out", "w203");
+                arguments = arguments.subList(0, most);
             }
-            Map<?, ?> items = arguments instanceof Map ? (Map<?, ?>) arguments : Collections.singletonMap("input", arguments);
-            if (items.size() > most) {
-                warn(method, "a tool call has [" + items.size() + "] arguments, more than the limit of [" + most + "], the rest is left out", "w203");
-            }
-            int read = 0;
-            for (Map.Entry<?, ?> item : items.entrySet()) {
-                if (++read > most) {
-                    break;
-                }
-                String text = UtilsAi.paramText(item.getValue());
+            for (Map.Entry<String, Object> argument : arguments) {
+                String text = UtilsAi.paramText(argument.getValue());
                 if (text == null) {
                     L.d(TAG + method + ", an argument value can not be written as JSON and is left out");
                     continue;
                 }
                 UtilsAi.CutText value = UtilsAi.cutText(text, paramLength);
                 Map<String, Object> fields = child(call, parentId, parentKey, tool, context);
-                fields.put("param_name", cut(String.valueOf(item.getKey()), method));
+                fields.put("param_name", cut(argument.getKey(), method));
                 fields.put("param_value", value.text);
                 fields.put("param_value_state", value.truncated ? "truncated" : "complete");
                 if (value.truncated) {
                     fields.put("param_value_length", UtilsAi.length(text));
                 }
-                emit(TOOL_PARAMETER, fields, call);
+                events.add(new AiEvent(TOOL_PARAMETER, fields));
             }
+        }
+        return events;
+    }
+
+    /**
+     * @return the named arguments of a tool call: the entries of a map, or any other value under the name "input", nothing when
+     * there are none or when the app's map throws while it is read
+     */
+    private @NonNull List<Map.Entry<String, Object>> arguments(@Nullable Object arguments, @NonNull String method) {
+        List<Map.Entry<String, Object>> named = new ArrayList<>();
+        try {
+            if (arguments instanceof Map) {
+                for (Map.Entry<?, ?> entry : ((Map<?, ?>) arguments).entrySet()) {
+                    named.add(new AbstractMap.SimpleEntry<>(String.valueOf(entry.getKey()), entry.getValue()));
+                }
+            } else if (arguments != null && !"".equals(arguments)) {
+                named.add(new AbstractMap.SimpleEntry<>("input", arguments));
+            }
+            return named;
+        } catch (RuntimeException e) {
+            warn(method, "the arguments of a tool can not be read and are left out, [" + e + "]", "w206");
+            return Collections.emptyList();
         }
     }
 
@@ -498,17 +534,20 @@ public class ModuleAi extends ModuleBase {
     }
 
     /**
-     * Records one AI event through the event queue.
+     * Records the events of one call through the event queue. Everything the app passed is read before, so that an exception of
+     * the app's objects can not leave a call half recorded.
      *
      * @return false when the events module is gone, because the SDK is being stopped
      */
-    private boolean emit(@NonNull String key, @NonNull Map<String, Object> fields, @NonNull Call call) {
+    private boolean emit(@NonNull List<AiEvent> aiEvents, @NonNull Call call) {
         ModuleEvents events = _cly.moduleEvents;
         if (events == null) {
-            L.w(TAG + call.method + ", the events module is gone, [" + key + "] is not recorded");
+            L.w(TAG + call.method + ", the events module is gone, the call is not recorded");
             return false;
         }
-        events.recordAiEventInternal(key, fields, call.instant);
+        for (AiEvent event : aiEvents) {
+            events.recordAiEventInternal(event.key, event.fields, call.instant);
+        }
         return true;
     }
 
@@ -633,22 +672,27 @@ public class ModuleAi extends ModuleBase {
     }
 
     /**
-     * @return the provider metadata values that JSON can hold
+     * @return a copy of the provider metadata values that JSON can hold, nothing when the app's map throws while it is read
      */
     private @NonNull JSONObject metadata(@Nullable Map<String, ?> metadata, @NonNull String method) {
         JSONObject kept = new JSONObject();
         if (metadata == null) {
             return kept;
         }
-        for (Map.Entry<String, ?> entry : metadata.entrySet()) {
-            Object value = UtilsAi.jsonValue(entry.getValue());
-            if (entry.getKey() == null || value == null) {
-                warn(method, "a providerMetadata value can not be written as JSON and is left out", "w206");
-                continue;
+        try {
+            for (Map.Entry<String, ?> entry : metadata.entrySet()) {
+                Object value = UtilsAi.jsonValue(entry.getValue());
+                if (entry.getKey() == null || value == null) {
+                    warn(method, "a providerMetadata value can not be written as JSON and is left out", "w206");
+                    continue;
+                }
+                putJson(kept, entry.getKey(), value);
             }
-            putJson(kept, entry.getKey(), value);
+            return kept;
+        } catch (RuntimeException e) {
+            warn(method, "providerMetadata can not be read and is left out, [" + e + "]", "w206");
+            return new JSONObject();
         }
-        return kept;
     }
 
     /**

@@ -6,12 +6,14 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Calendar;
 import java.util.Collections;
+import java.util.ConcurrentModificationException;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import ly.count.android.sdk.ai.AiFeedback;
 import ly.count.android.sdk.ai.AiInteraction;
@@ -849,6 +851,31 @@ public class ModuleAiTests {
         Assert.assertEquals(12, row.getInt("usage_total"));
         Assert.assertEquals(Collections.<Object>singletonList("q"), values(byKey(events, PARAM), "param_name"));
         Assert.assertEquals(3, code("w206"));
+    }
+
+    /**
+     * A map of the app that throws while it is read, as one that another thread changes does, is left out: the call is recorded
+     * and the app gets its IDs.
+     */
+    @Test
+    public void aMapThatThrowsWhileItIsRead_doesNotLoseTheCall() throws JSONException {
+        initWithLevel(2, null);
+        Map<String, Object> changing = new HashMap<String, Object>() {
+            @Override
+            public Set<Entry<String, Object>> entrySet() {
+                throw new ConcurrentModificationException();
+            }
+        };
+
+        AiPromptInfo info = countly.ai().recordInteraction(new AiInteraction().setModel("gpt-4o").setProviderMetadata(changing)
+            .setTools(Arrays.asList(new AiToolCall("search").setArguments(changing), new AiToolCall("next").setArguments(TestUtils.map("q", "x")))));
+
+        List<JSONObject> events = aiEvents();
+        Assert.assertEquals(Arrays.asList(INTERACTION, TOOL_USED, TOOL_USED, PARAM), keys(events));
+        Assert.assertEquals(info.getEventId(), byKey(events, INTERACTION).get(0).getString("event_id"));
+        Assert.assertFalse(byKey(events, INTERACTION).get(0).has("provider_metadata"));
+        Assert.assertEquals("next", byKey(events, PARAM).get(0).getString("tool_name"));
+        Assert.assertEquals(2, code("w206"));
     }
 
     /**
