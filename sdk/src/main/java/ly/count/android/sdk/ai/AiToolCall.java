@@ -49,9 +49,10 @@ public class AiToolCall {
     }
 
     /**
-     * Sets the single, unnamed argument of the call. It is sent under the name "input", only at observability level 2.
+     * Sets the arguments of the call as one value. The entries of a map or a JSONObject are named arguments, as in
+     * {@link #setArguments}; any other value is sent under the name "input", only at observability level 2.
      *
-     * @param argument the argument value: a string, number, boolean, map or list
+     * @param argument the argument value: a string, number, boolean, map, list, JSONObject or JSONArray
      * @return this object, for chaining calls
      */
     public @NonNull AiToolCall setArgument(@Nullable Object argument) {

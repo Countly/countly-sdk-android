@@ -879,6 +879,36 @@ public class ModuleAiTests {
     }
 
     /**
+     * The entries of a JSON object are the named arguments of a call, like the ones of a map.
+     */
+    @Test
+    public void theEntriesOfAJsonObject_areNamedArguments() throws JSONException {
+        initWithLevel(2, null);
+
+        countly.ai().recordToolCalls(new AiToolRun("run-1", Collections.singletonList(
+            new AiToolCall("search").setArgument(new JSONObject().put("q", "x").put("none", JSONObject.NULL).put("filter", new JSONObject().put("open", true))))));
+
+        Map<Object, Object> sent = new HashMap<>();
+        for (JSONObject row : byKey(aiEvents(), PARAM)) {
+            sent.put(row.get("param_name"), row.get("param_value"));
+        }
+        Assert.assertEquals(TestUtils.map("q", "x", "none", "null", "filter", "{\"open\":true}"), sent);
+    }
+
+    /**
+     * A missing, empty or null argument says that there are none, so it adds no argument event.
+     */
+    @Test
+    public void noArguments_addNoArgumentEvent() throws JSONException {
+        initWithLevel(2, null);
+
+        countly.ai().recordToolCalls(new AiToolRun("run-1", Arrays.asList(new AiToolCall("a"), new AiToolCall("b").setArgument(null), new AiToolCall("c").setArgument(""),
+            new AiToolCall("d").setArgument(JSONObject.NULL), new AiToolCall("e").setArguments(new HashMap<>()), new AiToolCall("f").setArgument(new JSONObject()))));
+
+        Assert.assertEquals(Collections.nCopies(6, TOOL_USED), keys(aiEvents()));
+    }
+
+    /**
      * The tool calls of a run without a model call point at the run; observability level 0 records none.
      */
     @Test

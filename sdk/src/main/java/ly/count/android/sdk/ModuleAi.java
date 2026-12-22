@@ -6,6 +6,7 @@ import java.util.AbstractMap;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -476,8 +477,8 @@ public class ModuleAi extends ModuleBase {
     }
 
     /**
-     * @return the named arguments of a tool call: the entries of a map, or any other value under the name "input", nothing when
-     * there are none or when the app's map throws while it is read
+     * @return the named arguments of a tool call: the entries of a map or a JSON object, or any other value under the name
+     * "input", nothing when there are none or when the app's map throws while it is read
      */
     private @NonNull List<Map.Entry<String, Object>> arguments(@Nullable Object arguments, @NonNull String method) {
         List<Map.Entry<String, Object>> named = new ArrayList<>();
@@ -486,7 +487,12 @@ public class ModuleAi extends ModuleBase {
                 for (Map.Entry<?, ?> entry : ((Map<?, ?>) arguments).entrySet()) {
                     named.add(new AbstractMap.SimpleEntry<>(String.valueOf(entry.getKey()), entry.getValue()));
                 }
-            } else if (arguments != null && !"".equals(arguments)) {
+            } else if (arguments instanceof JSONObject) {
+                for (Iterator<String> names = ((JSONObject) arguments).keys(); names.hasNext(); ) {
+                    String name = names.next();
+                    named.add(new AbstractMap.SimpleEntry<>(name, ((JSONObject) arguments).opt(name)));
+                }
+            } else if (arguments != null && arguments != JSONObject.NULL && !"".equals(arguments)) {
                 named.add(new AbstractMap.SimpleEntry<>("input", arguments));
             }
             return named;
