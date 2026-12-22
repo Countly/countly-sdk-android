@@ -378,14 +378,17 @@ public class ModuleAttribution extends ModuleBase {
      *
      * @param doneKey the state key that marks the referrer as done
      * @param attemptsKey the state key of the count
+     * @return true when this was the last attempt
      */
-    void countFailedRead(@NonNull String doneKey, @NonNull String attemptsKey) {
+    boolean countFailedRead(@NonNull String doneKey, @NonNull String attemptsKey) {
         int attempts = readState().optInt(attemptsKey, 0) + 1;
-        if (attempts >= MAX_REFERRER_ATTEMPTS) {
+        boolean last = attempts >= MAX_REFERRER_ATTEMPTS;
+        if (last) {
             putState(doneKey, true);
         } else {
             putState(attemptsKey, attempts);
         }
+        return last;
     }
 
     /**
@@ -629,11 +632,9 @@ public class ModuleAttribution extends ModuleBase {
      * @param details what Play answered, null without an answer
      */
     void handleInstallReferrerResult(int status, @Nullable InstallReferrerReader.Details details) {
-        String referrer = details == null ? null : details.referrer;
-        L.d("[ModuleAttribution] onInstallReferrerResult, status:[" + status + "], referrer:[" + referrer + "]");
+        L.d("[ModuleAttribution] onInstallReferrerResult, status:[" + status + "], referrer:[" + (details == null ? null : details.referrer) + "]");
 
-        JSONObject state = readState();
-        if (state.optBoolean(STATE_REFERRER_DONE, false)) {
+        if (readState().optBoolean(STATE_REFERRER_DONE, false)) {
             return;
         }
         if (!consentProvider.getConsent(Countly.CountlyFeatureNames.attribution)) {
@@ -643,32 +644,33 @@ public class ModuleAttribution extends ModuleBase {
         }
 
         if (status == InstallReferrerReader.STATUS_OK) {
-            if (referrer != null && !referrer.isEmpty()) {
-                if (sendInstallReferrer(details)) {
-                    putState(STATE_REFERRER_DONE, true);
-                }
-            } else {
-                putState(STATE_REFERRER_DONE, true);
-            }
-            //the first launch is answered also when the referrer was not queued: the next launch only sends it
-            resolveFirstLaunch(referrer == null ? null : deepLinkFromReferrer(referrer), referrer);
-            return;
+            useInstallReferrer(details);
+        } else if (status == InstallReferrerReader.STATUS_NOT_SUPPORTED) {
+            putState(STATE_REFERRER_DONE, true);
+            resolveFirstLaunch(null, null);
+        } else if (countFailedRead(STATE_REFERRER_DONE, STATE_REFERRER_ATTEMPTS)) {
+            L.w("[ModuleAttribution] onInstallReferrerResult, the install referrer could not be read in " + MAX_REFERRER_ATTEMPTS + " launches, giving up");
+            resolveFirstLaunch(null, null);
         }
+    }
 
-        if (status == InstallReferrerReader.STATUS_NOT_SUPPORTED) {
+    /**
+     * Sends the referrer that Play answered with and answers the first launch, with NONE when it has no deep link
+     *
+     * @param details what Play answered, null or without a referrer when the install had none
+     */
+    void useInstallReferrer(@Nullable InstallReferrerReader.Details details) {
+        String referrer = details == null ? null : details.referrer;
+        if (referrer == null || referrer.isEmpty()) {
             putState(STATE_REFERRER_DONE, true);
             resolveFirstLaunch(null, null);
             return;
         }
-
-        int attempts = state.optInt(STATE_REFERRER_ATTEMPTS, 0) + 1;
-        if (attempts >= MAX_REFERRER_ATTEMPTS) {
-            L.w("[ModuleAttribution] onInstallReferrerResult, the install referrer could not be read in " + attempts + " launches, giving up");
+        if (sendInstallReferrer(details)) {
             putState(STATE_REFERRER_DONE, true);
-            resolveFirstLaunch(null, null);
-        } else {
-            putState(STATE_REFERRER_ATTEMPTS, attempts);
         }
+        //the first launch is answered also when the referrer was not queued: the next launch only sends it
+        resolveFirstLaunch(deepLinkFromReferrer(referrer), referrer);
     }
 
     /**
