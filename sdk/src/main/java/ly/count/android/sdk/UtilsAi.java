@@ -40,6 +40,7 @@ final class UtilsAi {
         { "alibaba", "qwen", "qwq" }
     };
     private static final Set<String> MODEL_ID_PREFIXES = new HashSet<>();
+    private static final String[] REGIONS_WITH_OTHER_PRICES = { "jp.", "au.", "in.", "ca.", "us-gov." };
     private static final Set<String> VENDOR_HOSTS = new HashSet<>();
     private static final String[] VENDOR_SUFFIXES = { ".openai.com", ".anthropic.com", ".googleapis.com", ".cohere.com", ".cohere.ai", ".mistral.ai", ".deepseek.com", ".x.ai", ".groq.com" };
     private static final String[] AZURE_SUFFIXES = { ".openai.azure.com", ".cognitiveservices.azure.com", ".services.ai.azure.com" };
@@ -67,7 +68,7 @@ final class UtilsAi {
             FINISH_REASONS.put(reason[0], reason[1]);
         }
         String[] prefixes = {
-            "openai", "azure", "azure_ai", "anthropic", "bedrock", "google", "googleai", "google_vertexai", "vertex_ai", "vertexai", "models",
+            "openai", "azure", "azure_ai", "anthropic", "bedrock", "google", "gemini", "googleai", "google_vertexai", "vertex_ai", "vertexai", "models",
             "cohere", "mistral", "mistralai", "meta", "deepseek", "xai", "alibaba", "accounts", "us", "eu", "apac", "global"
         };
         for (String prefix : prefixes) {
@@ -196,19 +197,26 @@ final class UtilsAi {
     }
 
     /**
+     * Reads a model ID without vendor and region prefixes or a version suffix, in lower case. Of an ARN only the part after its
+     * last "/" is read. The Bedrock regions whose prices are higher keep their prefix, so that no price is found for them.
+     *
      * @param model a model ID
-     * @return the ID without vendor and region prefixes or a version suffix, in lower case
+     * @return the key to look the price up with
      */
     static @NonNull String normalizeModelKey(@NonNull String model) {
         String key = model.trim().toLowerCase(Locale.ROOT);
+        Matcher separator = MODEL_ID_SEPARATOR.matcher(key);
+        int start = 0;
         while (true) {
-            Matcher matcher = MODEL_ID_SEPARATOR.matcher(key);
-            if (!matcher.find() || matcher.start() <= 0 || !MODEL_ID_PREFIXES.contains(key.substring(0, matcher.start()))) {
+            if (key.startsWith("arn:", start)) {
+                start = Math.max(start, key.lastIndexOf('/') + 1);
+            }
+            if (!separator.find(start) || !MODEL_ID_PREFIXES.contains(key.substring(start, separator.start()))) {
                 break;
             }
-            key = key.substring(matcher.start() + 1);
+            start = separator.end();
         }
-        key = VERSION_SUFFIX.matcher(key).replaceFirst("");
+        key = VERSION_SUFFIX.matcher(key.substring(start)).replaceFirst("");
         return TAG_SUFFIX.matcher(key).replaceFirst("");
     }
 
@@ -222,7 +230,17 @@ final class UtilsAi {
         }
         String lower = model.trim().toLowerCase(Locale.ROOT);
         String vendor = vendorOf(lower.substring(lower.lastIndexOf('/') + 1));
-        return vendor != null ? vendor : vendorOf(normalizeModelKey(model));
+        if (vendor != null) {
+            return vendor;
+        }
+        String name = normalizeModelKey(model);
+        for (String region : REGIONS_WITH_OTHER_PRICES) {
+            if (name.startsWith(region)) {
+                name = normalizeModelKey(name.substring(region.length()));
+                break;
+            }
+        }
+        return vendorOf(name);
     }
 
     /**

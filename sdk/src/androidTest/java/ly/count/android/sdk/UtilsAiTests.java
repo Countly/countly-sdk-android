@@ -58,13 +58,72 @@ public class UtilsAiTests {
         String[][] cases = {
             { "gpt-4o-mini", "openai" }, { "o3-mini", "openai" }, { "openai/gpt-4.1", "openai" }, { "text-embedding-3-small", "openai" },
             { "claude-sonnet-4-5", "anthropic" }, { "us.anthropic.claude-3-5-sonnet-20240620-v1:0", "anthropic" },
-            { "models/gemini-2.5-flash", "google" }, { "command-r-plus", "cohere" }, { "mistral-large-latest", "mistral" },
+            { "models/gemini-2.5-flash", "google" }, { "gemini/gemini-2.5-flash", "google" }, { "command-r-plus", "cohere" }, { "mistral-large-latest", "mistral" },
             { "Meta-Llama-3.1-8B-Instruct", "meta" }, { "deepseek-chat", "deepseek" }, { "grok-3", "xai" }, { "qwen2.5-72b", "alibaba" },
             { "my-fine-tune", null }, { null, null }
         };
         for (String[] c : cases) {
             Assert.assertEquals(String.valueOf(c[0]), c[1], UtilsAi.providerFromModel(c[0]));
         }
+    }
+
+    /**
+     * A Bedrock name is read without its region or its ARN: these regions have the vendor's own prices.
+     */
+    @Test
+    public void aBedrockName_isReadWithoutItsRegionOrArn() {
+        String[] prefixes = {
+            "us.", "eu.", "apac.", "global.",
+            "arn:aws:bedrock:us-east-1:123456789012:inference-profile/us.",
+            "bedrock/arn:aws:bedrock:eu-west-1:123456789012:inference-profile/eu.",
+            "arn:aws:bedrock:us-east-1::foundation-model/"
+        };
+        for (String prefix : prefixes) {
+            String model = prefix + "anthropic.claude-sonnet-4-5-20250929-v1:0";
+            Assert.assertEquals(prefix, "claude-sonnet-4-5-20250929", UtilsAi.normalizeModelKey(model));
+            Assert.assertEquals(prefix, "anthropic", UtilsAi.providerFromModel(model));
+            Assert.assertSame(prefix, UtilsAiCost.PRICES.get("claude-sonnet-4-5"), UtilsAiCost.findPrice(model, new HashMap<>()));
+        }
+    }
+
+    /**
+     * A Bedrock region with higher prices names only the vendor: the call has no price until the developer sets one.
+     */
+    @Test
+    public void aBedrockRegionWithHigherPrices_namesOnlyTheVendor() {
+        String[] prefixes = {
+            "jp.", "au.", "in.", "ca.", "us-gov.", "bedrock/jp.",
+            "arn:aws-us-gov:bedrock:us-gov-west-1:123456789012:inference-profile/us-gov."
+        };
+        for (String prefix : prefixes) {
+            String model = prefix + "anthropic.claude-sonnet-4-5-20250929-v1:0";
+            Assert.assertEquals(prefix, "anthropic", UtilsAi.providerFromModel(model));
+            Assert.assertEquals(prefix, "unpriced_model", UtilsAiCost.calculateCost(model, UtilsAi.splitUsage(new AiUsage().setInput(5).setOutput(5)), new HashMap<>()).priced);
+        }
+    }
+
+    /**
+     * An ARN that names no model has no vendor and no price.
+     */
+    @Test
+    public void anArnThatNamesNoModel_isUnknown() {
+        String[] models = {
+            "arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/a1b2c3d4e5f6",
+            "arn:aws:sagemaker:us-east-1:123456789012:endpoint"
+        };
+        for (String model : models) {
+            Assert.assertNull(model, UtilsAi.providerFromModel(model));
+            Assert.assertNull(model, UtilsAiCost.findPrice(model, new HashMap<>()));
+        }
+    }
+
+    /**
+     * A model name with many prefixes is read at once.
+     */
+    @Test(timeout = 60_000)
+    public void aNameWithManyPrefixes_isReadAtOnce() {
+        Assert.assertEquals("gpt-4o", UtilsAi.normalizeModelKey(repeat("us.", 200_000) + "gpt-4o"));
+        Assert.assertEquals("gpt-4o", UtilsAi.normalizeModelKey(repeat("arn:x/", 100_000) + "gpt-4o"));
     }
 
     /**
@@ -200,6 +259,7 @@ public class UtilsAiTests {
         String[][] cases = {
             { "gpt-4o-mini-2024-07-18", "gpt-4o-mini-2024-07-18" }, { "openai/gpt-4o", "gpt-4o" },
             { "us.anthropic.claude-3-5-sonnet-20240620-v1:0", "claude-3-5-sonnet-20240620" }, { "models/gemini-2.5-flash", "gemini-2.5-flash" },
+            { "gemini/gemini-2.5-flash", "gemini-2.5-flash" },
             { "Azure/GPT-4o", "gpt-4o" }, { "llama3:8", "llama3" }
         };
         for (String[] c : cases) {
