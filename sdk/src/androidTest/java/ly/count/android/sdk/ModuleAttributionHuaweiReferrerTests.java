@@ -3,6 +3,7 @@ package ly.count.android.sdk;
 import android.content.Context;
 import androidx.annotation.NonNull;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -32,9 +33,12 @@ public class ModuleAttributionHuaweiReferrerTests {
      */
     static class FakeStoreReader extends InstallReferrerReader {
         boolean available = true;
+        //false for a store that connects and then says nothing
+        boolean answers = true;
         int status = STATUS_OK;
         Details details;
         int reads = 0;
+        Callback lastCallback;
 
         /**
          * @param details what the store answers with STATUS_OK
@@ -49,7 +53,10 @@ public class ModuleAttributionHuaweiReferrerTests {
 
         @Override void read(@NonNull Context context, @NonNull Callback callback) {
             reads++;
-            callback.onResult(status, status == STATUS_OK ? details : null);
+            lastCallback = callback;
+            if (answers) {
+                callback.onResult(status, status == STATUS_OK ? details : null);
+            }
         }
     }
 
@@ -216,6 +223,67 @@ public class ModuleAttributionHuaweiReferrerTests {
         }
         Assert.assertEquals(ModuleAttribution.MAX_REFERRER_ATTEMPTS, huawei.reads);
         Assert.assertEquals(0, attributionRequests().size());
+    }
+
+    /**
+     * HMS Core connects and then says nothing: the Play referrer goes without it on the first launch, and HUAWEI is asked on
+     * three launches
+     */
+    @Test
+    public void huawei_neverAnswers_playGoesOn() {
+        FakeStoreReader play = play();
+        FakeStoreReader huawei = huawei();
+        huawei.answers = false;
+        huawei.timeoutMs = 0;
+        for (int launch = 1; launch <= 5; launch++) {
+            new Countly().init(config(play, huawei));
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+            Assert.assertEquals(Math.min(launch, ModuleAttribution.MAX_REFERRER_ATTEMPTS), huawei.reads);
+            Assert.assertEquals(1, play.reads);
+        }
+        List<Map<String, String>> sent = attributionRequests();
+        Assert.assertEquals(1, sent.size());
+        Assert.assertEquals("{\"type\":\"referrer\",\"value\":\"" + PLAY_RAW + "\"}", sent.get(0).get("attribution"));
+    }
+
+    /**
+     * HMS Core answers after the time limit: this launch went on without it, the next one asks again and sends the referrer once
+     */
+    @Test
+    public void huawei_answersLate_isSentOnTheNextLaunch() throws Exception {
+        FakeStoreReader play = play();
+        FakeStoreReader huawei = huawei();
+        huawei.answers = false;
+        huawei.timeoutMs = 0;
+        new Countly().init(config(play, huawei));
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+        huawei.lastCallback.onResult(InstallReferrerReader.STATUS_OK, huawei.details);
+        Assert.assertEquals(1, attributionRequests().size());
+
+        huawei.answers = true;
+        new Countly().init(config(play, huawei));
+        new Countly().init(config(play, huawei));
+        Assert.assertEquals(2, huawei.reads);
+        List<Map<String, String>> sent = attributionRequests();
+        Assert.assertEquals(2, sent.size());
+        assertHuaweiSignal(new JSONObject(sent.get(1).get("attribution")));
+    }
+
+    /**
+     * Play connects and then says nothing: what HUAWEI answered was held for one request with it, and goes alone
+     */
+    @Test
+    public void huawei_goesAloneWhenPlayNeverAnswers() throws Exception {
+        FakeStoreReader play = play();
+        play.answers = false;
+        play.timeoutMs = 0;
+        FakeStoreReader huawei = huawei();
+        new Countly().init(config(play, huawei));
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+
+        List<Map<String, String>> sent = attributionRequests();
+        Assert.assertEquals(1, sent.size());
+        assertHuaweiSignal(new JSONObject(sent.get(0).get("attribution")));
     }
 
     /**

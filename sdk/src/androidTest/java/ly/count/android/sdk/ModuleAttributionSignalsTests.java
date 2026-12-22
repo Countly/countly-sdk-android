@@ -5,6 +5,7 @@ import android.app.Instrumentation;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
+import android.os.SystemClock;
 import android.os.Bundle;
 import android.os.Looper;
 import androidx.annotation.NonNull;
@@ -55,9 +56,12 @@ public class ModuleAttributionSignalsTests {
      */
     static class FakeReader extends InstallReferrerReader {
         boolean available = true;
+        //false for a store that connects and then says nothing
+        boolean answers = true;
         int status = STATUS_OK;
         String referrer = RAW_REFERRER;
         int reads = 0;
+        Callback lastCallback;
 
         @Override boolean isAvailable() {
             return available;
@@ -65,7 +69,10 @@ public class ModuleAttributionSignalsTests {
 
         @Override void read(@NonNull Context context, @NonNull Callback callback) {
             reads++;
-            callback.onResult(status, referrer);
+            lastCallback = callback;
+            if (answers) {
+                callback.onResult(status, referrer);
+            }
         }
     }
 
@@ -309,6 +316,81 @@ public class ModuleAttributionSignalsTests {
         launch(start(config(rqp, reader)));
         verify(rqp, times(1)).sendAttributionSignal("referrer", RAW_REFERRER);
         Assert.assertEquals("DEFERRED|/product/42|" + RAW_REFERRER, callbacks().get(0));
+    }
+
+    /**
+     * A Play reader that connects and then says nothing, with a time limit that is over at once
+     */
+    static FakeReader silentReader() {
+        FakeReader reader = new FakeReader();
+        reader.answers = false;
+        reader.timeoutMs = 0;
+        return reader;
+    }
+
+    /**
+     * A store that connects and then says nothing is like one that says "try later": asked on 3 launches, and the first launch
+     * is resolved (NONE) when it gives up.
+     */
+    @Test
+    public void referrer_neverAnswered_isAskedOnThreeLaunches() {
+        FakeReader reader = silentReader();
+        for (int launch = 1; launch <= 5; launch++) {
+            launch(start(config(acceptingQueue(), reader)));
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+            Assert.assertEquals(Math.min(launch, 3), reader.reads);
+            Assert.assertEquals(launch < 3 ? Collections.emptyList() : Collections.singletonList("NONE|null|null"), callbacks());
+        }
+    }
+
+    /**
+     * A store that answers after the time limit while the app still runs: the referrer is sent and routed, and not read again.
+     */
+    @Test
+    public void referrer_answeredLate_isSent() {
+        RequestQueueProvider rqp = acceptingQueue();
+        FakeReader reader = silentReader();
+        launch(start(config(rqp, reader)));
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+        Assert.assertEquals(0, callbacks().size());
+
+        reader.lastCallback.onResult(InstallReferrerReader.STATUS_OK, RAW_REFERRER);
+        launch(start(config(rqp, reader)));
+        verify(rqp, times(1)).sendAttributionSignal("referrer", RAW_REFERRER);
+        Assert.assertEquals(1, reader.reads);
+        Assert.assertEquals(Collections.singletonList("DEFERRED|/product/42|" + RAW_REFERRER), callbacks());
+    }
+
+    /**
+     * A connection that breaks after the time limit counts the launch once, so the store is still asked on 3 launches.
+     */
+    @Test
+    public void referrer_connectionLostLate_countsOnce() {
+        FakeReader reader = silentReader();
+        for (int launch = 1; launch <= 5; launch++) {
+            launch(start(config(acceptingQueue(), reader)));
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+            reader.lastCallback.onResult(InstallReferrerReader.STATUS_RETRY, (InstallReferrerReader.Details) null);
+            Assert.assertEquals(Math.min(launch, 3), reader.reads);
+        }
+    }
+
+    /**
+     * The consent is removed while the store says nothing: that launch is not counted, and the store is asked again when the
+     * consent is given again.
+     */
+    @Test
+    public void referrer_neverAnswered_consentRemoved() {
+        FakeReader reader = silentReader();
+        reader.timeoutMs = 200;
+        String[] attribution = { Countly.CountlyFeatureNames.attribution };
+        Countly countly = start(consentConfig(acceptingQueue(), reader, attribution));
+        countly.consent().removeConsent(attribution);
+        SystemClock.sleep(400);
+        Assert.assertEquals("", countlyStore.getAttributionState());
+
+        countly.consent().giveConsent(attribution);
+        Assert.assertEquals(2, reader.reads);
     }
 
     /**

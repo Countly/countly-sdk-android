@@ -1,6 +1,7 @@
 package ly.count.android.sdk;
 
 import android.content.Context;
+import android.os.Handler;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
@@ -15,6 +16,11 @@ abstract class InstallReferrerReader {
     static final int STATUS_RETRY = 1;
     //this device or store can never answer
     static final int STATUS_NOT_SUPPORTED = 2;
+
+    //how long one store may take, the stores after it wait for its answer
+    static final long DEFAULT_TIMEOUT_MS = 5000;
+
+    long timeoutMs = DEFAULT_TIMEOUT_MS;
 
     /**
      * What the store answered. Timestamps are in seconds, 0 when the store did not give them.
@@ -78,10 +84,38 @@ abstract class InstallReferrerReader {
     abstract boolean isAvailable();
 
     /**
-     * Reads the referrer and calls the callback exactly once, possibly on another thread.
+     * Reads the referrer and calls the callback once, possibly on another thread. A store whose service connects and then says
+     * nothing never leads to a call.
      *
      * @param context any context of the app
      * @param callback gets the status and the answer
      */
     abstract void read(@NonNull Context context, @NonNull Callback callback);
+
+    /**
+     * Reads the referrer, and answers STATUS_RETRY when that fails or the store takes too long. The store can still answer
+     * after that, so the callback can be called twice.
+     *
+     * @param context any context of the app
+     * @param handler runs the time limit, the stores answer on its thread too: an answer that waited for it comes first
+     * @param L the log of the instance
+     * @param callback gets the status and the answer
+     */
+    final void readInTime(@NonNull Context context, @NonNull Handler handler, @NonNull ModuleLog L, @NonNull Callback callback) {
+        final Runnable timeOver = () -> {
+            L.w("[InstallReferrerReader] readInTime, the store did not answer in " + timeoutMs + " ms, going on without it");
+            callback.onResult(STATUS_RETRY, (Details) null);
+        };
+        final Callback answer = (status, details) -> {
+            handler.removeCallbacks(timeOver);
+            callback.onResult(status, details);
+        };
+        handler.postDelayed(timeOver, timeoutMs);
+        try {
+            read(context, answer);
+        } catch (Exception e) {
+            L.w("[InstallReferrerReader] readInTime, reading failed: " + e);
+            answer.onResult(STATUS_RETRY, (Details) null);
+        }
+    }
 }

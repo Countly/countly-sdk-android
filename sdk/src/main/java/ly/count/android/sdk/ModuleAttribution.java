@@ -48,7 +48,7 @@ public class ModuleAttribution extends ModuleBase {
     private static final Set<String> CAMPAIGN_PARAMETERS = new HashSet<>(Arrays.asList(
         "cly_clk", "cly_id", "cly_uid", "countly_cid", "countly_cuid", "gclid", "fbclid", "msclkid", "ttclid", "twclid", "li_fat_id"));
 
-    //a store that keeps saying "try later", or a Meta app that does not answer, is asked on this many launches only
+    //a store that says "try later" or nothing, or a Meta app that does not answer, is asked on this many launches only
     static final int MAX_REFERRER_ATTEMPTS = 3;
 
     final Context context;
@@ -436,12 +436,7 @@ public class ModuleAttribution extends ModuleBase {
             }
             readInProgress = true;
             L.d("[ModuleAttribution] StoreSource, reading the " + store + " install referrer");
-            try {
-                reader.read(context, this::onResult);
-            } catch (Exception e) {
-                L.w("[ModuleAttribution] StoreSource, reading the " + store + " install referrer failed: " + e);
-                onResult(InstallReferrerReader.STATUS_RETRY, (InstallReferrerReader.Details) null);
-            }
+            reader.readInTime(context, mainHandler, L, this::onResult);
         }
 
         /**
@@ -590,24 +585,21 @@ public class ModuleAttribution extends ModuleBase {
 
         referrerReadInProgress = true;
         L.d("[ModuleAttribution] readInstallReferrerIfNeeded, reading the install referrer");
-        try {
-            installReferrerReader.read(context, this::onInstallReferrerResult);
-        } catch (Exception t) {
-            L.w("[ModuleAttribution] readInstallReferrerIfNeeded, reading failed: " + t);
-            onInstallReferrerResult(InstallReferrerReader.STATUS_RETRY, (InstallReferrerReader.Details) null);
-        }
+        installReferrerReader.readInTime(context, mainHandler, L, this::onInstallReferrerResult);
     }
 
     /**
-     * Handles the Play referrer and sends the held signals that did not go with it
+     * Handles the Play referrer and sends the held signals that did not go with it. A referrer that comes after the time limit
+     * is still used, a failure after it was counted already.
      *
      * @param status a STATUS_ value of InstallReferrerReader
      * @param details what Play answered, null without an answer
      */
     void onInstallReferrerResult(int status, @Nullable InstallReferrerReader.Details details) {
         synchronized (_cly) {
+            boolean countedAlready = !referrerReadInProgress && status == InstallReferrerReader.STATUS_RETRY;
             referrerReadInProgress = false;
-            if (instanceStopped.get()) {
+            if (instanceStopped.get() || countedAlready) {
                 return;
             }
             handleInstallReferrerResult(status, details);
@@ -630,14 +622,14 @@ public class ModuleAttribution extends ModuleBase {
         if (state.optBoolean(STATE_REFERRER_DONE, false)) {
             return;
         }
+        if (!consentProvider.getConsent(Countly.CountlyFeatureNames.attribution)) {
+            //read again when the consent is given
+            L.d("[ModuleAttribution] onInstallReferrerResult, 'attribution' consent was removed meanwhile, not sending");
+            return;
+        }
 
         if (status == InstallReferrerReader.STATUS_OK) {
             if (referrer != null && !referrer.isEmpty()) {
-                if (!consentProvider.getConsent(Countly.CountlyFeatureNames.attribution)) {
-                    //consent was removed while reading: keep it for the next time consent is given
-                    L.d("[ModuleAttribution] onInstallReferrerResult, 'attribution' consent was removed meanwhile, not sending");
-                    return;
-                }
                 if (sendInstallReferrer(details)) {
                     putState(STATE_REFERRER_DONE, true);
                 }
