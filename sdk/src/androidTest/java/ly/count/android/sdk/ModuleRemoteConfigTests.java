@@ -674,6 +674,45 @@ public class ModuleRemoteConfigTests {
     }
 
     /**
+     * An init that gives a device ID after a run in temporary ID mode downloads the values once with automatic
+     * triggers, and calls the download callback once.
+     */
+    @Test
+    public void initLeavingTemporaryIdMode_downloadsOnce() throws JSONException {
+        Countly previousRun = new Countly().init(new CountlyConfig(TestUtils.getContext(), "appkey", "http://test.count.ly").enableTemporaryDeviceIdMode());
+        Assert.assertTrue(previousRun.moduleDeviceId.isTemporaryIdEnabled());
+        previousRun.stop();
+
+        final int[] downloads = { 0 };
+        final int[] callbacks = { 0 };
+        final JSONObject answer = new JSONObject("{\"a\":1}");
+        CountlyConfig config = new CountlyConfig(TestUtils.getContext(), "appkey", "http://test.count.ly").setDeviceId("1234").setLoggingEnabled(true);
+        config.enableRemoteConfigAutomaticTriggers();
+        config.RemoteConfigRegisterGlobalCallback(createCallback(0, callbacks));
+        config.immediateRequestGenerator = new ImmediateRequestGenerator() {
+            @Override public ImmediateRequestI CreateImmediateRequestMaker() {
+                return (requestData, customEndpoint, cp, requestShouldBeDelayed, networkingIsEnabled, callback, log) -> {
+                    if (requestData.contains("method=rc")) {
+                        downloads[0]++;
+                        callback.callback(answer);
+                    }
+                };
+            }
+
+            @Override public ImmediateRequestI CreatePreflightRequestMaker() {
+                return (requestData, customEndpoint, cp, requestShouldBeDelayed, networkingIsEnabled, callback, log) -> {
+                };
+            }
+        };
+        Countly countly = new Countly().init(config);
+
+        Assert.assertFalse(countly.moduleDeviceId.isTemporaryIdEnabled());
+        Assert.assertEquals(1, downloads[0]);
+        Assert.assertEquals(1, callbacks[0]);
+        countly.halt();
+    }
+
+    /**
      * A download whose response arrives after halt() belongs to the user the instance had, and halt() erased the store.
      * The response is dropped and the caller is told, so nothing lands in the store the next init reads.
      */

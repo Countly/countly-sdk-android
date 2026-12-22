@@ -2,8 +2,10 @@ package ly.count.android.sdk;
 
 import android.app.Activity;
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import java.io.IOException;
+import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -563,6 +565,266 @@ public class ChangeServerUrlAndAppKeyTests {
         Assert.assertEquals(1, server.matching("in_flight").size());
     }
 
+    /**
+     * "overwriteAppKeys" while a request is on its way: the old app takes it, and the copy the overwrite stored under
+     * the new key is removed with the answer, so the new app does not get it again.
+     */
+    @Test
+    public void overwriteAppKeysWhileARequestIsOnItsWay_sendsItOnce() throws Exception {
+        TestServer server = startServer(200);
+        Countly countly = new Countly().init(config(server.url).enableManualSessionControl());
+        Assert.assertTrue(waitForProcessorToFinish(countly));
+        Assert.assertTrue(waitForEmptyQueue());
+
+        server.close();
+        addMarker(countly, "in_flight");
+        countly.requestQueue().attemptToSendStoredRequests();
+        Assert.assertTrue(server.waitFor("in_flight"));
+        countly.requestQueue().changeAppKey(NEW_APP_KEY);
+        countly.requestQueue().overwriteAppKeys();
+        server.gate.countDown();
+
+        Assert.assertTrue(waitForProcessorToFinish(countly));
+        Assert.assertTrue(waitForEmptyQueue());
+        Assert.assertEquals(1, server.matching("in_flight").size());
+        Assert.assertEquals(1, server.matching("app_key=" + TestUtils.commonAppKey + "&", "in_flight").size());
+        countly.halt();
+    }
+
+    /**
+     * The answer to a request on its way arrives while "overwriteAppKeys" rewrites the queue: the request is not
+     * written back after its removal, so it is sent once.
+     */
+    @Test
+    public void overwriteAppKeysWhileTheAnswerArrives_sendsItOnce() throws Exception {
+        TestServer server = startServer(200);
+        final Countly[] instance = { null };
+        StoreWithWriteHook store = new StoreWithWriteHook(() -> {
+            server.gate.countDown();
+            try {
+                waitUntil(() -> server.matching("in_flight").size() == 1 && countlyFinishedSending(instance[0]), 2_000);
+            } catch (Exception ignored) {
+                //the rewrite goes on either way
+            }
+        });
+        CountlyConfig config = config(server.url).enableManualSessionControl();
+        config.setCountlyStore(store);
+        instance[0] = new Countly().init(config);
+        Countly countly = instance[0];
+        Assert.assertTrue(waitForProcessorToFinish(countly));
+        Assert.assertTrue(waitForEmptyQueue());
+
+        server.close();
+        addMarker(countly, "in_flight");
+        countly.requestQueue().attemptToSendStoredRequests();
+        Assert.assertTrue(server.waitFor("in_flight"));
+        countly.requestQueue().changeAppKey(NEW_APP_KEY);
+        store.armHook();
+        countly.requestQueue().overwriteAppKeys();
+
+        Assert.assertTrue(waitForProcessorToFinish(countly));
+        Assert.assertTrue(waitForEmptyQueue());
+        Assert.assertEquals(1, server.matching("in_flight").size());
+        countly.halt();
+    }
+
+    /**
+     * A connection factory refuses a request for good after "overwriteAppKeys" rewrote it: it is dropped as the queue
+     * holds it now, so the new app does not get it.
+     */
+    @Test
+    public void overwriteAppKeysBeforeAFinalRefusal_dropsTheRequest() throws Exception {
+        TestServer server = startServer(400);
+        server.finalRefusal = "never accepted";
+        Countly countly = startWithARequestOnItsWay(server, config(server.url).setConnectionFactory(url -> (HttpURLConnection) url.openConnection()));
+
+        countly.requestQueue().changeAppKey(NEW_APP_KEY);
+        countly.requestQueue().overwriteAppKeys();
+        server.gate.countDown();
+
+        Assert.assertTrue(waitForProcessorToFinish(countly));
+        Assert.assertTrue(waitForEmptyQueue());
+        Assert.assertEquals(1, server.matching("in_flight").size());
+        countly.halt();
+    }
+
+    /**
+     * "overwriteAppKeys" in the run after "stop()", while a request of the stopped run is on its way: the old app takes
+     * it, and the new run neither sends it nor keeps it.
+     */
+    @Test
+    public void overwriteAppKeysAfterStopWhileARequestIsOnItsWay_sendsItOnce() throws Exception {
+        TestServer server = startServer(200);
+        Countly countly = startWithARequestOnItsWay(server, config(server.url));
+
+        countly.stop();
+        CountlyConfig next = config(server.url).enableManualSessionControl();
+        next.appKey = NEW_APP_KEY;
+        countly.init(next);
+        countly.requestQueue().overwriteAppKeys();
+        Assert.assertFalse("sent beside the stopped run", waitUntil(() -> server.matching("in_flight").size() > 1, 1_000));
+        server.gate.countDown();
+
+        Assert.assertTrue(waitForEmptyQueue());
+        Assert.assertTrue(waitForProcessorToFinish(countly));
+        Assert.assertEquals(1, server.matching("in_flight").size());
+        Assert.assertEquals(1, server.matching("app_key=" + TestUtils.commonAppKey + "&", "in_flight").size());
+        countly.halt();
+    }
+
+    /**
+     * The request a stopped run has on its way fails: the next run then sends it, under the key "overwriteAppKeys" gave
+     * it.
+     */
+    @Test
+    public void initAfterStopWhileARequestIsOnItsWay_sendsItWhenItFails() throws Exception {
+        TestServer failing = startServer(503);
+        TestServer server = startServer(200);
+        Countly countly = startWithARequestOnItsWay(failing, config(failing.url));
+
+        countly.stop();
+        CountlyConfig next = config(server.url).enableManualSessionControl();
+        next.appKey = NEW_APP_KEY;
+        countly.init(next);
+        countly.requestQueue().overwriteAppKeys();
+        Assert.assertFalse("sent beside the stopped run", waitUntil(() -> !server.received.isEmpty(), 1_000));
+        failing.gate.countDown();
+
+        Assert.assertTrue(server.waitFor("app_key=" + NEW_APP_KEY + "&", "in_flight"));
+        Assert.assertTrue(waitForEmptyQueue());
+        Assert.assertEquals(1, failing.matching("in_flight").size());
+        Assert.assertEquals(1, server.matching("in_flight").size());
+        countly.halt();
+    }
+
+    /**
+     * Two runs start one after the other while a request of the first, stopped run is on its way: none of them sends it
+     * again, and what was queued since then goes out once, after its answer.
+     */
+    @Test
+    public void initTwiceAfterStopWhileARequestIsOnItsWay_sendsEachRequestOnce() throws Exception {
+        TestServer server = startServer(200);
+        Countly countly = startWithARequestOnItsWay(server, config(server.url));
+
+        for (int run = 1; run <= 2; run++) {
+            countly.stop();
+            countly.init(config(server.url).enableManualSessionControl());
+            addMarker(countly, "later_" + run);
+            countly.requestQueue().attemptToSendStoredRequests();
+        }
+        Assert.assertFalse("sent beside the stopped run", waitUntil(() -> server.received.size() > 1, 1_000));
+        server.gate.countDown();
+
+        Assert.assertTrue(waitForEmptyQueue());
+        Assert.assertTrue(waitForProcessorToFinish(countly));
+        Assert.assertEquals(server.received.toString(), 3, server.received.size());
+        for (int i = 0; i < 3; i++) {
+            Assert.assertTrue(server.received.get(i), server.received.get(i).contains("marker=" + (i == 0 ? "in_flight" : "later_" + i)));
+        }
+        countly.halt();
+    }
+
+    /**
+     * "halt()" erases the request on its way with the rest of the queue, so the next run sends at once, and the late
+     * answer to the erased request leaves the new run's request alone.
+     */
+    @Test
+    public void initAfterHaltWhileARequestIsOnItsWay_sendsAtOnce() throws Exception {
+        TestServer server = startServer(200);
+        Countly countly = startWithARequestOnItsWay(server, config(server.url));
+        Future<?> haltedProcessor = countly.connectionQueue_.getConnectionProcessorFuture();
+        CountDownLatch haltedGate = server.gate;
+
+        countly.halt();
+        server.close();
+        countly.init(config(server.url).enableManualSessionControl());
+        addMarker(countly, "after_halt");
+        countly.requestQueue().attemptToSendStoredRequests();
+        Assert.assertTrue(server.waitFor("after_halt"));
+        Assert.assertFalse(haltedProcessor.isDone());
+
+        haltedGate.countDown();
+        Assert.assertTrue(waitUntil(haltedProcessor::isDone));
+        Assert.assertEquals(1, TestUtils.getCurrentRQ().length);
+        server.gate.countDown();
+
+        Assert.assertTrue(waitForEmptyQueue());
+        Assert.assertEquals(1, server.matching("after_halt").size());
+        countly.halt();
+    }
+
+    /** Starts an instance and returns it once the server holds its only request, the one marked "in_flight". */
+    private static Countly startWithARequestOnItsWay(@NonNull TestServer server, @NonNull CountlyConfig config) throws Exception {
+        Countly countly = new Countly().init(config.enableManualSessionControl());
+        Assert.assertTrue(waitForProcessorToFinish(countly));
+        Assert.assertTrue(waitForEmptyQueue());
+
+        server.close();
+        addMarker(countly, "in_flight");
+        countly.requestQueue().attemptToSendStoredRequests();
+        Assert.assertTrue(server.waitFor("in_flight"));
+        return countly;
+    }
+
+    /** True when the instance has no request queue processor running. */
+    private static boolean countlyFinishedSending(@NonNull Countly countly) {
+        Future<?> future = countly.connectionQueue_.getConnectionProcessorFuture();
+        return future == null || future.isDone();
+    }
+
+    /**
+     * A store that runs a hook once, when armed, before the next replacement of the request queue is written. The
+     * replacement is not synchronized here, so the hook runs outside the store's lock unless the caller holds it.
+     */
+    private static class StoreWithWriteHook extends CountlyStore {
+        private final Runnable hook;
+        private volatile boolean armed = false;
+
+        /** A store over the default storage that runs the hook when armed. */
+        StoreWithWriteHook(@NonNull Runnable hook) {
+            super(TestUtils.getContext(), mock(ModuleLog.class));
+            this.hook = hook;
+        }
+
+        /** Runs the hook before the next replacement of the request queue. */
+        void armHook() {
+            armed = true;
+        }
+
+        @Override
+        public void replaceRequestList(@NonNull List<String> newRequests) {
+            if (armed) {
+                armed = false;
+                hook.run();
+            }
+            super.replaceRequestList(newRequests);
+        }
+    }
+
+    /**
+     * Forced HTTP POST still applies to the requests the stopped run sends after "stop()": the session end its
+     * teardown queues goes out as POST.
+     */
+    @Test
+    public void forcedPost_appliesToRequestsSentAfterStop() throws Exception {
+        TestServer server = startServer(200);
+        Countly countly = new Countly().init(config(server.url).enableManualSessionControl().setHttpPostForced(true));
+        Assert.assertTrue(waitForProcessorToFinish(countly));
+        Assert.assertTrue(waitForEmptyQueue());
+
+        server.close();
+        countly.sessions().beginSession();
+        Assert.assertTrue(server.waitFor("begin_session=1"));
+        countly.stop();
+        server.gate.countDown();
+
+        Assert.assertTrue(server.waitFor("end_session=1"));
+        Assert.assertTrue(waitForEmptyQueue());
+        for (String request : server.methods) {
+            Assert.assertTrue("sent without POST: " + request.substring(0, Math.min(120, request.length())), request.startsWith("POST "));
+        }
+    }
+
     /** The base config for the given server, with orientation tracking off and the immediate requests captured. */
     private CountlyConfig config(@NonNull String serverUrl) {
         CountlyConfig config = TestUtils.createBaseConfig().setServerURL(serverUrl).setTrackOrientationChanges(false);
@@ -635,11 +897,16 @@ public class ChangeServerUrlAndAppKeyTests {
 
     /** Waits up to 30 seconds for the condition to hold. */
     private static boolean waitUntil(@NonNull Callable<Boolean> condition) throws Exception {
-        for (int i = 0; i < 300; i++) {
+        return waitUntil(condition, 30_000);
+    }
+
+    /** Waits up to the given time for the condition to hold. */
+    private static boolean waitUntil(@NonNull Callable<Boolean> condition, long timeoutMs) throws Exception {
+        for (long waited = 0; waited < timeoutMs; waited += 50) {
             if (condition.call()) {
                 return true;
             }
-            Thread.sleep(100);
+            Thread.sleep(50);
         }
         return false;
     }
@@ -651,10 +918,7 @@ public class ChangeServerUrlAndAppKeyTests {
 
     /** Waits up to 30 seconds for the running request queue processor to finish. */
     private static boolean waitForProcessorToFinish(@NonNull Countly countly) throws Exception {
-        return waitUntil(() -> {
-            Future<?> future = countly.connectionQueue_.getConnectionProcessorFuture();
-            return future == null || future.isDone();
-        });
+        return waitUntil(() -> countlyFinishedSending(countly));
     }
 
     /** Starts a server that answers with the given code, and stops it after the test. */
@@ -665,23 +929,27 @@ public class ChangeServerUrlAndAppKeyTests {
     }
 
     /**
-     * A local server that records every request and answers with the given code. While its gate is closed, a
-     * request waits in the server, so it stays on its way.
+     * A local server that records every request and answers with the given code, and with the reason in
+     * "finalRefusal" when it is set. While its gate is closed, a request waits in the server, so it stays on its way.
      */
     private static class TestServer {
         final MockWebServer server = new MockWebServer();
         final List<String> received = new CopyOnWriteArrayList<>();
+        final List<String> methods = new CopyOnWriteArrayList<>();
         final String url;
         volatile CountDownLatch gate = new CountDownLatch(0);
+        @Nullable volatile String finalRefusal = null;
 
         /** Starts the server, answering with the given code. */
         TestServer(final int responseCode) throws IOException {
             server.setDispatcher(new Dispatcher() {
                 @NonNull @Override public MockResponse dispatch(@NonNull RecordedRequest request) throws InterruptedException {
+                    methods.add(request.getMethod() + " " + request.getPath());
                     received.add(request.getPath() + " " + request.getBody().readUtf8());
                     gate.await(30, TimeUnit.SECONDS);
-                    return new MockResponse().setResponseCode(responseCode).setHeader("Content-Type", "application/json")
+                    MockResponse response = new MockResponse().setResponseCode(responseCode).setHeader("Content-Type", "application/json")
                         .setBody(responseCode == 200 ? "{\"result\":\"Success\"}" : "{}");
+                    return finalRefusal == null ? response : response.setHeader(ConnectionFactory.FINAL_REFUSAL_HEADER, finalRefusal);
                 }
             });
             server.start();

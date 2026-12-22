@@ -1141,7 +1141,8 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
     }
 
     @Override public int getRequestTimeoutDurationMillis() {
-        return _cly.config_.requestTimeoutDuration * 1000;
+        //over about 24 days the milliseconds do not fit an int, so such a timeout is the longest one that does
+        return (int) Math.min(_cly.config_.requestTimeoutDuration * 1000L, Integer.MAX_VALUE);
     }
 
     @Override public int getUserPropertyCacheLimit() {

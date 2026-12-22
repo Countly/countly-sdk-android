@@ -31,6 +31,12 @@
 * Mitigated an issue where feature interfaces the app kept from before "stop()" or "halt()", such as the one "events()" returns, recorded events that the next run sent, changed the request and event queues of the next run, or crashed the app. These calls are now ignored.
 * Mitigated an issue where a content zone interval of 15 seconds, set with "setZoneTimerInterval" or in SDK behavior settings, was ignored. 15 seconds is the smallest valid interval.
 * Mitigated an issue where presenting a feedback widget could crash the app when its preflight request could not be prepared.
+* Mitigated an issue where custom request headers and forced HTTP POST stayed in use after "halt()" or "stop()". The next initialization now takes both from its own config.
+* Mitigated an issue where "disableSDKLoggingInProduction()" did not turn off console logging that the app turned on with "setLoggingEnabled" before initialization.
+* Mitigated an issue where an initialization that ended temporary device ID mode downloaded the remote config values twice with automatic triggers, and called the download callbacks twice.
+* Mitigated an issue where a request could be sent twice when "overwriteAppKeys()" or "eraseWrongAppKeyRequests()" ran, or temporary device ID mode ended, while requests were being sent. With "overwriteAppKeys()", the second copy went to the app of the new key.
+* Mitigated an issue where a request timeout longer than about 24 days, set with "setRequestTimeoutDuration", overflowed: requests then failed, or timed out far too early. Such a timeout is now the longest one that fits.
+* Mitigated an issue where an initialization after "stop()" could send a request again while the stopped run was still sending it. With a new app key and "overwriteAppKeys()", the second copy went to the new app. The new run now waits for the answer to that request.
 * Mitigated an issue where events sent by content were recorded without their duration, which left the average visible time of in-app messages and the average completion time of surveys empty.
 
 ## 26.8.1

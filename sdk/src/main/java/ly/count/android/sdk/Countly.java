@@ -658,6 +658,11 @@ public class Countly {
 
         //determine whether console logging must stay off for production builds before any logging call
         loggingForcedOffForProduction = shouldForceLoggingOffForProduction(config);
+        if (loggingForcedOffForProduction) {
+            //the app may have turned console logging on with setLoggingEnabled before init
+            enableLogging_ = false;
+            L.setLoggingEnabled(false);
+        }
 
         //enable logging
         if (config.loggingEnabled) {
@@ -1116,12 +1121,14 @@ public class Countly {
                 L.i("[Countly] init, custom network request headers are copied at init: later changes to the map you passed to CountlyConfig will NOT be picked up. Use Countly.requestQueue().addCustomNetworkRequestHeaders(...) to change them while the SDK is running");
 
                 connectionQueue_.setRequestHeaderCustomValues(requestHeaderCustomValues);
+            } else {
+                requestHeaderCustomValues = null;
             }
 
             if (config.httpPostForced) {
                 L.d("[Init] Setting HTTP POST to be forced");
-                isHttpPostForced = config.httpPostForced;
             }
+            isHttpPostForced = config.httpPostForced;
 
             if (config.tamperingProtectionSalt != null) {
                 L.d("[Init] Enabling tamper protection");
@@ -1187,6 +1194,7 @@ public class Countly {
             connectionQueue_.setContext(context_);
             connectionQueue_.claimStorage(storageNamespace_);
             final String requestSaltSnapshot = config.tamperingProtectionSalt;
+            final boolean httpPostForcedSnapshot = config.httpPostForced;
             connectionQueue_.requestInfoProvider = new RequestInfoProvider() {
                 //These are called from the network thread, outside any try block, for every request the
                 //ConnectionProcessor drains. requestQueue() returns null as soon as sdkIsInitialised is
@@ -1194,7 +1202,8 @@ public class Countly {
                 //deliberately puts one in flight - so read the modules directly and fall back to the
                 //configured values instead of throwing out of run() and stopping the drain.
                 @Override public boolean isHttpPostForced() {
-                    return moduleRequestQueue != null ? moduleRequestQueue.isHttpPostForcedInternal() : isHttpPostForced;
+                    //frozen at init: a stopped run still sends its requests while the next init sets its own value
+                    return httpPostForcedSnapshot;
                 }
 
                 @Override public boolean isDeviceAppCrawler() {
