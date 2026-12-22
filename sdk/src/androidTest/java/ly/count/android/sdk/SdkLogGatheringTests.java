@@ -17,6 +17,7 @@ import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.mockito.ArgumentCaptor;
 
 import static ly.count.android.sdk.ModuleConfiguration.keyRConfig;
 import static ly.count.android.sdk.ModuleConfiguration.keyRLogGathering;
@@ -28,6 +29,7 @@ import static ly.count.android.sdk.ModuleConfiguration.logGatheringMaxBufferedLi
 import static ly.count.android.sdk.ModuleConfiguration.logGatheringMinBatchSize;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
@@ -746,6 +748,122 @@ public class SdkLogGatheringTests {
     }
 
     /**
+     * A device ID change without merge that the app makes while an answer that arms gathering is being applied waits
+     * for the answer, so the gather belongs to the device the answer was requested for and stops with the change.
+     */
+    @Test
+    public void logGathering_deviceIdChangeWhileTheAnswerApplies_doesNotArmTheNextUser() throws Exception {
+        final List<ImmediateRequestMaker.InternalImmediateRequestCallback> heldAnswers = new CopyOnWriteArrayList<>();
+        final Thread[] change = { null };
+        final boolean[] armed = { false };
+        CountlyStore store = new CountlyStore(TestUtils.getContext(), mock(ModuleLog.class)) {
+            @Override public void setServerConfig(String config) {
+                if (armed[0]) {
+                    armed[0] = false;
+                    change[0] = callFromAnotherThread(() -> countly.deviceId().changeWithoutMerge("cly_new_device_id"));
+                }
+                super.setServerConfig(config);
+            }
+        };
+        CountlyConfig config = TestUtils.createConsentCountlyConfig(false, null, null, acceptingRequestQueue(new CopyOnWriteArrayList<>())).setLoggingEnabled(false);
+        config.immediateRequestGenerator = createHeldIRG(heldAnswers);
+        config.setCountlyStore(store);
+        countly = new Countly().init(config);
+        Assert.assertEquals(1, heldAnswers.size());
+
+        armed[0] = true;
+        heldAnswers.get(0).callback(new JSONObject(gatheringResponse(false).build()));
+        change[0].join(5000);
+
+        Assert.assertEquals("cly_new_device_id", countly.deviceId().getID());
+        assertDecidedAgainstGathering();
+    }
+
+    /**
+     * An answer and an app key change the app makes on another thread go one after the other: the answer is stored
+     * while the key it was requested for is still the current one, never after the change.
+     */
+    @Test
+    public void behaviorSettings_answerAndAppKeyChange_doNotInterleave() throws Exception {
+        final List<ImmediateRequestMaker.InternalImmediateRequestCallback> heldAnswers = new CopyOnWriteArrayList<>();
+        final Thread[] change = { null };
+        final boolean[] armed = { false };
+        final String[] keyWhenStored = { null };
+        CountlyConfig config = TestUtils.createConsentCountlyConfig(false, null, null, acceptingRequestQueue(new CopyOnWriteArrayList<>())).setLoggingEnabled(false);
+        config.immediateRequestGenerator = createHeldIRG(heldAnswers);
+        config.setLogListener((message, level) -> {
+            if (armed[0] && message.contains("Retrieved configuration response")) {
+                change[0] = callFromAnotherThread(() -> countly.requestQueue().changeAppKey("review_other_key"));
+            } else if (armed[0] && message.contains("saveAndStoreDownloadedConfig")) {
+                armed[0] = false;
+                keyWhenStored[0] = countly.moduleRequestQueue.appKey;
+            }
+        });
+        countly = new Countly().init(config);
+        Assert.assertEquals(1, heldAnswers.size());
+        String requestedForKey = countly.moduleRequestQueue.appKey;
+
+        armed[0] = true;
+        heldAnswers.get(0).callback(new JSONObject(gatheringResponse(false).build()));
+        change[0].join(5000);
+
+        Assert.assertEquals(requestedForKey, keyWhenStored[0]);
+        Assert.assertEquals("review_other_key", countly.moduleRequestQueue.appKey);
+    }
+
+    /**
+     * A failed fetch for the app key used before decides nothing for the new key, whose own fetch is still on its way:
+     * lines stay held for the directive it can bring. Only when that fetch fails too is gathering decided off.
+     */
+    @Test
+    public void behaviorSettings_failedFetchForTheAppKeyBefore_decidesNothing() {
+        final List<ImmediateRequestMaker.InternalImmediateRequestCallback> heldAnswers = new CopyOnWriteArrayList<>();
+        CountlyConfig config = TestUtils.createConsentCountlyConfig(false, null, null, acceptingRequestQueue(new CopyOnWriteArrayList<>())).setLoggingEnabled(false);
+        config.immediateRequestGenerator = createHeldIRG(heldAnswers);
+        countly = new Countly().init(config);
+        countly.requestQueue().changeAppKey("cly_other_app_key");
+        Assert.assertEquals(2, heldAnswers.size());
+
+        heldAnswers.get(0).callback(null);
+        Assert.assertEquals(ModuleConfiguration.LogGatheringState.UNDECIDED, countly.L.logGatheringState);
+
+        heldAnswers.get(1).callback(null);
+        assertDecidedAgainstGathering();
+    }
+
+    /**
+     * Long lines gathered with a batch size above the default go out in smaller batches before the buffer's character
+     * ceiling would drop them, so every line arrives and none is counted as dropped.
+     */
+    @Test
+    public void logGathering_longLinesWithALargeBatch_goOutBeforeTheBufferDropsThem() throws Exception {
+        final List<String> uploadedLines = new CopyOnWriteArrayList<>();
+        RequestQueueProvider rqp = acceptingRequestQueue(uploadedLines);
+        String response = gatheringResponse(false).logGatheringOn(consentGatherId, logGatheringAllLevels, 300).build();
+        countly = initGathering(null, new String[] { response }, rqp, null);
+        assertGathering(consentGatherId, logGatheringAllLevels, 300);
+
+        String padding = new String(new char[3000]).replace('\0', 'x');
+        for (int a = 0; a < 200; a++) {
+            countly.L.i("long line " + a + " " + padding);
+            //give the delivery thread the time to take a batch out, so only the batch limits decide what is dropped
+            for (int wait = 0; wait < 20 && countly.L.heldLogLineCount() > 30; wait++) {
+                Thread.sleep(50);
+            }
+        }
+        uploadEverythingGathered();
+
+        for (int a = 0; a < 200; a++) {
+            assertSomeLineContains(uploadedLines, "long line " + a + " ");
+        }
+        ArgumentCaptor<String> batches = ArgumentCaptor.forClass(String.class);
+        verify(rqp, atLeastOnce()).sendSdkLogs(batches.capture());
+        for (String batch : batches.getAllValues()) {
+            Assert.assertEquals(0, new JSONObject(batch).getInt(ModuleLog.keyBatchDroppedCount));
+        }
+    }
+
+    /**
      * A delivery can not send anything while tracking is off, so a full buffer must not make every further captured
      * line queue one, each of which would also log why it sent nothing. Once a server response turns tracking back on,
      * the held batches go out without waiting for the next timer tick.
@@ -1088,6 +1206,24 @@ public class SdkLogGatheringTests {
     }
 
     /**
+     * Makes an app call on another thread and gives it a second to finish. A call that waits for a lock the current
+     * thread holds is still running after that.
+     *
+     * @param call the app call to make
+     * @return the thread that makes it, to join before checking what the call did
+     */
+    private static Thread callFromAnotherThread(@NonNull Runnable call) {
+        Thread thread = new Thread(call);
+        thread.start();
+        try {
+            thread.join(1000);
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
+        }
+        return thread;
+    }
+
+    /**
      * Calls the public API with values that are user data, so that the lines the SDK logs about those calls quote
      * them. The calls go through whether or not their consent is given: what is under test is the gathered copy.
      */
@@ -1212,12 +1348,8 @@ public class SdkLogGatheringTests {
         countly.moduleConfiguration.fetchConfigFromServer(countly.config_);
     }
 
-    /**
-     * Immediate request generator that answers with whatever is in the holder at the moment of the request, so the
-     * response can be swapped between fetches
-     */
     /** An immediate request that never completes: the server has not answered, so nothing is decided yet. */
-    private static ImmediateRequestGenerator createPendingIRG() {
+    static ImmediateRequestGenerator createPendingIRG() {
         return new ImmediateRequestGenerator() {
             @Override public ImmediateRequestI CreateImmediateRequestMaker() {
                 return (requestData, customEndpoint, cp, requestShouldBeDelayed, networkingIsEnabled, callback, log) -> {
@@ -1238,7 +1370,7 @@ public class SdkLogGatheringTests {
      * @param heldAnswers collects the callback of each configuration request
      * @return the generator
      */
-    private static ImmediateRequestGenerator createHeldIRG(final List<ImmediateRequestMaker.InternalImmediateRequestCallback> heldAnswers) {
+    static ImmediateRequestGenerator createHeldIRG(final List<ImmediateRequestMaker.InternalImmediateRequestCallback> heldAnswers) {
         return new ImmediateRequestGenerator() {
             @Override public ImmediateRequestI CreateImmediateRequestMaker() {
                 return (requestData, customEndpoint, cp, requestShouldBeDelayed, networkingIsEnabled, callback, log) -> {
@@ -1254,7 +1386,11 @@ public class SdkLogGatheringTests {
         };
     }
 
-    private static ImmediateRequestGenerator createMutableIRG(final String[] responseHolder) {
+    /**
+     * Immediate request generator that answers with whatever is in the holder at the moment of the request, so the
+     * response can be swapped between fetches
+     */
+    static ImmediateRequestGenerator createMutableIRG(final String[] responseHolder) {
         return new ImmediateRequestGenerator() {
             @Override public ImmediateRequestI CreateImmediateRequestMaker() {
                 return new ImmediateRequestI() {

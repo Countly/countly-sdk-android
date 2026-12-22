@@ -1177,7 +1177,11 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
     public void setHealthCheckCounterState(@NonNull String counterState) {
         if (explicitStorageModeEnabled) {
             L.v("[CountlyStore] Writing health check state to cache");
-            esHealthCheckCache = counterState;
+            //the cache write clears the dirty flag after its commit, a change in between would never be written
+            synchronized (this) {
+                esHealthCheckCache = counterState;
+                esDirtyFlag = true;
+            }
         } else {
             L.v("[CountlyStore] Writing health check state to preferences");
             SharedPreferences.Editor editor = preferences_.edit().putString(PREFERENCE_HEALTH_CHECK_STATE, counterState);

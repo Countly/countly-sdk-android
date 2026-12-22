@@ -2,6 +2,18 @@
 * Added a new configuration option `setConnectionFactory(ConnectionFactory)` that sends the SDK's server requests through connections the app creates, for example to pass them to another app on the device that holds the network access, as the new "ly.count.android:sdk-hub" library does.
   Such a connection can answer with the `X-Countly-Final-Refusal` header (`ConnectionFactory.FINAL_REFUSAL_HEADER`) to have the SDK drop a request that can never be accepted instead of retrying it. The SDK ignores this header on connections it opens itself.
 
+* Mitigated an issue where a view stopped while SDK behavior settings turned view tracking off stayed open. Once view tracking was back on, stopping it again reported the time in between. Such a view now ends without an event.
+* Mitigated an issue where an SDK behavior settings answer that arrived while the app changed the device ID without merge could start log gathering for the new user. The answer now applies before or after the change, as one step.
+* Mitigated an issue where an event, user property or segmentation filter changed in SDK behavior settings could, for a moment, be read with the type of the filter before it. An allowed event could then be blocked, or a blocked one recorded.
+* Mitigated an issue where log gathering dropped long log lines before they were sent, when the lines held reached the 128K character limit before the batch size. A batch is now also sent when its lines reach 64K characters.
+* Mitigated an issue where, in explicit storage mode, health check counters were written only together with a change of the request or event queue, so they could be lost when the app closed, or reported again after they were sent.
+* Mitigated an issue where a view left open while SDK behavior settings turned view tracking off and on again counted the time in between.
+* Mitigated an issue where pausing or resuming a view was ignored while SDK behavior settings had view tracking turned off, so its duration was wrong once view tracking was back on.
+* Mitigated an issue where, with automatic view tracking, going to the background with no view open was reported in the health check as a wrong use of the view calls.
+* Mitigated an issue where an automatic or auto-stopped view that was open when SDK behavior settings turned view tracking off could count the time on the screens after it. It now ends when the next screen opens.
+* Mitigated an issue where an SDK behavior settings answer that arrived after "halt()" or "stop()" was still stored and applied, so the next run could use the settings of the run before it. Such an answer is now ignored.
+* Mitigated an issue where an SDK behavior settings request that failed after the app key or the server URL changed was taken as a failure for the new one. Log lines held until the new settings arrive were then dropped, and content triggered before that was not requested.
+* Mitigated an issue where an empty blacklist in SDK behavior settings turned off the whitelist sent with it, so everything was recorded. An empty list is now ignored.
 * Mitigated an issue where full screen content and feedback widgets were shifted toward the display cutout, or pushed against it, on devices with a cutout on the left or top of the screen.
 * Mitigated an issue where requests recorded in temporary device ID mode were sent under a wrong device ID when the ID given later had characters such as "+", "&" or a space. The server then kept a separate user for them.
 * Mitigated an issue where an initialization after "halt()" or "stop()" recorded a second app start, measured from the start of the process. Each instance now records the app start once per process.

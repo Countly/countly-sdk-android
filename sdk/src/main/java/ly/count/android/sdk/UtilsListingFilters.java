@@ -25,7 +25,8 @@ final class UtilsListingFilters {
             return;
         }
 
-        applyMapFilter(segmentation, configProvider.getSegmentationFilterList().filterList, configProvider.getSegmentationFilterList().isWhitelist, L);
+        ConfigurationProvider.FilterList<Set<String>> segmentationFilterList = configProvider.getSegmentationFilterList();
+        applyMapFilter(segmentation, segmentationFilterList.filterList, segmentationFilterList.isWhitelist, L);
     }
 
     static void applyEventSegmentationFilter(@NonNull String eventName, @NonNull Map<String, Object> segmentation,
