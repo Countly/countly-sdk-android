@@ -19,6 +19,7 @@ final class RageClickDetector {
         final float x;
         final float y;
         final String viewName;
+        final String element;
 
         /**
          * @param timeMs when it happened, on the clock of touch events, which a change of the device clock does not move
@@ -26,13 +27,15 @@ final class RageClickDetector {
          * @param x where across the window, in dp
          * @param y where down the window, in dp
          * @param viewName the view the user was on, or an empty string
+         * @param element the name of the tapped element, or an empty string
          */
-        Tap(long timeMs, long timestampMs, float x, float y, @NonNull String viewName) {
+        Tap(long timeMs, long timestampMs, float x, float y, @NonNull String viewName, @NonNull String element) {
             this.timeMs = timeMs;
             this.timestampMs = timestampMs;
             this.x = x;
             this.y = y;
             this.viewName = viewName;
+            this.element = element;
         }
     }
 

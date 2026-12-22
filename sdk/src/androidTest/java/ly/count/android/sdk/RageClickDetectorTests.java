@@ -16,7 +16,7 @@ public class RageClickDetectorTests {
 
     /** Adds a tap at a time and a place across the screen */
     @Nullable private RageClickDetector.Tap tap(long timeMs, float x) {
-        return detector.add(new RageClickDetector.Tap(timeMs, 5000 + timeMs, x, 0, "view"));
+        return detector.add(new RageClickDetector.Tap(timeMs, 5000 + timeMs, x, 0, "view", "element at " + timeMs));
     }
 
     /** Checks that a row of taps on one spot at the given times is no rage click */
@@ -41,6 +41,7 @@ public class RageClickDetectorTests {
         Assert.assertEquals(5000, first.timestampMs);
         Assert.assertEquals(0f, first.x, 0f);
         Assert.assertEquals("view", first.viewName);
+        Assert.assertEquals("element at 0", first.element);
 
         Assert.assertNull(tap(1100, 0));
         Assert.assertNull(tap(2100, 0));

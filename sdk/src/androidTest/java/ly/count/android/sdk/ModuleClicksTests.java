@@ -10,6 +10,7 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
+import android.view.ViewGroup;
 import android.view.Window;
 import android.widget.Button;
 import android.widget.FrameLayout;
@@ -23,6 +24,7 @@ import androidx.test.platform.app.InstrumentationRegistry;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.After;
 import org.junit.Assert;
@@ -147,10 +149,21 @@ public class ModuleClicksTests {
      */
     private void tap(@NonNull View view, int times) {
         int[] place = middleOf(view);
+        tapAt(place[0], place[1], times);
+    }
+
+    /** Taps a place in the window, 100 ms after the tap before it */
+    private void tapAt(int x, int y, int times) {
         for (int i = 0; i < times; i++) {
-            send(MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, place[0], place[1], 0), MotionEvent.obtain(now, now + 50, MotionEvent.ACTION_UP, place[0], place[1], 0));
+            send(MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x, y, 0), MotionEvent.obtain(now, now + 50, MotionEvent.ACTION_UP, x, y, 0));
             now += 100;
         }
+    }
+
+    /** Puts a view over the whole screen of the activity */
+    private void cover(@NonNull View view) {
+        instrumentation.runOnMainSync(() -> activity.addContentView(view, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)));
+        instrumentation.waitForIdleSync();
     }
 
     /** The rage clicks an instance recorded and did not send yet */
@@ -266,12 +279,63 @@ public class ModuleClicksTests {
         Assert.assertEquals(1, rageClicksOf(countly).size());
     }
 
-    /** A view inside one that has the ignore text in its tag is left out */
+    /** A view inside one that has the ignore text in its tag is left out, and taps on it do not count with one beside it */
     @Test
     public void leavesOutAViewTappedFastOnPurpose() {
         Countly countly = start(rageClickConfig());
         tap(activity.stepper, 8);
+        now += 2000;
+        int[] image = middleOf(activity.image);
+        int border = (image[1] + middleOf(activity.stepper)[1]) / 2;
+        tapAt(image[0], border + 5, 3);
+        tapAt(image[0], border - 5, 1);
         Assert.assertEquals(0, rageClicksOf(countly).size());
+    }
+
+    /** A view that does not react to a tap, such as an empty container over the screen, hides neither the view below nor its tag */
+    @Test
+    public void looksThroughAViewThatDoesNotReact() {
+        Countly countly = start(rageClickConfig());
+        cover(new FrameLayout(activity));
+        tap(activity.stepper, 8);
+        now += 2000;
+        //also a view with the tag that does not react itself, such as a drawn control
+        instrumentation.runOnMainSync(() -> {
+            ((View) activity.image.getParent()).setClickable(false);
+            activity.image.setTag(ModuleClicks.IGNORE_TAG);
+        });
+        tap(activity.image, 8);
+        Assert.assertEquals(0, rageClicksOf(countly).size());
+        now += 2000;
+        tap(activity.button, 4);
+        Assert.assertEquals("Button#button1", rageClicksOf(countly).get(0).segmentation.get("sel"));
+    }
+
+    /** The view that is drawn over the others gets the tap, also when it is not the last one in its group */
+    @Test
+    public void followsTheHeightOfViews() {
+        Countly countly = start(rageClickConfig());
+        AtomicInteger clicks = new AtomicInteger();
+        View panel = new View(activity);
+        panel.setClickable(true);
+        cover(panel);
+        instrumentation.runOnMainSync(() -> {
+            activity.button.setOnClickListener(view -> clicks.incrementAndGet());
+            ((View) activity.button.getParent()).setZ(10);
+        });
+        tap(activity.button, 4);
+        instrumentation.waitForIdleSync();
+        Assert.assertEquals(4, clicks.get());
+        Assert.assertEquals("Button#button1", rageClicksOf(countly).get(0).segmentation.get("sel"));
+    }
+
+    /** The event names the element of the first tap, also when that tap changed the screen */
+    @Test
+    public void namesTheElementOfTheFirstTap() {
+        Countly countly = start(rageClickConfig());
+        instrumentation.runOnMainSync(() -> activity.button.setOnClickListener(view -> view.setId(android.R.id.button2)));
+        tap(activity.button, 4);
+        Assert.assertEquals("Button#button1", rageClicksOf(countly).get(0).segmentation.get("sel"));
     }
 
     /** At most 10 are recorded while the user stays on a view, and counting starts again on another one */

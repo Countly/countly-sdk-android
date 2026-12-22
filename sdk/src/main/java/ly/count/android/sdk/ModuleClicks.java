@@ -13,7 +13,10 @@ import android.view.ViewParent;
 import android.view.Window;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
 
@@ -133,34 +136,31 @@ class ModuleClicks extends ModuleBase {
         if (!consentProvider.getConsent(Countly.CountlyFeatureNames.clicks)) {
             return;
         }
+        View decorView = window.getDecorView();
+        View touched = touchedAt(decorView, event.getX(), event.getY());
+        if (touched != null && isIgnored(touched)) {
+            return;
+        }
         ModuleViews viewsModule = sibling(_cly.moduleViews);
         String viewName = viewsModule == null || viewsModule.currentViewName == null ? "" : viewsModule.currentViewName;
         long timestampMs = System.currentTimeMillis() - (SystemClock.uptimeMillis() - event.getEventTime());
         float density = window.getContext().getResources().getDisplayMetrics().density;
 
-        RageClickDetector.Tap first = detector.add(new RageClickDetector.Tap(event.getEventTime(), timestampMs, event.getX() / density, event.getY() / density, viewName));
-        if (first == null) {
-            return;
+        RageClickDetector.Tap first = detector.add(new RageClickDetector.Tap(event.getEventTime(), timestampMs, event.getX() / density, event.getY() / density, viewName, touched == null ? "" : selectorOf(touched)));
+        if (first != null) {
+            recordRageClick(first, Math.round(decorView.getWidth() / density), Math.round(decorView.getHeight() / density));
         }
-        View decorView = window.getDecorView();
-        View touched = viewAt(decorView, event.getX(), event.getY());
-        if (touched != null && isIgnored(touched)) {
-            L.d("[ModuleClicks] onTap, a view that is left out was tapped fast");
-            return;
-        }
-        recordRageClick(first, touched, Math.round(decorView.getWidth() / density), Math.round(decorView.getHeight() / density));
     }
 
     /**
-     * Records a rage click with the time and place of its first tap, at most {@link #MAX_PER_VIEW} while the user stays on
-     * a view
+     * Records a rage click with the time, place and element of its first tap, at most {@link #MAX_PER_VIEW} while the user
+     * stays on a view
      *
      * @param first the first tap
-     * @param touched the tapped view, or null when it is not known
      * @param width the width of the window, in dp
      * @param height the height of the window, in dp
      */
-    private void recordRageClick(@NonNull RageClickDetector.Tap first, @Nullable View touched, int width, int height) {
+    private void recordRageClick(@NonNull RageClickDetector.Tap first, int width, int height) {
         if (!countedView.equals(first.viewName)) {
             countedView = first.viewName;
             countInView = 0;
@@ -180,30 +180,54 @@ class ModuleClicks extends ModuleBase {
         if (!first.viewName.isEmpty()) {
             segmentation.put("view", first.viewName);
         }
-        if (touched != null) {
-            segmentation.put("sel", selectorOf(clickableOf(touched)));
+        if (!first.element.isEmpty()) {
+            segmentation.put("sel", first.element);
         }
-        L.i("[ModuleClicks] recordRageClick, element:[" + segmentation.get("sel") + "]");
+        L.i("[ModuleClicks] recordRageClick, element:[" + first.element + "]");
         eventProvider.recordEventInternal(ModuleEvents.ACTION_EVENT_KEY, segmentation, 1, 0, 0, UtilsTime.Instant.get(first.timestampMs), null);
     }
 
-    /** The topmost view that is shown at a place in the window, or null when the view given is not there */
-    @Nullable private static View viewAt(@NonNull View view, float x, float y) {
+    /** The view a tap was meant for: the one that reacts to it, or the topmost one when none does. Null when none is there */
+    @Nullable private static View touchedAt(@NonNull View root, float x, float y) {
+        View reacting = viewAt(root, x, y, true);
+        return reacting == null ? viewAt(root, x, y, false) : reacting;
+    }
+
+    /**
+     * The topmost view that is shown at a place in the window
+     *
+     * @param view the view to look in
+     * @param x where across the window, in pixels
+     * @param y where down the window, in pixels
+     * @param mustReact true to pass over the views that do not react to a tap, as Android does: it hands a touch on to the
+     * views below them. A view with the {@link #IGNORE_TAG} counts as one that reacts
+     * @return the view, or null when there is none
+     */
+    @Nullable private static View viewAt(@NonNull View view, float x, float y, boolean mustReact) {
         int[] location = new int[2];
         view.getLocationInWindow(location);
         if (view.getVisibility() != View.VISIBLE || x < location[0] || y < location[1] || x >= location[0] + view.getWidth() || y >= location[1] + view.getHeight()) {
             return null;
         }
         if (view instanceof ViewGroup) {
-            ViewGroup group = (ViewGroup) view;
-            for (int i = group.getChildCount() - 1; i >= 0; i--) {
-                View found = viewAt(group.getChildAt(i), x, y);
+            for (View child : topmostFirst((ViewGroup) view)) {
+                View found = viewAt(child, x, y, mustReact);
                 if (found != null) {
                     return found;
                 }
             }
         }
-        return view;
+        return !mustReact || view.isClickable() || view.isLongClickable() || hasIgnoreTag(view) ? view : null;
+    }
+
+    /** The views in a group, those that are drawn over the others first */
+    @NonNull private static List<View> topmostFirst(@NonNull ViewGroup group) {
+        List<View> children = new ArrayList<>(group.getChildCount());
+        for (int i = group.getChildCount() - 1; i >= 0; i--) {
+            children.add(group.getChildAt(i));
+        }
+        Collections.sort(children, (one, other) -> Float.compare(other.getZ(), one.getZ()));
+        return children;
     }
 
     /** The view a view is in, or null for the topmost one */
@@ -215,22 +239,17 @@ class ModuleClicks extends ModuleBase {
     /** Whether a view or one it is in has the {@link #IGNORE_TAG} in its tag */
     private static boolean isIgnored(@NonNull View view) {
         for (View current = view; current != null; current = parentOf(current)) {
-            Object tag = current.getTag();
-            if (tag instanceof CharSequence && tag.toString().contains(IGNORE_TAG)) {
+            if (hasIgnoreTag(current)) {
                 return true;
             }
         }
         return false;
     }
 
-    /** The view a tap was meant for: the nearest one that reacts to a click, or the tapped view itself */
-    @NonNull private static View clickableOf(@NonNull View view) {
-        for (View current = view; current != null; current = parentOf(current)) {
-            if (current.isClickable()) {
-                return current;
-            }
-        }
-        return view;
+    /** Whether a view has the {@link #IGNORE_TAG} in its own tag */
+    private static boolean hasIgnoreTag(@NonNull View view) {
+        Object tag = view.getTag();
+        return tag instanceof CharSequence && tag.toString().contains(IGNORE_TAG);
     }
 
     /**

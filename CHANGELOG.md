@@ -2,8 +2,8 @@
 * Added a new configuration option `setConnectionFactory(ConnectionFactory)` that sends the SDK's server requests through connections the app creates, for example to pass them to another app on the device that holds the network access, as the new "ly.count.android:sdk-hub" library does.
   Such a connection can answer with the `X-Countly-Final-Refusal` header (`ConnectionFactory.FINAL_REFUSAL_HEADER`) to have the SDK drop a request that can never be accepted instead of retrying it. The SDK ignores this header on connections it opens itself.
 * Added a new configuration option `enableRageClickTracking()` that records a rage click when the user taps one spot of the screen 4 times within a second, a sign that nothing seemed to happen. It is off by default and needs the `clicks` consent.
-  Each is a `[CLY]_action` event with the current view, the place of the tap and the class and ID of the tapped view, never its text. At most 10 are recorded while the user stays on a view, and taps in dialogs are not followed.
-  Put `cly_frustration_ignore` in the tag of a view that is tapped fast on purpose, such as a quantity button, to leave it out.
+  Each is a `[CLY]_action` event with the current view, the place of the first tap and the class and ID of the view that reacts to it, never its text. At most 10 are recorded while the user stays on a view, and taps in dialogs are not followed.
+  Put `cly_frustration_ignore` in the tag of a view that is tapped fast on purpose, such as a quantity button, to leave it out. A Jetpack Compose screen is one view for the SDK, so there the tag leaves out the whole screen.
 
 * Mitigated an issue where full screen content and feedback widgets were shifted toward the display cutout, or pushed against it, on devices with a cutout on the left or top of the screen.
 * Mitigated an issue where requests recorded in temporary device ID mode were sent under a wrong device ID when the ID given later had characters such as "+", "&" or a space. The server then kept a separate user for them.

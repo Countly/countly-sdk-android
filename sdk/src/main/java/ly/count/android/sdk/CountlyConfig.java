@@ -1118,10 +1118,11 @@ public class CountlyConfig {
 
     /**
      * Enable recording rage clicks: 4 taps on one spot of the screen within a second, a sign that nothing seemed to happen.
-     * Each is recorded with the current view, the place of the tap and the class and ID of the tapped view, never its text,
-     * at most 10 times while the user stays on a view. Taps in dialogs are not followed.
+     * Each is recorded with the current view, the place of the first tap and the class and ID of the view that reacts to it,
+     * never its text, at most 10 times while the user stays on a view. Taps in dialogs are not followed.
      * To leave out a view that is tapped fast on purpose, such as a quantity button, and the views inside it,
-     * put "cly_frustration_ignore" in its tag.
+     * put "cly_frustration_ignore" in its tag. A Jetpack Compose screen is one view, so all of its elements have the same
+     * name, and the tag of its ComposeView leaves out the whole screen.
      * When consent is required, this needs the "clicks" consent.
      *
      * @return Returns the same config object for convenient linking
