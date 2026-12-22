@@ -15,11 +15,10 @@ import com.samsung.android.sdk.sinstallreferrer.api.ReferrerDetails;
  * install button, not on an ad, and there are no store-signed server times as Play has.
  */
 class SamsungInstallReferrerReader extends StoreInstallReferrerReader {
-    static final String CLIENT_CLASS = "com.samsung.android.sdk.sinstallreferrer.api.InstallReferrerClient";
     static final String GALAXY_STORE_PACKAGE = "com.sec.android.app.samsungapps";
 
-    @Override @NonNull String clientClass() {
-        return CLIENT_CLASS;
+    @Override @NonNull Class<?> clientClass() {
+        return Bridge.clientClass();
     }
 
     @Override boolean storePresent(@NonNull Context context) {
@@ -40,6 +39,13 @@ class SamsungInstallReferrerReader extends StoreInstallReferrerReader {
 
         Bridge(@NonNull Context context) {
             client = InstallReferrerClient.newBuilder(context.getApplicationContext()).build();
+        }
+
+        /**
+         * @return the library's client class, a LinkageError is thrown when the app does not include the library
+         */
+        static @NonNull Class<?> clientClass() {
+            return InstallReferrerClient.class;
         }
 
         @Override public void start(@NonNull final StoreListener listener) {

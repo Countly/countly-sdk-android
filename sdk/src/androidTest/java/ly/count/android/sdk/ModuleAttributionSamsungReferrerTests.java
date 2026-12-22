@@ -75,9 +75,9 @@ public class ModuleAttributionSamsungReferrerTests {
             this.client = client;
         }
 
-        @NonNull @Override String clientClass() {
+        @NonNull @Override Class<?> clientClass() {
             //a class that is always there: the "library" is present
-            return "java.lang.String";
+            return String.class;
         }
 
         @Override boolean storePresent(@NonNull Context context) {
@@ -195,7 +195,6 @@ public class ModuleAttributionSamsungReferrerTests {
     public void realReader_withoutLibrary() {
         SamsungInstallReferrerReader reader = new SamsungInstallReferrerReader();
         Assert.assertFalse(reader.isAvailable());
-        Assert.assertEquals("com.samsung.android.sdk.sinstallreferrer.api.InstallReferrerClient", reader.clientClass());
         boolean store = reader.storePresent(TestUtils.getContext());
         reader.read(TestUtils.getContext(), recorder());
         //without Galaxy Store: not supported; with it (a Samsung phone): the missing library classes are caught

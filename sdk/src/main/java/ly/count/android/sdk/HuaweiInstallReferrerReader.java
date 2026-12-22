@@ -16,13 +16,12 @@ import java.util.List;
  * milliseconds; they are passed on in seconds.
  */
 class HuaweiInstallReferrerReader extends StoreInstallReferrerReader {
-    static final String CLIENT_CLASS = "com.huawei.hms.ads.installreferrer.api.InstallReferrerClient";
     //the HMS Core service the library binds to; the SDK's manifest declares it in <queries>
     static final String HMS_PACKAGE = "com.huawei.hwid";
     static final String CHANNEL_SERVICE_ACTION = "com.huawei.android.hms.CHANNEL_SERVICE";
 
-    @Override @NonNull String clientClass() {
-        return CLIENT_CLASS;
+    @Override @NonNull Class<?> clientClass() {
+        return Bridge.clientClass();
     }
 
     @Override boolean storePresent(@NonNull Context context) {
@@ -51,6 +50,13 @@ class HuaweiInstallReferrerReader extends StoreInstallReferrerReader {
 
         Bridge(@NonNull Context context) {
             client = InstallReferrerClient.newBuilder(context.getApplicationContext()).build();
+        }
+
+        /**
+         * @return the library's client class, a LinkageError is thrown when the app does not include the library
+         */
+        static @NonNull Class<?> clientClass() {
+            return InstallReferrerClient.class;
         }
 
         @Override public void start(@NonNull final StoreListener listener) {

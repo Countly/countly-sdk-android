@@ -39,9 +39,11 @@ abstract class StoreInstallReferrerReader extends InstallReferrerReader {
     }
 
     /**
-     * @return the class of the store's client, to check that the app includes the library
+     * Names the library's client in code, not by reflection, so the check holds after R8 renamed the library
+     *
+     * @return the client's class, a LinkageError is thrown when the app does not include the library
      */
-    abstract @NonNull String clientClass();
+    abstract @NonNull Class<?> clientClass();
 
     /**
      * @return whether the store is on this device
@@ -56,9 +58,9 @@ abstract class StoreInstallReferrerReader extends InstallReferrerReader {
     @Override
     boolean isAvailable() {
         try {
-            Class.forName(clientClass());
+            clientClass();
             return true;
-        } catch (ClassNotFoundException | LinkageError ignored) {
+        } catch (LinkageError ignored) {
             return false;
         }
     }

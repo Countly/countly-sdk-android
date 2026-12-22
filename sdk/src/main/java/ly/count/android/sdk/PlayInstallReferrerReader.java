@@ -15,14 +15,12 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * {@link Bridge}, which is only loaded after the availability check passed.
  */
 class PlayInstallReferrerReader extends InstallReferrerReader {
-    static final String CLIENT_CLASS = "com.android.installreferrer.api.InstallReferrerClient";
-
     @Override
     boolean isAvailable() {
         try {
-            Class.forName(CLIENT_CLASS);
+            Bridge.clientClass();
             return true;
-        } catch (ClassNotFoundException | LinkageError ignored) {
+        } catch (LinkageError ignored) {
             return false;
         }
     }
@@ -44,6 +42,15 @@ class PlayInstallReferrerReader extends InstallReferrerReader {
     }
 
     private static final class Bridge {
+        /**
+         * Names the library's client in code, not by reflection, so the check holds after R8 renamed the library
+         *
+         * @return the client's class, a LinkageError is thrown when the app does not include the library
+         */
+        static @NonNull Class<?> clientClass() {
+            return InstallReferrerClient.class;
+        }
+
         /**
          * The referrer with Play's timestamps and install version. The timestamps of the server (a device clock
          * cannot change them) came in library 2.0; an app on an older library still sends the referrer.
