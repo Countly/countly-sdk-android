@@ -4,6 +4,8 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 
 public class ModuleDeviceId extends ModuleBase implements OpenUDIDProvider, DeviceIdProvider {
@@ -69,40 +71,27 @@ public class ModuleDeviceId extends ModuleBase implements OpenUDIDProvider, Devi
     }
 
     /**
-     * Gives the requests that were recorded in temporary ID mode the real device ID
+     * Gives the requests that were recorded in temporary ID mode the real device ID, as one step against the requests
+     * sent and recorded meanwhile.
      *
      * @param targetDeviceId the real device ID, not encoded. Stored requests hold it percent-encoded, like every other value
      */
-    void replaceTempIDWithRealIDinRQ(@NonNull String targetDeviceId) {
-        String[] storedRequests = storageProvider.getRequests();
-        String temporaryIdTag = "&device_id=" + ly.count.android.sdk.DeviceId.temporaryCountlyDeviceId;
-        String newIdTag = "&device_id=" + UtilsNetworking.urlEncodeString(targetDeviceId);
+    private void replaceTempIDWithRealIDinRQ(@NonNull String targetDeviceId) {
+        final String temporaryIdTag = "&device_id=" + ly.count.android.sdk.DeviceId.temporaryCountlyDeviceId;
+        final String newIdTag = "&device_id=" + UtilsNetworking.urlEncodeString(targetDeviceId);
 
-        boolean foundOne = false;
-        for (int a = 0; a < storedRequests.length; a++) {
-            if (storedRequests[a].contains(temporaryIdTag)) {
-                L.d("[ModuleDeviceId] [exitTemporaryIdMode] Found a tag to replace in: [" + storedRequests[a] + "]");
-                storedRequests[a] = storedRequests[a].replace(temporaryIdTag, newIdTag);
-                foundOne = true;
+        requestQueueProvider.rewriteStoredRequests(storedRequests -> {
+            boolean foundOne = false;
+            List<String> rewritten = new ArrayList<>(storedRequests.length);
+            for (String storedRequest : storedRequests) {
+                if (storedRequest.contains(temporaryIdTag)) {
+                    L.d("[ModuleDeviceId] [exitTemporaryIdMode] Found a tag to replace in: [" + storedRequest + "]");
+                    foundOne = true;
+                }
+                rewritten.add(storedRequest.replace(temporaryIdTag, newIdTag));
             }
-        }
-
-        if (foundOne) {
-            storageProvider.replaceRequests(storedRequests);
-        }
-    }
-
-    /**
-     * Puts the device ID in place of the temporary one in the stored requests, as one step against the requests sent
-     * and recorded meanwhile: the store's methods lock on the store, so holding it keeps the read and the write together.
-     *
-     * @param targetDeviceId the device ID to put in
-     */
-    private void replaceTempIDWithRealIDinQueue(@NonNull String targetDeviceId) {
-        final StorageProvider store = storageProvider;
-        synchronized (store) {
-            replaceTempIDWithRealIDinRQ(targetDeviceId);
-        }
+            return foundOne ? rewritten : null;
+        });
     }
 
     void exitTemporaryIdMode(@NonNull String deviceId) {
@@ -140,7 +129,7 @@ public class ModuleDeviceId extends ModuleBase implements OpenUDIDProvider, Devi
         }
 
         //update stored request for ID change to use this new ID
-        replaceTempIDWithRealIDinQueue(deviceId);
+        replaceTempIDWithRealIDinRQ(deviceId);
 
         //update remote config_ values if automatic update is enabled
         if (remoteConfigModule != null) {
@@ -346,7 +335,7 @@ public class ModuleDeviceId extends ModuleBase implements OpenUDIDProvider, Devi
             String storedDevId = getDeviceId();
 
             if (storedDevId != null && !storedDevId.isEmpty()) {
-                replaceTempIDWithRealIDinQueue(storedDevId);
+                replaceTempIDWithRealIDinRQ(storedDevId);
             } else {
                 L.w("[ModuleDeviceId, initFinished] Can't cleanup RQ, device ID is either null or empty [" + storedDevId + "]");
             }
