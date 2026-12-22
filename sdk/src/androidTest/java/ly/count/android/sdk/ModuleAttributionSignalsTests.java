@@ -1060,6 +1060,24 @@ public class ModuleAttributionSignalsTests {
     }
 
     /**
+     * In explicit storage mode every process ends before the app writes. The first one has no consent, so the first launch is
+     * still open for the second one. The third one finds it answered, although it reads the referrer again.
+     */
+    @Test
+    public void explicitStorage_firstLaunchIsAnsweredOnce() {
+        RequestQueueProvider rqp = acceptingQueue();
+        FakeReader reader = new FakeReader();
+        launch(new Countly().init(consentConfig(rqp, reader, new String[] { Countly.CountlyFeatureNames.sessions }).enableExplicitStorageMode()));
+        Assert.assertEquals(0, callbacks().size());
+
+        for (int reads = 1; reads <= 2; reads++) {
+            launch(new Countly().init(consentConfig(rqp, reader, new String[] { Countly.CountlyFeatureNames.attribution }).enableExplicitStorageMode()));
+            Assert.assertEquals(reads, reader.reads);
+            Assert.assertEquals(Collections.singletonList("DEFERRED|/product/42|" + RAW_REFERRER), callbacks());
+        }
+    }
+
+    /**
      * Without the attribution consent nothing is read or sent (deep links still reach the callback); giving
      * the consent later sends the referrer and the channel.
      */

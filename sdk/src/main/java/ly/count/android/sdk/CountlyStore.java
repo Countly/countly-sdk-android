@@ -69,6 +69,7 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
 
     private static final String PREFERENCE_HEALTH_CHECK_STATE = "HEALTH_CHECK";
     private static final String PREFERENCE_ATTRIBUTION_STATE = "ATTRIBUTION_STATE";
+    private static final String PREFERENCE_FIRST_LAUNCH_ANSWERED = "FIRST_LAUNCH_ANSWERED";
     private static final String PREFERENCE_HEALTH_CHECK_AUTOMATIC_CRASHES = "HEALTH_CHECK_AUTOMATIC_CRASHES";
 
     private static final String CACHED_PUSH_ACTION_ID = "PUSH_ACTION_ID";
@@ -1173,6 +1174,26 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
      */
     boolean anythingSetByInstance() {
         return !preferences_.getAll().isEmpty();
+    }
+
+    /**
+     * Tells whether the first launch was answered. It is stored at once, also in explicit storage mode: it stands for no
+     * request, so it does not wait for the write of the request queue as {@link #getAttributionState()} does.
+     *
+     * @param notStored the answer while nothing is stored
+     * @return true when the first launch was answered
+     */
+    boolean isFirstLaunchAnswered(boolean notStored) {
+        return preferences_.getBoolean(PREFERENCE_FIRST_LAUNCH_ANSWERED, notStored);
+    }
+
+    /**
+     * Stores whether the first launch was answered, see {@link #isFirstLaunchAnswered(boolean)}
+     *
+     * @param answered false while the answer is still open
+     */
+    void setFirstLaunchAnswered(boolean answered) {
+        preferences_.edit().putBoolean(PREFERENCE_FIRST_LAUNCH_ANSWERED, answered).apply();
     }
 
     public @NonNull String getHealthCheckCounterState() {

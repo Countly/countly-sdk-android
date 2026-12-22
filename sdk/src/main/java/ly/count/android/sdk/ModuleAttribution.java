@@ -34,8 +34,6 @@ public class ModuleAttribution extends ModuleBase {
     //keys of the persisted attribution state, the other stores add <store>_referrer_done and <store>_referrer_attempts
     static final String STATE_REFERRER_DONE = "referrer_done";
     static final String STATE_REFERRER_ATTEMPTS = "referrer_attempts";
-    //true once the first launch was answered, with a deep link callback it is false from the first run on
-    static final String STATE_FIRST_LAUNCH_RESOLVED = "first_launch_resolved";
     //the first launch result, kept until the launch activity was looked at
     static final String STATE_FIRST_LAUNCH_PENDING = "first_launch_pending";
     static final String STATE_DEFERRED_PATH = "deferred_path";
@@ -51,6 +49,7 @@ public class ModuleAttribution extends ModuleBase {
     static final int MAX_REFERRER_ATTEMPTS = 3;
 
     final Context context;
+    final CountlyStore countlyStore;
     final InstallReferrerReader installReferrerReader;
     final String attributionChannel;
     final DeepLinkCallback deepLinkCallback;
@@ -90,6 +89,7 @@ public class ModuleAttribution extends ModuleBase {
         L.v("[ModuleAttribution] Initialising");
 
         context = config.context;
+        countlyStore = config.countlyStore;
         installReferrerReader = config.installReferrerReader != null ? config.installReferrerReader : new PlayInstallReferrerReader();
         attributionChannel = config.attributionChannel;
         deepLinkCallback = config.deepLinkCallback;
@@ -107,11 +107,10 @@ public class ModuleAttribution extends ModuleBase {
      * Tells whether the first launch was answered. An app update that brings this version finds an install that ran the SDK
      * before, whose first launch is long over, so it counts as answered.
      *
-     * @param state the stored state
      * @return true when there is nothing left to answer
      */
-    boolean firstLaunchAnswered(@NonNull JSONObject state) {
-        return state.optBoolean(STATE_FIRST_LAUNCH_RESOLVED, !_cly.newInstall);
+    boolean firstLaunchAnswered() {
+        return countlyStore.isFirstLaunchAnswered(!_cly.newInstall);
     }
 
     /**
@@ -120,8 +119,8 @@ public class ModuleAttribution extends ModuleBase {
      * stores nothing.
      */
     void keepFirstLaunchOpen() {
-        if (deepLinkCallback != null && _cly.newInstall && !readState().has(STATE_FIRST_LAUNCH_RESOLVED)) {
-            putState(STATE_FIRST_LAUNCH_RESOLVED, false);
+        if (deepLinkCallback != null && !firstLaunchAnswered()) {
+            countlyStore.setFirstLaunchAnswered(false);
         }
     }
 
@@ -577,7 +576,7 @@ public class ModuleAttribution extends ModuleBase {
         if (!installReferrerReader.isAvailable()) {
             //nothing is stored, so an app update that adds the library still reads it once and no init writes for it
             L.i("[ModuleAttribution] readInstallReferrerIfNeeded, the install referrer library ('com.android.installreferrer:installreferrer') is not in the app, the install referrer is not read");
-            if (!firstLaunchAnswered(state)) {
+            if (!firstLaunchAnswered()) {
                 firstLaunchPendingInMemory = true;
                 deliverFirstLaunchIfReady();
             }
@@ -676,7 +675,7 @@ public class ModuleAttribution extends ModuleBase {
      */
     void resolveFirstLaunch(@Nullable String deferredPath, @Nullable String referrer) {
         JSONObject state = readState();
-        if (firstLaunchAnswered(state) || state.optBoolean(STATE_FIRST_LAUNCH_PENDING, false)) {
+        if (firstLaunchAnswered() || state.optBoolean(STATE_FIRST_LAUNCH_PENDING, false)) {
             return;
         }
         try {
@@ -705,24 +704,18 @@ public class ModuleAttribution extends ModuleBase {
         }
         JSONObject state = readState();
         boolean pending = firstLaunchPendingInMemory || state.optBoolean(STATE_FIRST_LAUNCH_PENDING, false);
-        if (!pending || firstLaunchAnswered(state)) {
+        if (!pending || firstLaunchAnswered()) {
             return;
         }
-        firstLaunchPendingInMemory = false;
-        state.remove(STATE_FIRST_LAUNCH_PENDING);
-        String deferredPath = (String) state.remove(STATE_DEFERRED_PATH);
-        String referrer = (String) state.remove(STATE_DEFERRED_URL);
-        try {
-            state.put(STATE_FIRST_LAUNCH_RESOLVED, true);
-        } catch (JSONException ignored) {
-        }
-        writeState(state);
+        String deferredPath = state.optString(STATE_DEFERRED_PATH);
+        String referrer = state.optString(STATE_DEFERRED_URL);
+        markFirstLaunchAnswered();
 
         if (!linkOpenedThisProcess) {
-            if (deferredPath != null && !deferredPath.isEmpty()) {
-                notifyDeepLink(DeepLinkCallback.Type.DEFERRED, deferredPath, referrer);
-            } else {
+            if (deferredPath.isEmpty()) {
                 notifyDeepLink(DeepLinkCallback.Type.NONE, null, null);
+            } else {
+                notifyDeepLink(DeepLinkCallback.Type.DEFERRED, deferredPath, referrer);
             }
         }
     }
@@ -806,23 +799,21 @@ public class ModuleAttribution extends ModuleBase {
     }
 
     /**
-     * A link opened the app: that answers the first launch, so a referrer read in a later process reports no
-     * DEFERRED or NONE. Stored, unlike linkOpenedThisProcess.
+     * Stores that the first launch was answered, by a link that opened the app or by the referrer, so a referrer read in a
+     * later process reports no DEFERRED or NONE. A result that waited is dropped.
      */
     void markFirstLaunchAnswered() {
         firstLaunchPendingInMemory = false;
-        JSONObject state = readState();
-        if (firstLaunchAnswered(state)) {
+        if (firstLaunchAnswered()) {
             return;
         }
-        state.remove(STATE_FIRST_LAUNCH_PENDING);
-        state.remove(STATE_DEFERRED_PATH);
-        state.remove(STATE_DEFERRED_URL);
-        try {
-            state.put(STATE_FIRST_LAUNCH_RESOLVED, true);
-        } catch (JSONException ignored) {
+        countlyStore.setFirstLaunchAnswered(true);
+        JSONObject state = readState();
+        if (state.remove(STATE_FIRST_LAUNCH_PENDING) != null) {
+            state.remove(STATE_DEFERRED_PATH);
+            state.remove(STATE_DEFERRED_URL);
+            writeState(state);
         }
-        writeState(state);
     }
 
     /**
