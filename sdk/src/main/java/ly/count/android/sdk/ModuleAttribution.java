@@ -131,20 +131,24 @@ public class ModuleAttribution extends ModuleBase {
     }
 
     /**
-     * Reads the persisted attribution state
+     * Reads the persisted attribution state. One that can not be read is replaced by an empty one, so it is reported once.
      *
      * @return the stored state, empty when nothing valid is stored
      */
     @NonNull JSONObject readState() {
         String raw = storageProvider.getAttributionState();
-        if (raw != null && !raw.isEmpty()) {
-            try {
-                return new JSONObject(raw);
-            } catch (JSONException e) {
-                L.w("[ModuleAttribution] readState, stored state is not valid, starting over");
-            }
+        JSONObject empty = new JSONObject();
+        if (raw == null || raw.isEmpty()) {
+            return empty;
         }
-        return new JSONObject();
+        try {
+            return new JSONObject(raw);
+        } catch (JSONException e) {
+            L.e("[ModuleAttribution] readState, the stored state can not be read and is reset, " + e);
+            healthTracker.recordLogCode("e503");
+            writeState(empty);
+            return empty;
+        }
     }
 
     /**
@@ -781,11 +785,7 @@ public class ModuleAttribution extends ModuleBase {
         boolean repeated = url.equals(lastLink) && automatic != lastLinkAutomatic && !lastLinkCanComeAgain;
         boolean sent = repeated && lastLinkSent;
         if (!sent && (!automatic || isAttributionLink(uri))) {
-            if (consentProvider.getConsent(Countly.CountlyFeatureNames.attribution)) {
-                sent = requestQueueProvider.sendAttributionSignal(TYPE_DEEPLINK, automatic ? campaignPart : url);
-            } else {
-                L.d("[ModuleAttribution] recordDeepLinkInternal, no 'attribution' consent, the link is not sent");
-            }
+            sent = sendDeepLink(automatic ? campaignPart : url, automatic);
         }
         lastLink = repeated ? null : url;
         lastLinkAutomatic = automatic;
@@ -801,6 +801,26 @@ public class ModuleAttribution extends ModuleBase {
         linkOpenedThisProcess = true;
         markFirstLaunchAnswered();
         notifyDeepLink(DeepLinkCallback.Type.OPENED, deepLinkPath(uri), url);
+    }
+
+    /**
+     * Sends a link when the consent is given and tracking is on
+     *
+     * @param link what is sent of the link
+     * @param automatic false for a link the app reported with a call, which the health check counts when tracking is turned off
+     * @return true when the request was queued
+     */
+    boolean sendDeepLink(@NonNull String link, boolean automatic) {
+        if (!consentProvider.getConsent(Countly.CountlyFeatureNames.attribution)) {
+            L.d("[ModuleAttribution] sendDeepLink, no 'attribution' consent, the link is not sent");
+            return false;
+        }
+        if (!automatic && !configProvider.getTrackingEnabled()) {
+            L.w("[ModuleAttribution] sendDeepLink, tracking is turned off, the link is not sent");
+            healthTracker.recordLogCode("w505");
+            return false;
+        }
+        return requestQueueProvider.sendAttributionSignal(TYPE_DEEPLINK, link);
     }
 
     /**

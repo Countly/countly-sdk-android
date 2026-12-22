@@ -1372,6 +1372,41 @@ public class ModuleAttributionSignalsTests {
     }
 
     /**
+     * A link that the app reports while tracking is turned off is not sent, and the health check counts that call. A link that
+     * the SDK finds itself is no call. The callback is called either way.
+     */
+    @Test
+    public void trackingDisabled_reportedLinkIsCounted() throws Exception {
+        String trackingOff = new ServerConfigBuilder().tracking(false).build();
+        Countly countly = start(config(null, new FakeReader()).setSDKBehaviorSettings(trackingOff));
+        HealthCheckCounter counter = countly.moduleHealthCheck.hCounter;
+        counter.clearAndSave();
+
+        show(view(SMART_LINK + "/found"));
+        Assert.assertNull(counter.logCodes.get("w505"));
+
+        countly.attribution().recordDeepLink(Uri.parse(SMART_LINK + "/reported"));
+        Assert.assertEquals(Integer.valueOf(1), counter.logCodes.get("w505"));
+        Assert.assertEquals(0, queuedSignals().size());
+        Assert.assertEquals(Arrays.asList("OPENED|/found|" + SMART_LINK + "/found", "OPENED|/reported|" + SMART_LINK + "/reported"), callbacks());
+    }
+
+    /**
+     * A stored state that can not be read is reset: the referrer is read again, and the health check counts the reset once.
+     */
+    @Test
+    public void state_notReadable_isReset() throws Exception {
+        countlyStore.setAttributionState("{not json");
+        FakeReader reader = new FakeReader();
+        Countly countly = start(config(null, reader));
+
+        Assert.assertEquals(Integer.valueOf(1), countly.moduleHealthCheck.hCounter.logCodes.get("e503"));
+        Assert.assertEquals(1, reader.reads);
+        Assert.assertEquals(1, queuedSignals().size());
+        Assert.assertTrue(new JSONObject(countlyStore.getAttributionState()).getBoolean(ModuleAttribution.STATE_REFERRER_DONE));
+    }
+
+    /**
      * In explicit storage mode the send-once markers are stored together with the queued signals: before the
      * write both are only in memory, so a process death loses both and the next launch sends them again;
      * after the write both are stored.
