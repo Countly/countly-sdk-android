@@ -19,6 +19,7 @@
 * Mitigated an issue where half of an emoji in a text, for example after the app or the value size limit cut it, kept the SDK from saving its data on older Android versions, so queued events and a changed device ID were lost when the app stopped.
 * Mitigated an issue where "NaN" or infinity inside a nested value, such as a map in a list, crashed the app when it was in a user property or in the segmentation of a crash.
 * Mitigated an issue where an event with ":::" in one of its texts was lost.
+* Mitigated an issue where queued events that were more than 24 days apart could be sent in the wrong order.
 * Mitigated an issue where presenting a feedback widget could crash the app when its preflight request could not be prepared.
 
 ## 26.8.1

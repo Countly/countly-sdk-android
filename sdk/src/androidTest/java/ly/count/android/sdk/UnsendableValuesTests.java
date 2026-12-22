@@ -123,6 +123,24 @@ public class UnsendableValuesTests {
     }
 
     /**
+     * Stored events are ordered by their time, also when they are weeks apart, as events recorded offline or with a time of the
+     * app can be.
+     */
+    @Test
+    public void eventsThatAreWeeksApart_areInTheOrderOfTheirTime() {
+        long day = 86_400_000L;
+        for (int i = 0; i < 90; i++) {
+            store.recordEventToEventQueue("event", null, 1, 0, 0, 1_700_000_000_000L + (i * 37L % 90) * day, 0, 0, "id" + i, null, null, null);
+        }
+
+        List<Event> events = store.getEventList();
+        Assert.assertEquals(90, events.size());
+        for (int i = 0; i < 90; i++) {
+            Assert.assertEquals(1_700_000_000_000L + i * day, events.get(i).timestamp);
+        }
+    }
+
+    /**
      * The config of every test. No consent is needed and nothing is sent, because the server does not exist.
      */
     private static CountlyConfig config() {

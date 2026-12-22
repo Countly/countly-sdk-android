@@ -500,7 +500,7 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
         Collections.sort(events, new Comparator<Event>() {
             @Override
             public int compare(final Event e1, final Event e2) {
-                return (int) (e1.timestamp - e2.timestamp);
+                return Long.compare(e1.timestamp, e2.timestamp);
             }
         });
 
