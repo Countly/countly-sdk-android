@@ -34,9 +34,9 @@ android {
     // declare. CountlyWebViewClient overrides shouldOverrideUrlLoading(WebView, WebResourceRequest)
     // (API 24) and onReceivedError/onReceivedHttpError (API 23), so below 24 a minified app loses the
     // SDK's link routing and scheme blocking on API 24+ devices while its build stays green (measured
-    // on AGP 7.4.2 and 9.3.2). Raise this whenever an override of a newer platform callback is added.
-    // consumer-rules.pro covers the platform classes referenced above 24; verifyConsumerContract
-    // checks that the declaration is present.
+    // on AGP 7.4.2 and 9.3.2). Raise this whenever an override of a newer platform callback is added, or
+    // keep the override in consumer-rules.pro. That file also covers the platform classes referenced
+    // above 24; verifyConsumerContract checks that the declaration is present.
     aarMetadata {
       minCompileSdk 24
     }

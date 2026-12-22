@@ -11,6 +11,13 @@
 -dontwarn android.view.WindowInsetsController
 -dontwarn android.view.WindowMetrics
 
+# An override of a callback that came with API 29. An app compiling against an older SDK does not have it in its
+# android.jar, and R8 would remove the override without a word: the link of an activity that Android restored would
+# then be recorded again in apps that pass no saved state to super.onCreate.
+-keepclassmembers class ly.count.android.sdk.CountlyLifecycleDispatcher {
+    public void onActivityPreCreated(android.app.Activity, android.os.Bundle);
+}
+
 # Not one of ours: at compileSdk 25 or lower, AGP's core-lambda-stubs.jar declares this class but omits
 # it, and R8 reports the dangling reference whenever any lambda (the SDK has some) is in the build. Lambdas
 # are rewritten to plain classes, so nothing touches it at runtime; this only silences the bogus report.
