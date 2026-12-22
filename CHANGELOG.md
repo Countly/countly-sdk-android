@@ -1,10 +1,12 @@
 ## XX.XX.XX
 * Added a new configuration option `setConnectionFactory(ConnectionFactory)` that sends the SDK's server requests through connections the app creates, for example to pass them to another app on the device that holds the network access, as the new "ly.count.android:sdk-hub" library does.
   Such a connection can answer with the `X-Countly-Final-Refusal` header (`ConnectionFactory.FINAL_REFUSAL_HEADER`) to have the SDK drop a request that can never be accepted instead of retrying it. The SDK ignores this header on connections it opens itself.
-* Added new attribution signals, sent once each as a raw value the server parses (Countly server with the redesigned attribution). All need the `attribution` consent:
+* Added new attribution signals. All need the `attribution` consent:
   * The Google Play Install Referrer is read on first launch and sent as is. This needs the optional `com.android.installreferrer:installreferrer` dependency in the app; without it nothing is read. Plain UTM referrers (Google Ads, partners) and Countly link click IDs are both attributed.
-  * Links that open the app are captured from the launch intent of the activity and sent when they are Countly smart links (`/at/<app id>/<code>`) or carry `utm_*`, `cly_clk`, `countly_cid` or `countly_cuid`.
-    * Use "attribution().recordDeepLink(Uri)" for other links and for links delivered to `onNewIntent`.
+  * Links that open the app are captured from the launch intent of the activity, also when the SDK starts after that activity.
+    * They are sent when they are Countly smart links (`/at/<app id>/<code>`) or carry `utm_*`, `cly_clk`, `cly_id`, `cly_uid`, `countly_cid`, `countly_cuid` or an ad click ID (`gclid`, `fbclid`, `msclkid`, `ttclid`, `twclid`, `li_fat_id`).
+    * Smart links are sent whole. Of other links only the host and these parameters are sent, because the rest can hold a one time token.
+    * Use "attribution().recordDeepLink(Uri)" for other links and for links delivered to `onNewIntent`. It sends the whole link.
     * Links the app starts itself while it is open are not captured.
   * "setAttributionChannel(String)" in "CountlyConfig" sends the channel a build is distributed through, again only when it changes.
   * The Play Install Referrer goes with Play's click and install-begin timestamps (the store's and the device's), which the server uses to flag click injection and click flooding, and with the install version.
@@ -17,17 +19,17 @@
     * This needs the optional `store.galaxy.samsung.installreferrer:samsung_galaxystore_install_referrer` dependency in the app; without it nothing is read.
     * A store link carries the referrer in its `referrer` parameter, URL-encoded, for example `https://apps.samsung.com/appquery/appDetail.as?appId=com.example.app&referrer=utm_source%3Dpartner%26utm_medium%3Dcpi%26utm_campaign%3Dspring`.
     * Its click time is when the install button on the store page was tapped, not the ad click. Samsung has no store-signed times as Play has, so both times are sent as Samsung gives them.
-    * The Meta, HUAWEI, Samsung and Play referrers of a first launch go in one request.
+  * The Meta, HUAWEI, Samsung and Play referrers of a first launch go in one request. A store that does not answer within 5 seconds is left out and asked again on the next launch, on 3 launches at most.
   * When the app requires consent, each signal request also carries the `attribution` consent, so a server that stores campaign data only with that consent has it in the same request.
 * Added "setDeepLinkCallback(DeepLinkCallback)" to "CountlyConfig". It tells the app where to route, on the main thread:
   * `OPENED`: a link opened the app. It is called also without the `attribution` consent.
-  * `DEFERRED`: first launch, the app was installed from a link with a deep link.
+  * `DEFERRED`: first launch, the app was installed from a link with a deep link, the `dl` value of the Play, HUAWEI or Samsung referrer.
   * `NONE`: first launch, no link.
   * The first launch is answered once, when the launch activity resumes and the `attribution` consent is given. The first launch after an update of an app that already used the SDK is none.
+  * The path always starts with one `/`, and of a deep link that is a whole address only the part after the host is given. Anyone can write a link that opens the app, so check the given URL before opening it.
 * Added "attribution().recordAdRevenue(amount, AdRevenueDetails)" to record the revenue of one paid ad impression from the ad mediation SDK's impression callback.
   * It records the `[CLY]_ad_revenue` event with the amount as its sum. The network, placement, format, currency and precision set on "AdRevenueDetails" are its segments, each optional. It needs the `events` consent.
   * Send the amount in the currency the app records purchases in, the SDK converts nothing. For AdMob, divide the micros by 1,000,000.
-* For RevenueCat subscription revenue in Attribution, set the RevenueCat app user id to the Countly device id, "Countly.sharedInstance().deviceId().getID()". After a device ID change, log in to RevenueCat with the new one.
 
 * Mitigated an issue where full screen content and feedback widgets were shifted toward the display cutout, or pushed against it, on devices with a cutout on the left or top of the screen.
 * Mitigated an issue where requests recorded in temporary device ID mode were sent under a wrong device ID when the ID given later had characters such as "+", "&" or a space. The server then kept a separate user for them.
