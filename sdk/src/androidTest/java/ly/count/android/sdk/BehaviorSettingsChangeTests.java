@@ -6,6 +6,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.json.JSONException;
 import org.junit.After;
@@ -140,6 +141,21 @@ public class BehaviorSettingsChangeTests {
     }
 
     /**
+     * While view tracking is off no automatic view is open that going to the background could stop. The app did nothing
+     * wrong, so the health check reports no misuse of the view calls.
+     */
+    @Test
+    public void viewTrackingOff_goingToTheBackgroundReportsNoMisuse() throws JSONException {
+        CountlyConfig config = TestUtils.createBaseConfig(TestUtils.getContext()).enableManualSessionControl().enableAutomaticViewTracking();
+        countly = initWithResponse(config, new ServerConfigBuilder().defaults().automaticViewTracking(true).viewTracking(false));
+
+        countly.onStart(mock(Activity.class));
+        countly.onStop();
+
+        assertNoViewMisuseReported();
+    }
+
+    /**
      * A listing filter the server changes is replaced whole: a thread that read the filter before the change keeps a
      * list and a type that belong together, and never the new list with the old type.
      */
@@ -228,6 +244,12 @@ public class BehaviorSettingsChangeTests {
         Event end = startAndEnd.get(1);
         Assert.assertFalse(end.segmentation.containsKey("visit"));
         Assert.assertEquals(seconds, end.dur, 2);
+    }
+
+    /** Checks that the health check counted neither a missing view ID nor a view that does not exist. */
+    private void assertNoViewMisuseReported() {
+        Map<String, Integer> codes = ((HealthCheckCounter) countly.config_.healthTracker).logCodes;
+        Assert.assertFalse("codes: " + codes, codes.containsKey("w700") || codes.containsKey("w730"));
     }
 
     /** The events of the view with the given name that the event queue holds, in the order recorded. */
