@@ -224,6 +224,50 @@ public class ModuleAttributionSignalsTests {
     }
 
     /**
+     * The dl of a HUAWEI or a Samsung referrer is a deferred deep link too, whatever Play says: without its library, on a
+     * device without the Play Store, and with an organic referrer.
+     */
+    @Test
+    public void referrer_otherStores_deferredDeepLinkCallback() {
+        FakeReader missing = new FakeReader();
+        missing.available = false;
+        FakeReader notSupported = new FakeReader();
+        notSupported.status = InstallReferrerReader.STATUS_NOT_SUPPORTED;
+        FakeReader organic = new FakeReader();
+        organic.referrer = "utm_source=google-play&utm_medium=organic";
+
+        for (String store : new String[] { ModuleAttribution.STORE_HUAWEI, ModuleAttribution.STORE_SAMSUNG }) {
+            for (FakeReader play : new FakeReader[] { missing, notSupported, organic }) {
+                setUp();
+                CountlyConfig cc = config(acceptingQueue(), play);
+                if (store.equals(ModuleAttribution.STORE_HUAWEI)) {
+                    cc.huaweiReferrerReader = new FakeReader();
+                } else {
+                    cc.samsungReferrerReader = new FakeReader();
+                }
+                launch(start(cc));
+                Assert.assertEquals(store, Collections.singletonList("DEFERRED|/product/42|" + RAW_REFERRER), callbacks());
+
+                launch(start(config(acceptingQueue(), play)));
+                Assert.assertEquals(store, 1, callbacks().size());
+            }
+        }
+    }
+
+    /**
+     * A HUAWEI referrer without a dl leaves the first launch to the Play referrer.
+     */
+    @Test
+    public void referrer_otherStoreWithoutDeepLink_playAnswers() {
+        FakeReader huawei = new FakeReader();
+        huawei.referrer = "utm_source=huawei";
+        CountlyConfig cc = config(acceptingQueue(), new FakeReader());
+        cc.huaweiReferrerReader = huawei;
+        launch(start(cc));
+        Assert.assertEquals(Collections.singletonList("DEFERRED|/product/42|" + RAW_REFERRER), callbacks());
+    }
+
+    /**
      * A plain UTM referrer (Google Ads, partners) is sent; with no dl, the first launch reports NONE.
      */
     @Test

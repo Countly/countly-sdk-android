@@ -461,7 +461,7 @@ public class ModuleAttribution extends ModuleBase {
                 if (status == InstallReferrerReader.STATUS_RETRY) {
                     countFailedRead(doneKey, attemptsKey);
                 } else if (status == InstallReferrerReader.STATUS_OK && referrer != null && !referrer.isEmpty()) {
-                    holdStoreSignal(referrer, details);
+                    useReferrer(referrer, details);
                 } else {
                     //no referrer, or a device without the store or with one too old: never asked again
                     putState(doneKey, true);
@@ -471,12 +471,13 @@ public class ModuleAttribution extends ModuleBase {
         }
 
         /**
-         * Builds the store's signal and holds it for the request of this first launch
+         * Holds the store's signal for the request of this first launch, and answers the first launch when the referrer has a
+         * deep link. Without one the Play referrer, which is read last, answers it.
          *
          * @param referrer the raw referrer, not empty
          * @param details the times that came with it
          */
-        void holdStoreSignal(@NonNull String referrer, @NonNull InstallReferrerReader.Details details) {
+        void useReferrer(@NonNull String referrer, @NonNull InstallReferrerReader.Details details) {
             JSONObject signal = new JSONObject();
             try {
                 signal.put("type", TYPE_REFERRER);
@@ -487,6 +488,10 @@ public class ModuleAttribution extends ModuleBase {
                 holdSignal(signal, doneKey);
             } catch (JSONException e) {
                 putState(doneKey, true);
+            }
+            String deepLink = deepLinkFromReferrer(referrer);
+            if (deepLink != null) {
+                resolveFirstLaunch(deepLink, referrer);
             }
         }
     }
@@ -661,7 +666,7 @@ public class ModuleAttribution extends ModuleBase {
      * Records the first launch result, DEFERRED or NONE. It is reported once the launch activity was looked at
      * (deliverFirstLaunchIfReady): init usually runs in Application.onCreate, before that activity exists, and a
      * link that opened the app replaces it. Kept in storage, so a process without any activity (a push, a
-     * service) leaves it for the next one.
+     * service) leaves it for the next one. The first result counts, a store that answers after it changes nothing.
      *
      * @param deferredPath the deep link of the referrer, null for none
      * @param referrer the raw referrer the deep link came from
