@@ -722,13 +722,9 @@ public class ModuleViews extends ModuleBase implements ViewIdProvider {
 
     @Override
     void onActivityStopped(int updatedActivityCount) {
-        if (configProvider.getAutomaticViewTrackingEnabled()) {
-            //main purpose of this is handling transitions when the app is getting closed/minimised
-            //for cases when going from one view to another we would report the duration there
-            if (updatedActivityCount <= 0 && currentViewID != null && viewDataMap.containsKey(currentViewID)) {
-                //close the last open view with the current view ID
-                stopViewWithIDInternal(currentViewID, null);
-            }
+        //only for an app that is closed or minimised: from one activity to the next, the start of the next one ends the view
+        if (configProvider.getAutomaticViewTrackingEnabled() && updatedActivityCount <= 0 && currentViewID != null && viewDataMap.containsKey(currentViewID)) {
+            stopViewWithIDInternal(currentViewID, null);
         }
 
         if (updatedActivityCount <= 0 && (configProvider.getAutomaticViewTrackingEnabled() || restartManualViews)) {
