@@ -236,6 +236,9 @@ public class DeviceInfoTests {
         if (!"".equals(regularDeviceInfo.mp.getCarrier(TestUtils.getContext()))) { // ensure tests pass on non-cellular devices
             json.put("_carrier", regularDeviceInfo.mp.getCarrier(TestUtils.getContext()));
         }
+        if (!"".equals(regularDeviceInfo.mp.getStore(TestUtils.getContext()))) { // ensure tests pass whether or not the device reports an installer
+            json.put("_store", regularDeviceInfo.mp.getStore(TestUtils.getContext()));
+        }
         json.put("_resolution", regularDeviceInfo.mp.getResolution(TestUtils.getContext()));
         json.put("_density", regularDeviceInfo.mp.getDensity(TestUtils.getContext()));
         json.put("_locale", regularDeviceInfo.mp.getLocale());
@@ -262,6 +265,9 @@ public class DeviceInfoTests {
         json.put("_os_version", regularDeviceInfo.mp.getOSVersion());
         if (!"".equals(regularDeviceInfo.mp.getCarrier(TestUtils.getContext()))) { // ensure tests pass on non-cellular devices
             json.put("_carrier", regularDeviceInfo.mp.getCarrier(TestUtils.getContext()));
+        }
+        if (!"".equals(regularDeviceInfo.mp.getStore(TestUtils.getContext()))) { // ensure tests pass whether or not the device reports an installer
+            json.put("_store", regularDeviceInfo.mp.getStore(TestUtils.getContext()));
         }
         json.put("_resolution", regularDeviceInfo.mp.getResolution(TestUtils.getContext()));
         json.put("_density", regularDeviceInfo.mp.getDensity(TestUtils.getContext()));
@@ -304,6 +310,9 @@ public class DeviceInfoTests {
         json.put("_manufacturer", regularDeviceInfo.mp.getManufacturer());
         json.put("_has_hinge", regularDeviceInfo.mp.hasHinge(TestUtils.getContext()));
         json.put("_device_type", regularDeviceInfo.mp.getDeviceType(TestUtils.getContext()));
+        if (!"".equals(regularDeviceInfo.mp.getStore(TestUtils.getContext()))) { // ensure tests pass whether or not the device reports an installer
+            json.put("_store", regularDeviceInfo.mp.getStore(TestUtils.getContext()));
+        }
         json.put("asd", "123");
 
         String calculatedMetrics = URLDecoder.decode(regularDeviceInfo.getMetrics(TestUtils.getContext(), metricOverride, new ModuleLog()), "UTF-8");
@@ -444,6 +453,100 @@ public class DeviceInfoTests {
         assertEquals("CustomMfg", json.getString("_manufacturer"));
         // non-overridden should still be present with defaults
         assertEquals(android.os.Build.VERSION.RELEASE, json.getString("_os_version"));
+    }
+
+    /**
+     * The metrics JSON that getMetrics builds from MockedMetricProvider, without the store
+     */
+    private JSONObject mockedProviderMetricsWithoutStore() throws JSONException {
+        final JSONObject json = new JSONObject();
+        json.put("_device", "C");
+        json.put("_os", "A");
+        json.put("_os_version", "B");
+        json.put("_resolution", "E");
+        json.put("_app_version", Countly.DEFAULT_APP_VERSION);
+        json.put("_manufacturer", "D");
+        json.put("_has_hinge", "Z");
+        json.put("_carrier", "G");
+        json.put("_density", "F");
+        json.put("_locale", "H");
+        json.put("_device_type", "K");
+        return json;
+    }
+
+    /**
+     * A context whose package manager reports the given installer package for this app
+     */
+    private Context mockContextWithInstaller(final String installer) {
+        final PackageManager mockPkgMgr = mock(PackageManager.class);
+        when(mockPkgMgr.getInstallerPackageName("i.like.chicken")).thenReturn(installer);
+        final Context mockContext = mock(Context.class);
+        when(mockContext.getPackageName()).thenReturn("i.like.chicken");
+        when(mockContext.getPackageManager()).thenReturn(mockPkgMgr);
+        return mockContext;
+    }
+
+    /**
+     * MockedMetricProvider with the given store
+     */
+    private MetricProvider providerWithStore(final String store) {
+        return new MockedMetricProvider() {
+            @Override public String getStore(Context context) {
+                return store;
+            }
+        };
+    }
+
+    /**
+     * The decoded metrics JSON that the given DeviceInfo builds for a session request
+     */
+    private JSONObject metricsJson(final DeviceInfo deviceInfo, final Context context) throws UnsupportedEncodingException, JSONException {
+        return new JSONObject(URLDecoder.decode(deviceInfo.getMetrics(context, null, new ModuleLog()), "UTF-8"));
+    }
+
+    /**
+     * The store the metric provider returns is sent as "_store"
+     */
+    @Test
+    public void getMetrics_storeFromProvider() throws UnsupportedEncodingException, JSONException {
+        final JSONObject expected = mockedProviderMetricsWithoutStore();
+        expected.put("_store", "J");
+
+        TestUtils.bothJSONObjEqual(expected, metricsJson(new DeviceInfo(new MockedMetricProvider()), TestUtils.getContext()));
+    }
+
+    /**
+     * An empty store from the metric provider leaves "_store" out of the metrics
+     */
+    @Test
+    public void getMetrics_emptyStore_storeAbsent() throws UnsupportedEncodingException, JSONException {
+        final DeviceInfo deviceInfo = new DeviceInfo(providerWithStore(""));
+
+        final JSONObject metrics = metricsJson(deviceInfo, TestUtils.getContext());
+        TestUtils.bothJSONObjEqual(mockedProviderMetricsWithoutStore(), metrics);
+    }
+
+    /**
+     * When the metric provider returns no store, the installer package of the app is sent as "_store"
+     */
+    @Test
+    public void getMetrics_nullStore_installerFromPackageManager() throws UnsupportedEncodingException, JSONException {
+        final DeviceInfo deviceInfo = new DeviceInfo(providerWithStore(null));
+        final JSONObject expected = mockedProviderMetricsWithoutStore();
+        expected.put("_store", "com.android.vending");
+
+        TestUtils.bothJSONObjEqual(expected, metricsJson(deviceInfo, mockContextWithInstaller("com.android.vending")));
+    }
+
+    /**
+     * When neither the metric provider nor the package manager knows the store, "_store" is left out
+     */
+    @Test
+    public void getMetrics_nullStoreAndNoInstaller_storeAbsent() throws UnsupportedEncodingException, JSONException {
+        final DeviceInfo deviceInfo = new DeviceInfo(providerWithStore(null));
+
+        final JSONObject metrics = metricsJson(deviceInfo, mockContextWithInstaller(null));
+        TestUtils.bothJSONObjEqual(mockedProviderMetricsWithoutStore(), metrics);
     }
 
     @Test
