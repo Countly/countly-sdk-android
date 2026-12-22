@@ -5,6 +5,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import java.io.IOException;
+import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -604,6 +605,39 @@ public class ChangeServerUrlAndAppKeyTests {
         countly.halt();
     }
 
+    /**
+     * A connection factory refuses a request for good after "overwriteAppKeys" rewrote it: it is dropped as the queue
+     * holds it now, so the new app does not get it.
+     */
+    @Test
+    public void overwriteAppKeysBeforeAFinalRefusal_dropsTheRequest() throws Exception {
+        TestServer server = startServer(400);
+        server.finalRefusal = "never accepted";
+        Countly countly = startWithARequestOnItsWay(server, config(server.url).setConnectionFactory(url -> (HttpURLConnection) url.openConnection()));
+
+        countly.requestQueue().changeAppKey(NEW_APP_KEY);
+        countly.requestQueue().overwriteAppKeys();
+        server.gate.countDown();
+
+        Assert.assertTrue(waitForProcessorToFinish(countly));
+        Assert.assertTrue(waitForEmptyQueue());
+        Assert.assertEquals(1, server.matching("in_flight").size());
+        countly.halt();
+    }
+
+    /** Starts an instance and returns it once the server holds its only request, the one marked "in_flight". */
+    private static Countly startWithARequestOnItsWay(@NonNull TestServer server, @NonNull CountlyConfig config) throws Exception {
+        Countly countly = new Countly().init(config.enableManualSessionControl());
+        Assert.assertTrue(waitForProcessorToFinish(countly));
+        Assert.assertTrue(waitForEmptyQueue());
+
+        server.close();
+        addMarker(countly, "in_flight");
+        countly.requestQueue().attemptToSendStoredRequests();
+        Assert.assertTrue(server.waitFor("in_flight"));
+        return countly;
+    }
+
     /** True when the instance has no request queue processor running. */
     private static boolean countlyFinishedSending(@Nullable Countly countly) {
         if (countly == null) {
@@ -773,8 +807,8 @@ public class ChangeServerUrlAndAppKeyTests {
     }
 
     /**
-     * A local server that records every request and answers with the given code. While its gate is closed, a
-     * request waits in the server, so it stays on its way.
+     * A local server that records every request and answers with the given code, and with the reason in
+     * "finalRefusal" when it is set. While its gate is closed, a request waits in the server, so it stays on its way.
      */
     private static class TestServer {
         final MockWebServer server = new MockWebServer();
@@ -782,6 +816,7 @@ public class ChangeServerUrlAndAppKeyTests {
         final List<String> methods = new CopyOnWriteArrayList<>();
         final String url;
         volatile CountDownLatch gate = new CountDownLatch(0);
+        @Nullable volatile String finalRefusal = null;
 
         /** Starts the server, answering with the given code. */
         TestServer(final int responseCode) throws IOException {
@@ -790,8 +825,9 @@ public class ChangeServerUrlAndAppKeyTests {
                     methods.add(request.getMethod() + " " + request.getPath());
                     received.add(request.getPath() + " " + request.getBody().readUtf8());
                     gate.await(30, TimeUnit.SECONDS);
-                    return new MockResponse().setResponseCode(responseCode).setHeader("Content-Type", "application/json")
+                    MockResponse response = new MockResponse().setResponseCode(responseCode).setHeader("Content-Type", "application/json")
                         .setBody(responseCode == 200 ? "{\"result\":\"Success\"}" : "{}");
+                    return finalRefusal == null ? response : response.setHeader(ConnectionFactory.FINAL_REFUSAL_HEADER, finalRefusal);
                 }
             });
             server.start();

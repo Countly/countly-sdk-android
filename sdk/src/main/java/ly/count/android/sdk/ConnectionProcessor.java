@@ -681,7 +681,7 @@ public class ConnectionProcessor implements Runnable {
                         blockCompressionIfCompressed(conn);
                         healthTracker.logFailedNetworkRequest(responseCode, responseString);
                         healthTracker.saveState();
-                        storageProvider_.removeRequest(originalRequest);
+                        removeSentRequest(originalRequest);
                     } else {
                         if (requestCallback != null) {
                             requestCallback.onRequestCompleted(responseString, false);
