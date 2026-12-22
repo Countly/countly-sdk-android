@@ -1549,6 +1549,15 @@ public class Countly {
         }
 
         try {
+            if (moduleAi != null) {
+                L.d("[Countly] tearDown, recording the model calls that are still open");
+                moduleAi.recordOpenTimers();
+            }
+        } catch (Throwable t) {
+            L.w("[Countly] tearDown, failed to record the open model calls, [" + t + "]");
+        }
+
+        try {
             if (moduleSessions != null && moduleSessions.sessionRunning) {
                 L.d("[Countly] tearDown, ending the open session so it is not left open");
                 //the consent-checking variant, so a teardown never sends what the app did not agree to

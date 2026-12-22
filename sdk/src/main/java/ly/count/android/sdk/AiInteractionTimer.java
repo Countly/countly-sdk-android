@@ -11,6 +11,9 @@ import ly.count.android.sdk.ai.AiUsage;
  * Times one model call, from {@link ModuleAi.Ai#startInteraction(String, String)} to {@link #end(AiUsage, AiStatus)} or
  * {@link #fail(String)}, and records it then. It measures on a clock that a change of the device time does not move, like the
  * timed events. A timer ends once; its methods can be called from any thread.
+ * <p>
+ * A call that is still open when the SDK is stopped or the device ID changes without merge is recorded then, as
+ * {@link AiStatus#INCOMPLETE}. A timer that the app drops without ending it records nothing.
  */
 public class AiInteractionTimer {
     private final @NonNull ModuleAi module;
@@ -89,16 +92,36 @@ public class AiInteractionTimer {
      * @return the IDs of the recorded call, or null
      */
     private @Nullable AiPromptInfo finish(@NonNull AiInteraction interaction, @NonNull String method) {
-        ModuleAi.TimerValues measured;
-        synchronized (this) {
-            if (ended) {
-                module.timerEndedTwice(method);
-                return null;
-            }
-            ended = true;
-            long now = UtilsTime.monotonicTimeMs();
-            measured = new ModuleAi.TimerValues(model, provider, runId, (double) (now - startedAt), firstTokenAt == null ? null : (double) (firstTokenAt - startedAt));
+        ModuleAi.TimerValues measured = endAndMeasure();
+        if (measured == null) {
+            module.timerEndedTwice(method);
+            return null;
         }
+        module.timerEnded(this);
         return module.record(interaction, method, measured);
+    }
+
+    /**
+     * Ends the timer and records its call as incomplete with what the timer knows; does nothing when the timer has ended.
+     */
+    void recordAsIncomplete() {
+        ModuleAi.TimerValues measured = endAndMeasure();
+        if (measured != null) {
+            module.record(new AiInteraction().setStatus(AiStatus.INCOMPLETE), "startInteraction", measured);
+        }
+    }
+
+    /**
+     * Ends the timer.
+     *
+     * @return what the timer measured and was started with, or null when it has ended before
+     */
+    private synchronized @Nullable ModuleAi.TimerValues endAndMeasure() {
+        if (ended) {
+            return null;
+        }
+        ended = true;
+        long now = UtilsTime.monotonicTimeMs();
+        return new ModuleAi.TimerValues(model, provider, runId, (double) (now - startedAt), firstTokenAt == null ? null : (double) (firstTokenAt - startedAt));
     }
 }

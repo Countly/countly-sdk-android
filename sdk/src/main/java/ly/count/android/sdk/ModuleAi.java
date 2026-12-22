@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.WeakHashMap;
 import ly.count.android.sdk.ai.AiFeedback;
 import ly.count.android.sdk.ai.AiInteraction;
 import ly.count.android.sdk.ai.AiModelPrice;
@@ -60,6 +61,8 @@ public class ModuleAi extends ModuleBase {
     final @NonNull Map<String, AiModelPrice> prices;
     final @Nullable AiRunIdProvider runIdProvider;
     final @Nullable AiPromptCallback promptCallback;
+    // weak, so a timer that the app drops goes away
+    private final Set<AiInteractionTimer> openTimers = Collections.newSetFromMap(new WeakHashMap<AiInteractionTimer, Boolean>());
 
     ModuleAi(@NonNull Countly cly, @NonNull CountlyConfig config) {
         super(cly, config);
@@ -86,7 +89,7 @@ public class ModuleAi extends ModuleBase {
     }
 
     /**
-     * Nothing to stop: the module keeps no state between calls.
+     * Nothing to stop: a stop that keeps the stored data has recorded the open timers before.
      */
     @Override
     void halt() {
@@ -849,6 +852,50 @@ public class ModuleAi extends ModuleBase {
     }
 
     /**
+     * Keeps a timer in the list of the open ones until it ends or the app drops it.
+     *
+     * @param timer the timer that was started
+     */
+    void timerStarted(@NonNull AiInteractionTimer timer) {
+        synchronized (openTimers) {
+            openTimers.add(timer);
+        }
+    }
+
+    /**
+     * Takes a timer out of the list of the open ones.
+     *
+     * @param timer the timer that has ended
+     */
+    void timerEnded(@NonNull AiInteractionTimer timer) {
+        synchronized (openTimers) {
+            openTimers.remove(timer);
+        }
+    }
+
+    /**
+     * @return the timers that the app started, still holds and has not ended, in no order
+     */
+    @NonNull List<AiInteractionTimer> openTimers() {
+        synchronized (openTimers) {
+            return new ArrayList<>(openTimers);
+        }
+    }
+
+    /**
+     * Records the call of every open timer as incomplete, for the moments after which such a call can not be recorded any more:
+     * the SDK stops, or it changes to another user, who did not make the call.
+     */
+    void recordOpenTimers() {
+        List<AiInteractionTimer> timers = openTimers();
+        L.d(TAG + "recordOpenTimers, open timers:[" + timers.size() + "]");
+        for (AiInteractionTimer timer : timers) {
+            timerEnded(timer);
+            timer.recordAsIncomplete();
+        }
+    }
+
+    /**
      * Logs a timer that is ended again.
      *
      * @param method the timer method that was called
@@ -884,7 +931,9 @@ public class ModuleAi extends ModuleBase {
          */
         public @NonNull AiInteractionTimer startInteraction(@Nullable String model, @Nullable String provider) {
             L.i("[Ai] Calling startInteraction, model:[" + model + "]");
-            return new AiInteractionTimer(ModuleAi.this, model, provider);
+            AiInteractionTimer timer = new AiInteractionTimer(ModuleAi.this, model, provider);
+            timerStarted(timer);
+            return timer;
         }
 
         /**

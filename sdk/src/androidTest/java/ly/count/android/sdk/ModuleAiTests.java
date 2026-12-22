@@ -1186,6 +1186,107 @@ public class ModuleAiTests {
     }
 
     /**
+     * The calls that are still open when the SDK stops are recorded as incomplete, without an error, with what their timers know
+     * until then, because nothing can be recorded after it. A call that ended adds none.
+     */
+    @Test
+    public void stop_recordsTheCallsThatAreStillOpen() throws JSONException {
+        CountlyConfig config = TestUtils.createBaseConfig();
+        config.ai.setObservabilityLevel(2).setRunIdProvider(() -> "turn-1");
+        init(config);
+        AiInteractionTimer answering = countly.ai().startInteraction("gpt-4o", "Acme.Cloud");
+        answering.firstToken();
+        AiInteractionTimer waiting = countly.ai().startInteraction("gemini-2.5-flash", null);
+        Assert.assertNotNull(countly.ai().startInteraction("ended", null).end(null, AiStatus.SUCCESS));
+
+        countly.stop();
+        countly.init(config);
+
+        Map<String, JSONObject> rows = new HashMap<>();
+        for (JSONObject row : byKey(aiEvents(), INTERACTION)) {
+            rows.put(row.getString("model"), row);
+        }
+        Assert.assertEquals(new HashSet<>(Arrays.asList("gpt-4o", "gemini-2.5-flash", "ended")), rows.keySet());
+        Assert.assertEquals("success", rows.get("ended").getString("status"));
+        Assert.assertEquals("acme", rows.get("gpt-4o").getString("provider"));
+        Assert.assertEquals("google", rows.get("gemini-2.5-flash").getString("provider"));
+        Assert.assertTrue(rows.get("gpt-4o").has("latency_ttft"));
+        Assert.assertFalse(rows.get("gemini-2.5-flash").has("latency_ttft"));
+        for (String model : Arrays.asList("gpt-4o", "gemini-2.5-flash")) {
+            JSONObject row = rows.get(model);
+            Assert.assertEquals("incomplete", row.getString("status"));
+            Assert.assertEquals("turn-1", row.getString("run_id"));
+            Assert.assertEquals("not_reported", row.getString("usage_state"));
+            Assert.assertTrue(row.has("latency_total"));
+            Assert.assertFalse(row.has("error"));
+        }
+        Assert.assertNull(answering.end(null, AiStatus.SUCCESS));
+        Assert.assertNull(waiting.fail("late"));
+        Assert.assertEquals(3, byKey(aiEvents(), INTERACTION).size());
+    }
+
+    /**
+     * A call that is open when the app changes to another user belongs to the user who started it: it is recorded as incomplete
+     * before the change, so no text of one user reaches the next. The same user with a new ID keeps the call open.
+     */
+    @Test
+    public void aChangeOfTheUser_recordsTheOpenCallsForTheUserWhoStartedThem() throws JSONException {
+        initWithLevel(0, config -> config.setDeviceId("user-1"));
+        AiInteractionTimer open = countly.ai().startInteraction("gpt-4o", null);
+
+        countly.deviceId().changeWithMerge("user-1b");
+        Assert.assertEquals(0, aiEvents().size());
+        countly.deviceId().changeWithoutMerge("user-2");
+        Assert.assertNull(open.end(null, AiStatus.SUCCESS));
+
+        Assert.assertEquals(Collections.singletonList("incomplete"), values(byKey(aiEvents(), INTERACTION), "status"));
+        for (Map<String, String> request : TestUtils.getCurrentRQ()) {
+            if (request.containsKey("events") && request.get("events").contains(INTERACTION)) {
+                Assert.assertEquals("user-1b", request.get("device_id"));
+            }
+        }
+    }
+
+    /**
+     * A call that starts with a temporary ID belongs to the user who gets a name later, so it stays open.
+     */
+    @Test
+    public void theEndOfTheTemporaryId_keepsACallOpen() throws JSONException {
+        init(TestUtils.createBaseConfig());
+        countly.deviceId().enableTemporaryIdMode();
+        AiInteractionTimer open = countly.ai().startInteraction("gpt-4o", null);
+
+        countly.deviceId().changeWithoutMerge("user-2");
+
+        Assert.assertEquals(0, aiEvents().size());
+        Assert.assertNotNull(open.end(null, AiStatus.SUCCESS));
+        Assert.assertEquals(Collections.singletonList("success"), values(byKey(aiEvents(), INTERACTION), "status"));
+    }
+
+    /**
+     * The SDK keeps no timer alive, and forgets one that ended.
+     */
+    @Test
+    public void timers_areForgottenWhenTheyEndOrTheAppDropsThem() {
+        init(TestUtils.createBaseConfig());
+        for (int i = 0; i < 1000; i++) {
+            countly.ai().startInteraction("dropped", null);
+        }
+        AiInteractionTimer open = countly.ai().startInteraction("gpt-4o", null);
+        Assert.assertNotNull(countly.ai().startInteraction("ended", null).end(null, AiStatus.SUCCESS));
+
+        List<AiInteractionTimer> timers = countly.moduleAi.openTimers();
+        for (int i = 0; i < 50 && timers.size() > 1; i++) {
+            timers = null;
+            Runtime.getRuntime().gc();
+            System.runFinalization();
+            timers = countly.moduleAi.openTimers();
+        }
+
+        Assert.assertEquals(Collections.singletonList(open), timers);
+    }
+
+    /**
      * Before init there is no AI interface.
      */
     @Test
