@@ -34,7 +34,7 @@ import org.gradle.api.GradleException;
  */
 final class SymbolUploadClient {
   static final int DEFAULT_TIMEOUT_SECONDS = 300;
-  private static final int CONNECT_TIMEOUT_MS = 30_000;
+  private static final int CONNECT_TIMEOUT_MS = 10_000;
   private static final int READ_GRACE_MS = 2_000;
   private static final int REFUSAL_WAIT_MS = 10_000;
   private static final int HTTP_TEMPORARY_REDIRECT = 307;
@@ -268,36 +268,45 @@ final class SymbolUploadClient {
   }
 
   /**
-   * Sends {@code form} to {@code url}. {@code lastStatus} is the status that led here, or 0.
+   * Sends {@code form} to {@code url} over the first route that gets it there. {@code lastStatus} is the status
+   * that led here, or 0.
    */
   private static Result sendTo(URL url, int lastStatus, Form form, Progress progress) throws IOException {
-    HttpURLConnection conn = prepareRequest(url, form.boundary, progress);
-    // Streams the file from disk with its length stated up front, so a large one is never held in memory.
-    conn.setFixedLengthStreamingMode(form.length());
-    try {
-      int status = exchange(conn, form, progress);
-      URL next = nextTarget(conn, status, lastStatus, url);
-      String text = readRefusal(conn, status, progress);
-      if (status == HttpURLConnection.HTTP_UNAUTHORIZED && text.isEmpty()) {
-        text = askForReason(url, form, progress);
+    IOException failure = null;
+    for (UploadRoutes.Route route : UploadRoutes.to(url)) {
+      HttpURLConnection conn = prepareRequest(route, form.boundary, progress);
+      // Streams the file from disk with its length stated up front, so a large one is never held in memory.
+      conn.setFixedLengthStreamingMode(form.length());
+      try {
+        int status = exchange(conn, form, progress);
+        URL next = nextTarget(conn, status, lastStatus, url);
+        String text = readRefusal(conn, status, progress);
+        if (status == HttpURLConnection.HTTP_UNAUTHORIZED && text.isEmpty()) {
+          text = askForReason(route, form, progress);
+        }
+        return new Result(status, text, next);
+      } catch (IOException e) {
+        Result refusal = e instanceof CutOffException ? askForRefusal(route, form, progress) : null;
+        if (refusal != null) {
+          return refusal;
+        }
+        if (failure == null) {
+          failure = e;
+        } else {
+          failure.addSuppressed(e);
+        }
+      } finally {
+        conn.disconnect();
       }
-      return new Result(status, text, next);
-    } catch (CutOffException e) {
-      Result refusal = askForRefusal(url, form, progress);
-      if (refusal == null) {
-        throw e;
-      }
-      return refusal;
-    } finally {
-      conn.disconnect();
     }
+    throw failure;
   }
 
   /**
-   * Prepares a request to {@code url} for a body with {@code boundary} in it, without connecting yet.
+   * Prepares a request over {@code route} for a body with {@code boundary} in it, without connecting yet.
    */
-  private static HttpURLConnection prepareRequest(URL url, String boundary, Progress progress) throws IOException {
-    HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+  private static HttpURLConnection prepareRequest(UploadRoutes.Route route, String boundary, Progress progress) throws IOException {
+    HttpURLConnection conn = route.open();
     // Java cannot follow a redirect with a streamed body, since the file has to be read from disk again.
     conn.setInstanceFollowRedirects(false);
     conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
@@ -314,8 +323,8 @@ final class SymbolUploadClient {
   /**
    * Prepares a request that only asks what the server had to say about an upload, so it does not wait long.
    */
-  private static HttpURLConnection prepareQuestion(URL url, String boundary, Progress progress) throws IOException {
-    HttpURLConnection conn = prepareRequest(url, boundary, progress);
+  private static HttpURLConnection prepareQuestion(UploadRoutes.Route route, String boundary, Progress progress) throws IOException {
+    HttpURLConnection conn = prepareRequest(route, boundary, progress);
     conn.setConnectTimeout(progress.refusalWaitMs());
     conn.setReadTimeout(progress.refusalWaitMs());
     return conn;
@@ -418,8 +427,8 @@ final class SymbolUploadClient {
    * cut off. An upload cannot ask that way itself: {@link HttpURLConnection} loses an answer that comes
    * right behind the "100 Continue".
    */
-  private static Result askForRefusal(URL url, Form form, Progress progress) throws IOException {
-    HttpURLConnection conn = prepareQuestion(url, form.boundary, progress);
+  private static Result askForRefusal(UploadRoutes.Route route, Form form, Progress progress) throws IOException {
+    HttpURLConnection conn = prepareQuestion(route, form.boundary, progress);
     conn.setFixedLengthStreamingMode(form.length());
     conn.setRequestProperty("Expect", "100-continue");
     int status;
@@ -442,8 +451,8 @@ final class SymbolUploadClient {
    * Returns the text that came with a 401, or an empty one when there is none. {@link HttpURLConnection} drops it
    * when the request was streamed, so this sends the fields without the file, which is small enough not to stream.
    */
-  private static String askForReason(URL url, Form form, Progress progress) throws IOException {
-    HttpURLConnection conn = prepareQuestion(url, form.boundary, progress);
+  private static String askForReason(UploadRoutes.Route route, Form form, Progress progress) throws IOException {
+    HttpURLConnection conn = prepareQuestion(route, form.boundary, progress);
     try (OutputStream out = conn.getOutputStream()) {
       out.write(form.epilogue, CRLF.length(), form.epilogue.length - CRLF.length());
       int status = conn.getResponseCode();

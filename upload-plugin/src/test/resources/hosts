@@ -1,0 +1,6 @@
+# The only names the plugin's tests can look up, see build.gradle. Java tries the addresses of a name in this order.
+127.0.0.1 localhost
+127.0.0.1 two-addresses.test
+::1 two-addresses.test
+127.0.0.1 not-in-certificate.test
+::1 not-in-certificate.test
