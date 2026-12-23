@@ -1,9 +1,12 @@
 package ly.count.android.plugins;
 
+import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
+import java.io.EOFException;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.InterruptedIOException;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
@@ -335,11 +338,28 @@ final class SymbolUploadClient {
     int status;
     try {
       status = conn.getResponseCode();
+      if (status / 100 == 1) {
+        status = readFinalStatus(conn.getInputStream());
+      }
     } catch (IOException e) {
       throw new CutOffException("the server answered", e);
     }
     progress.advance();
     return status;
+  }
+
+  /**
+   * Returns the status of the answer that follows an interim one, such as a 103. Java before 21 takes the interim
+   * answer for the final one, and gives the final one as its text.
+   */
+  private static int readFinalStatus(InputStream text) throws IOException {
+    BufferedReader lines = new BufferedReader(new InputStreamReader(text, StandardCharsets.UTF_8));
+    for (String line = lines.readLine(); line != null; line = lines.readLine()) {
+      if (line.matches("HTTP/1\\.[01] [2-5]\\d\\d.*")) {
+        return Integer.parseInt(line.substring(9, 12));
+      }
+    }
+    throw new EOFException("only an interim answer came");
   }
 
   /**

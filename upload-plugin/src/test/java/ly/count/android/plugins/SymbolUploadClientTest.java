@@ -346,6 +346,16 @@ public class SymbolUploadClientTest {
   }
 
   /**
+   * Verifies that an upload waits for the final answer when the server sends interim ones first.
+   */
+  @Test
+  public void waitsForTheAnswerBehindAnInterimOne() throws Exception {
+    String interim = "HTTP/1.1 102 Processing\r\n\r\nHTTP/1.1 103 Early Hints\r\nLink: </style.css>\r\n\r\n";
+    assertAnswer(interim + "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}", 200, "");
+    assertAnswer(interim + "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n", 403, "");
+  }
+
+  /**
    * Verifies that an upload fails once the server holds its answer back for longer than the limit.
    */
   @Test
