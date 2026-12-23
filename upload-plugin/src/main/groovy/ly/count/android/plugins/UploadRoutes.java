@@ -147,6 +147,7 @@ final class UploadRoutes {
      * Creates the factory of a connection to {@code address}.
      */
     AddressSocketFactory(SSLSocketFactory tls, InetSocketAddress address) {
+      super();
       this.tls = tls;
       this.address = address;
     }

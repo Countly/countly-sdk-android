@@ -274,32 +274,43 @@ final class SymbolUploadClient {
   private static Result sendTo(URL url, int lastStatus, Form form, Progress progress) throws IOException {
     IOException failure = null;
     for (UploadRoutes.Route route : UploadRoutes.to(url)) {
-      HttpURLConnection conn = prepareRequest(route, form.boundary, progress);
-      // Streams the file from disk with its length stated up front, so a large one is never held in memory.
-      conn.setFixedLengthStreamingMode(form.length());
       try {
-        Result result = readAnswer(conn, exchange(conn, form, progress), lastStatus, url, progress);
-        if (result.statusCode == HttpURLConnection.HTTP_UNAUTHORIZED && result.body.isEmpty()) {
-          // Java drops the text of a 401 when the request was streamed.
-          Result withText = sendFields(route, form, lastStatus, url, progress);
-          return withText != null && withText.statusCode == result.statusCode ? withText : result;
-        }
-        return result;
+        return sendOver(route, form, lastStatus, url, progress);
       } catch (IOException e) {
-        Result lost = e instanceof CutOffException ? askForLostAnswer(route, form, lastStatus, url, progress) : null;
-        if (lost != null) {
-          return lost;
-        }
         if (failure == null) {
           failure = e;
         } else {
           failure.addSuppressed(e);
         }
-      } finally {
-        conn.disconnect();
       }
     }
     throw failure;
+  }
+
+  /**
+   * Sends {@code form} over {@code route} and returns the answer, also one that came before the whole file was sent.
+   */
+  private static Result sendOver(UploadRoutes.Route route, Form form, int lastStatus, URL url, Progress progress) throws IOException {
+    HttpURLConnection conn = prepareRequest(route, form.boundary, progress);
+    // Streams the file from disk with its length stated up front, so a large one is never held in memory.
+    conn.setFixedLengthStreamingMode(form.length());
+    try {
+      Result result = readAnswer(conn, exchange(conn, form, progress), lastStatus, url, progress);
+      if (result.statusCode == HttpURLConnection.HTTP_UNAUTHORIZED && result.body.isEmpty()) {
+        // Java drops the text of a 401 when the request was streamed.
+        Result withText = sendFields(route, form, lastStatus, url, progress);
+        return withText != null && withText.statusCode == result.statusCode ? withText : result;
+      }
+      return result;
+    } catch (CutOffException e) {
+      Result lost = askForLostAnswer(route, form, lastStatus, url, progress);
+      if (lost == null) {
+        throw e;
+      }
+      return lost;
+    } finally {
+      conn.disconnect();
+    }
   }
 
   /**

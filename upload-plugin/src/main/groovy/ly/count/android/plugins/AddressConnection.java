@@ -231,7 +231,7 @@ final class AddressConnection extends HttpURLConnection {
       try {
         return Long.parseLong(digits.trim(), radix);
       } catch (NumberFormatException e) {
-        throw new ProtocolException("not a length: " + digits);
+        throw (IOException) new ProtocolException("not a length: " + digits).initCause(e);
       }
     }
   }
