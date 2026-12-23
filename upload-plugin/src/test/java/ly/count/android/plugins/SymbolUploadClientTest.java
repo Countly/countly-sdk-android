@@ -341,6 +341,20 @@ public class SymbolUploadClientTest {
   }
 
   /**
+   * Verifies that a file that cannot be read is reported as such, not as a problem with the server.
+   */
+  @Test
+  public void reportsAFileThatCannotBeRead() {
+    File missing = new File(temp.getRoot(), "missing.txt");
+    try {
+      SymbolUploadClient.upload(SymbolUploadClient.endpointUrl(baseUrl), missing, "text/plain", Collections.emptyMap(), 5);
+      fail("expected the missing file to fail the upload");
+    } catch (IOException e) {
+      assertEquals("cannot read " + missing, e.getMessage());
+    }
+  }
+
+  /**
    * Verifies that a limit below one second is refused with the name of the option to correct.
    */
   @Test

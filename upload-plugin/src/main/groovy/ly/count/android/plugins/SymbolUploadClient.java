@@ -131,6 +131,9 @@ final class SymbolUploadClient {
     if (timeoutSeconds < 1) {
       throw new IllegalArgumentException("countly { uploadTimeout } must be at least 1 second, but it is " + timeoutSeconds);
     }
+    if (!symbolFile.canRead()) {
+      throw new IOException("cannot read " + symbolFile);
+    }
     Progress progress = new Progress(timeoutSeconds);
     FutureTask<Result> transfer = new FutureTask<>(() -> send(url, symbolFile, contentType, fields, progress));
     // On a thread of its own, since nothing ends a blocked socket write: closing a TLS socket waits for that write.
