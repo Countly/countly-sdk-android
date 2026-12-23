@@ -2,8 +2,9 @@
 * Added a new configuration option `setConnectionFactory(ConnectionFactory)` that sends the SDK's server requests through connections the app creates, for example to pass them to another app on the device that holds the network access, as the new "ly.count.android:sdk-hub" library does.
   Such a connection can answer with the `X-Countly-Final-Refusal` header (`ConnectionFactory.FINAL_REFUSAL_HEADER`) to have the SDK drop a request that can never be accepted instead of retrying it. The SDK ignores this header on connections it opens itself.
 * Added a new configuration option `enableRageClickTracking()` that records a rage click when the user taps one spot of the screen 4 times within a second, a sign that nothing seemed to happen. It is off by default and needs the `clicks` consent.
-  Each is a `[CLY]_action` event with the current view, the place of the first tap and the class and ID of the view that reacts to it, never its text. At most 10 are recorded while the user stays on a view, and taps in dialogs are not followed.
+  Each is a `[CLY]_action` event with the current view, the place of the first tap and the class and ID of the view that reacts to it, never its text. At most 10 are recorded each time the user is on a view, and taps in dialogs are not followed.
   Put `cly_frustration_ignore` in the tag of a view that is tapped fast on purpose, such as a quantity button, to leave it out. A Jetpack Compose screen is one view for the SDK, so there the tag leaves out the whole screen.
+  Update the Countly server first: a server from 26.01 on that does not show frustration clicks yet lists a view named `[CLY]_action` for them.
 
 * Mitigated an issue where a view stopped while SDK behavior settings turned view tracking off stayed open. Once view tracking was back on, stopping it again reported the time in between. Such a view now ends without an event.
 * Mitigated an issue where an SDK behavior settings answer could start log gathering for the new user, when the app changed the device ID without merge while the settings were being requested or the answer was arriving. The change now comes before or after each of the two, as one step.

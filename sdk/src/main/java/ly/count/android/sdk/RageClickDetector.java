@@ -19,6 +19,7 @@ final class RageClickDetector {
         final float x;
         final float y;
         final String viewName;
+        final String viewId;
         final String element;
 
         /**
@@ -27,14 +28,16 @@ final class RageClickDetector {
          * @param x where across the window, in dp
          * @param y where down the window, in dp
          * @param viewName the view the user was on, or an empty string
-         * @param element the name of the tapped element, or an empty string
+         * @param viewId the ID of the user's stay on that view, or an empty string
+         * @param element the name of the tapped element
          */
-        Tap(long timeMs, long timestampMs, float x, float y, @NonNull String viewName, @NonNull String element) {
+        Tap(long timeMs, long timestampMs, float x, float y, @NonNull String viewName, @NonNull String viewId, @NonNull String element) {
             this.timeMs = timeMs;
             this.timestampMs = timestampMs;
             this.x = x;
             this.y = y;
             this.viewName = viewName;
+            this.viewId = viewId;
             this.element = element;
         }
     }

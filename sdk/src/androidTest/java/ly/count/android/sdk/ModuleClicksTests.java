@@ -66,7 +66,7 @@ public class ModuleClicksTests {
             frame.addView(image, new FrameLayout.LayoutParams(WIDTH_PX, HEIGHT_PX));
             stepper = new Button(this);
             LinearLayout quantity = new LinearLayout(this);
-            quantity.setTag("quantity " + ModuleClicks.IGNORE_TAG);
+            quantity.setTag("quantity " + TouchedView.IGNORE_TAG);
             quantity.addView(stepper, new LinearLayout.LayoutParams(WIDTH_PX, HEIGHT_PX));
 
             LinearLayout root = new LinearLayout(this);
@@ -302,7 +302,7 @@ public class ModuleClicksTests {
         //also a view with the tag that does not react itself, such as a drawn control
         instrumentation.runOnMainSync(() -> {
             ((View) activity.image.getParent()).setClickable(false);
-            activity.image.setTag(ModuleClicks.IGNORE_TAG);
+            activity.image.setTag(TouchedView.IGNORE_TAG);
         });
         tap(activity.image, 8);
         Assert.assertEquals(0, rageClicksOf(countly).size());
@@ -338,7 +338,7 @@ public class ModuleClicksTests {
         Assert.assertEquals("Button#button1", rageClicksOf(countly).get(0).segmentation.get("sel"));
     }
 
-    /** At most 10 are recorded while the user stays on a view, and counting starts again on another one */
+    /** At most 10 are recorded while the user stays on a view. Counting starts again on another one, and when the user comes back */
     @Test
     public void recordsAtMostTenInAView() {
         Countly countly = start(rageClickConfig());
@@ -353,6 +353,31 @@ public class ModuleClicksTests {
         List<Event> recorded = rageClicksOf(countly);
         Assert.assertEquals(ModuleClicks.MAX_PER_VIEW + 1, recorded.size());
         Assert.assertEquals("Checkout", recorded.get(recorded.size() - 1).segmentation.get("view"));
+        now += 2000;
+        countly.views().startView("Cart");
+        for (int i = 0; i < 12; i++) {
+            tap(activity.button, 4);
+            now += 2000;
+        }
+        countly.views().startView("Checkout");
+        countly.views().startView("Cart");
+        tap(activity.button, 4);
+        Assert.assertEquals(2 * ModuleClicks.MAX_PER_VIEW + 2, rageClicksOf(countly).size());
+    }
+
+    /** In an app that records no views, counting starts again when a screen is shown */
+    @Test
+    public void countsPerScreenWithoutViews() {
+        Countly countly = start(rageClickConfig());
+        for (int i = 0; i < 12; i++) {
+            tap(activity.button, 4);
+            now += 2000;
+        }
+        Assert.assertEquals(ModuleClicks.MAX_PER_VIEW, rageClicksOf(countly).size());
+        instrumentation.runOnMainSync(() -> countly.onStartInternal(activity));
+        tap(activity.button, 4);
+        Assert.assertEquals(ModuleClicks.MAX_PER_VIEW + 1, rageClicksOf(countly).size());
+        instrumentation.runOnMainSync(countly::onStopInternal);
     }
 
     /** The "clicks" consent is needed, the "scrolls" consent that the event key also stands for is not enough */
