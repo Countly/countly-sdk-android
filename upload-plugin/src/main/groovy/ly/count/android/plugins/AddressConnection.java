@@ -1,6 +1,7 @@
 package ly.count.android.plugins;
 
 import java.io.BufferedInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.EOFException;
 import java.io.FilterOutputStream;
 import java.io.IOException;
@@ -25,6 +26,7 @@ final class AddressConnection extends HttpURLConnection {
   private final InetSocketAddress address;
   private final Socket socket = new Socket(Proxy.NO_PROXY);
   private final Map<String, String> headers = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+  private final ByteArrayOutputStream smallBody = new ByteArrayOutputStream();
   private InputStream in;
 
   /**
@@ -36,17 +38,14 @@ final class AddressConnection extends HttpURLConnection {
   }
 
   /**
-   * Connects and sends the head of the request, which needs the length of the body.
+   * Connects and sends the head of the request, and the body as well when it was written without a stated length.
    */
   @Override
   public void connect() throws IOException {
     if (connected) {
       return;
     }
-    long length = Math.max(fixedContentLength, fixedContentLengthLong);
-    if (length < 0) {
-      throw new ProtocolException("the length of the body is not set");
-    }
+    long length = isStreamed() ? Math.max(fixedContentLength, fixedContentLengthLong) : smallBody.size();
     String path = url.getFile().startsWith("/") ? url.getFile() : "/" + url.getFile();
     String port = url.getPort() < 0 || url.getPort() == url.getDefaultPort() ? "" : ":" + url.getPort();
     StringBuilder head = new StringBuilder(256);
@@ -57,7 +56,15 @@ final class AddressConnection extends HttpURLConnection {
     socket.setSoTimeout(getReadTimeout());
     connected = true;
     socket.getOutputStream().write(head.append("\r\n").toString().getBytes(StandardCharsets.UTF_8));
+    smallBody.writeTo(socket.getOutputStream());
     in = new BufferedInputStream(socket.getInputStream());
+  }
+
+  /**
+   * Returns whether the length of the body was stated up front, so that it goes to the server as it is written.
+   */
+  private boolean isStreamed() {
+    return fixedContentLength >= 0 || fixedContentLengthLong >= 0;
   }
 
   /**
@@ -66,6 +73,9 @@ final class AddressConnection extends HttpURLConnection {
    */
   @Override
   public OutputStream getOutputStream() throws IOException {
+    if (!isStreamed()) {
+      return smallBody;
+    }
     boolean asksFirst = !connected && getRequestProperty("Expect") != null;
     connect();
     if (asksFirst && readHead() != 100) {

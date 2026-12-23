@@ -135,17 +135,18 @@ public class AddressConnectionTest {
   }
 
   /**
-   * Verifies that nothing is sent without the length of the body, which the server has to be told first.
+   * Verifies that a body whose length was not stated up front is sent as a whole, with the length it has.
    */
   @Test
-  public void needsTheLengthOfTheBody() throws Exception {
+  public void statesTheLengthOfABodyItself() throws Exception {
+    CompletableFuture<String> request = answer("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
     HttpURLConnection conn = new AddressConnection(new URL("http://countly.test/"), (InetSocketAddress) listener.getLocalSocketAddress());
-    try {
-      conn.getOutputStream();
-      fail("expected the missing length to be refused");
-    } catch (ProtocolException e) {
-      assertEquals("the length of the body is not set", e.getMessage());
-    }
+    connections.add(conn);
+    conn.setRequestMethod("POST");
+    conn.setReadTimeout(30_000);
+
+    assertEquals(200, send(conn));
+    assertEquals("POST / HTTP/1.1\r\nHost: countly.test\r\nConnection: close\r\nContent-Length: 10\r\n\r\n" + BODY, request.get(30, TimeUnit.SECONDS));
   }
 
   /**
