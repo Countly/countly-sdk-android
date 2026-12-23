@@ -11,6 +11,7 @@ import android.widget.DatePicker;
 import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.NumberPicker;
+import android.widget.ProgressBar;
 import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.TimePicker;
@@ -89,6 +90,8 @@ final class SessionReplayViewRead {
             leaf = true;
         } else if (view instanceof TextView) {
             readLabel((TextView) view, masked);
+        } else if (view instanceof ProgressBar && ((ProgressBar) view).isIndeterminate()) {
+            readSpinner((ProgressBar) view, density);
         } else if (view instanceof ImageView && ((ImageView) view).getDrawable() != null) {
             readImage((ImageView) view, density);
         } else if (SessionReplayViewKinds.isScrollContainer(view)) {
@@ -124,7 +127,7 @@ final class SessionReplayViewRead {
     private void readLabel(@NonNull TextView label, boolean masked) {
         iconSource = label;
         leaf = true;
-        CharSequence shown = SessionReplayTexts.shownText(label);
+        CharSequence shown = SessionReplayTexts.visibleText(label);
         boolean hasText = shown != null && shown.length() > 0;
         if (hasText) {
             textSource = label;
@@ -178,6 +181,26 @@ final class SessionReplayViewRead {
         if (!SessionReplayTexts.isSingleLine(label)) {
             flags |= SessionReplayRecorder.FLAG_CLIP;
         }
+    }
+
+    /** Reads the sign that something loads as a dotted ring, when it is about as wide as it is high */
+    private void readSpinner(@NonNull ProgressBar spinner, float density) {
+        leaf = true;
+        float side = Math.min(width - spinner.getPaddingLeft() - spinner.getPaddingRight(), height - spinner.getPaddingTop() - spinner.getPaddingBottom());
+        if (side <= 0 || Math.max(width, height) > 2 * Math.min(width, height)) {
+            return;
+        }
+        insetLeft = (width - side) / 2;
+        insetTop = (height - side) / 2;
+        width = side;
+        height = side;
+        ColorStateList tint = spinner.getIndeterminateTintList();
+        paint = new SessionReplayPaint();
+        paint.hasBorder = true;
+        paint.dotted = true;
+        paint.borderColor = tint != null ? tint.getColorForState(spinner.getDrawableState(), tint.getDefaultColor()) : 0xFF808080;
+        paint.borderWidth = Math.max(2 * density, Math.round(side / 8));
+        paint.radius = side / 2;
     }
 
     /** Reads an image: an icon is a light box in its tint color, any other picture is a box */

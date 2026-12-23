@@ -65,23 +65,51 @@ final class SessionReplayStyles {
         if (textSource != null) {
             addText(style, textSource, textColor, density);
         }
+        if (paint.sideWidths != null && paint.sideColors != null) {
+            // the decoration and the direction of a text, which are not read, then the four borders
+            style.add("");
+            style.add("");
+            style.add(sides(paint, paint.sideWidths, paint.sideColors, density));
+        }
         return style;
     }
 
     /** The CSS border of what a background paints, or an empty string for none */
     @NonNull private static String border(@NonNull SessionReplayPaint paint, float density) {
         String borderColor = paint.hasBorder ? color(paint.borderColor, 1f) : "";
-        return borderColor.isEmpty() ? "" : pixels(paint.borderWidth, density) + " solid " + borderColor;
+        return borderColor.isEmpty() || paint.borderWidth <= 0 ? "" : borderPixels(paint.borderWidth, density) + lineOf(paint) + borderColor;
+    }
+
+    /** The CSS line of a border, with a space on each side */
+    @NonNull private static String lineOf(@NonNull SessionReplayPaint paint) {
+        return paint.dotted ? " dotted " : paint.dashed ? " dashed " : " solid ";
+    }
+
+    /** The width of a border, whole when it is within a pixel of it, as a browser draws 1.9 pixels as one */
+    @NonNull private static String borderPixels(float widthPx, float density) {
+        int whole = Math.round(widthPx / density);
+        return whole >= 1 && Math.abs(widthPx - whole * density) <= 1 ? whole + "px" : pixels(widthPx, density);
+    }
+
+    /** The CSS borders of the four sides, from the top on clockwise, empty where there is none */
+    @NonNull private static String sides(@NonNull SessionReplayPaint paint, @NonNull int[] widths, @NonNull int[] colors, float density) {
+        StringBuilder sides = new StringBuilder();
+        for (int side = 0; side < 4; side++) {
+            String color = widths[side] > 0 ? color(colors[side], 1f) : "";
+            sides.append(side > 0 ? ";" : "").append(color.isEmpty() ? "" : borderPixels(widths[side], density) + lineOf(paint) + color);
+        }
+        return sides.toString();
     }
 
     /** Sets the parts of a style a text gives: its color, size, weight, family, alignment and line height */
     private static void addText(@NonNull List<String> style, @NonNull TextView textSource, int textColor, float density) {
-        style.set(1, color(textColor, 1f));
-        style.set(4, pixels(textSource.getTextSize(), density));
-        style.set(5, fontWeight(textSource.getTypeface()));
-        style.set(6, fontFamily(textSource.getTypeface()));
+        SessionReplayTextLook look = SessionReplayTextLook.of(textSource, textColor);
+        style.set(1, color(look.color, 1f));
+        style.set(4, pixels(look.size, density));
+        style.set(5, fontWeight(look.typeface));
+        style.set(6, fontFamily(look.typeface));
         style.set(7, alignment(textSource));
-        style.set(10, pixels(textSource.getLineHeight(), density));
+        style.set(10, pixels(look.lineHeight, density));
     }
 
     /** The CSS font weight of a typeface */

@@ -274,7 +274,8 @@ final class SessionReplayRecorder {
         ViewGroup group = (ViewGroup) view;
         for (int index = 0; index < group.getChildCount(); index++) {
             View child = group.getChildAt(index);
-            if (child != null) {
+            // a view group can name the views of another window as its own, which are read in that window
+            if (child != null && child.getParent() == group) {
                 visit(child, nodeId, baseX - scrollX, baseY - scrollY, childClip, masked, scene);
             }
         }
