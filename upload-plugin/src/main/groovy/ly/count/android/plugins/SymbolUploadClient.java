@@ -18,6 +18,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import org.gradle.api.GradleException;
@@ -29,7 +30,7 @@ import org.gradle.api.GradleException;
 final class SymbolUploadClient {
   static final int DEFAULT_TIMEOUT_SECONDS = 300;
   private static final int CONNECT_TIMEOUT_MS = 30_000;
-  private static final long PROGRESS_CHECK_NANOS = TimeUnit.MILLISECONDS.toNanos(250);
+  private static final int READ_GRACE_MS = 2_000;
   private static final int REFUSAL_WAIT_MS = 10_000;
   private static final int HTTP_EXPECTATION_FAILED = 417;
   private static final int MAX_REDIRECTS = 5;
@@ -74,58 +75,79 @@ final class SymbolUploadClient {
   }
 
   /**
-   * The point in time at which a running upload counts as stuck, moved on by every step it makes, and
-   * the connection to close when that point is reached.
+   * What the thread that runs an upload shares with the thread that waits for it: when the upload counts
+   * as stuck, the connection it uses, and whether it was given up.
    */
   private static final class Progress {
-    private final long limitNanos;
+    private final long limitMs;
     private final AtomicLong stuckAt = new AtomicLong();
     private final AtomicReference<HttpURLConnection> connection = new AtomicReference<>();
+    private final AtomicBoolean givenUp = new AtomicBoolean();
 
     /**
      * Starts the clock of an upload that may go {@code timeoutSeconds} without progress.
      */
     Progress(int timeoutSeconds) {
-      limitNanos = TimeUnit.SECONDS.toNanos(timeoutSeconds);
-      advance();
+      limitMs = TimeUnit.SECONDS.toMillis(timeoutSeconds);
+      restartClock();
     }
 
     /**
-     * Notes that the upload moved on.
+     * Gives the upload its full limit again.
      */
-    void advance() {
-      stuckAt.set(System.nanoTime() + limitNanos);
+    private void restartClock() {
+      stuckAt.set(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(limitMs));
     }
 
     /**
-     * Notes that {@code conn} is about to be opened, which has a time limit of its own on top.
+     * Notes that the upload moved on. Throws once the upload was given up, so that it ends here.
      */
-    void opening(HttpURLConnection conn) {
+    void advance() throws InterruptedIOException {
+      if (givenUp.get()) {
+        throw new InterruptedIOException("the upload was given up");
+      }
+      restartClock();
+    }
+
+    /**
+     * Notes that the upload goes on over {@code conn}.
+     */
+    void use(HttpURLConnection conn) throws InterruptedIOException {
       connection.set(conn);
-      stuckAt.set(System.nanoTime() + limitNanos + TimeUnit.MILLISECONDS.toNanos(CONNECT_TIMEOUT_MS));
+      advance();
     }
 
     /**
      * Returns how long the upload may still go without progress, zero or less when it is stuck.
      */
-    long remainingNanos() {
+    long nanosLeft() {
       return stuckAt.get() - System.nanoTime();
+    }
+
+    /**
+     * Returns how long a read may block: longer than the limit, so that the limit is what gets reported,
+     * but not forever, so that an upload that was given up ends.
+     */
+    int readTimeoutMs() {
+      return (int) Math.min(limitMs + READ_GRACE_MS, Integer.MAX_VALUE);
     }
 
     /**
      * Returns how long to wait for a refusal, short enough to be over before the upload counts as stuck.
      */
     int refusalWaitMs() {
-      return (int) Math.min(TimeUnit.NANOSECONDS.toMillis(limitNanos) / 3, REFUSAL_WAIT_MS);
+      return (int) Math.min(limitMs / 3, REFUSAL_WAIT_MS);
     }
 
     /**
-     * Closes the connection of an upload nobody waits for any more, without waiting for the close.
+     * Ends the upload. Closes its connection in the background, since that can block as long as the upload does.
      */
-    void abandon() {
+    void giveUp() {
+      givenUp.set(true);
       HttpURLConnection conn = connection.get();
       if (conn != null) {
-        startDaemon(conn::disconnect, "countly-symbol-upload-close");
+        // A FutureTask keeps the exception the JDK can throw when the upload closes its connection at the same time.
+        startDaemon(new FutureTask<>(conn::disconnect, null), "countly-symbol-upload-close");
       }
     }
   }
@@ -154,8 +176,8 @@ final class SymbolUploadClient {
 
   /**
    * Streams {@code symbolFile} and {@code fields} to {@code url} as {@code multipart/form-data}. The
-   * upload may take as long as it needs, but fails with a {@link SocketTimeoutException} once
-   * {@code timeoutSeconds} pass in which the server neither takes more of the file nor answers.
+   * upload as a whole may take as long as it needs, but it fails with a {@link SocketTimeoutException}
+   * when the server takes no more of it, or does not answer, for {@code timeoutSeconds}.
    */
   static Result upload(String url, File symbolFile, String contentType, Map<String, String> fields, int timeoutSeconds) throws IOException {
     if (!symbolFile.canRead()) {
@@ -166,25 +188,22 @@ final class SymbolUploadClient {
     // On a thread of its own, since nothing ends a blocked socket write: closing a TLS socket waits for that write.
     startDaemon(transfer, "countly-symbol-upload");
     try {
-      for (long remaining = progress.remainingNanos(); remaining > 0; remaining = progress.remainingNanos()) {
+      for (long left = progress.nanosLeft(); left > 0; left = progress.nanosLeft()) {
         try {
-          return transfer.get(Math.min(remaining, PROGRESS_CHECK_NANOS), TimeUnit.NANOSECONDS);
-        } catch (TimeoutException stillRunning) {
-          continue;
+          return transfer.get(left, TimeUnit.NANOSECONDS);
+        } catch (TimeoutException ignored) {
+          // The loop goes on when the upload has moved on in the meantime.
         }
       }
       throw new SocketTimeoutException("no progress for " + timeoutSeconds + " s, the limit set by countly { uploadTimeout }");
     } catch (ExecutionException e) {
-      if (e.getCause() instanceof IOException) {
-        throw (IOException) e.getCause();
-      }
-      throw new IOException(e.getCause());
+      throw e.getCause() instanceof IOException ? (IOException) e.getCause() : new IOException(e);
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       throw (IOException) new InterruptedIOException("the upload was interrupted").initCause(e);
     } finally {
       if (!transfer.isDone()) {
-        progress.abandon();
+        progress.giveUp();
       }
     }
   }
@@ -214,7 +233,7 @@ final class SymbolUploadClient {
       try {
         int status = exchange(conn, preamble, symbolFile, epilogue, progress);
         URL next = hop < MAX_REDIRECTS ? redirectTarget(conn, status, current) : null;
-        String body = readBody(conn, status);
+        String body = readBody(conn, status, progress);
         if (next == null) {
           return new Result(status, body);
         }
@@ -240,13 +259,14 @@ final class SymbolUploadClient {
     // and disables automatic redirect handling so 307/308 redirects can re-stream from disk.
     conn.setInstanceFollowRedirects(false);
     conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
+    conn.setReadTimeout(progress.readTimeoutMs());
     conn.setUseCaches(false);
     conn.setDoInput(true);
     conn.setDoOutput(true);
     conn.setRequestMethod("POST");
     conn.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);
     conn.setFixedLengthStreamingMode(contentLength);
-    progress.opening(conn);
+    progress.use(conn);
     return conn;
   }
 
@@ -389,7 +409,7 @@ final class SymbolUploadClient {
   /**
    * Reads the response or error stream of {@code conn} as a UTF-8 string.
    */
-  private static String readBody(HttpURLConnection conn, int status) throws IOException {
+  private static String readBody(HttpURLConnection conn, int status, Progress progress) throws IOException {
     InputStream stream = status >= 400 ? conn.getErrorStream() : conn.getInputStream();
     if (stream == null) {
       return "";
@@ -398,6 +418,7 @@ final class SymbolUploadClient {
       byte[] buffer = new byte[BUFFER_SIZE];
       for (int read = in.read(buffer); read != -1; read = in.read(buffer)) {
         out.write(buffer, 0, read);
+        progress.advance();
       }
       return new String(out.toByteArray(), StandardCharsets.UTF_8);
     }

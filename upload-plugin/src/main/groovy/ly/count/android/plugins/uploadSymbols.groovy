@@ -21,8 +21,8 @@ class UploadSymbolsPluginExtension {
   String noteJava = "sdk-plugin automatic upload of mapping.txt"
   String noteNative = "sdk-plugin automatic upload of breakpad symbols"
   /**
-   * Seconds an upload may go without progress, while the file is sent and while the server prepares its
-   * answer, before it fails the build. An upload that keeps moving is never cut off. At least 1.
+   * Seconds to wait for the server to take more of the file, or to answer once the file is on its way,
+   * before the upload fails the build. The whole upload may take longer than that. At least 1.
    */
   int uploadTimeout = SymbolUploadClient.DEFAULT_TIMEOUT_SECONDS
 }

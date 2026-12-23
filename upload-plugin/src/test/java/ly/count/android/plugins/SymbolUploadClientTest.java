@@ -10,9 +10,13 @@ import java.io.OutputStream;
 import java.io.RandomAccessFile;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.Proxy;
+import java.net.ProxySelector;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.SocketAddress;
 import java.net.SocketTimeoutException;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
@@ -65,6 +69,7 @@ public class SymbolUploadClientTest {
    */
   @After
   public void tearDown() {
+    Thread.setDefaultUncaughtExceptionHandler(null);
     testOver.countDown();
     if (server != null) {
       server.stop(0);
@@ -291,6 +296,47 @@ public class SymbolUploadClientTest {
   }
 
   /**
+   * Verifies that an upload fails, and leaves no thread behind, when the server stops halfway through its answer.
+   */
+  @Test
+  public void failsWhenServerStopsInTheMiddleOfItsAnswer() throws Exception {
+    server.createContext("/i/crash_symbols/upload_symbol", exchange -> {
+      readAll(exchange);
+      // Below 512 KB, closing the connection would take the JDK up to five seconds longer.
+      exchange.sendResponseHeaders(200, 1024 * 1024);
+      exchange.getResponseBody().write(new byte[5]);
+      exchange.getResponseBody().flush();
+      awaitTestOver();
+    });
+    server.start();
+
+    assertNoProgressFailure(fileOfSize(1024));
+  }
+
+  /**
+   * Verifies that connecting counts against the limit, and that the file is not sent after the upload failed.
+   */
+  @Test
+  public void sendsNothingAfterTheUploadFailedWhileConnecting() throws Exception {
+    AtomicInteger received = new AtomicInteger();
+    server.createContext("/i/crash_symbols/upload_symbol", exchange -> {
+      received.set(readAll(exchange).length);
+      respond(exchange, 200, "too late");
+    });
+    server.start();
+
+    ProxySelector original = ProxySelector.getDefault();
+    SlowProxySelector slow = new SlowProxySelector();
+    ProxySelector.setDefault(slow);
+    try {
+      assertNoProgressFailure(fileOfSize(1024), slow.answer::countDown);
+    } finally {
+      ProxySelector.setDefault(original);
+    }
+    assertEquals(0, received.get());
+  }
+
+  /**
    * Verifies that a refusal is reported even though the server closed the connection on the upload it refused.
    */
   @Test
@@ -359,13 +405,35 @@ public class SymbolUploadClientTest {
   /**
    * Uploads {@code file} with a limit of one second and expects the failure of an upload that is stuck.
    */
-  private void assertNoProgressFailure(File file) throws IOException {
+  private void assertNoProgressFailure(File file) throws Exception {
+    assertNoProgressFailure(file, () -> { });
+  }
+
+  /**
+   * Uploads {@code file} with a limit of one second and expects the failure of an upload that is stuck. Runs
+   * {@code afterwards}, then expects the threads of the upload to end without an exception of their own.
+   */
+  private void assertNoProgressFailure(File file, Runnable afterwards) throws Exception {
+    List<Throwable> uncaught = Collections.synchronizedList(new ArrayList<>());
+    Thread.setDefaultUncaughtExceptionHandler((thread, failure) -> uncaught.add(failure));
+    long begin = System.nanoTime();
     try {
       SymbolUploadClient.upload(SymbolUploadClient.endpointUrl(baseUrl), file, "text/plain", Collections.emptyMap(), 1);
       fail("expected the stuck upload to fail");
     } catch (SocketTimeoutException e) {
       assertEquals("no progress for 1 s, the limit set by countly { uploadTimeout }", e.getMessage());
     }
+    long seconds = TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - begin);
+    assertTrue("the upload failed after " + seconds + " s", seconds < 5);
+
+    afterwards.run();
+    for (Thread thread : Thread.getAllStackTraces().keySet()) {
+      if (thread.getName().startsWith("countly-symbol-upload")) {
+        thread.join(TimeUnit.SECONDS.toMillis(30));
+        assertFalse(thread.getName() + " is still running", thread.isAlive());
+      }
+    }
+    assertEquals(Collections.emptyList(), uncaught);
   }
 
   /**
@@ -394,6 +462,33 @@ public class SymbolUploadClientTest {
       testOver.await(millis, TimeUnit.MILLISECONDS);
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
+    }
+  }
+
+  /**
+   * Holds every connection back until {@code answer} is counted down.
+   */
+  private static final class SlowProxySelector extends ProxySelector {
+    final CountDownLatch answer = new CountDownLatch(1);
+
+    /**
+     * Waits, then lets the connection go to the server directly.
+     */
+    @Override
+    public List<Proxy> select(URI uri) {
+      try {
+        answer.await();
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      }
+      return Collections.singletonList(Proxy.NO_PROXY);
+    }
+
+    /**
+     * Never called, since no proxy is ever selected.
+     */
+    @Override
+    public void connectFailed(URI uri, SocketAddress address, IOException failure) {
     }
   }
 

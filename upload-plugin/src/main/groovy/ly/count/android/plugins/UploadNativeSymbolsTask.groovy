@@ -45,7 +45,7 @@ abstract class UploadNativeSymbolsTask extends DefaultTask {
   @Input
   abstract Property<String> getNote()
 
-  /** Seconds the upload may go without progress before it fails the build. */
+  /** Seconds to wait for the server to take more of the archive, or to answer, before the task fails. */
   @Internal
   abstract Property<Integer> getUploadTimeout()
 
