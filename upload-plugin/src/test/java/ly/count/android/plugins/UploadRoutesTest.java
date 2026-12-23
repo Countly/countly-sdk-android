@@ -64,7 +64,7 @@ public class UploadRoutesTest {
     Assume.assumeTrue("the names of the hosts file are unknown", isKnown("two-addresses.test"));
     File file = new File(TEMP.getRoot(), "certificate.p12");
     Process keytool = new ProcessBuilder(System.getProperty("java.home") + "/bin/keytool", "-genkeypair",
-        "-keyalg", "EC", "-dname", "CN=test", "-ext", "san=dns:two-addresses.test",
+        "-keyalg", "EC", "-dname", "CN=test", "-ext", "san=dns:two-addresses.test,dns:*.in-certificate.test",
         "-storetype", "PKCS12", "-storepass", "changeit", "-keystore", file.getPath())
         .redirectErrorStream(true).redirectOutput(TEMP.newFile()).start();
     assertEquals(0, keytool.waitFor());
@@ -179,6 +179,27 @@ public class UploadRoutesTest {
     int port = start(true, "::1");
 
     assertRefused("https://not-in-certificate.test:" + port);
+  }
+
+  /**
+   * Verifies that a server name with an underscore is accepted over TLS when the certificate is for it.
+   */
+  @Test
+  public void acceptsAnUnderscoreInTheNameOfAServer() throws Exception {
+    int port = start(true, "127.0.0.1");
+
+    assertEquals(200, uploadTo("https://my_app.in-certificate.test:" + port));
+  }
+
+  /**
+   * Verifies that a server name with an underscore is refused when the certificate is for another name.
+   */
+  @Test
+  public void refusesAnUnderscoreInANameTheCertificateDoesNotHave() throws Exception {
+    int port = start(true, "127.0.0.1");
+
+    assertRefused("https://my_app.not-in-certificate.test:" + port);
+    assertRefused("https://my_app.too.deep.in-certificate.test:" + port);
   }
 
   /**

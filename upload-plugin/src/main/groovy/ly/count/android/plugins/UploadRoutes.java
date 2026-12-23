@@ -10,10 +10,17 @@ import java.net.Socket;
 import java.net.SocketAddress;
 import java.net.URI;
 import java.net.URL;
+import java.net.URLConnection;
 import java.net.UnknownHostException;
+import java.security.cert.CertificateParsingException;
+import java.security.cert.X509Certificate;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import javax.net.ssl.HttpsURLConnection;
+import javax.net.ssl.SSLPeerUnverifiedException;
+import javax.net.ssl.SSLSession;
 import javax.net.ssl.SSLSocketFactory;
 
 /**
@@ -21,6 +28,9 @@ import javax.net.ssl.SSLSocketFactory;
  * server's name, or of the proxy's, so an upload would fail when that one is down and another one is not.
  */
 final class UploadRoutes {
+  /** The type of a host name among the subject alternative names of a certificate. */
+  private static final Integer DNS_NAME = 2;
+
   /**
    * One way to connect to a server.
    */
@@ -43,12 +53,12 @@ final class UploadRoutes {
    */
   static List<Route> to(URL url) {
     List<Route> routes = new ArrayList<>();
-    routes.add(() -> (HttpURLConnection) url.openConnection());
+    routes.add(() -> allowUnderscore(url.openConnection()));
     Proxy proxy = proxyFor(url);
     if (proxy.type() == Proxy.Type.HTTP) {
       InetSocketAddress server = (InetSocketAddress) proxy.address();
       for (InetSocketAddress address : furtherAddresses(server.getHostString(), server.getPort())) {
-        routes.add(() -> (HttpURLConnection) url.openConnection(new Proxy(Proxy.Type.HTTP, address)));
+        routes.add(() -> allowUnderscore(url.openConnection(new Proxy(Proxy.Type.HTTP, address))));
       }
     } else if (proxy.type() == Proxy.Type.DIRECT) {
       boolean tls = "https".equals(url.getProtocol());
@@ -89,9 +99,40 @@ final class UploadRoutes {
    * Opens a TLS connection for {@code url} that goes to {@code address}.
    */
   private static HttpURLConnection openTls(InetSocketAddress address, URL url) throws IOException {
-    HttpsURLConnection conn = (HttpsURLConnection) url.openConnection(Proxy.NO_PROXY);
+    HttpsURLConnection conn = (HttpsURLConnection) allowUnderscore(url.openConnection(Proxy.NO_PROXY));
     conn.setSSLSocketFactory(new AddressSocketFactory(conn.getSSLSocketFactory(), address));
     return conn;
+  }
+
+  /**
+   * Returns {@code conn}, ready for a server name with an underscore. Java refuses such a name over TLS, whatever
+   * the certificate says, so that check is done here.
+   */
+  private static HttpURLConnection allowUnderscore(URLConnection conn) {
+    if (conn instanceof HttpsURLConnection && conn.getURL().getHost().indexOf('_') >= 0) {
+      ((HttpsURLConnection) conn).setHostnameVerifier(UploadRoutes::isNamedInCertificate);
+    }
+    return (HttpURLConnection) conn;
+  }
+
+  /**
+   * Checks that the certificate of {@code session} is for {@code host}: it has to name the host itself, or have a
+   * wildcard in the place of the host's first label.
+   */
+  static boolean isNamedInCertificate(String host, SSLSession session) {
+    String wildcard = "*" + host.substring(Math.max(host.indexOf('.'), 0));
+    try {
+      Collection<List<?>> names = ((X509Certificate) session.getPeerCertificates()[0]).getSubjectAlternativeNames();
+      for (List<?> name : names == null ? Collections.<List<?>>emptyList() : names) {
+        boolean dnsName = name.get(0).equals(DNS_NAME);
+        if (dnsName && (host.equalsIgnoreCase((String) name.get(1)) || wildcard.equalsIgnoreCase((String) name.get(1)))) {
+          return true;
+        }
+      }
+    } catch (SSLPeerUnverifiedException | CertificateParsingException ignored) {
+      // Not proven to be the host.
+    }
+    return false;
   }
 
   /**
