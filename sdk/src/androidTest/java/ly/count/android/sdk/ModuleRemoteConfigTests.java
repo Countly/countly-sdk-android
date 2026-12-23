@@ -432,6 +432,44 @@ public class ModuleRemoteConfigTests {
     }
 
     /**
+     * A null download callback is ignored, in the config and when it is registered later. A finished download would have
+     * to call it otherwise.
+     */
+    @Test
+    public void nullDownloadCallback_isIgnored() {
+        for (boolean inConfig : new boolean[] { true, false }) {
+            CountlyConfig config = new CountlyConfig(TestUtils.getContext(), "appkey", "http://test.count.ly").setDeviceId("1234").setLoggingEnabled(true);
+            config.immediateRequestGenerator = new ImmediateRequestGenerator() {
+                @Override public ImmediateRequestI CreateImmediateRequestMaker() {
+                    return (requestData, customEndpoint, cp, requestShouldBeDelayed, networkingIsEnabled, callback, log) -> {
+                        if (requestData.contains("method=rc")) {
+                            callback.callback(new JSONObject());
+                        }
+                    };
+                }
+
+                @Override public ImmediateRequestI CreatePreflightRequestMaker() {
+                    return (requestData, customEndpoint, cp, requestShouldBeDelayed, networkingIsEnabled, callback, log) -> {
+                    };
+                }
+            };
+            if (inConfig) {
+                config.RemoteConfigRegisterGlobalCallback(null);
+            }
+            Countly countly = new Countly().init(config);
+            if (!inConfig) {
+                countly.remoteConfig().registerDownloadCallback(null);
+            }
+
+            final RequestResult[] result = { null };
+            countly.remoteConfig().downloadAllKeys((downloadResult, error, fullValueUpdate, downloadedValues) -> result[0] = downloadResult);
+
+            Assert.assertEquals("null in the config: " + inConfig, RequestResult.Success, result[0]);
+            countly.halt();
+        }
+    }
+
+    /**
      * validating that 'prepareKeysIncludeExclude' works as expected
      */
     @Test

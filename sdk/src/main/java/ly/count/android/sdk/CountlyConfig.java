@@ -516,7 +516,9 @@ public class CountlyConfig {
      * @return Returns the same config object for convenient linking
      */
     public synchronized CountlyConfig RemoteConfigRegisterGlobalCallback(RCDownloadCallback callback) {
-        remoteConfigGlobalCallbackList.add(callback);
+        if (callback != null) {
+            remoteConfigGlobalCallbackList.add(callback);
+        }
         return this;
     }
 

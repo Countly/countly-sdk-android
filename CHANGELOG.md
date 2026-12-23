@@ -21,6 +21,7 @@
 * Mitigated an issue where an event with ":::" in one of its texts was lost.
 * Mitigated an issue where queued events that were more than 24 days apart could be sent in the wrong order.
 * Mitigated an issue where an event could be lost when a feedback widget or the star rating dialog was closed at the moment another thread recorded one.
+* Mitigated an issue where the app crashed at the end of a remote config download when a null callback was given to "registerDownloadCallback" or "RemoteConfigRegisterGlobalCallback".
 * Mitigated an issue where presenting a feedback widget could crash the app when its preflight request could not be prepared.
 
 ## 26.8.1
