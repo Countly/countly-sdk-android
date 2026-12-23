@@ -737,6 +737,11 @@ public class ModuleRemoteConfig extends ModuleBase {
         public void registerDownloadCallback(@Nullable RCDownloadCallback callback) {
             synchronized (_cly) {
                 L.i("[RemoteConfig] registerDownloadCallback");
+                if (callback == null) {
+                    L.w("[RemoteConfig] registerDownloadCallback, passed callback is null");
+                    healthTracker.recordLogCode("w700");
+                    return;
+                }
                 downloadCallbacks.add(callback);
             }
         }

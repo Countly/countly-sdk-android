@@ -1,6 +1,13 @@
 ## XX.XX.XX
 * Added a new configuration option `setConnectionFactory(ConnectionFactory)` that sends the SDK's server requests through connections the app creates, for example to pass them to another app on the device that holds the network access, as the new "ly.count.android:sdk-hub" library does.
   Such a connection can answer with the `X-Countly-Final-Refusal` header (`ConnectionFactory.FINAL_REFUSAL_HEADER`) to have the SDK drop a request that can never be accepted instead of retrying it. The SDK ignores this header on connections it opens itself.
+* Added AI observability, reached through "Countly.sharedInstance().ai()". It records the model calls, tool calls and answer ratings of the app as the events the server's AI analytics shows, under the "events" consent:
+  * "recordInteraction(AiInteraction)" records a model call with its token counts, cost, latency, tools and status, and returns the IDs of the call
+  * "startInteraction(model, provider)" returns a timer that measures the latency and the time to first token of a call
+  * "recordToolCalls(AiToolRun)" records the tool calls of a run that called no model
+  * "recordFeedback" records a thumbs up or down, or a score, for the answer of a call recorded in the app or by a backend
+  * the new "ai" config group sets what leaves the app (observability level, text preview and argument lengths), the environment, source and tags of the events, and model prices
+  * the types these calls take and return, such as "AiInteraction", "AiUsage" and "AiPromptInfo", are in the new "ly.count.android.sdk.ai" package
 
 * Mitigated an issue where a view stopped while SDK behavior settings turned view tracking off stayed open. Once view tracking was back on, stopping it again reported the time in between. Such a view now ends without an event.
 * Mitigated an issue where an SDK behavior settings answer could start log gathering for the new user, when the app changed the device ID without merge while the settings were being requested or the answer was arriving. The change now comes before or after each of the two, as one step.
@@ -43,6 +50,12 @@
 * Mitigated an issue where events recorded within the same few milliseconds could get repeated timestamps and be sent out of order.
 * Mitigated an issue where feature interfaces the app kept from before "stop()" or "halt()", such as the one "events()" returns, recorded events that the next run sent, changed the request and event queues of the next run, or crashed the app. These calls are now ignored.
 * Mitigated an issue where a content zone interval of 15 seconds, set with "setZoneTimerInterval" or in SDK behavior settings, was ignored. 15 seconds is the smallest valid interval.
+* Mitigated an issue where half of an emoji in a text, for example after the app or the value size limit cut it, kept the SDK from saving its data on older Android versions, so queued events and a changed device ID were lost when the app stopped.
+* Mitigated an issue where "NaN" or infinity inside a nested value, such as a map in a list, crashed the app when it was in a user property or in the segmentation of a crash.
+* Mitigated an issue where an event with ":::" in one of its texts was lost.
+* Mitigated an issue where queued events that were more than 24 days apart could be sent in the wrong order.
+* Mitigated an issue where an event could be lost when a feedback widget or the star rating dialog was closed at the moment another thread recorded one.
+* Mitigated an issue where the app crashed at the end of a remote config download when a null callback was given to "registerDownloadCallback" or "RemoteConfigRegisterGlobalCallback".
 * Mitigated an issue where presenting a feedback widget could crash the app when its preflight request could not be prepared.
 * Mitigated an issue where custom request headers and forced HTTP POST stayed in use after "halt()" or "stop()". The next initialization now takes both from its own config.
 * Mitigated an issue where "disableSDKLoggingInProduction()" did not turn off console logging that the app turned on with "setLoggingEnabled" before initialization.

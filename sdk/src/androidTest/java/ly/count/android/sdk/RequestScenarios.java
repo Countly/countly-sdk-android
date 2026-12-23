@@ -5,12 +5,21 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import ly.count.android.sdk.ai.AiInteraction;
+import ly.count.android.sdk.ai.AiPromptInfo;
+import ly.count.android.sdk.ai.AiRating;
+import ly.count.android.sdk.ai.AiStatus;
+import ly.count.android.sdk.ai.AiToolCall;
+import ly.count.android.sdk.ai.AiToolRun;
+import ly.count.android.sdk.ai.AiToolType;
+import ly.count.android.sdk.ai.AiUsage;
 import org.junit.Assert;
 
 /**
  * The fixed scenarios every Countly SDK runs. The first five (parity, views, crash, consent and device-id) are the
  * request tests' scenarios: the request records (scRQ_RequestScenarioTests) and the work counts (scPF_WorkCountTests)
- * run the same calls. The rest cover each remaining feature once, for the work counts only.
+ * run the same calls. The ai scenario has a request record only. The rest cover each remaining feature once, for the work
+ * counts only.
  */
 final class RequestScenarios {
 
@@ -127,6 +136,28 @@ final class RequestScenarios {
         countly.sessions().endSession();
     });
 
+    static final Scenario AI = new Scenario("ai", false, countly -> {
+        Map<String, Object> arguments = new HashMap<>();
+        arguments.put("customer_id", "C-1042");
+        AiPromptInfo info = countly.ai().recordInteraction(new AiInteraction()
+            .setModel("gemini-2.5-flash")
+            .setProvider("google")
+            .setApiBaseUrl("https://generativelanguage.googleapis.com/v1beta")
+            .setStatus(AiStatus.SUCCESS)
+            .setFinishReason("STOP")
+            .setUsage(new AiUsage().setInput(1200).setOutput(310).setCacheRead(200).setReasoning(60))
+            .setLatencyMs(1840.0)
+            .setTimeToFirstTokenMs(420.0)
+            .setRunId("run-1")
+            .setThreadId("thread-1")
+            .setTextInput("Where is my order?")
+            .setTextOutput("It ships today.")
+            .setTools(Arrays.asList(new AiToolCall("search_orders").setCallId("call-1").setArguments(arguments).setStatus(AiStatus.SUCCESS).setLatencyMs(95.0), new AiToolCall("refund").setType(AiToolType.MCP_TOOL_CALL))));
+        countly.ai().recordToolCalls(new AiToolRun("run-2", Arrays.asList(new AiToolCall("fetch").setStatus(AiStatus.ERROR).setError("timeout"))));
+        countly.ai().recordFeedback(info, AiRating.THUMBS_UP);
+        countly.ai().recordFeedback("evt-1", "run-3", AiRating.THUMBS_DOWN);
+    });
+
     static final Scenario EVENTS = new Scenario("events", false, countly -> {
         Map<String, Object> segmentation = new HashMap<>();
         segmentation.put("tier", "gold");
@@ -182,7 +213,8 @@ final class RequestScenarios {
     });
 
     /**
-     * The init config every scenario starts from: manual sessions, the parity device ID and fixed device metrics.
+     * The init config every scenario starts from: manual sessions, the parity device ID, fixed device metrics and AI
+     * observability at level 2.
      *
      * @return config
      */
@@ -193,6 +225,7 @@ final class RequestScenarios {
             .setTrackOrientationChanges(false)
             .setLoggingEnabled(true);
         config.metricProviderOverride = new MockedMetricProvider();
+        config.ai.setObservabilityLevel(2);
         return config;
     }
 

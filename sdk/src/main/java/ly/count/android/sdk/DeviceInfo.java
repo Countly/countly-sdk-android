@@ -45,7 +45,6 @@ import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileReader;
 import java.io.IOException;
-import java.io.UnsupportedEncodingException;
 import java.util.Date;
 import java.util.Locale;
 import java.util.Map;
@@ -669,16 +668,7 @@ class DeviceInfo {
             }
         }
 
-        String result = new JSONObject(metrics).toString();
-
-        try {
-            result = java.net.URLEncoder.encode(result, "UTF-8");
-        } catch (UnsupportedEncodingException ex) {
-            // should never happen because Android guarantees UTF-8 support
-            L.e("[getMetrics] encode failed, [" + ex + "]");
-        }
-
-        return result;
+        return UtilsNetworking.urlEncodeString(new JSONObject(metrics).toString());
     }
 
     @NonNull
@@ -695,16 +685,7 @@ class DeviceInfo {
 
         metrics.put("_app_version", appVersion);
 
-        String result = new JSONObject(metrics).toString();
-
-        try {
-            result = java.net.URLEncoder.encode(result, "UTF-8");
-        } catch (UnsupportedEncodingException ex) {
-            // should never happen because Android guarantees UTF-8 support
-            L.e("[getMetrics] encode failed, [" + ex + "]");
-        }
-
-        return result;
+        return UtilsNetworking.urlEncodeString(new JSONObject(metrics).toString());
     }
 
     /**

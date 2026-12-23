@@ -179,6 +179,12 @@ public class ModuleDeviceId extends ModuleBase implements OpenUDIDProvider, Devi
         // we are either making a simple ID change or entering temporary mode
         // in both cases we act the same as the temporary ID requests will be updated with the final ID later
 
+        //an open model call belongs to the user who started it
+        ModuleAi aiModule = _cly.moduleAi;
+        if (aiModule != null) {
+            aiModule.recordOpenTimers();
+        }
+
         //Every sibling module is read once into a local - reading a field twice could return null after the
         //check - and each step is skipped on its own. The device ID change itself still goes through, because
         //that is what the developer asked for; only the follow-up work a missing module owned is dropped.

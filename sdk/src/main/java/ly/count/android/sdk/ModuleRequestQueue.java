@@ -191,10 +191,10 @@ public class ModuleRequestQueue extends ModuleBase implements BaseInfoProvider {
         final String[] storedRequests = store.getRequests();
         store.replaceRequests(new String[] {});
 
-        final List<Event> storedEvents = store.getEventList();
-        store.removeEvents(storedEvents);
+        final int storedEvents = store.getEventQueueSize();
+        store.writeEventDataToStorage("");
 
-        L.d("[ModuleRequestQueue] flushQueuesInternal removed [" + storedRequests.length + "] requests and [" + storedEvents.size() + "] events");
+        L.d("[ModuleRequestQueue] flushQueuesInternal removed [" + storedRequests.length + "] requests and [" + storedEvents + "] events");
     }
 
     /**

@@ -380,6 +380,47 @@ public class ModuleEvents extends ModuleBase implements EventProvider {
         }
     }
 
+    /**
+     * Records the events of one call of the AI module ({@link ModuleAi}), with as few writes as the event queue allows: each
+     * write holds the whole queue. They are internal events: the AI module has checked the "events" consent and the tracking
+     * switch, and applied its own caps, so the custom event switch, the event and segmentation filters and the internal limits
+     * do not apply, and they do not move the chain of previous event IDs. Recording them through the key-based branches of
+     * {@link #recordEventInternal} would also change the raw events an app records with these keys.
+     *
+     * @param events the events with their key, time and segmentation, which are used as they are
+     */
+    void recordAiEventsInternal(@NonNull final List<Event> events) {
+        L.d("[ModuleEvents] recordAiEventsInternal, events:[" + events.size() + "]");
+
+        ModuleUserProfile userProfileModule = _cly.moduleUserProfile;
+        if (userProfileModule != null) {
+            userProfileModule.saveInternal();
+        }
+
+        for (Event event : events) {
+            if (visibilityTracking) {
+                event.segmentation.put(VISIBILITY_KEY, "true".equals(deviceInfo.isInBackground()) ? 0 : 1);
+            }
+            event.count = 1;
+            event.id = safeEventIDGenerator.GenerateValue();
+            event.cvid = viewIdProvider.getCurrentViewId();
+        }
+
+        int stored = 0;
+        while (stored < events.size()) {
+            // not more than the queue takes until it is sent, so that every request has the size the app or the server set
+            int room = Math.max(1, _cly.EVENT_QUEUE_SIZE_THRESHOLD - storageProvider.getEventQueueSize());
+            int end = Math.min(events.size(), stored + room);
+            eventQueueProvider.recordEventsToEventQueue(events.subList(stored, end));
+            sendEventsIfNeededWhenPossible(false);
+            stored = end;
+        }
+
+        for (Event event : events) {
+            notifyContentTrigger(ContentTriggers.Trigger.event(event.key, false));
+        }
+    }
+
     boolean startEventInternal(final String key) {
         if (key == null || key.length() == 0) {
             L.w("[ModuleEvents] Can't start event with a null or empty key");

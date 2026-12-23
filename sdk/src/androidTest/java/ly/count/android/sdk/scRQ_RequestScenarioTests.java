@@ -11,6 +11,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeSet;
+import java.util.regex.Pattern;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -35,6 +36,8 @@ public class scRQ_RequestScenarioTests {
     private static final List<String> MASKED_PARAMS = Arrays.asList("timestamp", "hour", "dow", "tz", "sdk_version", "av", "rr", "checksum", "checksum256", "session_duration");
     private static final List<String> JSON_PARAMS = Arrays.asList("events", "metrics", "user_details", "crash", "consent", "hc");
     private static final List<String> MASKED_EVENT_FIELDS = Arrays.asList("timestamp", "hour", "dow", "id", "pvid", "cvid", "peid");
+    private static final List<String> MASKED_AI_SEGMENTATION = Arrays.asList("event_id", "sdk_version", "sdk_core_version");
+    private static final Pattern GENERATED_ID = Pattern.compile("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$");
     private static final List<String> MASKED_CRASH_FIELDS = Arrays.asList("_error", "_run", "_os", "_os_version", "_resolution", "_density", "_locale", "_device", "_device_type", "_manufacturer", "_cpu", "_opengl", "_ram_current", "_ram_total", "_disk_current", "_disk_total", "_bat", "_orientation", "_root", "_online", "_muted", "_background");
 
     @Before
@@ -72,6 +75,11 @@ public class scRQ_RequestScenarioTests {
     @Test
     public void deviceId() throws Exception {
         assertRequests(RequestScenarios.DEVICE_ID);
+    }
+
+    @Test
+    public void ai() throws Exception {
+        assertRequests(RequestScenarios.AI);
     }
 
     /**
@@ -167,11 +175,15 @@ public class scRQ_RequestScenarioTests {
             JSONArray result = new JSONArray();
             for (int i = 0; i < events.length(); i++) {
                 JSONObject event = events.getJSONObject(i);
-                List<String> fields = new ArrayList<>(MASKED_EVENT_FIELDS);
+                JSONObject maskedEvent = masked(event, MASKED_EVENT_FIELDS);
                 if ("[CLY]_view".equals(event.optString("key"))) {
-                    fields.add("dur");
+                    // whole seconds of a monotonic clock: a view stopped right after its start gets a dur when a second begins between
+                    maskedEvent.remove("dur");
                 }
-                result.put(masked(event, fields));
+                if (event.optString("key").startsWith("[CLY]_llm_") && event.has("segmentation")) {
+                    maskedEvent.put("segmentation", maskedAiSegmentation(event.getJSONObject("segmentation")));
+                }
+                result.put(maskedEvent);
             }
             return result;
         }
@@ -179,6 +191,22 @@ public class scRQ_RequestScenarioTests {
             return masked((JSONObject) value, MASKED_CRASH_FIELDS);
         }
         return value;
+    }
+
+    /**
+     * The segmentation of an AI event with the values that change from run to run masked: the generated event IDs, a prompt
+     * ID that is one of them, and the SDK versions.
+     *
+     * @param segmentation segmentation
+     * @return the masked copy
+     * @throws JSONException when the segmentation cannot be read
+     */
+    private JSONObject maskedAiSegmentation(JSONObject segmentation) throws JSONException {
+        JSONObject copy = masked(segmentation, MASKED_AI_SEGMENTATION);
+        if (GENERATED_ID.matcher(segmentation.optString("prompt_id")).matches()) {
+            copy.put("prompt_id", MASK);
+        }
+        return copy;
     }
 
     /**

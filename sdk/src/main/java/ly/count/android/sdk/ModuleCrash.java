@@ -198,7 +198,7 @@ public class ModuleCrash extends ModuleBase {
         assert crashData != null;
         L.d("[ModuleCrash] sendCrashReportToQueue");
 
-        String crashDataString = deviceInfo.getCrashDataJSON(crashData, isNativeCrash).toString();
+        String crashDataString = Utils.jsonText(deviceInfo.getCrashDataJSON(crashData, isNativeCrash), L);
         requestQueueProvider.sendCrashReport(crashDataString, !crashData.getFatal());
     }
 

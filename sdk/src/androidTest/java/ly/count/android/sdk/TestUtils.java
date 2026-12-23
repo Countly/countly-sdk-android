@@ -683,11 +683,18 @@ public class TestUtils {
         Assert.assertEquals(eqSize, cs.getEventQueueSize());
     }
 
+    /**
+     * A random text of so many characters of any script, control characters too. None of them takes two chars, so a limit
+     * can cut the text anywhere.
+     */
     protected static String generateRandomString(int length) {
-        byte[] array = new byte[length];
-        new Random().nextBytes(array);
+        Random random = new Random();
+        StringBuilder text = new StringBuilder(length);
+        for (int i = 0; i < length; i++) {
+            text.append((char) random.nextInt(Character.MIN_SURROGATE));
+        }
 
-        return new String(array, java.nio.charset.StandardCharsets.UTF_8);
+        return text.toString();
     }
 
     protected static void validateRequest(String deviceId, Map<String, Object> expectedExtras, int idx) {

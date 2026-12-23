@@ -17,9 +17,11 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.security.SecureRandom;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -28,6 +30,8 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 import static android.content.Context.UI_MODE_SERVICE;
 
@@ -185,6 +189,89 @@ public class Utils {
 
     public static <T> Future<T> runInBackground(Callable<T> runnable) {
         return bg.submit(runnable);
+    }
+
+    /**
+     * Text that UTF-8 can hold. An emoji, like many other characters, is two chars in Java; one of them without the other, as a
+     * cut in the middle leaves it, becomes U+FFFD.
+     *
+     * @param text the text
+     * @return the text, the same instance when it has no half of a character
+     */
+    static @NonNull String wholeCharacters(@NonNull String text) {
+        StringBuilder fixed = null;
+        int i = 0;
+        while (i < text.length()) {
+            // a char that is one half by itself comes back as it is, a whole character as one number above the halves
+            int character = text.codePointAt(i);
+            if (character >= Character.MIN_SURROGATE && character <= Character.MAX_SURROGATE) {
+                if (fixed == null) {
+                    fixed = new StringBuilder(text);
+                }
+                fixed.setCharAt(i, '\uFFFD');
+            }
+            i += Character.charCount(character);
+        }
+        return fixed == null ? text : fixed.toString();
+    }
+
+    /**
+     * The text of a JSON object. Android has none for an object with NaN or an infinity in it, because JSON can not hold them:
+     * they are left out then, however deep they are.
+     *
+     * @param json the object, it stays as it is
+     * @param L the logger
+     * @return its text
+     */
+    static @NonNull String jsonText(@NonNull JSONObject json, @NonNull ModuleLog L) {
+        String text = json.toString();
+        if (text != null) {
+            return text;
+        }
+        L.w("[Utils] jsonText, a number that is not finite is left out");
+        L.trackLogCode("w206");
+        return finiteCopy(json).toString();
+    }
+
+    /**
+     * @param value a value in a JSON object or a JSON array
+     * @return true for NaN and the infinities, which JSON can not hold
+     */
+    private static boolean isNotFinite(@Nullable Object value) {
+        if (!(value instanceof Double || value instanceof Float)) {
+            return false;
+        }
+        double number = ((Number) value).doubleValue();
+        return Double.isNaN(number) || Double.isInfinite(number);
+    }
+
+    /**
+     * @param json a JSON object, a JSON array or a value in one
+     * @return a copy without the numbers that are not finite
+     */
+    private static @NonNull Object finiteCopy(@NonNull Object json) {
+        if (json instanceof JSONObject) {
+            Map<String, Object> kept = new HashMap<>();
+            for (Iterator<String> names = ((JSONObject) json).keys(); names.hasNext(); ) {
+                String name = names.next();
+                Object value = ((JSONObject) json).opt(name);
+                if (name != null && value != null && !isNotFinite(value)) {
+                    kept.put(name, finiteCopy(value));
+                }
+            }
+            return new JSONObject(kept);
+        }
+        if (json instanceof JSONArray) {
+            List<Object> kept = new ArrayList<>();
+            for (int i = 0; i < ((JSONArray) json).length(); i++) {
+                Object item = ((JSONArray) json).isNull(i) ? JSONObject.NULL : ((JSONArray) json).opt(i);
+                if (!isNotFinite(item)) {
+                    kept.add(finiteCopy(item));
+                }
+            }
+            return new JSONArray(kept);
+        }
+        return json;
     }
 
     /**
