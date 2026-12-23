@@ -154,8 +154,7 @@ public class DeviceId {
             this.type = setType;
         }
 
-        storageProvider.setDeviceID(setDeviceId);
-        storageProvider.setDeviceIDType(setType.toString());
+        storageProvider.setDeviceIDAndType(setDeviceId, setType.toString());
     }
 
     /**

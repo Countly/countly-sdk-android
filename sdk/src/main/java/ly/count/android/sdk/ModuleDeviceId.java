@@ -65,8 +65,7 @@ public class ModuleDeviceId extends ModuleBase implements OpenUDIDProvider, Devi
     private void clearStoredDeviceId() {
         L.w("[ModuleDeviceId] clearStoredDeviceId, clearing the stored device ID, a new one will be resolved for this init");
 
-        storageProvider.setDeviceID(null);
-        storageProvider.setDeviceIDType(null);
+        storageProvider.setDeviceIDAndType(null, null);
         _cly.context_.getSharedPreferences(CountlyStore.namespacedName(PREFS_NAME, _cly.storageNamespace_), Context.MODE_PRIVATE).edit().remove(PREF_KEY).apply();
     }
 
