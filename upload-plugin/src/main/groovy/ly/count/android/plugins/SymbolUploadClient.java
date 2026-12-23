@@ -33,7 +33,7 @@ final class SymbolUploadClient {
   private static final int READ_GRACE_MS = 2_000;
   private static final int REFUSAL_WAIT_MS = 10_000;
   private static final int HTTP_EXPECTATION_FAILED = 417;
-  private static final int MAX_REDIRECTS = 5;
+  private static final int MAX_REDIRECTS = 20;
   private static final int BUFFER_SIZE = 8192;
   private static final String CRLF = "\r\n";
 
@@ -218,8 +218,8 @@ final class SymbolUploadClient {
   }
 
   /**
-   * Sends the request and reads the answer, replaying same-host 307 and 308 redirects up to
-   * {@value #MAX_REDIRECTS} hops.
+   * Sends the request and reads the answer, and sends it again to where a 307 or 308 points, up to
+   * {@value #MAX_REDIRECTS} times.
    */
   private static Result send(String url, File symbolFile, String contentType, Map<String, String> fields, Progress progress) throws IOException {
     URL current = new URL(url);
@@ -308,7 +308,7 @@ final class SymbolUploadClient {
 
   /**
    * Returns where a 307 or 308 answer sends the upload, or null for any other answer and for a target
-   * on another host.
+   * that is not HTTP(S).
    */
   private static URL redirectTarget(HttpURLConnection conn, int status, URL current) throws IOException {
     String location = status == 307 || status == 308 ? conn.getHeaderField("Location") : null;
@@ -316,7 +316,7 @@ final class SymbolUploadClient {
       return null;
     }
     URL next = new URL(current, location);
-    return isSameHostHttp(current, next) ? next : null;
+    return "http".equals(next.getProtocol()) || "https".equals(next.getProtocol()) ? next : null;
   }
 
   /**
@@ -422,16 +422,5 @@ final class SymbolUploadClient {
       }
       return new String(out.toByteArray(), StandardCharsets.UTF_8);
     }
-  }
-
-  /**
-   * Checks that a redirect target uses HTTP(S) on the same host before re-sending the app key and symbols.
-   */
-  private static boolean isSameHostHttp(URL from, URL to) {
-    String protocol = to.getProtocol();
-    if (!"http".equalsIgnoreCase(protocol) && !"https".equalsIgnoreCase(protocol)) {
-      return false;
-    }
-    return from.getHost() != null && from.getHost().equalsIgnoreCase(to.getHost());
   }
 }

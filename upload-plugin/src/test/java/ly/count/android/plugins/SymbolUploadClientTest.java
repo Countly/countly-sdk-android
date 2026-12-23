@@ -187,35 +187,29 @@ public class SymbolUploadClientTest {
   }
 
   /**
-   * Verifies that same-host 307/308 redirects re-stream the upload while cross-host redirects are refused.
+   * Verifies that 307 and 308 redirects send the whole upload again, to a path as well as to another host.
    */
   @Test
-  public void followsSameHost307And308RedirectsAndRefusesCrossHostRedirect() throws Exception {
+  public void follows307And308RedirectsToAPathAndToAnotherHost() throws Exception {
     byte[] content = "symbol-data-line\n".getBytes(StandardCharsets.UTF_8);
     File mapping = temp.newFile("mapping \"v1\".txt");
     Files.write(mapping.toPath(), content);
 
+    String otherHost = "localhost:" + server.getAddress().getPort();
     AtomicInteger targetHits = new AtomicInteger();
+    AtomicReference<String> redirectedHost = new AtomicReference<>();
     AtomicReference<byte[]> redirectedBody = new AtomicReference<>();
     AtomicReference<String> redirectedCt = new AtomicReference<>();
 
-    server.createContext("/i/crash_symbols/upload_symbol", exchange -> {
-      readAll(exchange);
-      exchange.getResponseHeaders().add("Location", baseUrl + "/v2/upload_symbol");
-      exchange.sendResponseHeaders(308, -1);
-      exchange.close();
-    });
+    redirect("/path", 308, "/v2/upload_symbol");
+    redirect("/host", 307, "http://" + otherHost + "/v2/upload_symbol");
+    redirect("/ftp", 307, "ftp://" + otherHost + "/v2/upload_symbol");
     server.createContext("/v2/upload_symbol", exchange -> {
       targetHits.incrementAndGet();
+      redirectedHost.set(exchange.getRequestHeaders().getFirst("Host"));
       redirectedCt.set(exchange.getRequestHeaders().getFirst("Content-Type"));
       redirectedBody.set(readAll(exchange));
       respond(exchange, 200, "ok-redirected");
-    });
-    server.createContext("/cross-host/i/crash_symbols/upload_symbol", exchange -> {
-      readAll(exchange);
-      exchange.getResponseHeaders().add("Location", "http://localhost:9/leak");
-      exchange.sendResponseHeaders(307, -1);
-      exchange.close();
     });
     server.start();
 
@@ -223,21 +217,46 @@ public class SymbolUploadClientTest {
     fields.put("platform", "android");
     fields.put("app_key", "secret-key");
 
-    SymbolUploadClient.Result ok = SymbolUploadClient.upload(
-        SymbolUploadClient.endpointUrl(baseUrl), mapping, "text/plain", fields, 5);
-    assertTrue(ok.isSuccessful());
-    assertEquals("ok-redirected", ok.body);
-    assertEquals(1, targetHits.get());
+    int hits = 0;
+    for (String from : new String[] { "/path", "/host" }) {
+      SymbolUploadClient.Result ok = SymbolUploadClient.upload(
+          SymbolUploadClient.endpointUrl(baseUrl + from), mapping, "text/plain", fields, 5);
+      assertEquals("ok-redirected", ok.body);
+      assertEquals(++hits, targetHits.get());
 
-    String boundary = redirectedCt.get().substring("multipart/form-data; boundary=".length());
-    List<ParsedPart> parts = parseMultipart(redirectedBody.get(), boundary);
-    assertTrue(parts.get(0).headers.contains("filename=\"mapping %22v1%22.txt\""));
-    assertArrayEquals(content, parts.get(0).content);
+      String boundary = redirectedCt.get().substring("multipart/form-data; boundary=".length());
+      List<ParsedPart> parts = parseMultipart(redirectedBody.get(), boundary);
+      assertTrue(parts.get(0).headers.contains("filename=\"mapping %22v1%22.txt\""));
+      assertArrayEquals(content, parts.get(0).content);
+      assertEquals("secret-key", parts.get(2).text());
+    }
+    assertEquals(otherHost, redirectedHost.get());
 
-    SymbolUploadClient.Result crossHost = SymbolUploadClient.upload(
-        SymbolUploadClient.endpointUrl(baseUrl + "/cross-host"), mapping, "text/plain", fields, 5);
-    assertFalse(crossHost.isSuccessful());
-    assertEquals(307, crossHost.statusCode);
+    SymbolUploadClient.Result notHttp = SymbolUploadClient.upload(
+        SymbolUploadClient.endpointUrl(baseUrl + "/ftp"), mapping, "text/plain", fields, 5);
+    assertEquals(307, notHttp.statusCode);
+    assertEquals(hits, targetHits.get());
+  }
+
+  /**
+   * Verifies that a chain of redirects is followed to its end, and that one without an end fails.
+   */
+  @Test
+  public void followsUpTo20Redirects() throws Exception {
+    for (int left = 21; left > 0; left--) {
+      redirect("/hops" + left, 307, left == 1 ? "/end" : "/hops" + (left - 1) + "/i/crash_symbols/upload_symbol");
+    }
+    server.createContext("/end", exchange -> {
+      readAll(exchange);
+      respond(exchange, 200, "ok-end");
+    });
+    server.start();
+    File file = fileOfSize(1024);
+
+    assertEquals("ok-end", SymbolUploadClient.upload(
+        SymbolUploadClient.endpointUrl(baseUrl + "/hops20"), file, "text/plain", Collections.emptyMap(), 5).body);
+    assertEquals(307, SymbolUploadClient.upload(
+        SymbolUploadClient.endpointUrl(baseUrl + "/hops21"), file, "text/plain", Collections.emptyMap(), 5).statusCode);
   }
 
   /**
@@ -434,6 +453,19 @@ public class SymbolUploadClientTest {
       }
     }
     assertEquals(Collections.emptyList(), uncaught);
+  }
+
+  /**
+   * Lets the test server answer uploads to the server address {@code base} with {@code status} and the
+   * target {@code location}.
+   */
+  private void redirect(String base, int status, String location) {
+    server.createContext(base + "/i/crash_symbols/upload_symbol", exchange -> {
+      readAll(exchange);
+      exchange.getResponseHeaders().add("Location", location);
+      exchange.sendResponseHeaders(status, -1);
+      exchange.close();
+    });
   }
 
   /**
