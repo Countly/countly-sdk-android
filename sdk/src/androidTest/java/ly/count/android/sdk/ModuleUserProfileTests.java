@@ -233,6 +233,30 @@ public class ModuleUserProfileTests {
     }
 
     /**
+     * Without the "users" consent a different change replaces the pending one of its key only, as a save would discard
+     * every other pending change
+     */
+    @Test
+    public void differentChange_withoutConsent_keepsTheOthers() throws JSONException {
+        Countly mCountly = new Countly().init(TestUtils.createBaseConfig().setRequiresConsent(true));
+
+        mCountly.userProfile().setProperty("name", "Jane");
+        mCountly.userProfile().setProperty("plan", "pro");
+        mCountly.userProfile().increment("k");
+        mCountly.userProfile().multiply("k", 3);
+        mCountly.userProfile().saveMax("m", 5);
+        mCountly.userProfile().setProperty("m", 1);
+        mCountly.consent().giveConsent(new String[] { Countly.CountlyFeatureNames.users });
+        int requestsBefore = TestUtils.getCurrentRQ().length;
+        mCountly.userProfile().save();
+
+        validateUserProfileRequest(requestsBefore, requestsBefore + 1, TestUtils.map("name", "Jane"), TestUtils.map(
+            "plan", "pro",
+            "k", json("{\"$mul\":3}"),
+            "m", 1));
+    }
+
+    /**
      * A different modifier for a key with a pending modifier saves the pending changes first, then queues the new one
      */
     @Test

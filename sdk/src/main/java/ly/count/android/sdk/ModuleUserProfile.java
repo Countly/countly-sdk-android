@@ -256,8 +256,7 @@ public class ModuleUserProfile extends ModuleBase {
                 return;
             }
             if (pending != null || (custom != null && custom.containsKey(truncatedKey))) {
-                L.d("[ModuleUserProfile] modifyCustomData, key: [" + truncatedKey + "] has a different pending change, saving the pending changes first");
-                saveInternal();
+                saveBeforeDifferentChange();
             }
 
             if (customMods == null) {
@@ -271,6 +270,18 @@ public class ModuleUserProfile extends ModuleBase {
         } catch (JSONException e) {
             e.printStackTrace();
         }
+    }
+
+    /**
+     * Saves the pending changes before a change of the same key that can not be combined with them. Without the "users"
+     * consent a save discards every pending change, so then the new change only replaces the pending one of its own key
+     */
+    private void saveBeforeDifferentChange() {
+        if (!consentProvider.getConsent(Countly.CountlyFeatureNames.users)) {
+            return;
+        }
+        L.d("[ModuleUserProfile] saveBeforeDifferentChange, a pending change can not be combined with the new one, saving the pending changes first");
+        saveInternal();
     }
 
     /**
@@ -431,8 +442,10 @@ public class ModuleUserProfile extends ModuleBase {
         }
 
         if (customMods != null && !Collections.disjoint(customMods.keySet(), dataCustomFields.keySet())) {
-            L.d("[ModuleUserProfile] setPropertiesInternal, a key has a pending modifier, saving the pending changes first");
-            saveInternal();
+            saveBeforeDifferentChange();
+        }
+        if (customMods != null) {
+            customMods.keySet().removeAll(dataCustomFields.keySet());
         }
 
         //setting predefined properties
