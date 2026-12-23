@@ -356,7 +356,7 @@ public class ModuleUserProfile extends ModuleBase {
      */
     @Nullable
     private static Number numberToSend(double result, boolean whole) {
-        if (!(Math.abs(result) <= MAX_COMBINED_NUMBER)) {
+        if (Double.isNaN(result) || Math.abs(result) > MAX_COMBINED_NUMBER) {
             return null;
         }
         if (whole) {
