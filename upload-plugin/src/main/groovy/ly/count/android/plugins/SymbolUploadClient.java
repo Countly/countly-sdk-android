@@ -42,7 +42,7 @@ final class SymbolUploadClient {
   private static final String CRLF = "\r\n";
 
   /**
-   * HTTP status code and UTF-8 response body returned by the upload endpoint.
+   * What the server answered: the HTTP status code and, when it refused the upload, the text it gave.
    */
   static final class Result {
     final int statusCode;
@@ -274,7 +274,7 @@ final class SymbolUploadClient {
     try {
       int status = exchange(conn, form, progress);
       URL next = nextTarget(conn, status, lastStatus, url);
-      return new Result(status, readBody(conn, status, progress), next);
+      return new Result(status, readRefusal(conn, status, progress), next);
     } catch (CutOffException e) {
       Result refusal = askForRefusal(url, form, progress);
       if (refusal == null) {
@@ -467,20 +467,23 @@ final class SymbolUploadClient {
   }
 
   /**
-   * Reads the response or error stream of {@code conn} as a UTF-8 string.
+   * Returns the text that came with a refusal, as much of it as arrives before the connection ends. Nobody needs
+   * the text of a 2xx answer, so an upload that passed does not wait for it.
    */
-  private static String readBody(HttpURLConnection conn, int status, Progress progress) throws IOException {
-    InputStream stream = status >= 400 ? conn.getErrorStream() : conn.getInputStream();
-    if (stream == null) {
+  private static String readRefusal(HttpURLConnection conn, int status, Progress progress) {
+    if (status / 100 == 2) {
       return "";
     }
-    try (InputStream in = stream; ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+    ByteArrayOutputStream out = new ByteArrayOutputStream();
+    try (InputStream in = status < HttpURLConnection.HTTP_BAD_REQUEST ? conn.getInputStream() : conn.getErrorStream()) {
       byte[] buffer = new byte[BUFFER_SIZE];
-      for (int read = in.read(buffer); read != -1; read = in.read(buffer)) {
+      for (int read = in == null ? -1 : in.read(buffer); read != -1; read = in.read(buffer)) {
         out.write(buffer, 0, read);
         progress.advance();
       }
-      return new String(out.toByteArray(), StandardCharsets.UTF_8);
+    } catch (IOException ignored) {
+      // The status is what counts.
     }
+    return new String(out.toByteArray(), StandardCharsets.UTF_8);
   }
 }

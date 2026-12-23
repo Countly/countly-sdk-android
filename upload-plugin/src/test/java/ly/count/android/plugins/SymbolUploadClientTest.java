@@ -136,7 +136,6 @@ public class SymbolUploadClientTest {
 
     assertTrue(result.isSuccessful());
     assertEquals(200, result.statusCode);
-    assertEquals("{\"result\":\"Success\"}", result.body);
 
     String ct = contentTypeHeader.get();
     assertNotNull(ct);
@@ -222,7 +221,7 @@ public class SymbolUploadClientTest {
       redirectedHost.set(exchange.getRequestHeaders().getFirst("Host"));
       redirectedCt.set(exchange.getRequestHeaders().getFirst("Content-Type"));
       redirectedBody.set(readAll(exchange));
-      respond(exchange, 200, "ok-redirected");
+      respond(exchange, 200, "ok");
     });
     server.start();
 
@@ -234,7 +233,7 @@ public class SymbolUploadClientTest {
     for (String from : new String[] { "/path", "/host" }) {
       SymbolUploadClient.Result ok = SymbolUploadClient.upload(
           SymbolUploadClient.endpointUrl(baseUrl + from), mapping, "text/plain", fields, 5);
-      assertEquals("ok-redirected", ok.body);
+      assertTrue(ok.isSuccessful());
       assertEquals(++hits, targetHits.get());
 
       String boundary = redirectedCt.get().substring("multipart/form-data; boundary=".length());
@@ -261,13 +260,13 @@ public class SymbolUploadClientTest {
     }
     server.createContext("/end", exchange -> {
       readAll(exchange);
-      respond(exchange, 200, "ok-end");
+      respond(exchange, 200, "ok");
     });
     server.start();
     File file = fileOfSize(1024);
 
-    assertEquals("ok-end", SymbolUploadClient.upload(
-        SymbolUploadClient.endpointUrl(baseUrl + "/hops20"), file, "text/plain", Collections.emptyMap(), 5).body);
+    assertEquals(200, SymbolUploadClient.upload(
+        SymbolUploadClient.endpointUrl(baseUrl + "/hops20"), file, "text/plain", Collections.emptyMap(), 5).statusCode);
     assertEquals(307, SymbolUploadClient.upload(
         SymbolUploadClient.endpointUrl(baseUrl + "/hops21"), file, "text/plain", Collections.emptyMap(), 5).statusCode);
   }
@@ -319,6 +318,28 @@ public class SymbolUploadClientTest {
   }
 
   /**
+   * Verifies that an upload passes on the status of its answer, even when the text behind it breaks off or never
+   * comes, and that a refusal is reported with the part of its text that came.
+   */
+  @Test
+  public void judgesAnUploadByTheStatusOfItsAnswer() throws Exception {
+    String chunked = "\r\nTransfer-Encoding: chunked\r\n\r\n";
+    assertAnswer("HTTP/1.1 200 OK" + chunked + "20\r\n{}", 200, "");
+    assertAnswer("HTTP/1.1 500 Internal Server Error" + chunked + "7\r\nno disk\r\n20\r\n", 500, "no disk");
+
+    server.createContext("/i/crash_symbols/upload_symbol", exchange -> {
+      readAll(exchange);
+      // Below 512 KB, closing the connection would take the JDK up to five seconds longer.
+      exchange.sendResponseHeaders(200, 1024 * 1024);
+      exchange.getResponseBody().flush();
+      awaitTestOver();
+    });
+    server.start();
+    assertTrue(SymbolUploadClient.upload(
+        SymbolUploadClient.endpointUrl(baseUrl), fileOfSize(1024), "text/plain", Collections.emptyMap(), 5).isSuccessful());
+  }
+
+  /**
    * Verifies that an upload fails once the server holds its answer back for longer than the limit.
    */
   @Test
@@ -361,7 +382,7 @@ public class SymbolUploadClientTest {
         }
       }
       readAll(exchange);
-      respond(exchange, 200, "ok-slow");
+      respond(exchange, 200, "ok");
     });
     server.start();
 
@@ -369,19 +390,19 @@ public class SymbolUploadClientTest {
     SymbolUploadClient.Result result = SymbolUploadClient.upload(
         SymbolUploadClient.endpointUrl(baseUrl), fileOfSize((long) steps * stepBytes), "text/plain", Collections.emptyMap(), 2);
 
-    assertEquals("ok-slow", result.body);
+    assertTrue(result.isSuccessful());
     assertTrue(System.nanoTime() - begin > TimeUnit.SECONDS.toNanos(2));
   }
 
   /**
-   * Verifies that an upload fails, and leaves no thread behind, when the server stops halfway through its answer.
+   * Verifies that an upload fails, and leaves no thread behind, when the server stops halfway through a refusal.
    */
   @Test
-  public void failsWhenServerStopsInTheMiddleOfItsAnswer() throws Exception {
+  public void failsWhenServerStopsInTheMiddleOfARefusal() throws Exception {
     server.createContext("/i/crash_symbols/upload_symbol", exchange -> {
       readAll(exchange);
       // Below 512 KB, closing the connection would take the JDK up to five seconds longer.
-      exchange.sendResponseHeaders(200, 1024 * 1024);
+      exchange.sendResponseHeaders(500, 1024 * 1024);
       exchange.getResponseBody().write(new byte[5]);
       exchange.getResponseBody().flush();
       awaitTestOver();
@@ -447,6 +468,29 @@ public class SymbolUploadClientTest {
       fail("expected the missing file to fail the upload");
     } catch (IOException e) {
       assertEquals("cannot read " + missing, e.getMessage());
+    }
+  }
+
+  /**
+   * Uploads to a server that takes the upload and sends {@code answer} as it is, which {@link HttpServer} does not
+   * do. Expects the upload to end with {@code statusCode} and {@code text}.
+   */
+  private void assertAnswer(String answer, int statusCode, String text) throws Exception {
+    try (ServerSocket listener = new ServerSocket(0, 2, InetAddress.getByName("127.0.0.1"))) {
+      Thread thread = new Thread(() -> {
+        try (Socket socket = listener.accept()) {
+          readUpTo("--\r\n", socket.getInputStream());
+          socket.getOutputStream().write(answer.getBytes(StandardCharsets.UTF_8));
+        } catch (IOException ignored) {
+          // The test sees the missing answer.
+        }
+      });
+      thread.setDaemon(true);
+      thread.start();
+
+      SymbolUploadClient.Result result = SymbolUploadClient.upload("http://127.0.0.1:" + listener.getLocalPort() + "/", fileOfSize(16), "text/plain", Collections.emptyMap(), 5);
+      assertEquals(statusCode, result.statusCode);
+      assertEquals(text, result.body);
     }
   }
 
