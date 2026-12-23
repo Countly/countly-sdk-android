@@ -142,7 +142,8 @@ final class RequestScenarios {
         countly.userProfile().setProperty("tier", "gold");
         countly.userProfile().increment("visits");
         countly.userProfile().push("tags", "benchmark");
-        countly.userProfile().pull("tags", "old");
+        // a pull from "tags" would save the push first, in a request of its own
+        countly.userProfile().pull("old_tags", "old");
         countly.userProfile().saveMax("score", 42);
         countly.userProfile().save();
     });
