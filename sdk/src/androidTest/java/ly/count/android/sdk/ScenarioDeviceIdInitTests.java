@@ -775,6 +775,6 @@ public class ScenarioDeviceIdInitTests {
         countly.init(cc);
 
         Assert.assertEquals("uio", countly.deviceId().getID());
-        Assert.assertArrayEquals(new String[] { "aa=45&device_id=uio" }, countlyStore.getRequests());
+        Assert.assertArrayEquals(new String[] { "aa=45&device_id=uio&t=0" }, countlyStore.getRequests());
     }
 }
