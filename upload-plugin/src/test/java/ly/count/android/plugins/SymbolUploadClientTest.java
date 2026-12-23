@@ -7,14 +7,19 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.RandomAccessFile;
 import java.net.InetSocketAddress;
+import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.After;
@@ -29,9 +34,11 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 /**
- * Verifies {@link SymbolUploadClient} multipart framing, binary integrity, error bodies, and redirects.
+ * Verifies {@link SymbolUploadClient} multipart framing, binary integrity, error bodies, redirects, and the
+ * progress limit.
  */
 public class SymbolUploadClientTest {
   @Rule
@@ -39,6 +46,7 @@ public class SymbolUploadClientTest {
 
   private HttpServer server;
   private String baseUrl;
+  private final CountDownLatch testOver = new CountDownLatch(1);
 
   /**
    * Starts a local loopback HTTP server on an ephemeral port before each test.
@@ -54,6 +62,7 @@ public class SymbolUploadClientTest {
    */
   @After
   public void tearDown() {
+    testOver.countDown();
     if (server != null) {
       server.stop(0);
     }
@@ -102,7 +111,7 @@ public class SymbolUploadClientTest {
     fields.put("sym_tool_ver", "0.1+bpd");
 
     SymbolUploadClient.Result result = SymbolUploadClient.upload(
-        SymbolUploadClient.endpointUrl(baseUrl), archive, "application/gzip", fields, 5_000, 5_000);
+        SymbolUploadClient.endpointUrl(baseUrl), archive, "application/gzip", fields, 5);
 
     assertTrue(result.isSuccessful());
     assertEquals(200, result.statusCode);
@@ -156,14 +165,14 @@ public class SymbolUploadClientTest {
     fields.put("note", "java note");
 
     SymbolUploadClient.Result badReq = SymbolUploadClient.upload(
-        SymbolUploadClient.endpointUrl(baseUrl + "/bad-request"), mapping, "text/plain", fields, 5_000, 5_000);
+        SymbolUploadClient.endpointUrl(baseUrl + "/bad-request"), mapping, "text/plain", fields, 5);
     assertFalse(badReq.isSuccessful());
     assertEquals(400, badReq.statusCode);
     assertEquals("{\"error\":\"Invalid app_key\"}", badReq.body);
 
     // OpenJDK HttpURLConnection disconnects on 401 in fixed-length streaming mode, leaving errorStream empty.
     SymbolUploadClient.Result unauth = SymbolUploadClient.upload(
-        SymbolUploadClient.endpointUrl(baseUrl + "/unauthorized"), mapping, "text/plain", fields, 5_000, 5_000);
+        SymbolUploadClient.endpointUrl(baseUrl + "/unauthorized"), mapping, "text/plain", fields, 5);
     assertFalse(unauth.isSuccessful());
     assertEquals(401, unauth.statusCode);
     assertEquals("", unauth.body);
@@ -207,7 +216,7 @@ public class SymbolUploadClientTest {
     fields.put("app_key", "secret-key");
 
     SymbolUploadClient.Result ok = SymbolUploadClient.upload(
-        SymbolUploadClient.endpointUrl(baseUrl), mapping, "text/plain", fields, 5_000, 5_000);
+        SymbolUploadClient.endpointUrl(baseUrl), mapping, "text/plain", fields, 5);
     assertTrue(ok.isSuccessful());
     assertEquals("ok-redirected", ok.body);
     assertEquals(1, targetHits.get());
@@ -218,9 +227,120 @@ public class SymbolUploadClientTest {
     assertArrayEquals(content, parts.get(0).content);
 
     SymbolUploadClient.Result crossHost = SymbolUploadClient.upload(
-        SymbolUploadClient.endpointUrl(baseUrl + "/cross-host"), mapping, "text/plain", fields, 5_000, 5_000);
+        SymbolUploadClient.endpointUrl(baseUrl + "/cross-host"), mapping, "text/plain", fields, 5);
     assertFalse(crossHost.isSuccessful());
     assertEquals(307, crossHost.statusCode);
+  }
+
+  /**
+   * Verifies that an upload fails once the server holds its answer back for longer than the limit.
+   */
+  @Test
+  public void failsWhenServerDoesNotAnswerWithinTheLimit() throws Exception {
+    server.createContext("/i/crash_symbols/upload_symbol", exchange -> {
+      readAll(exchange);
+      awaitTestOver();
+    });
+    server.start();
+
+    assertNoProgressFailure(fileOfSize(1024));
+  }
+
+  /**
+   * Verifies that an upload fails once the server stops reading the file for longer than the limit.
+   */
+  @Test
+  public void failsWhenServerStopsReadingTheFile() throws Exception {
+    server.createContext("/i/crash_symbols/upload_symbol", exchange -> awaitTestOver());
+    server.start();
+
+    assertNoProgressFailure(fileOfSize(32L * 1024 * 1024));
+  }
+
+  /**
+   * Verifies that an upload that keeps moving passes, even when it takes longer than the limit in total.
+   */
+  @Test
+  public void passesWhenASlowUploadTakesLongerThanTheLimit() throws Exception {
+    int steps = 12;
+    int stepBytes = 4 * 1024 * 1024;
+    server.createContext("/i/crash_symbols/upload_symbol", exchange -> {
+      InputStream in = exchange.getRequestBody();
+      byte[] buffer = new byte[64 * 1024];
+      for (int step = 0; step < steps; step++) {
+        pause(250);
+        int left = stepBytes;
+        for (int read = 0; left > 0 && read != -1; left -= Math.max(read, 0)) {
+          read = in.read(buffer, 0, Math.min(buffer.length, left));
+        }
+      }
+      readAll(exchange);
+      respond(exchange, 200, "ok-slow");
+    });
+    server.start();
+
+    long begin = System.nanoTime();
+    SymbolUploadClient.Result result = SymbolUploadClient.upload(
+        SymbolUploadClient.endpointUrl(baseUrl), fileOfSize((long) steps * stepBytes), "text/plain", Collections.emptyMap(), 2);
+
+    assertEquals("ok-slow", result.body);
+    assertTrue(System.nanoTime() - begin > TimeUnit.SECONDS.toNanos(2));
+  }
+
+  /**
+   * Verifies that a limit below one second is refused with the name of the option to correct.
+   */
+  @Test
+  public void refusesALimitBelowOneSecond() throws Exception {
+    for (int limit : new int[] { 0, -1 }) {
+      try {
+        SymbolUploadClient.upload(SymbolUploadClient.endpointUrl(baseUrl), fileOfSize(1), "text/plain", Collections.emptyMap(), limit);
+        fail("expected a limit of " + limit + " to be refused");
+      } catch (IllegalArgumentException e) {
+        assertEquals("countly { uploadTimeout } must be at least 1 second, but it is " + limit, e.getMessage());
+      }
+    }
+  }
+
+  /**
+   * Uploads {@code file} with a limit of one second and expects the failure of an upload that is stuck.
+   */
+  private void assertNoProgressFailure(File file) throws IOException {
+    try {
+      SymbolUploadClient.upload(SymbolUploadClient.endpointUrl(baseUrl), file, "text/plain", Collections.emptyMap(), 1);
+      fail("expected the stuck upload to fail");
+    } catch (SocketTimeoutException e) {
+      assertEquals("no progress for 1 s, the limit set by countly { uploadTimeout }", e.getMessage());
+    }
+  }
+
+  /**
+   * Creates a file of {@code bytes} zero bytes.
+   */
+  private File fileOfSize(long bytes) throws IOException {
+    File file = temp.newFile();
+    try (RandomAccessFile content = new RandomAccessFile(file, "rw")) {
+      content.setLength(bytes);
+    }
+    return file;
+  }
+
+  /**
+   * Holds a request of the test server until the test is over.
+   */
+  private void awaitTestOver() {
+    pause(TimeUnit.SECONDS.toMillis(30));
+  }
+
+  /**
+   * Waits {@code millis}, or less when the test is over before that.
+   */
+  private void pause(long millis) {
+    try {
+      testOver.await(millis, TimeUnit.MILLISECONDS);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
   }
 
   /**

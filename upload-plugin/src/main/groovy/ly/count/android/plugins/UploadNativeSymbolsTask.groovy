@@ -7,6 +7,7 @@ import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.InputDirectory
+import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
@@ -43,6 +44,10 @@ abstract class UploadNativeSymbolsTask extends DefaultTask {
 
   @Input
   abstract Property<String> getNote()
+
+  /** Seconds the upload may go without progress before it fails the build. */
+  @Internal
+  abstract Property<Integer> getUploadTimeout()
 
   /** The directory holding the dump_syms executable. */
   @Input
@@ -155,7 +160,7 @@ abstract class UploadNativeSymbolsTask extends DefaultTask {
     ]
     SymbolUploadClient.Result response
     try {
-      response = SymbolUploadClient.upload(url, archive, 'application/gzip', fields)
+      response = SymbolUploadClient.upload(url, archive, 'application/gzip', fields, uploadTimeout.get())
     } catch (IOException e) {
       throw new GradleException("${name}: uploading ${archive.name} to ${url} failed: ${e.message}", e)
     }

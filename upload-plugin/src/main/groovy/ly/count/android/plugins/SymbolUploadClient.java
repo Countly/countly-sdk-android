@@ -4,21 +4,30 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InterruptedIOException;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Uploads symbol files and metadata to Countly's {@code /i/crash_symbols/upload_symbol} endpoint
  * as {@code multipart/form-data} over {@link HttpURLConnection} using fixed-length streaming.
  */
 final class SymbolUploadClient {
-  static final int DEFAULT_CONNECT_TIMEOUT_MS = 30_000;
-  static final int DEFAULT_READ_TIMEOUT_MS = 300_000;
+  static final int DEFAULT_TIMEOUT_SECONDS = 300;
+  private static final int CONNECT_TIMEOUT_MS = 30_000;
+  private static final long PROGRESS_CHECK_NANOS = TimeUnit.MILLISECONDS.toNanos(250);
   private static final int MAX_REDIRECTS = 5;
   private static final int BUFFER_SIZE = 8192;
   private static final String CRLF = "\r\n";
@@ -47,6 +56,56 @@ final class SymbolUploadClient {
   }
 
   /**
+   * The point in time at which a running upload counts as stuck, moved on by every step it makes, and
+   * the connection to close when that point is reached.
+   */
+  private static final class Progress {
+    private final long limitNanos;
+    private final AtomicLong stuckAt = new AtomicLong();
+    private final AtomicReference<HttpURLConnection> connection = new AtomicReference<>();
+
+    /**
+     * Starts the clock of an upload that may go {@code timeoutSeconds} without progress.
+     */
+    Progress(int timeoutSeconds) {
+      limitNanos = TimeUnit.SECONDS.toNanos(timeoutSeconds);
+      advance();
+    }
+
+    /**
+     * Notes that the upload moved on.
+     */
+    void advance() {
+      stuckAt.set(System.nanoTime() + limitNanos);
+    }
+
+    /**
+     * Notes that {@code conn} is about to be opened, which has a time limit of its own on top.
+     */
+    void opening(HttpURLConnection conn) {
+      connection.set(conn);
+      stuckAt.set(System.nanoTime() + limitNanos + TimeUnit.MILLISECONDS.toNanos(CONNECT_TIMEOUT_MS));
+    }
+
+    /**
+     * Returns how long the upload may still go without progress, zero or less when it is stuck.
+     */
+    long remainingNanos() {
+      return stuckAt.get() - System.nanoTime();
+    }
+
+    /**
+     * Closes the connection of an upload nobody waits for any more, without waiting for the close.
+     */
+    void abandon() {
+      HttpURLConnection conn = connection.get();
+      if (conn != null) {
+        startDaemon(conn::disconnect, "countly-symbol-upload-close");
+      }
+    }
+  }
+
+  /**
    * Prevents instantiation of this static utility class.
    */
   private SymbolUploadClient() {
@@ -60,24 +119,56 @@ final class SymbolUploadClient {
   }
 
   /**
-   * Streams {@code symbolFile} and {@code fields} to {@code url} with default timeouts.
+   * Streams {@code symbolFile} and {@code fields} to {@code url} as {@code multipart/form-data}. The
+   * upload may take as long as it needs, but fails with a {@link SocketTimeoutException} once
+   * {@code timeoutSeconds} pass in which the server neither takes more of the file nor answers.
    */
-  static Result upload(String url, File symbolFile, String contentType, Map<String, String> fields) throws IOException {
-    return upload(url, symbolFile, contentType, fields, DEFAULT_CONNECT_TIMEOUT_MS, DEFAULT_READ_TIMEOUT_MS);
+  static Result upload(String url, File symbolFile, String contentType, Map<String, String> fields, int timeoutSeconds) throws IOException {
+    if (timeoutSeconds < 1) {
+      throw new IllegalArgumentException("countly { uploadTimeout } must be at least 1 second, but it is " + timeoutSeconds);
+    }
+    Progress progress = new Progress(timeoutSeconds);
+    FutureTask<Result> transfer = new FutureTask<>(() -> send(url, symbolFile, contentType, fields, progress));
+    // On a thread of its own, since nothing ends a blocked socket write: closing a TLS socket waits for that write.
+    startDaemon(transfer, "countly-symbol-upload");
+    try {
+      for (long remaining = progress.remainingNanos(); remaining > 0; remaining = progress.remainingNanos()) {
+        try {
+          return transfer.get(Math.min(remaining, PROGRESS_CHECK_NANOS), TimeUnit.NANOSECONDS);
+        } catch (TimeoutException stillRunning) {
+          continue;
+        }
+      }
+      throw new SocketTimeoutException("no progress for " + timeoutSeconds + " s, the limit set by countly { uploadTimeout }");
+    } catch (ExecutionException e) {
+      if (e.getCause() instanceof IOException) {
+        throw (IOException) e.getCause();
+      }
+      throw new IOException(e.getCause());
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw (IOException) new InterruptedIOException("the upload was interrupted").initCause(e);
+    } finally {
+      if (!transfer.isDone()) {
+        progress.abandon();
+      }
+    }
   }
 
   /**
-   * Streams {@code symbolFile} and {@code fields} to {@code url} as {@code multipart/form-data},
-   * replaying same-host 307 and 308 redirects up to {@value #MAX_REDIRECTS} hops.
+   * Runs {@code work} on a new thread that does not keep the JVM alive.
    */
-  static Result upload(
-      String url,
-      File symbolFile,
-      String contentType,
-      Map<String, String> fields,
-      int connectTimeoutMs,
-      int readTimeoutMs
-  ) throws IOException {
+  private static void startDaemon(Runnable work, String name) {
+    Thread thread = new Thread(work, name);
+    thread.setDaemon(true);
+    thread.start();
+  }
+
+  /**
+   * Sends the request and reads the answer, replaying same-host 307 and 308 redirects up to
+   * {@value #MAX_REDIRECTS} hops and reporting every step to {@code progress}.
+   */
+  private static Result send(String url, File symbolFile, String contentType, Map<String, String> fields, Progress progress) throws IOException {
     URL current = new URL(url);
     for (int hop = 0; ; hop++) {
       String boundary = "countly-" + UUID.randomUUID().toString();
@@ -89,8 +180,7 @@ final class SymbolUploadClient {
       // Fixed-length streaming sends Content-Length without buffering large .tar.gz archives in heap,
       // and disables automatic redirect handling so 307/308 redirects can re-stream from disk.
       conn.setInstanceFollowRedirects(false);
-      conn.setConnectTimeout(connectTimeoutMs);
-      conn.setReadTimeout(readTimeoutMs);
+      conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
       conn.setUseCaches(false);
       conn.setDoInput(true);
       conn.setDoOutput(true);
@@ -99,19 +189,13 @@ final class SymbolUploadClient {
       conn.setFixedLengthStreamingMode(contentLength);
 
       try {
-        try (OutputStream out = conn.getOutputStream()) {
-          out.write(preamble);
-          try (InputStream in = Files.newInputStream(symbolFile.toPath())) {
-            byte[] buffer = new byte[BUFFER_SIZE];
-            for (int read = in.read(buffer); read != -1; read = in.read(buffer)) {
-              out.write(buffer, 0, read);
-            }
-          }
-          out.write(epilogue);
-          out.flush();
-        }
+        progress.opening(conn);
+        OutputStream body = conn.getOutputStream();
+        progress.advance();
+        writeBody(body, preamble, symbolFile, epilogue, progress);
 
         int status = conn.getResponseCode();
+        progress.advance();
         if ((status == 307 || status == 308) && hop < MAX_REDIRECTS) {
           String location = conn.getHeaderField("Location");
           if (location != null && !location.isEmpty()) {
@@ -127,6 +211,23 @@ final class SymbolUploadClient {
       } finally {
         conn.disconnect();
       }
+    }
+  }
+
+  /**
+   * Writes the whole request body to {@code body} and closes it, reporting every chunk to {@code progress}.
+   */
+  private static void writeBody(OutputStream body, byte[] preamble, File symbolFile, byte[] epilogue, Progress progress) throws IOException {
+    try (InputStream in = Files.newInputStream(symbolFile.toPath()); OutputStream out = body) {
+      out.write(preamble);
+      byte[] buffer = new byte[BUFFER_SIZE];
+      for (int read = in.read(buffer); read != -1; read = in.read(buffer)) {
+        out.write(buffer, 0, read);
+        progress.advance();
+      }
+      out.write(epilogue);
+      out.flush();
+      progress.advance();
     }
   }
 
