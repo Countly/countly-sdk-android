@@ -87,6 +87,18 @@ public class SymbolUploadClientTest {
   }
 
   /**
+   * Verifies that small mistakes in the configured server address do not change where an upload goes.
+   */
+  @Test
+  public void endpointUrlForgivesSmallMistakes() {
+    for (String server : new String[] { "https:/try.count.ly", "https:///try.count.ly/", "https:\\\\try.count.ly\\", " https://try.count.ly\r\n" }) {
+      assertEquals("https://try.count.ly/i/crash_symbols/upload_symbol", SymbolUploadClient.endpointUrl(server));
+    }
+    assertEquals("https://try.count.ly/a//b/i/crash_symbols/upload_symbol", SymbolUploadClient.endpointUrl("https://try.count.ly/a//b\n"));
+    assertEquals("try.count.ly:8080/i/crash_symbols/upload_symbol", SymbolUploadClient.endpointUrl("try.count.ly:8080"));
+  }
+
+  /**
    * Verifies fixed-length streaming of a binary symbol archive and form fields without chunked encoding.
    */
   @Test

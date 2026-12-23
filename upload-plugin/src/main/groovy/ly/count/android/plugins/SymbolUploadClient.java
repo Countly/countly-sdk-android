@@ -192,10 +192,12 @@ final class SymbolUploadClient {
   }
 
   /**
-   * Builds the symbol upload endpoint URL from the configured Countly server base URL.
+   * Builds the symbol upload endpoint URL from the configured Countly server base URL. Forgives what is easily typed
+   * wrong or read along from a file: line ends, backslashes, and too few or too many slashes after the scheme.
    */
   static String endpointUrl(String server) {
-    return (server.endsWith("/") ? server : server + "/") + "i/crash_symbols/upload_symbol";
+    String base = server.replaceAll("[\t\n\f\r]", "").trim().replace('\\', '/').replaceFirst("^(?i)(https?):/*", "$1://");
+    return (base.endsWith("/") ? base : base + "/") + "i/crash_symbols/upload_symbol";
   }
 
   /**
