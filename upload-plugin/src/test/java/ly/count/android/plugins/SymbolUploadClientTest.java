@@ -494,8 +494,8 @@ public class SymbolUploadClientTest {
 
   /**
    * A server that answers from the headers alone and then closes the connection on the body, which
-   * {@link HttpServer} cannot do. It gives one status per connection, or closes it without an answer when
-   * the status is null, and stops listening after the last.
+   * {@link HttpServer} cannot do. It gives one status per connection, or takes the whole upload and closes it
+   * without an answer when the status is null, and stops listening after the last.
    */
   private static final class CutOffServer implements AutoCloseable {
     final List<String> requests = Collections.synchronizedList(new ArrayList<>());
@@ -531,13 +531,9 @@ public class SymbolUploadClientTest {
      */
     private void answer(ServerSocket open, String status) throws IOException {
       try (Socket socket = open.accept()) {
-        InputStream in = socket.getInputStream();
-        StringBuilder head = new StringBuilder();
-        for (int read = in.read(); read != -1; read = head.indexOf("\r\n\r\n") < 0 ? in.read() : -1) {
-          head.append((char) read);
-        }
-        requests.add(head.toString());
+        requests.add(readUpTo("\r\n\r\n", socket.getInputStream()));
         if (status == null) {
+          readUpTo("--\r\n", socket.getInputStream());
           return;
         }
         String fields = status.startsWith("100") ? "" : "Content-Length: 0\r\nConnection: close\r\n";
@@ -552,6 +548,17 @@ public class SymbolUploadClientTest {
     public void close() throws IOException {
       listener.close();
     }
+  }
+
+  /**
+   * Reads {@code in} up to the first {@code end}, or to its own end, and returns what came.
+   */
+  private static String readUpTo(String end, InputStream in) throws IOException {
+    StringBuilder text = new StringBuilder();
+    for (int read = in.read(); read != -1; read = text.indexOf(end) < 0 ? in.read() : -1) {
+      text.append((char) read);
+    }
+    return text.toString();
   }
 
   /**
