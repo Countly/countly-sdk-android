@@ -172,9 +172,10 @@ public class SymbolUploadClientTest {
       readAll(exchange);
       respond(exchange, 400, "{\"error\":\"Invalid app_key\"}");
     });
+    List<String> unauthorized = Collections.synchronizedList(new ArrayList<>());
     server.createContext("/unauthorized/i/crash_symbols/upload_symbol", exchange -> {
-      readAll(exchange);
-      respond(exchange, 401, "{\"error\":\"Unauthorized\"}");
+      unauthorized.add(new String(readAll(exchange), StandardCharsets.UTF_8));
+      respond(exchange, 401, "{\"result\":\"App does not exist\"}");
     });
     server.start();
 
@@ -190,12 +191,17 @@ public class SymbolUploadClientTest {
     assertEquals(400, badReq.statusCode);
     assertEquals("{\"error\":\"Invalid app_key\"}", badReq.body);
 
-    // OpenJDK HttpURLConnection disconnects on 401 in fixed-length streaming mode, leaving errorStream empty.
+    // Java drops the text of the first 401, so a second request without the file asks for it.
     SymbolUploadClient.Result unauth = SymbolUploadClient.upload(
         SymbolUploadClient.endpointUrl(baseUrl + "/unauthorized"), mapping, "text/plain", fields, 5);
     assertFalse(unauth.isSuccessful());
     assertEquals(401, unauth.statusCode);
-    assertEquals("", unauth.body);
+    assertEquals("{\"result\":\"App does not exist\"}", unauth.body);
+    assertEquals(2, unauthorized.size());
+    assertTrue(unauthorized.get(0).contains("name=\"symbols\""));
+    assertTrue(unauthorized.get(1).startsWith("--countly-"));
+    assertTrue(unauthorized.get(1).contains("name=\"app_key\""));
+    assertFalse(unauthorized.get(1).contains("name=\"symbols\""));
   }
 
   /**

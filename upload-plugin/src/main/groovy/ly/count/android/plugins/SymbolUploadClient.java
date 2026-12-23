@@ -274,7 +274,11 @@ final class SymbolUploadClient {
     try {
       int status = exchange(conn, form, progress);
       URL next = nextTarget(conn, status, lastStatus, url);
-      return new Result(status, readRefusal(conn, status, progress), next);
+      String text = readRefusal(conn, status, progress);
+      if (status == HttpURLConnection.HTTP_UNAUTHORIZED && text.isEmpty()) {
+        text = askForReason(url, form, progress);
+      }
+      return new Result(status, text, next);
     } catch (CutOffException e) {
       Result refusal = askForRefusal(url, form, progress);
       if (refusal == null) {
@@ -301,6 +305,16 @@ final class SymbolUploadClient {
     conn.setRequestMethod("POST");
     conn.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);
     progress.use(conn);
+    return conn;
+  }
+
+  /**
+   * Prepares a request that only asks what the server had to say about an upload, so it does not wait long.
+   */
+  private static HttpURLConnection prepareQuestion(URL url, String boundary, Progress progress) throws IOException {
+    HttpURLConnection conn = prepareRequest(url, boundary, progress);
+    conn.setConnectTimeout(progress.refusalWaitMs());
+    conn.setReadTimeout(progress.refusalWaitMs());
     return conn;
   }
 
@@ -385,11 +399,9 @@ final class SymbolUploadClient {
    * right behind the "100 Continue".
    */
   private static Result askForRefusal(URL url, Form form, Progress progress) throws IOException {
-    HttpURLConnection conn = prepareRequest(url, form.boundary, progress);
+    HttpURLConnection conn = prepareQuestion(url, form.boundary, progress);
     conn.setFixedLengthStreamingMode(form.length());
     conn.setRequestProperty("Expect", "100-continue");
-    conn.setConnectTimeout(progress.refusalWaitMs());
-    conn.setReadTimeout(progress.refusalWaitMs());
     int status;
     try {
       status = readEarlyStatus(conn);
@@ -404,6 +416,23 @@ final class SymbolUploadClient {
     return new Result(status, status == HttpURLConnection.HTTP_ENTITY_TOO_LARGE
         ? "the server does not accept a file this large"
         : "the server answered without taking the file", null);
+  }
+
+  /**
+   * Returns the text that came with a 401, or an empty one when there is none. {@link HttpURLConnection} drops it
+   * when the request was streamed, so this sends the fields without the file, which is small enough not to stream.
+   */
+  private static String askForReason(URL url, Form form, Progress progress) throws IOException {
+    HttpURLConnection conn = prepareQuestion(url, form.boundary, progress);
+    try (OutputStream out = conn.getOutputStream()) {
+      out.write(form.epilogue, CRLF.length(), form.epilogue.length - CRLF.length());
+      int status = conn.getResponseCode();
+      return status == HttpURLConnection.HTTP_UNAUTHORIZED ? readRefusal(conn, status, progress) : "";
+    } catch (IOException noAnswer) {
+      return "";
+    } finally {
+      conn.disconnect();
+    }
   }
 
   /**
