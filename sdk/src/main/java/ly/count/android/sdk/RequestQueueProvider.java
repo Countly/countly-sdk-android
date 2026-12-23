@@ -85,6 +85,8 @@ interface RequestQueueProvider {
 
     String prepareFeedbackListRequest();
 
+    String prepareFeedbackWidgetDataRequest(@NonNull String widgetId, @NonNull String appVersion);
+
     String prepareServerConfigRequest();
 
     String prepareHealthCheckRequest(String preparedMetrics);

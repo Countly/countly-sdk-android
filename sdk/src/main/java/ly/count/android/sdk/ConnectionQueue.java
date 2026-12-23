@@ -973,6 +973,22 @@ class ConnectionQueue implements RequestQueueProvider {
     }
 
     /**
+     * The request for the data of a feedback widget. "shown" makes the server count an impression of the widget.
+     *
+     * @param widgetId the ID of the widget
+     * @param appVersion the version of the app the widget is shown in
+     * @return the request data
+     */
+    @Override
+    public String prepareFeedbackWidgetDataRequest(@NonNull String widgetId, @NonNull String appVersion) {
+        return prepareCommonRequestData()
+            + "&widget_id=" + UtilsNetworking.urlEncodeString(widgetId)
+            + "&shown=1"
+            + "&platform=android"
+            + "&app_version=" + UtilsNetworking.urlEncodeString(appVersion);
+    }
+
+    /**
      * The base of the health check request, with the app version metrics when they are given.
      *
      * @param preparedMetrics URL encoded metrics, or null to send none, as without the metrics consent

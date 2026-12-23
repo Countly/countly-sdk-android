@@ -611,9 +611,18 @@ public class TestUtils {
             query = path.substring(path.indexOf('?') + 1);
         }
         String body = request.getBody().clone().readUtf8();
-        String raw = body.contains("app_key=") ? body : query;
+        return splitRequest(body.contains("app_key=") ? body : query);
+    }
+
+    /**
+     * Splits the data of a request into its parameters.
+     *
+     * @param requestData the encoded parameters, joined with "&"
+     * @return the decoded parameters
+     */
+    protected static Map<String, String> splitRequest(String requestData) {
         Map<String, String> params = new HashMap<>();
-        for (String pair : raw.split("&")) {
+        for (String pair : requestData.split("&")) {
             int eq = pair.indexOf('=');
             if (eq < 0) {
                 params.put(UtilsNetworking.urlDecodeString(pair), "");

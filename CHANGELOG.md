@@ -4,6 +4,7 @@
 * Added the device ID type ("t") to every request. Users whose device ID the developer provided are now counted as identified on the dashboard, also without a merge or user details. "t" is now a reserved key of "addDirectRequest".
 
 * Mitigated an issue where a new device ID could be stored with the type of the one before it, when the app closed during the change.
+* Mitigated an issue where the request for the data of a feedback widget did not have the parameters every request has, like the app key and the device ID.
 * Mitigated an issue where a view stopped while SDK behavior settings turned view tracking off stayed open. Once view tracking was back on, stopping it again reported the time in between. Such a view now ends without an event.
 * Mitigated an issue where an SDK behavior settings answer could start log gathering for the new user, when the app changed the device ID without merge while the settings were being requested or the answer was arriving. The change now comes before or after each of the two, as one step.
 * Mitigated an issue where an event, user property or segmentation filter changed in SDK behavior settings could, for a moment, be read with the type of the filter before it. An allowed event could then be blocked, or a blocked one recorded.
