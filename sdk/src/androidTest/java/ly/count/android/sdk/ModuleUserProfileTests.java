@@ -1,6 +1,8 @@
 package ly.count.android.sdk;
 
+import android.net.Uri;
 import android.os.Build;
+import androidx.annotation.NonNull;
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import java.util.Arrays;
@@ -9,6 +11,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import okhttp3.mockwebserver.Dispatcher;
+import okhttp3.mockwebserver.MockResponse;
+import okhttp3.mockwebserver.MockWebServer;
+import okhttp3.mockwebserver.RecordedRequest;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -74,6 +81,271 @@ public class ModuleUserProfileTests {
 
         mCountly.events().recordEvent("a");
         validateUserProfileRequest(TestUtils.map("name", "Test Test"), TestUtils.map());
+    }
+
+    /**
+     * "increment" and "incrementBy" called again on the same key before a save add up
+     */
+    @Test
+    public void combine_increment() throws JSONException {
+        Countly mCountly = new Countly().init(TestUtils.createBaseConfig());
+
+        mCountly.userProfile().increment("a");
+        mCountly.userProfile().increment("a");
+        mCountly.userProfile().incrementBy("b", 2);
+        mCountly.userProfile().incrementBy("b", -5);
+        mCountly.userProfile().save();
+
+        validateUserProfileRequest(TestUtils.map(), TestUtils.map("a", json("{\"$inc\":2}"), "b", json("{\"$inc\":-3}")));
+    }
+
+    /**
+     * "multiply" called again on the same key before a save multiplies the values
+     */
+    @Test
+    public void combine_multiply() throws JSONException {
+        Countly mCountly = new Countly().init(TestUtils.createBaseConfig());
+
+        mCountly.userProfile().multiply("a", 2);
+        mCountly.userProfile().multiply("a", 3);
+        mCountly.userProfile().multiply("a", -1);
+        mCountly.userProfile().save();
+
+        validateUserProfileRequest(TestUtils.map(), TestUtils.map("a", json("{\"$mul\":-6}")));
+    }
+
+    /**
+     * "saveMax" keeps the highest and "saveMin" the lowest value given before a save
+     */
+    @Test
+    public void combine_saveMaxSaveMin() throws JSONException {
+        Countly mCountly = new Countly().init(TestUtils.createBaseConfig());
+
+        mCountly.userProfile().saveMax("max", 5);
+        mCountly.userProfile().saveMax("max", 3);
+        mCountly.userProfile().saveMax("max", 4);
+        mCountly.userProfile().saveMin("min", 5);
+        mCountly.userProfile().saveMin("min", 3);
+        mCountly.userProfile().saveMin("min", 4);
+        mCountly.userProfile().save();
+
+        validateUserProfileRequest(TestUtils.map(), TestUtils.map("max", json("{\"$max\":5}"), "min", json("{\"$min\":3}")));
+    }
+
+    /**
+     * "setOnce" called again on the same key before a save keeps the first value
+     */
+    @Test
+    public void combine_setOnce() throws JSONException {
+        Countly mCountly = new Countly().init(TestUtils.createBaseConfig());
+
+        mCountly.userProfile().setOnce("a", "first");
+        mCountly.userProfile().setOnce("a", "second");
+        mCountly.userProfile().save();
+
+        validateUserProfileRequest(TestUtils.map(), TestUtils.map("a", json("{\"$setOnce\":\"first\"}")));
+    }
+
+    /**
+     * "push", "pushUnique" and "pull" called again on the same key before a save collect every value in call order
+     */
+    @Test
+    public void combine_arrayModifiers() throws JSONException {
+        Countly mCountly = new Countly().init(TestUtils.createBaseConfig());
+
+        mCountly.userProfile().push("push", "a");
+        mCountly.userProfile().push("push", "b");
+        mCountly.userProfile().push("push", "a");
+        mCountly.userProfile().pushUnique("unique", "c");
+        mCountly.userProfile().pushUnique("unique", "d");
+        mCountly.userProfile().pull("pull", "e");
+        mCountly.userProfile().pull("pull", "f");
+        mCountly.userProfile().save();
+
+        validateUserProfileRequest(TestUtils.map(), TestUtils.map(
+            "push", json("{\"$push\":[\"a\",\"b\",\"a\"]}"),
+            "unique", json("{\"$addToSet\":[\"c\",\"d\"]}"),
+            "pull", json("{\"$pull\":[\"e\",\"f\"]}")));
+    }
+
+    /**
+     * Combined whole numbers are sent as whole numbers, and a decimal value makes the result a decimal
+     */
+    @Test
+    public void combine_numberTypes() throws JSONException {
+        Countly mCountly = new Countly().init(TestUtils.createBaseConfig());
+
+        mCountly.userProfile().incrementBy("whole", 2);
+        mCountly.userProfile().incrementBy("whole", 3);
+        mCountly.moduleUserProfile.modifyCustomData("decimal", 1, "$inc");
+        mCountly.moduleUserProfile.modifyCustomData("decimal", 1.5, "$inc");
+        mCountly.userProfile().save();
+
+        Map<String, String>[] RQ = TestUtils.getCurrentRQ();
+        Assert.assertEquals(1, RQ.length);
+        JSONObject custom = new JSONObject(RQ[0].get("user_details")).getJSONObject("custom");
+        Assert.assertEquals("{\"$inc\":5}", custom.getJSONObject("whole").toString());
+        Assert.assertEquals(2.5, custom.getJSONObject("decimal").getDouble("$inc"), 0);
+    }
+
+    /**
+     * Whole numbers are combined past the int range, and a result past 2^53, which the server can not read exactly,
+     * is not combined: the pending change is saved first
+     */
+    @Test
+    public void combine_outOfRange_savesPendingFirst() throws JSONException {
+        Countly mCountly = new Countly().init(TestUtils.createBaseConfig());
+
+        mCountly.userProfile().incrementBy("inc", Integer.MAX_VALUE);
+        mCountly.userProfile().incrementBy("inc", Integer.MAX_VALUE);
+        mCountly.userProfile().multiply("mul", 65_536);
+        mCountly.userProfile().multiply("mul", 65_536);
+        mCountly.userProfile().multiply("mul", 65_536);
+        mCountly.userProfile().multiply("big", Integer.MAX_VALUE);
+        mCountly.userProfile().multiply("big", Integer.MAX_VALUE);
+        mCountly.userProfile().save();
+
+        validateUserProfileRequest(0, 2, TestUtils.map(), TestUtils.map(
+            "inc", json("{\"$inc\":4294967294}"),
+            "mul", json("{\"$mul\":281474976710656}"),
+            "big", json("{\"$mul\":2147483647}")));
+        validateUserProfileRequest(1, 2, TestUtils.map(), TestUtils.map("big", json("{\"$mul\":2147483647}")));
+    }
+
+    /**
+     * A different modifier for a key with a pending modifier saves the pending changes first, then queues the new one
+     */
+    @Test
+    public void differentModifier_savesPendingFirst() throws JSONException {
+        Countly mCountly = new Countly().init(TestUtils.createBaseConfig());
+
+        mCountly.userProfile().setProperty("name", "Name");
+        mCountly.userProfile().increment("a");
+        mCountly.userProfile().increment("b");
+        TestUtils.assertRQSize(0);
+
+        mCountly.userProfile().saveMax("a", 5);
+        TestUtils.assertRQSize(1);
+        mCountly.userProfile().save();
+
+        validateUserProfileRequest(0, 2, TestUtils.map("name", "Name"), TestUtils.map("a", json("{\"$inc\":1}"), "b", json("{\"$inc\":1}")));
+        validateUserProfileRequest(1, 2, TestUtils.map(), TestUtils.map("a", json("{\"$max\":5}")));
+    }
+
+    /**
+     * A modifier for a key with a pending plain value saves the pending value first, then queues the modifier
+     */
+    @Test
+    public void modifierAfterValue_savesPendingFirst() throws JSONException {
+        Countly mCountly = new Countly().init(TestUtils.createBaseConfig());
+
+        mCountly.userProfile().setProperty("a", 10);
+        mCountly.userProfile().increment("a");
+        mCountly.userProfile().save();
+
+        validateUserProfileRequest(0, 2, TestUtils.map(), TestUtils.map("a", 10));
+        validateUserProfileRequest(1, 2, TestUtils.map(), TestUtils.map("a", json("{\"$inc\":1}")));
+    }
+
+    /**
+     * A plain value for a key with a pending modifier saves the pending modifier first, then queues the value,
+     * and the other values given in the same call go with the value
+     */
+    @Test
+    public void valueAfterModifier_savesPendingFirst() throws JSONException {
+        Countly mCountly = new Countly().init(TestUtils.createBaseConfig());
+
+        mCountly.userProfile().push("a", "x");
+        mCountly.userProfile().setProperties(TestUtils.map("a", "plain", "b", "other", "name", "Name"));
+        mCountly.userProfile().save();
+
+        validateUserProfileRequest(0, 2, TestUtils.map(), TestUtils.map("a", json("{\"$push\":\"x\"}")));
+        validateUserProfileRequest(1, 2, TestUtils.map("name", "Name"), TestUtils.map("a", "plain", "b", "other"));
+    }
+
+    /**
+     * A new plain value for a key with a pending plain value replaces it, and changes of different keys go out
+     * together in one request
+     */
+    @Test
+    public void differentKeys_oneRequest() throws JSONException {
+        Countly mCountly = new Countly().init(TestUtils.createBaseConfig());
+
+        mCountly.userProfile().setProperty("v", "old");
+        mCountly.userProfile().setProperty("v", "new");
+        mCountly.userProfile().increment("inc");
+        mCountly.userProfile().multiply("mul", 2);
+        mCountly.userProfile().saveMax("max", 1);
+        mCountly.userProfile().saveMin("min", 1);
+        mCountly.userProfile().setOnce("once", "o");
+        mCountly.userProfile().push("push", "p");
+        mCountly.userProfile().pushUnique("unique", "u");
+        mCountly.userProfile().pull("pull", "l");
+        mCountly.userProfile().save();
+
+        validateUserProfileRequest(TestUtils.map(), TestUtils.map(
+            "v", "new",
+            "inc", json("{\"$inc\":1}"),
+            "mul", json("{\"$mul\":2}"),
+            "max", json("{\"$max\":1}"),
+            "min", json("{\"$min\":1}"),
+            "once", json("{\"$setOnce\":\"o\"}"),
+            "push", json("{\"$push\":\"p\"}"),
+            "unique", json("{\"$addToSet\":\"u\"}"),
+            "pull", json("{\"$pull\":\"l\"}")));
+    }
+
+    /**
+     * The combined and the split changes reach the server as the requests above, in call order
+     */
+    @Test
+    public void combinedChanges_reachServerInOrder() throws Exception {
+        final List<String> userDetails = new CopyOnWriteArrayList<>();
+        try (MockWebServer server = new MockWebServer()) {
+            server.setDispatcher(new Dispatcher() {
+                @NonNull @Override public MockResponse dispatch(@NonNull RecordedRequest request) {
+                    String details = Uri.parse("http://h/?" + request.getBody().readUtf8()).getQueryParameter("user_details");
+                    if (details == null) {
+                        details = Uri.parse("http://h" + request.getPath()).getQueryParameter("user_details");
+                    }
+                    if (details != null) {
+                        userDetails.add(details);
+                    }
+                    return new MockResponse().setResponseCode(200).setHeader("Content-Type", "application/json").setBody("{\"result\":\"Success\"}");
+                }
+            });
+            server.start();
+            String serverUrl = server.url("/").toString();
+            CountlyConfig config = new CountlyConfig(TestUtils.getApplication(), TestUtils.commonAppKey, serverUrl.substring(0, serverUrl.length() - 1))
+                .setDeviceId(TestUtils.commonDeviceId).setLoggingEnabled(true);
+            Countly mCountly = new Countly().init(config);
+
+            mCountly.userProfile().increment("a");
+            mCountly.userProfile().increment("a");
+            mCountly.userProfile().saveMax("a", 5);
+            mCountly.userProfile().saveMax("a", 3);
+            mCountly.userProfile().save();
+            mCountly.requestQueue().attemptToSendStoredRequests();
+
+            for (int waited = 0; waited < 30_000 && userDetails.size() < 2; waited += 50) {
+                Thread.sleep(50);
+            }
+
+            Assert.assertEquals(2, userDetails.size());
+            Assert.assertEquals("{\"$inc\":2}", new JSONObject(userDetails.get(0)).getJSONObject("custom").getJSONObject("a").toString());
+            Assert.assertEquals("{\"$max\":5}", new JSONObject(userDetails.get(1)).getJSONObject("custom").getJSONObject("a").toString());
+        }
+    }
+
+    /**
+     * Parses the text as a JSON object, to compare a modifier the request carries
+     *
+     * @param text the JSON text
+     * @return the JSON object
+     * @throws JSONException when the text is not a JSON object
+     */
+    private static JSONObject json(String text) throws JSONException {
+        return new JSONObject(text);
     }
 
     // BELLOW TESTS THAT NEED TO BE REWORKED

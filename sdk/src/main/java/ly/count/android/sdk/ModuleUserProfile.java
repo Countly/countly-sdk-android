@@ -5,6 +5,7 @@ import androidx.annotation.Nullable;
 import java.io.File;
 import java.io.UnsupportedEncodingException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashSet;
@@ -25,6 +26,7 @@ public class ModuleUserProfile extends ModuleBase {
     static final String GENDER_KEY = "gender";
     static final String BYEAR_KEY = "byear";
     static final String CUSTOM_KEY = "custom";
+    private static final long MAX_SAFE_INTEGER = (1L << 53) - 1;
     String[] namedFields = { NAME_KEY, USERNAME_KEY, EMAIL_KEY, ORG_KEY, PHONE_KEY, PICTURE_KEY, PICTURE_PATH_KEY, GENDER_KEY, BYEAR_KEY };
     boolean isSynced = true;
     UserProfile userProfileInterface;
@@ -247,28 +249,97 @@ public class ModuleUserProfile extends ModuleBase {
                 return;
             }
 
+            JSONObject pending = customMods == null ? null : customMods.get(truncatedKey);
+            if (pending != null && pending.has(mod) && combineModifier(pending, mod, valueAdded)) {
+                onUserPropertiesChanged(customMods);
+                return;
+            }
+            if (pending != null || (custom != null && custom.containsKey(truncatedKey))) {
+                L.d("[ModuleUserProfile] modifyCustomData, key: [" + truncatedKey + "] has a different pending change, saving the pending changes first");
+                saveInternal();
+            }
+
             if (customMods == null) {
                 customMods = new HashMap<>();
             }
 
-            JSONObject ob;
-            if (!mod.equals("$pull") && !mod.equals("$push") && !mod.equals("$addToSet")) {
-                ob = new JSONObject();
-                ob.put(mod, valueAdded);
-            } else {
-                if (customMods.containsKey(truncatedKey)) {
-                    ob = customMods.get(truncatedKey);
-                } else {
-                    ob = new JSONObject();
-                }
-                ob.accumulate(mod, valueAdded);
-            }
-
+            JSONObject ob = new JSONObject();
+            ob.put(mod, valueAdded);
             customMods.put(truncatedKey, ob);
             onUserPropertiesChanged(customMods);
         } catch (JSONException e) {
             e.printStackTrace();
         }
+    }
+
+    /**
+     * Combines a modifier with the pending change of the same modifier: increments add up, multiplications multiply,
+     * "$max" keeps the highest value and "$min" the lowest, "$setOnce" keeps the first value, and "$push", "$addToSet"
+     * and "$pull" collect the values in call order
+     *
+     * @param pending the pending change of the key, changed in place
+     * @param mod the modifier
+     * @param value the new value
+     * @return false when the values can not be combined, so the pending change is saved first
+     * @throws JSONException when the combined value can not be stored
+     */
+    private static boolean combineModifier(@NonNull JSONObject pending, @NonNull String mod, @NonNull Object value) throws JSONException {
+        switch (mod) {
+            case "$push":
+            case "$addToSet":
+            case "$pull":
+                pending.accumulate(mod, value);
+                return true;
+            case "$setOnce":
+                return true;
+            default:
+                break;
+        }
+
+        Object current = pending.opt(mod);
+        if (!(current instanceof Number) || !(value instanceof Number)) {
+            return false;
+        }
+        double x = ((Number) current).doubleValue();
+        double y = ((Number) value).doubleValue();
+        long a = ((Number) current).longValue();
+        long b = ((Number) value).longValue();
+        double result;
+        long exact;
+        switch (mod) {
+            case "$inc":
+                result = x + y;
+                exact = a + b;
+                break;
+            case "$mul":
+                result = x * y;
+                exact = a * b;
+                break;
+            case "$max":
+                if (y > x) {
+                    pending.put(mod, value);
+                }
+                return true;
+            case "$min":
+                if (y < x) {
+                    pending.put(mod, value);
+                }
+                return true;
+            default:
+                return false;
+        }
+
+        boolean whole = !(current instanceof Double) && !(value instanceof Double);
+        //the server reads JSON numbers as doubles, so a whole number past 2^53 would change
+        if (UtilsInternalLimits.isNonFiniteNumber(result) || (whole && Math.abs(result) > MAX_SAFE_INTEGER)) {
+            return false;
+        }
+        if (whole) {
+            pending.put(mod, exact);
+        } else {
+            pending.put(mod, result);
+        }
+        return true;
     }
 
     /**
@@ -345,6 +416,11 @@ public class ModuleUserProfile extends ModuleBase {
                     healthTracker.recordLogCode("w700");
                 }
             }
+        }
+
+        if (customMods != null && !Collections.disjoint(customMods.keySet(), dataCustomFields.keySet())) {
+            L.d("[ModuleUserProfile] setPropertiesInternal, a key has a pending modifier, saving the pending changes first");
+            saveInternal();
         }
 
         //setting predefined properties
