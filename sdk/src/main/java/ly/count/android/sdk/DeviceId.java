@@ -149,8 +149,10 @@ public class DeviceId {
         assert setType != null;
         assert setDeviceId != null;
 
-        this.id = setDeviceId;
-        this.type = setType;
+        synchronized (this) {
+            this.id = setDeviceId;
+            this.type = setType;
+        }
 
         storageProvider.setDeviceID(setDeviceId);
         storageProvider.setDeviceIDType(setType.toString());
@@ -165,6 +167,33 @@ public class DeviceId {
         assert type != null;
 
         return type;
+    }
+
+    /**
+     * Returns the current device ID with its type. A change sets the two one after the other, so they are read together
+     * under the same lock: a request never carries one user's ID with another's type.
+     *
+     * @return the current device ID and its type
+     */
+    synchronized Snapshot snapshot() {
+        return new Snapshot(getCurrentId(), getType());
+    }
+
+    /**
+     * A device ID together with its type, which a request is filed under
+     */
+    static final class Snapshot {
+        @NonNull final String id;
+        @NonNull final DeviceIdType type;
+
+        /**
+         * @param id the device ID
+         * @param type the type of that device ID
+         */
+        Snapshot(@NonNull String id, @NonNull DeviceIdType type) {
+            this.id = id;
+            this.type = type;
+        }
     }
 
     /**

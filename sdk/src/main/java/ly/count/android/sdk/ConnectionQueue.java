@@ -372,7 +372,8 @@ class ConnectionQueue implements RequestQueueProvider {
         }
         L.d("[Connection Queue] changeDeviceId");
 
-        String data = prepareCommonRequestData(deviceId);
+        //the merge is filed under the new ID, which is always one the developer gave
+        String data = prepareCommonRequestData(new DeviceId.Snapshot(deviceId, DeviceIdType.DEVELOPER_SUPPLIED));
 
         data += "&old_device_id=" + UtilsNetworking.urlEncodeString(oldDeviceId);
 
@@ -601,10 +602,10 @@ class ConnectionQueue implements RequestQueueProvider {
     /**
      * Queues the common parameters plus one URL encoded value and kicks the queue.
      *
-     * @param deviceId the device ID to file the request under, null for the current one
+     * @param filedUnder the device ID and type to file the request under, null for the current ones
      * @return false if the request was refused
      */
-    private boolean queueSingleParamRequest(@NonNull final String caller, @NonNull final String key, @NonNull final String rawValue, @Nullable final String deviceId) {
+    private boolean queueSingleParamRequest(@NonNull final String caller, @NonNull final String key, @NonNull final String rawValue, @Nullable final DeviceId.Snapshot filedUnder) {
         if (!checkInternalState()) {
             return false;
         }
@@ -615,7 +616,7 @@ class ConnectionQueue implements RequestQueueProvider {
         }
         L.d("[ConnectionQueue] " + caller);
 
-        String commonData = deviceId == null ? prepareCommonRequestData() : prepareCommonRequestData(deviceId);
+        String commonData = filedUnder == null ? prepareCommonRequestData() : prepareCommonRequestData(filedUnder);
         addRequestToQueue(commonData + "&" + key + "=" + UtilsNetworking.urlEncodeString(rawValue), false, null);
         tick();
         return true;
@@ -673,8 +674,8 @@ class ConnectionQueue implements RequestQueueProvider {
      * requires: the report holds probe results only, though like every request it carries the device ID.
      */
     @Override
-    public boolean sendConnectionTestResults(@NonNull String resultsJson, @Nullable String deviceId) {
-        return queueSingleParamRequest("sendConnectionTestResults", ModuleConnectionTest.keyResults, resultsJson, deviceId);
+    public boolean sendConnectionTestResults(@NonNull String resultsJson, @Nullable DeviceId.Snapshot armedFor) {
+        return queueSingleParamRequest("sendConnectionTestResults", ModuleConnectionTest.keyResults, resultsJson, armedFor);
     }
 
     /**
@@ -832,15 +833,28 @@ class ConnectionQueue implements RequestQueueProvider {
 
     @NonNull
     String prepareCommonRequestData() {
-        return prepareCommonRequestData(deviceIdProvider_.getDeviceId());
+        UtilsTime.Instant instant = UtilsTime.getCurrentInstant();
+        return prepareCommonRequestDataShort(instant) + localTimeParams(instant);
     }
 
+    /**
+     * The parameters every request carries, for a request filed under the given device ID
+     *
+     * @param filedUnder the device ID the request is filed under and its type, sent as "t"
+     * @return the common parameters
+     */
     @NonNull
-    String prepareCommonRequestData(@NonNull String deviceId) {
+    String prepareCommonRequestData(@NonNull DeviceId.Snapshot filedUnder) {
         UtilsTime.Instant instant = UtilsTime.getCurrentInstant();
+        return prepareCommonRequestDataShort(instant, filedUnder) + localTimeParams(instant);
+    }
 
-        return prepareCommonRequestDataShort(instant, deviceId)
-            + "&hour=" + instant.hour
+    /**
+     * @return the local hour, day of the week and time zone of a request recorded at the given time
+     */
+    @NonNull
+    private String localTimeParams(@NonNull UtilsTime.Instant instant) {
+        return "&hour=" + instant.hour
             + "&dow=" + instant.dow
             + "&tz=" + deviceInfo.mp.getTimezoneOffset();
     }
@@ -853,17 +867,18 @@ class ConnectionQueue implements RequestQueueProvider {
 
     @NonNull
     String prepareCommonRequestDataShort(@NonNull UtilsTime.Instant instant) {
-        return prepareCommonRequestDataShort(instant, deviceIdProvider_.getDeviceId());
+        return prepareCommonRequestDataShort(instant, deviceIdProvider_.getDeviceIdInstance().snapshot());
     }
 
     @NonNull
-    String prepareCommonRequestDataShort(@NonNull UtilsTime.Instant instant, @NonNull String deviceId) {
+    String prepareCommonRequestDataShort(@NonNull UtilsTime.Instant instant, @NonNull DeviceId.Snapshot filedUnder) {
         return "app_key=" + UtilsNetworking.urlEncodeString(baseInfoProvider.getAppKey())
-            + "&device_id=" + UtilsNetworking.urlEncodeString(deviceId)
+            + "&device_id=" + UtilsNetworking.urlEncodeString(filedUnder.id)
             + "&timestamp=" + instant.timestampMs
             + "&sdk_version=" + cly.COUNTLY_SDK_VERSION_STRING
             + "&sdk_name=" + cly.COUNTLY_SDK_NAME
-            + "&av=" + UtilsNetworking.urlEncodeString(deviceInfo.getAppVersionWithOverride(context_, metricOverride));
+            + "&av=" + UtilsNetworking.urlEncodeString(deviceInfo.getAppVersionWithOverride(context_, metricOverride))
+            + "&t=" + filedUnder.type.requestValue;
     }
 
     private String prepareLocationData(boolean locationDisabled, String locationCountryCode, String locationCity, String locationGpsCoordinates, String locationIpAddress) {

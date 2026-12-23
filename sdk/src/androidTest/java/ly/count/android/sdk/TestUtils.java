@@ -15,6 +15,7 @@ import java.util.Map;
 import java.util.Random;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import okhttp3.mockwebserver.RecordedRequest;
 import org.json.JSONException;
 import org.json.JSONObject;
 import org.junit.Assert;
@@ -594,6 +595,33 @@ public class TestUtils {
         }
 
         return resultMapArray;
+    }
+
+    /**
+     * The SDK parameters of a request a mock server received, read from its body, or from its query when the body has
+     * none. The body is left unread for the caller.
+     *
+     * @param request the received request
+     * @return the decoded parameters
+     */
+    protected static Map<String, String> sdkParams(RecordedRequest request) {
+        String path = request.getPath();
+        String query = "";
+        if (path != null && path.contains("?")) {
+            query = path.substring(path.indexOf('?') + 1);
+        }
+        String body = request.getBody().clone().readUtf8();
+        String raw = body.contains("app_key=") ? body : query;
+        Map<String, String> params = new HashMap<>();
+        for (String pair : raw.split("&")) {
+            int eq = pair.indexOf('=');
+            if (eq < 0) {
+                params.put(UtilsNetworking.urlDecodeString(pair), "");
+            } else {
+                params.put(UtilsNetworking.urlDecodeString(pair.substring(0, eq)), UtilsNetworking.urlDecodeString(pair.substring(eq + 1)));
+            }
+        }
+        return params;
     }
 
     protected static void removeRequestContains(String search) {

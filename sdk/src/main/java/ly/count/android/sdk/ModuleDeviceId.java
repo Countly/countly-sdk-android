@@ -71,14 +71,16 @@ public class ModuleDeviceId extends ModuleBase implements OpenUDIDProvider, Devi
     }
 
     /**
-     * Gives the requests that were recorded in temporary ID mode the real device ID, as one step against the requests
-     * sent and recorded meanwhile.
+     * Gives the requests that were recorded in temporary ID mode the real device ID and its type, as one step against
+     * the requests sent and recorded meanwhile.
      *
      * @param targetDeviceId the real device ID, not encoded. Stored requests hold it percent-encoded, like every other value
      */
     private void replaceTempIDWithRealIDinRQ(@NonNull String targetDeviceId) {
         final String temporaryIdTag = "&device_id=" + ly.count.android.sdk.DeviceId.temporaryCountlyDeviceId;
         final String newIdTag = "&device_id=" + UtilsNetworking.urlEncodeString(targetDeviceId);
+        final String temporaryTypeTag = "&t=" + DeviceIdType.TEMPORARY_ID.requestValue;
+        final String newTypeTag = "&t=" + deviceIdInstance.getType().requestValue;
 
         requestQueueProvider.rewriteStoredRequests(storedRequests -> {
             boolean foundOne = false;
@@ -87,8 +89,9 @@ public class ModuleDeviceId extends ModuleBase implements OpenUDIDProvider, Devi
                 if (storedRequest.contains(temporaryIdTag)) {
                     L.d("[ModuleDeviceId] [exitTemporaryIdMode] Found a tag to replace in: [" + storedRequest + "]");
                     foundOne = true;
+                    storedRequest = storedRequest.replace(temporaryIdTag, newIdTag).replace(temporaryTypeTag, newTypeTag);
                 }
-                rewritten.add(storedRequest.replace(temporaryIdTag, newIdTag));
+                rewritten.add(storedRequest);
             }
             return foundOne ? rewritten : null;
         });

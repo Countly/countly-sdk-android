@@ -1,10 +1,17 @@
 package ly.count.android.sdk;
 
+import androidx.annotation.NonNull;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+import okhttp3.mockwebserver.Dispatcher;
+import okhttp3.mockwebserver.MockResponse;
+import okhttp3.mockwebserver.MockWebServer;
+import okhttp3.mockwebserver.RecordedRequest;
 import org.junit.After;
 import org.junit.Assert;
 import org.junit.Before;
@@ -156,7 +163,8 @@ public class ModuleDeviceIdTests {
     }
 
     /**
-     * Checks that the one request recorded before the ID was known and the one recorded after it both carry the ID
+     * Checks that the one request recorded before the ID was known and the one recorded after it both carry the ID,
+     * and the type of an ID the developer gave
      */
     private void validateAttributionRequests(String expectedId) {
         Map<String, String>[] requests = TestUtils.getCurrentRQ("attribution_data");
@@ -164,9 +172,240 @@ public class ModuleDeviceIdTests {
         for (Map<String, String> request : requests) {
             if (request != null) {
                 Assert.assertEquals(expectedId, request.get("device_id"));
+                Assert.assertEquals("0", request.get("t"));
                 recorded.add(request.get("attribution_data"));
             }
         }
         Assert.assertEquals(Arrays.asList("before", "after"), recorded);
+    }
+
+    /**
+     * Every queued request carries "t" = 0 when the developer gave the device ID at init
+     */
+    @Test
+    public void requests_carryTheDeveloperSuppliedType() {
+        Countly countly = new Countly().init(TestUtils.createBaseConfig(TestUtils.commonDeviceId));
+        countly.attribution().recordDirectAttribution("_special_test", "a");
+
+        validateTypeOfEveryRequest(TestUtils.commonDeviceId, "0");
+    }
+
+    /**
+     * Every queued request carries "t" = 1 when the SDK generated the device ID
+     */
+    @Test
+    public void requests_carryTheSdkGeneratedType() {
+        Countly countly = new Countly().init(TestUtils.createBaseConfig((String) null));
+        countly.attribution().recordDirectAttribution("_special_test", "a");
+
+        validateTypeOfEveryRequest(countly.deviceId().getID(), "1");
+    }
+
+    /**
+     * Every queued request carries "t" = 2 in temporary ID mode
+     */
+    @Test
+    public void requests_carryTheTemporaryIdTypeInTemporaryIdMode() {
+        Countly countly = new Countly().init(TestUtils.createBaseConfig((String) null).enableTemporaryDeviceIdMode());
+        countly.attribution().recordDirectAttribution("_special_test", "a");
+
+        validateTypeOfEveryRequest(DeviceId.temporaryCountlyDeviceId, "2");
+    }
+
+    /**
+     * A change without merge leaves the queued requests with the type their ID had, and later requests carry the
+     * type of the new ID
+     */
+    @Test
+    public void changeWithoutMerge_requestsKeepTheTypeOfTheirId() {
+        Countly countly = new Countly().init(TestUtils.createBaseConfig((String) null));
+        String generatedId = countly.deviceId().getID();
+        countly.attribution().recordDirectAttribution("_special_test", "before");
+
+        countly.deviceId().changeWithoutMerge("NEW_ID");
+        countly.attribution().recordDirectAttribution("_special_test", "after");
+
+        validateAttribution("before", generatedId, "1");
+        validateAttribution("after", "NEW_ID", "0");
+    }
+
+    /**
+     * The merge request carries the new ID, so it carries the type of the new ID; requests queued before the merge
+     * keep the type of the old one
+     */
+    @Test
+    public void changeWithMerge_mergeRequestCarriesTheTypeOfTheNewId() {
+        Countly countly = new Countly().init(TestUtils.createBaseConfig((String) null));
+        String generatedId = countly.deviceId().getID();
+        countly.attribution().recordDirectAttribution("_special_test", "before");
+
+        countly.deviceId().changeWithMerge("NEW_ID");
+        countly.attribution().recordDirectAttribution("_special_test", "after");
+
+        Map<String, String> merge = onlyRequestWith("old_device_id");
+        Assert.assertEquals("NEW_ID", merge.get("device_id"));
+        Assert.assertEquals(generatedId, merge.get("old_device_id"));
+        Assert.assertEquals("0", merge.get("t"));
+        validateAttribution("before", generatedId, "1");
+        validateAttribution("after", "NEW_ID", "0");
+    }
+
+    /**
+     * Requests recorded in temporary ID mode get the type of the real ID with the real ID, whichever call ends the mode
+     */
+    @Test
+    public void exitTemporaryIdMode_storedRequestsGetTheTypeOfTheRealId() {
+        for (int call = 0; call < 3; call++) {
+            TestUtils.getCountlyStore().clear();
+            Countly countly = new Countly().init(TestUtils.createBaseConfig((String) null).enableTemporaryDeviceIdMode());
+            countly.attribution().recordDirectAttribution("_special_test", "before");
+            validateAttribution("before", DeviceId.temporaryCountlyDeviceId, "2");
+
+            if (call == 0) {
+                countly.deviceId().setID("REAL_ID");
+            } else if (call == 1) {
+                countly.deviceId().changeWithMerge("REAL_ID");
+            } else {
+                countly.deviceId().changeWithoutMerge("REAL_ID");
+            }
+
+            validateTypeOfEveryRequest("REAL_ID", "0");
+            countly.halt();
+        }
+    }
+
+    /**
+     * A request a previous run left with the temporary ID gets the current ID and its type at the next init, here an
+     * ID the SDK generated
+     */
+    @Test
+    public void init_givesLeftoverTemporaryIdRequestsTheCurrentType() {
+        String generatedId = new Countly().init(TestUtils.createBaseConfig((String) null)).deviceId().getID();
+        TestUtils.getCountlyStore().addRequest("app_key=" + TestUtils.commonAppKey + "&device_id=" + DeviceId.temporaryCountlyDeviceId + "&t=2&timestamp=" + UtilsTime.currentTimestampMs() + "&attribution_data=left", true);
+
+        new Countly().init(TestUtils.createBaseConfig((String) null));
+
+        validateAttribution("left", generatedId, "1");
+    }
+
+    /**
+     * "t" is set by the SDK, so a direct request can't carry a second one
+     */
+    @Test
+    public void addDirectRequest_tIsReserved() {
+        Countly countly = new Countly().init(TestUtils.createBaseConfig(TestUtils.commonDeviceId));
+        Map<String, String> request = new HashMap<>();
+        request.put("t", "5");
+        request.put("marker", "direct");
+        countly.requestQueue().addDirectRequest(request);
+
+        String direct = null;
+        for (String stored : TestUtils.getCountlyStore().getRequests()) {
+            if (stored.contains("&marker=direct")) {
+                direct = stored;
+            }
+        }
+        Assert.assertNotNull(direct);
+        Assert.assertEquals(direct.indexOf("&t="), direct.lastIndexOf("&t="));
+        Assert.assertEquals("0", onlyRequestWith("marker").get("t"));
+    }
+
+    /**
+     * The requests reach the server with "t": the init's behavior settings fetch, a session start and the merge request
+     */
+    @Test
+    public void requestsReachTheServerWithTheType() throws Exception {
+        final List<Map<String, String>> received = new CopyOnWriteArrayList<>();
+        MockWebServer server = new MockWebServer();
+        server.setDispatcher(new Dispatcher() {
+            @NonNull @Override public MockResponse dispatch(@NonNull RecordedRequest request) {
+                Map<String, String> params = TestUtils.sdkParams(request);
+                params.put("<path>", request.getRequestUrl() == null ? "" : request.getRequestUrl().encodedPath());
+                received.add(params);
+                return new MockResponse().setResponseCode(200).setHeader("Content-Type", "application/json").setBody("{\"result\":\"Success\"}");
+            }
+        });
+        server.start();
+        try {
+            String url = server.url("/").toString();
+            Countly countly = new Countly().init(new CountlyConfig(TestUtils.getApplication(), TestUtils.commonAppKey, url.substring(0, url.length() - 1))
+                .setLoggingEnabled(true).enableManualSessionControl());
+            String generatedId = countly.deviceId().getID();
+            countly.sessions().beginSession();
+            Assert.assertNotNull(awaitReceived(received, "begin_session", "1"));
+
+            countly.deviceId().changeWithMerge("NEW_ID");
+            Map<String, String> merge = awaitReceived(received, "old_device_id", generatedId);
+
+            Assert.assertNotNull(merge);
+            Assert.assertEquals("/i", merge.get("<path>"));
+            Assert.assertEquals("NEW_ID", merge.get("device_id"));
+            Assert.assertEquals("0", merge.get("t"));
+            Map<String, String> sessionStart = awaitReceived(received, "begin_session", "1");
+            Assert.assertEquals(generatedId, sessionStart.get("device_id"));
+            Assert.assertEquals("1", sessionStart.get("t"));
+            Map<String, String> behaviorSettings = awaitReceived(received, "method", "sc");
+            Assert.assertNotNull(behaviorSettings);
+            Assert.assertEquals("/o/sdk", behaviorSettings.get("<path>"));
+            Assert.assertEquals("1", behaviorSettings.get("t"));
+            for (Map<String, String> request : received) {
+                Assert.assertNotNull("no t in " + request, request.get("t"));
+            }
+            countly.halt();
+        } finally {
+            server.shutdown();
+        }
+    }
+
+    /**
+     * Waits up to 30 seconds for the server to receive a request with the given parameter value
+     */
+    private static Map<String, String> awaitReceived(List<Map<String, String>> received, String key, String value) throws InterruptedException {
+        for (int waited = 0; waited < 30_000; waited += 50) {
+            for (Map<String, String> request : received) {
+                if (value.equals(request.get(key))) {
+                    return request;
+                }
+            }
+            Thread.sleep(50);
+        }
+        return null;
+    }
+
+    /**
+     * Checks that the queue holds requests and each carries the device ID and the "t" value
+     */
+    private void validateTypeOfEveryRequest(String expectedId, String expectedType) {
+        int checked = 0;
+        for (Map<String, String> request : TestUtils.getCurrentRQ()) {
+            Assert.assertEquals(expectedId, request.get("device_id"));
+            Assert.assertEquals("request " + request, expectedType, request.get("t"));
+            checked++;
+        }
+        Assert.assertTrue(checked > 0);
+    }
+
+    /**
+     * Checks the device ID and the "t" value of the one attribution request with the given value
+     */
+    private void validateAttribution(String attribution, String expectedId, String expectedType) {
+        Map<String, String> request = onlyRequestWith("attribution_data=" + attribution);
+        Assert.assertEquals(expectedId, request.get("device_id"));
+        Assert.assertEquals(expectedType, request.get("t"));
+    }
+
+    /**
+     * Returns the one queued request that contains the text
+     */
+    private Map<String, String> onlyRequestWith(String text) {
+        Map<String, String> found = null;
+        for (Map<String, String> request : TestUtils.getCurrentRQ(text)) {
+            if (request != null) {
+                Assert.assertNull("more than one request with " + text, found);
+                found = request;
+            }
+        }
+        Assert.assertNotNull("no request with " + text, found);
+        return found;
     }
 }
