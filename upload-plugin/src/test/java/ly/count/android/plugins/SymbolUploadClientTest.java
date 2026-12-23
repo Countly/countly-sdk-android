@@ -41,7 +41,7 @@ import static org.junit.Assert.fail;
 
 /**
  * Verifies {@link SymbolUploadClient} multipart framing, binary integrity, error bodies, redirects, the
- * progress limit, and answers that arrive before the body.
+ * progress limit, and uploads the server cuts off.
  */
 public class SymbolUploadClientTest {
   @Rule
@@ -291,53 +291,25 @@ public class SymbolUploadClientTest {
   }
 
   /**
-   * Verifies that a refusal the server gives from the headers alone is reported without sending the file.
+   * Verifies that a refusal is reported even though the server closed the connection on the upload it refused.
    */
   @Test
-  public void reportsARefusalGivenBeforeTheFileIsSent() throws Exception {
-    try (EarlyServer early = new EarlyServer("413 Request Entity Too Large", null)) {
-      SymbolUploadClient.Result result = SymbolUploadClient.upload(
-          early.url(), fileOfSize(32L * 1024 * 1024), "text/plain", Collections.emptyMap(), 10);
-
-      assertFalse(result.isSuccessful());
-      assertEquals(413, result.statusCode);
-      assertEquals("the server does not accept a file this large", result.body);
-      assertEquals(1, early.requests.size());
-      assertTrue(early.requests.get(0).contains("Expect: 100-continue"));
-    }
+  public void reportsTheRefusalOfAServerThatCutsTheUploadOff() throws Exception {
+    assertRefusal("413 Request Entity Too Large", 413, "the server does not accept a file this large");
+    assertRefusal("301 Moved Permanently", 301, "the server answered without taking the file");
   }
 
   /**
-   * Verifies that the file is sent after all when the server only refuses to be asked first, or redirects
-   * before it takes the file.
+   * Verifies that an upload that is cut off for no stated reason is reported as such, with how far it came.
    */
   @Test
-  public void sendsTheFileWhenTheEarlyAnswerIsNotARefusal() throws Exception {
-    for (String status : new String[] { "417 Expectation Failed", "308 Permanent Redirect" }) {
-      try (EarlyServer early = new EarlyServer(status, "200 OK")) {
-        SymbolUploadClient.Result result = SymbolUploadClient.upload(
-            early.url(), fileOfSize(1024), "text/plain", Collections.emptyMap(), 10);
-
-        assertEquals(status, 200, result.statusCode);
-        assertEquals(status, 2, early.requests.size());
-        assertFalse(status, early.requests.get(1).contains("Expect:"));
-      }
-    }
-  }
-
-  /**
-   * Verifies that a connection the server drops while the file is sent is reported as such.
-   */
-  @Test
-  public void reportsAConnectionClosedWhileTheFileIsSent() throws Exception {
-    try (EarlyServer early = new EarlyServer("100 Continue", null)) {
-      SymbolUploadClient.upload(early.url(), fileOfSize(32L * 1024 * 1024), "text/plain", Collections.emptyMap(), 10);
-      fail("expected the closed connection to fail the upload");
-    } catch (SocketTimeoutException e) {
-      throw e;
-    } catch (IOException e) {
-      assertTrue(e.getMessage(), e.getMessage().startsWith("the whole file could not be sent, the server may have closed the connection"));
-    }
+  public void reportsAConnectionTheServerClosesWithoutARefusal() throws Exception {
+    long tooMuchToBuffer = 32L * 1024 * 1024;
+    String sending = "the connection closed before the whole file was sent (";
+    assertCutOff(new CutOffServer("503 Service Unavailable", "100 Continue"), tooMuchToBuffer, sending);
+    assertCutOff(new CutOffServer("503 Service Unavailable", "417 Expectation Failed"), tooMuchToBuffer, sending);
+    assertCutOff(new CutOffServer("503 Service Unavailable"), tooMuchToBuffer, sending);
+    assertCutOff(new CutOffServer(null, "100 Continue"), 1024, "the connection closed before the server answered (");
   }
 
   /**
@@ -351,6 +323,36 @@ public class SymbolUploadClientTest {
       fail("expected the missing file to fail the upload");
     } catch (IOException e) {
       assertEquals("cannot read " + missing, e.getMessage());
+    }
+  }
+
+  /**
+   * Uploads to a server that cuts the file off with {@code status}, and expects the upload to end with
+   * {@code statusCode} and {@code text} without the file being sent again.
+   */
+  private void assertRefusal(String status, int statusCode, String text) throws IOException {
+    try (CutOffServer server = new CutOffServer(status, status)) {
+      SymbolUploadClient.Result result = SymbolUploadClient.upload(
+          server.url(), fileOfSize(32L * 1024 * 1024), "text/plain", Collections.emptyMap(), 10);
+
+      assertFalse(result.isSuccessful());
+      assertEquals(statusCode, result.statusCode);
+      assertEquals(text, result.body);
+      assertEquals(2, server.requests.size());
+      assertFalse(server.requests.get(0).contains("Expect:"));
+      assertTrue(server.requests.get(1).contains("Expect: 100-continue"));
+    }
+  }
+
+  /**
+   * Uploads {@code bytes} to {@code server} and expects a failure whose message starts with {@code text}.
+   */
+  private void assertCutOff(CutOffServer server, long bytes, String text) throws IOException {
+    try (CutOffServer open = server) {
+      SymbolUploadClient.upload(open.url(), fileOfSize(bytes), "text/plain", Collections.emptyMap(), 10);
+      fail("expected the closed connection to fail the upload");
+    } catch (IOException e) {
+      assertTrue(e.getMessage(), e.getMessage().startsWith(text));
     }
   }
 
@@ -396,22 +398,23 @@ public class SymbolUploadClientTest {
   }
 
   /**
-   * A server that answers the first request from its headers alone, which {@link HttpServer} cannot do. It
-   * takes the body of a second request and answers that one too, when it has a status for it.
+   * A server that answers from the headers alone and then closes the connection on the body, which
+   * {@link HttpServer} cannot do. It gives one status per connection, or closes it without an answer when
+   * the status is null, and stops listening after the last.
    */
-  private static final class EarlyServer implements AutoCloseable {
+  private static final class CutOffServer implements AutoCloseable {
     final List<String> requests = Collections.synchronizedList(new ArrayList<>());
     private final ServerSocket listener = new ServerSocket(0, 2, InetAddress.getByName("127.0.0.1"));
 
     /**
-     * Starts answering with {@code firstStatus}, then with {@code secondStatus} unless it is null.
+     * Starts answering with {@code status}, then with each status of {@code later}.
      */
-    EarlyServer(String firstStatus, String secondStatus) throws IOException {
+    CutOffServer(String status, String... later) throws IOException {
       Thread thread = new Thread(() -> {
-        try {
-          answer(firstStatus, false);
-          if (secondStatus != null) {
-            answer(secondStatus, true);
+        try (ServerSocket open = listener) {
+          answer(open, status);
+          for (String next : later) {
+            answer(open, next);
           }
         } catch (IOException ignored) {
           // The test sees the missing answer.
@@ -429,21 +432,18 @@ public class SymbolUploadClientTest {
     }
 
     /**
-     * Takes one connection, keeps its headers, answers with {@code status} and closes it.
+     * Takes one connection from {@code open}, keeps its headers, answers with {@code status} and closes it.
      */
-    private void answer(String status, boolean takeBody) throws IOException {
-      try (Socket socket = listener.accept()) {
+    private void answer(ServerSocket open, String status) throws IOException {
+      try (Socket socket = open.accept()) {
         InputStream in = socket.getInputStream();
         StringBuilder head = new StringBuilder();
-        while (head.indexOf("\r\n\r\n") < 0) {
-          head.append((char) in.read());
+        for (int read = in.read(); read != -1; read = head.indexOf("\r\n\r\n") < 0 ? in.read() : -1) {
+          head.append((char) read);
         }
         requests.add(head.toString());
-        if (takeBody) {
-          String length = head.substring(head.indexOf("Content-Length: ") + "Content-Length: ".length());
-          for (int left = Integer.parseInt(length.substring(0, length.indexOf("\r\n"))); left > 0; left--) {
-            in.read();
-          }
+        if (status == null) {
+          return;
         }
         String fields = status.startsWith("100") ? "" : "Content-Length: 0\r\nConnection: close\r\n";
         socket.getOutputStream().write(("HTTP/1.1 " + status + "\r\n" + fields + "\r\n").getBytes(StandardCharsets.UTF_8));
