@@ -278,17 +278,17 @@ final class SymbolUploadClient {
       // Streams the file from disk with its length stated up front, so a large one is never held in memory.
       conn.setFixedLengthStreamingMode(form.length());
       try {
-        int status = exchange(conn, form, progress);
-        URL next = nextTarget(conn, status, lastStatus, url);
-        String text = readRefusal(conn, status, progress);
-        if (status == HttpURLConnection.HTTP_UNAUTHORIZED && text.isEmpty()) {
-          text = askForReason(route, form, progress);
+        Result result = readAnswer(conn, exchange(conn, form, progress), lastStatus, url, progress);
+        if (result.statusCode == HttpURLConnection.HTTP_UNAUTHORIZED && result.body.isEmpty()) {
+          // Java drops the text of a 401 when the request was streamed.
+          Result withText = sendFields(route, form, lastStatus, url, progress);
+          return withText != null && withText.statusCode == result.statusCode ? withText : result;
         }
-        return new Result(status, text, next);
+        return result;
       } catch (IOException e) {
-        Result refusal = e instanceof CutOffException ? askForRefusal(route, form, progress) : null;
-        if (refusal != null) {
-          return refusal;
+        Result lost = e instanceof CutOffException ? askForLostAnswer(route, form, lastStatus, url, progress) : null;
+        if (lost != null) {
+          return lost;
         }
         if (failure == null) {
           failure = e;
@@ -384,6 +384,14 @@ final class SymbolUploadClient {
   }
 
   /**
+   * Returns the result of the answer over {@code conn}, whose status is {@code status}.
+   */
+  private static Result readAnswer(HttpURLConnection conn, int status, int lastStatus, URL url, Progress progress) throws IOException {
+    URL next = nextTarget(conn, status, lastStatus, url);
+    return new Result(status, readRefusal(conn, status, progress), next);
+  }
+
+  /**
    * Returns where the upload has to be sent next, or null when the answer is final. A 307 or 308 points to
    * another address. A 408, or a 503 with "Retry-After: 0", asks for one more try at the same one.
    */
@@ -397,10 +405,12 @@ final class SymbolUploadClient {
       URL next = requestUrl(current, new String(location.getBytes(StandardCharsets.ISO_8859_1), StandardCharsets.UTF_8));
       return next.getProtocol().startsWith("http") ? next : null;
     }
+    boolean timedOut = status == HttpURLConnection.HTTP_CLIENT_TIMEOUT;
+    if (status == lastStatus || !timedOut && status != HttpURLConnection.HTTP_UNAVAILABLE) {
+      return null;
+    }
     String retryAfter = conn.getHeaderField("Retry-After");
-    boolean again = status == HttpURLConnection.HTTP_CLIENT_TIMEOUT && (retryAfter == null || "0".equals(retryAfter))
-        || status == HttpURLConnection.HTTP_UNAVAILABLE && "0".equals(retryAfter);
-    return again && status != lastStatus ? current : null;
+    return "0".equals(retryAfter) || timedOut && retryAfter == null ? current : null;
   }
 
   /**
@@ -422,43 +432,55 @@ final class SymbolUploadClient {
   }
 
   /**
-   * Returns the refusal that got lost when the server cut an upload off, or null when there was none. Sends
-   * the same headers again with "Expect: 100-continue", so that the server answers before there is a body to
-   * cut off. An upload cannot ask that way itself: {@link HttpURLConnection} loses an answer that comes
-   * right behind the "100 Continue".
+   * Returns the answer that got lost when the server cut an upload off, or null when none can be found. A refusal
+   * for the size only shows with the headers of the whole upload. Every other answer shows without the file as well,
+   * but a 400 is about the missing file then.
    */
-  private static Result askForRefusal(UploadRoutes.Route route, Form form, Progress progress) throws IOException {
+  private static Result askForLostAnswer(UploadRoutes.Route route, Form form, int lastStatus, URL url, Progress progress) throws IOException {
+    Result early = sendHeaders(route, form, lastStatus, url, progress);
+    if (early != null) {
+      return early;
+    }
+    Result answer = sendFields(route, form, lastStatus, url, progress);
+    boolean found = answer != null && answer.statusCode >= HttpURLConnection.HTTP_MULT_CHOICE && answer.statusCode != HttpURLConnection.HTTP_BAD_REQUEST;
+    return found ? answer : null;
+  }
+
+  /**
+   * Returns the answer to the headers of the upload, or null when the server asks for the body or does not answer.
+   * Sends them with "Expect: 100-continue", so that the server answers before there is a body to cut off. An upload
+   * cannot ask that way itself: {@link HttpURLConnection} loses an answer that comes right behind the "100 Continue".
+   */
+  private static Result sendHeaders(UploadRoutes.Route route, Form form, int lastStatus, URL url, Progress progress) throws IOException {
     HttpURLConnection conn = prepareQuestion(route, form.boundary, progress);
     conn.setFixedLengthStreamingMode(form.length());
     conn.setRequestProperty("Expect", "100-continue");
-    int status;
     try {
-      status = readEarlyStatus(conn);
+      int status = readEarlyStatus(conn);
+      if (status < HttpURLConnection.HTTP_MULT_CHOICE || status == HTTP_EXPECTATION_FAILED) {
+        return null;
+      }
+      return new Result(status, status == HttpURLConnection.HTTP_ENTITY_TOO_LARGE
+          ? "the server does not accept a file this large"
+          : "the server answered without taking the file", nextTarget(conn, status, lastStatus, url));
     } catch (IOException noAnswer) {
       return null;
     } finally {
       conn.disconnect();
     }
-    if (status < HttpURLConnection.HTTP_MULT_CHOICE || status == HTTP_EXPECTATION_FAILED) {
-      return null;
-    }
-    return new Result(status, status == HttpURLConnection.HTTP_ENTITY_TOO_LARGE
-        ? "the server does not accept a file this large"
-        : "the server answered without taking the file", null);
   }
 
   /**
-   * Returns the text that came with a 401, or an empty one when there is none. {@link HttpURLConnection} drops it
-   * when the request was streamed, so this sends the fields without the file, which is small enough not to stream.
+   * Returns the answer to the fields of the upload without the file, or null when none comes. They are too small to
+   * be streamed or cut off, so {@link HttpURLConnection} gives that answer with everything in it.
    */
-  private static String askForReason(UploadRoutes.Route route, Form form, Progress progress) throws IOException {
+  private static Result sendFields(UploadRoutes.Route route, Form form, int lastStatus, URL url, Progress progress) throws IOException {
     HttpURLConnection conn = prepareQuestion(route, form.boundary, progress);
     try (OutputStream out = conn.getOutputStream()) {
       out.write(form.epilogue, CRLF.length(), form.epilogue.length - CRLF.length());
-      int status = conn.getResponseCode();
-      return status == HttpURLConnection.HTTP_UNAUTHORIZED ? readRefusal(conn, status, progress) : "";
+      return readAnswer(conn, conn.getResponseCode(), lastStatus, url, progress);
     } catch (IOException noAnswer) {
-      return "";
+      return null;
     } finally {
       conn.disconnect();
     }

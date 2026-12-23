@@ -278,6 +278,30 @@ public class SymbolUploadClientTest {
   }
 
   /**
+   * Verifies that a redirect is followed even though the server closed the connection on the upload it redirected.
+   */
+  @Test
+  public void followsARedirectOfAServerThatCutsTheUploadOff() throws Exception {
+    AtomicInteger received = new AtomicInteger();
+    server.createContext("/new", exchange -> {
+      received.set(readAll(exchange).length);
+      respond(exchange, 200, "ok");
+    });
+    server.start();
+    File file = fileOfSize(32L * 1024 * 1024);
+
+    String redirect = "308 Permanent Redirect\r\nLocation: " + baseUrl + "/new";
+    // nginx asks for the body before it redirects, others do not.
+    for (String early : new String[] { "100 Continue\r\n\r\nHTTP/1.1 " + redirect, redirect }) {
+      received.set(0);
+      try (CutOffServer old = new CutOffServer(redirect, early, redirect)) {
+        assertEquals(200, SymbolUploadClient.upload(old.url(), file, "text/plain", Collections.emptyMap(), 10).statusCode);
+      }
+      assertTrue(received.get() > file.length());
+    }
+  }
+
+  /**
    * Verifies that an upload is sent once more when the server asks for that, and that every other refusal stands.
    */
   @Test
@@ -456,8 +480,9 @@ public class SymbolUploadClientTest {
    */
   @Test
   public void reportsTheRefusalOfAServerThatCutsTheUploadOff() throws Exception {
-    assertRefusal("413 Request Entity Too Large", 413, "the server does not accept a file this large");
-    assertRefusal("301 Moved Permanently", 301, "the server answered without taking the file");
+    assertRefusal(413, "the server does not accept a file this large", "413 Request Entity Too Large", "413 Request Entity Too Large");
+    assertRefusal(301, "the server answered without taking the file", "301 Moved Permanently", "301 Moved Permanently");
+    assertRefusal(404, "", "404 Not Found", "100 Continue\r\n\r\nHTTP/1.1 404 Not Found", "404 Not Found");
   }
 
   /**
@@ -469,6 +494,7 @@ public class SymbolUploadClientTest {
     String sending = "the connection closed before the whole file was sent (";
     assertCutOff(new CutOffServer("503 Service Unavailable", "100 Continue"), tooMuchToBuffer, sending);
     assertCutOff(new CutOffServer("503 Service Unavailable", "417 Expectation Failed"), tooMuchToBuffer, sending);
+    assertCutOff(new CutOffServer("503 Service Unavailable", "100 Continue", "400 Bad Request"), tooMuchToBuffer, sending);
     assertCutOff(new CutOffServer("503 Service Unavailable"), tooMuchToBuffer, sending);
     assertCutOff(new CutOffServer(null, "100 Continue"), 1024, "the connection closed before the server answered (");
   }
@@ -511,20 +537,22 @@ public class SymbolUploadClientTest {
   }
 
   /**
-   * Uploads to a server that cuts the file off with {@code status}, and expects the upload to end with
-   * {@code statusCode} and {@code text} without the file being sent again.
+   * Uploads to a server that cuts the file off with {@code status} and answers the questions about it with
+   * {@code later}. Expects the upload to end with {@code statusCode} and {@code text} without the file being sent again.
    */
-  private void assertRefusal(String status, int statusCode, String text) throws IOException {
-    try (CutOffServer server = new CutOffServer(status, status)) {
+  private void assertRefusal(int statusCode, String text, String status, String... later) throws IOException {
+    try (CutOffServer server = new CutOffServer(status, later)) {
       SymbolUploadClient.Result result = SymbolUploadClient.upload(
           server.url(), fileOfSize(32L * 1024 * 1024), "text/plain", Collections.emptyMap(), 10);
 
       assertFalse(result.isSuccessful());
       assertEquals(statusCode, result.statusCode);
       assertEquals(text, result.body);
-      assertEquals(2, server.requests.size());
-      assertFalse(server.requests.get(0).contains("Expect:"));
-      assertTrue(server.requests.get(1).contains("Expect: 100-continue"));
+      assertEquals(1 + later.length, server.requests.size());
+      for (int i = 0; i <= later.length; i++) {
+        assertEquals(i == 1, server.requests.get(i).contains("Expect: 100-continue"));
+        assertEquals(i > 1, server.requests.get(i).matches("(?s).*Content-Length: \\d{1,3}\r\n.*"));
+      }
     }
   }
 
