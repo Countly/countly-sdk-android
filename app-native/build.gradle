@@ -93,6 +93,11 @@ countly {
     server "https://try.count.ly"
     app_key "XXXXXX"  // same app_key used for SDK integration
 
+    // optional property for both tasks. Shown is the default value.
+
+    // seconds to wait for the server to take more of the file or to answer
+    uploadTimeout 300
+
     // optional properties for uploadJavaSymbols. Shown are the default values.
 
     // location of mapping.txt file relative to project build directory

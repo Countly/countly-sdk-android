@@ -7,14 +7,26 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.RandomAccessFile;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.Proxy;
+import java.net.ProxySelector;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.net.SocketAddress;
+import java.net.SocketTimeoutException;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.After;
@@ -29,9 +41,11 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 /**
- * Verifies {@link SymbolUploadClient} multipart framing, binary integrity, error bodies, and redirects.
+ * Verifies {@link SymbolUploadClient} multipart framing, binary integrity, error bodies, redirects, the
+ * progress limit, and uploads the server cuts off.
  */
 public class SymbolUploadClientTest {
   @Rule
@@ -39,6 +53,7 @@ public class SymbolUploadClientTest {
 
   private HttpServer server;
   private String baseUrl;
+  private final CountDownLatch testOver = new CountDownLatch(1);
 
   /**
    * Starts a local loopback HTTP server on an ephemeral port before each test.
@@ -54,6 +69,8 @@ public class SymbolUploadClientTest {
    */
   @After
   public void tearDown() {
+    Thread.setDefaultUncaughtExceptionHandler(null);
+    testOver.countDown();
     if (server != null) {
       server.stop(0);
     }
@@ -102,7 +119,7 @@ public class SymbolUploadClientTest {
     fields.put("sym_tool_ver", "0.1+bpd");
 
     SymbolUploadClient.Result result = SymbolUploadClient.upload(
-        SymbolUploadClient.endpointUrl(baseUrl), archive, "application/gzip", fields, 5_000, 5_000);
+        SymbolUploadClient.endpointUrl(baseUrl), archive, "application/gzip", fields, 5);
 
     assertTrue(result.isSuccessful());
     assertEquals(200, result.statusCode);
@@ -156,14 +173,14 @@ public class SymbolUploadClientTest {
     fields.put("note", "java note");
 
     SymbolUploadClient.Result badReq = SymbolUploadClient.upload(
-        SymbolUploadClient.endpointUrl(baseUrl + "/bad-request"), mapping, "text/plain", fields, 5_000, 5_000);
+        SymbolUploadClient.endpointUrl(baseUrl + "/bad-request"), mapping, "text/plain", fields, 5);
     assertFalse(badReq.isSuccessful());
     assertEquals(400, badReq.statusCode);
     assertEquals("{\"error\":\"Invalid app_key\"}", badReq.body);
 
     // OpenJDK HttpURLConnection disconnects on 401 in fixed-length streaming mode, leaving errorStream empty.
     SymbolUploadClient.Result unauth = SymbolUploadClient.upload(
-        SymbolUploadClient.endpointUrl(baseUrl + "/unauthorized"), mapping, "text/plain", fields, 5_000, 5_000);
+        SymbolUploadClient.endpointUrl(baseUrl + "/unauthorized"), mapping, "text/plain", fields, 5);
     assertFalse(unauth.isSuccessful());
     assertEquals(401, unauth.statusCode);
     assertEquals("", unauth.body);
@@ -207,7 +224,7 @@ public class SymbolUploadClientTest {
     fields.put("app_key", "secret-key");
 
     SymbolUploadClient.Result ok = SymbolUploadClient.upload(
-        SymbolUploadClient.endpointUrl(baseUrl), mapping, "text/plain", fields, 5_000, 5_000);
+        SymbolUploadClient.endpointUrl(baseUrl), mapping, "text/plain", fields, 5);
     assertTrue(ok.isSuccessful());
     assertEquals("ok-redirected", ok.body);
     assertEquals(1, targetHits.get());
@@ -218,9 +235,323 @@ public class SymbolUploadClientTest {
     assertArrayEquals(content, parts.get(0).content);
 
     SymbolUploadClient.Result crossHost = SymbolUploadClient.upload(
-        SymbolUploadClient.endpointUrl(baseUrl + "/cross-host"), mapping, "text/plain", fields, 5_000, 5_000);
+        SymbolUploadClient.endpointUrl(baseUrl + "/cross-host"), mapping, "text/plain", fields, 5);
     assertFalse(crossHost.isSuccessful());
     assertEquals(307, crossHost.statusCode);
+  }
+
+  /**
+   * Verifies that an upload fails once the server holds its answer back for longer than the limit.
+   */
+  @Test
+  public void failsWhenServerDoesNotAnswerWithinTheLimit() throws Exception {
+    server.createContext("/i/crash_symbols/upload_symbol", exchange -> {
+      readAll(exchange);
+      awaitTestOver();
+    });
+    server.start();
+
+    assertNoProgressFailure(fileOfSize(1024));
+  }
+
+  /**
+   * Verifies that an upload fails once the server stops reading the file for longer than the limit.
+   */
+  @Test
+  public void failsWhenServerStopsReadingTheFile() throws Exception {
+    server.createContext("/i/crash_symbols/upload_symbol", exchange -> awaitTestOver());
+    server.start();
+
+    assertNoProgressFailure(fileOfSize(32L * 1024 * 1024));
+  }
+
+  /**
+   * Verifies that an upload that keeps moving passes, even when it takes longer than the limit in total.
+   */
+  @Test
+  public void passesWhenASlowUploadTakesLongerThanTheLimit() throws Exception {
+    int steps = 12;
+    int stepBytes = 4 * 1024 * 1024;
+    server.createContext("/i/crash_symbols/upload_symbol", exchange -> {
+      InputStream in = exchange.getRequestBody();
+      byte[] buffer = new byte[64 * 1024];
+      for (int step = 0; step < steps; step++) {
+        pause(250);
+        int left = stepBytes;
+        for (int read = 0; left > 0 && read != -1; left -= Math.max(read, 0)) {
+          read = in.read(buffer, 0, Math.min(buffer.length, left));
+        }
+      }
+      readAll(exchange);
+      respond(exchange, 200, "ok-slow");
+    });
+    server.start();
+
+    long begin = System.nanoTime();
+    SymbolUploadClient.Result result = SymbolUploadClient.upload(
+        SymbolUploadClient.endpointUrl(baseUrl), fileOfSize((long) steps * stepBytes), "text/plain", Collections.emptyMap(), 2);
+
+    assertEquals("ok-slow", result.body);
+    assertTrue(System.nanoTime() - begin > TimeUnit.SECONDS.toNanos(2));
+  }
+
+  /**
+   * Verifies that an upload fails, and leaves no thread behind, when the server stops halfway through its answer.
+   */
+  @Test
+  public void failsWhenServerStopsInTheMiddleOfItsAnswer() throws Exception {
+    server.createContext("/i/crash_symbols/upload_symbol", exchange -> {
+      readAll(exchange);
+      // Below 512 KB, closing the connection would take the JDK up to five seconds longer.
+      exchange.sendResponseHeaders(200, 1024 * 1024);
+      exchange.getResponseBody().write(new byte[5]);
+      exchange.getResponseBody().flush();
+      awaitTestOver();
+    });
+    server.start();
+
+    assertNoProgressFailure(fileOfSize(1024));
+  }
+
+  /**
+   * Verifies that connecting counts against the limit, and that the file is not sent after the upload failed.
+   */
+  @Test
+  public void sendsNothingAfterTheUploadFailedWhileConnecting() throws Exception {
+    AtomicInteger received = new AtomicInteger();
+    server.createContext("/i/crash_symbols/upload_symbol", exchange -> {
+      received.set(readAll(exchange).length);
+      respond(exchange, 200, "too late");
+    });
+    server.start();
+
+    ProxySelector original = ProxySelector.getDefault();
+    SlowProxySelector slow = new SlowProxySelector();
+    ProxySelector.setDefault(slow);
+    try {
+      assertNoProgressFailure(fileOfSize(1024), slow.answer::countDown);
+    } finally {
+      ProxySelector.setDefault(original);
+    }
+    assertEquals(0, received.get());
+  }
+
+  /**
+   * Verifies that a refusal is reported even though the server closed the connection on the upload it refused.
+   */
+  @Test
+  public void reportsTheRefusalOfAServerThatCutsTheUploadOff() throws Exception {
+    assertRefusal("413 Request Entity Too Large", 413, "the server does not accept a file this large");
+    assertRefusal("301 Moved Permanently", 301, "the server answered without taking the file");
+  }
+
+  /**
+   * Verifies that an upload that is cut off for no stated reason is reported as such, with how far it came.
+   */
+  @Test
+  public void reportsAConnectionTheServerClosesWithoutARefusal() throws Exception {
+    long tooMuchToBuffer = 32L * 1024 * 1024;
+    String sending = "the connection closed before the whole file was sent (";
+    assertCutOff(new CutOffServer("503 Service Unavailable", "100 Continue"), tooMuchToBuffer, sending);
+    assertCutOff(new CutOffServer("503 Service Unavailable", "417 Expectation Failed"), tooMuchToBuffer, sending);
+    assertCutOff(new CutOffServer("503 Service Unavailable"), tooMuchToBuffer, sending);
+    assertCutOff(new CutOffServer(null, "100 Continue"), 1024, "the connection closed before the server answered (");
+  }
+
+  /**
+   * Verifies that a file that cannot be read is reported as such, not as a problem with the server.
+   */
+  @Test
+  public void reportsAFileThatCannotBeRead() {
+    File missing = new File(temp.getRoot(), "missing.txt");
+    try {
+      SymbolUploadClient.upload(SymbolUploadClient.endpointUrl(baseUrl), missing, "text/plain", Collections.emptyMap(), 5);
+      fail("expected the missing file to fail the upload");
+    } catch (IOException e) {
+      assertEquals("cannot read " + missing, e.getMessage());
+    }
+  }
+
+  /**
+   * Uploads to a server that cuts the file off with {@code status}, and expects the upload to end with
+   * {@code statusCode} and {@code text} without the file being sent again.
+   */
+  private void assertRefusal(String status, int statusCode, String text) throws IOException {
+    try (CutOffServer server = new CutOffServer(status, status)) {
+      SymbolUploadClient.Result result = SymbolUploadClient.upload(
+          server.url(), fileOfSize(32L * 1024 * 1024), "text/plain", Collections.emptyMap(), 10);
+
+      assertFalse(result.isSuccessful());
+      assertEquals(statusCode, result.statusCode);
+      assertEquals(text, result.body);
+      assertEquals(2, server.requests.size());
+      assertFalse(server.requests.get(0).contains("Expect:"));
+      assertTrue(server.requests.get(1).contains("Expect: 100-continue"));
+    }
+  }
+
+  /**
+   * Uploads {@code bytes} to {@code server} and expects a failure whose message starts with {@code text}.
+   */
+  private void assertCutOff(CutOffServer server, long bytes, String text) throws IOException {
+    try (CutOffServer open = server) {
+      SymbolUploadClient.upload(open.url(), fileOfSize(bytes), "text/plain", Collections.emptyMap(), 10);
+      fail("expected the closed connection to fail the upload");
+    } catch (IOException e) {
+      assertTrue(e.getMessage(), e.getMessage().startsWith(text));
+    }
+  }
+
+  /**
+   * Uploads {@code file} with a limit of one second and expects the failure of an upload that is stuck.
+   */
+  private void assertNoProgressFailure(File file) throws Exception {
+    assertNoProgressFailure(file, () -> { });
+  }
+
+  /**
+   * Uploads {@code file} with a limit of one second and expects the failure of an upload that is stuck. Runs
+   * {@code afterwards}, then expects the threads of the upload to end without an exception of their own.
+   */
+  private void assertNoProgressFailure(File file, Runnable afterwards) throws Exception {
+    List<Throwable> uncaught = Collections.synchronizedList(new ArrayList<>());
+    Thread.setDefaultUncaughtExceptionHandler((thread, failure) -> uncaught.add(failure));
+    long begin = System.nanoTime();
+    try {
+      SymbolUploadClient.upload(SymbolUploadClient.endpointUrl(baseUrl), file, "text/plain", Collections.emptyMap(), 1);
+      fail("expected the stuck upload to fail");
+    } catch (SocketTimeoutException e) {
+      assertEquals("no progress for 1 s, the limit set by countly { uploadTimeout }", e.getMessage());
+    }
+    long seconds = TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - begin);
+    assertTrue("the upload failed after " + seconds + " s", seconds < 5);
+
+    afterwards.run();
+    for (Thread thread : Thread.getAllStackTraces().keySet()) {
+      if (thread.getName().startsWith("countly-symbol-upload")) {
+        thread.join(TimeUnit.SECONDS.toMillis(30));
+        assertFalse(thread.getName() + " is still running", thread.isAlive());
+      }
+    }
+    assertEquals(Collections.emptyList(), uncaught);
+  }
+
+  /**
+   * Creates a file of {@code bytes} zero bytes.
+   */
+  private File fileOfSize(long bytes) throws IOException {
+    File file = temp.newFile();
+    try (RandomAccessFile content = new RandomAccessFile(file, "rw")) {
+      content.setLength(bytes);
+    }
+    return file;
+  }
+
+  /**
+   * Holds a request of the test server until the test is over.
+   */
+  private void awaitTestOver() {
+    pause(TimeUnit.SECONDS.toMillis(30));
+  }
+
+  /**
+   * Waits {@code millis}, or less when the test is over before that.
+   */
+  private void pause(long millis) {
+    try {
+      testOver.await(millis, TimeUnit.MILLISECONDS);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
+  }
+
+  /**
+   * Holds every connection back until {@code answer} is counted down.
+   */
+  private static final class SlowProxySelector extends ProxySelector {
+    final CountDownLatch answer = new CountDownLatch(1);
+
+    /**
+     * Waits, then lets the connection go to the server directly.
+     */
+    @Override
+    public List<Proxy> select(URI uri) {
+      try {
+        answer.await();
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      }
+      return Collections.singletonList(Proxy.NO_PROXY);
+    }
+
+    /**
+     * Never called, since no proxy is ever selected.
+     */
+    @Override
+    public void connectFailed(URI uri, SocketAddress address, IOException failure) {
+    }
+  }
+
+  /**
+   * A server that answers from the headers alone and then closes the connection on the body, which
+   * {@link HttpServer} cannot do. It gives one status per connection, or closes it without an answer when
+   * the status is null, and stops listening after the last.
+   */
+  private static final class CutOffServer implements AutoCloseable {
+    final List<String> requests = Collections.synchronizedList(new ArrayList<>());
+    private final ServerSocket listener = new ServerSocket(0, 2, InetAddress.getByName("127.0.0.1"));
+
+    /**
+     * Starts answering with {@code status}, then with each status of {@code later}.
+     */
+    CutOffServer(String status, String... later) throws IOException {
+      Thread thread = new Thread(() -> {
+        try (ServerSocket open = listener) {
+          answer(open, status);
+          for (String next : later) {
+            answer(open, next);
+          }
+        } catch (IOException ignored) {
+          // The test sees the missing answer.
+        }
+      });
+      thread.setDaemon(true);
+      thread.start();
+    }
+
+    /**
+     * Returns the address to upload to.
+     */
+    String url() {
+      return "http://127.0.0.1:" + listener.getLocalPort() + "/i/crash_symbols/upload_symbol";
+    }
+
+    /**
+     * Takes one connection from {@code open}, keeps its headers, answers with {@code status} and closes it.
+     */
+    private void answer(ServerSocket open, String status) throws IOException {
+      try (Socket socket = open.accept()) {
+        InputStream in = socket.getInputStream();
+        StringBuilder head = new StringBuilder();
+        for (int read = in.read(); read != -1; read = head.indexOf("\r\n\r\n") < 0 ? in.read() : -1) {
+          head.append((char) read);
+        }
+        requests.add(head.toString());
+        if (status == null) {
+          return;
+        }
+        String fields = status.startsWith("100") ? "" : "Content-Length: 0\r\nConnection: close\r\n";
+        socket.getOutputStream().write(("HTTP/1.1 " + status + "\r\n" + fields + "\r\n").getBytes(StandardCharsets.UTF_8));
+      }
+    }
+
+    /**
+     * Stops listening.
+     */
+    @Override
+    public void close() throws IOException {
+      listener.close();
+    }
   }
 
   /**
