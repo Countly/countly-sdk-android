@@ -866,16 +866,6 @@ public class CountlyStoreTests {
         assertEquals("{\"c\":\"\uFFFD\"}", own.getStarRatingPreferences());
         assertEquals("{\"\uFFFD\":1}", own.getContentTriggerGaps());
         assertEquals("{\"d\":\"\uFFFD\"}", own.getHealthCheckCounterState());
-
-        CountlyStore explicit = new CountlyStore(TestUtils.getContext(), new ModuleLog(), true);
-        explicit.recordEventToEventQueue("explicit", segmentation, 1, 0, 0, 1002L, 0, 0, "id3", null, null, null);
-        explicit.setHealthCheckCounterState("{\"e\":\"\uD83D\"}");
-        explicit.esWriteCacheToStorage(null);
-        assertTrue(file.edit().putString("probe", "3").commit());
-
-        CountlyStore afterwards = new CountlyStore(TestUtils.getContext(), new ModuleLog());
-        assertEquals("a\uFFFD", afterwards.getEventList().get(2).segmentation.get("text"));
-        assertEquals("{\"e\":\"\uFFFD\"}", afterwards.getHealthCheckCounterState());
     }
 
     private void addRequests(int count, CountlyStore countlyStore) {

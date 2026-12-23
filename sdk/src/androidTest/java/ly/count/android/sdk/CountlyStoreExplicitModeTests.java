@@ -1,5 +1,7 @@
 package ly.count.android.sdk;
 
+import android.content.Context;
+import android.content.SharedPreferences;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -12,6 +14,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
 
 @RunWith(AndroidJUnit4.class)
@@ -265,5 +268,25 @@ public class CountlyStoreExplicitModeTests {
 
         assertEquals(0, store.getEvents().length);
         assertEquals(2, store.getRequests().length);
+    }
+
+    /**
+     * Older Android versions can not write half of an emoji into a preferences file and then save nothing of that file. What
+     * the explicit write puts there holds U+FFFD instead, so what is next to it is saved.
+     */
+    @Test
+    public void halfACharacter_keepsNothingFromBeingSaved() {
+        SharedPreferences file = TestUtils.getContext().getSharedPreferences(countlyStoreName, Context.MODE_PRIVATE);
+        HashMap<String, Object> segmentation = new HashMap<>();
+        segmentation.put("text", "a\uD83D");
+
+        CountlyStore explicit = new CountlyStore(TestUtils.getContext(), mock(ModuleLog.class), true);
+        explicit.recordEventToEventQueue("explicit", segmentation, 1, 0, 0, 1000L, 0, 0, "id", null, null, null);
+        explicit.setHealthCheckCounterState("{\"b\":\"\uD83D\"}");
+        explicit.esWriteCacheToStorage(null);
+        assertTrue(file.edit().putString("probe", "1").commit());
+
+        assertEquals("a\uFFFD", store.getEventList().get(0).segmentation.get("text"));
+        assertEquals("{\"b\":\"\uFFFD\"}", store.getHealthCheckCounterState());
     }
 }
