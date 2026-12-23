@@ -35,6 +35,7 @@ final class SymbolUploadClient {
   private static final int HTTP_EXPECTATION_FAILED = 417;
   private static final int MAX_REDIRECTS = 5;
   private static final int BUFFER_SIZE = 8192;
+  private static final String USER_AGENT = "countly-sdk-plugin";
   private static final String CRLF = "\r\n";
 
   /**
@@ -264,6 +265,8 @@ final class SymbolUploadClient {
     conn.setDoInput(true);
     conn.setDoOutput(true);
     conn.setRequestMethod("POST");
+    // Cloudflare's browser check refuses the default one of Java 8, for example "Java/1.8.0_392".
+    conn.setRequestProperty("User-Agent", USER_AGENT);
     conn.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);
     conn.setFixedLengthStreamingMode(contentLength);
     progress.use(conn);

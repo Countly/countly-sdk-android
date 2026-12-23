@@ -149,6 +149,24 @@ public class SymbolUploadClientTest {
   }
 
   /**
+   * Verifies that an upload names the plugin, since a firewall can refuse Java's default user agent.
+   */
+  @Test
+  public void namesThePluginAsUserAgent() throws Exception {
+    AtomicReference<String> userAgent = new AtomicReference<>();
+    server.createContext("/i/crash_symbols/upload_symbol", exchange -> {
+      userAgent.set(exchange.getRequestHeaders().getFirst("User-Agent"));
+      readAll(exchange);
+      respond(exchange, 200, "ok");
+    });
+    server.start();
+
+    SymbolUploadClient.upload(SymbolUploadClient.endpointUrl(baseUrl), fileOfSize(1024), "text/plain", Collections.emptyMap(), 5);
+
+    assertEquals("countly-sdk-plugin", userAgent.get());
+  }
+
+  /**
    * Verifies HTTP status and error body reporting when the server rejects an upload.
    */
   @Test
