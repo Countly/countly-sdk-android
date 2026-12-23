@@ -505,24 +505,24 @@ public class DeviceInfoTests {
     }
 
     /**
-     * The store the metric provider returns is sent as "_store"
+     * The store the metric provider returns is sent as "_store", also when the app has an installer package
      */
     @Test
     public void getMetrics_storeFromProvider() throws UnsupportedEncodingException, JSONException {
         final JSONObject expected = mockedProviderMetricsWithoutStore();
         expected.put("_store", "J");
 
-        TestUtils.bothJSONObjEqual(expected, metricsJson(new DeviceInfo(new MockedMetricProvider()), TestUtils.getContext()));
+        TestUtils.bothJSONObjEqual(expected, metricsJson(new DeviceInfo(new MockedMetricProvider()), mockContextWithInstaller("com.android.vending")));
     }
 
     /**
-     * An empty store from the metric provider leaves "_store" out of the metrics
+     * An empty store from the metric provider leaves "_store" out of the metrics, also when the app has an installer package
      */
     @Test
     public void getMetrics_emptyStore_storeAbsent() throws UnsupportedEncodingException, JSONException {
         final DeviceInfo deviceInfo = new DeviceInfo(providerWithStore(""));
 
-        final JSONObject metrics = metricsJson(deviceInfo, TestUtils.getContext());
+        final JSONObject metrics = metricsJson(deviceInfo, mockContextWithInstaller("com.android.vending"));
         TestUtils.bothJSONObjEqual(mockedProviderMetricsWithoutStore(), metrics);
     }
 
