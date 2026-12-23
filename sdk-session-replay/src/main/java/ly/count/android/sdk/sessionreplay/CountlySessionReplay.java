@@ -241,7 +241,13 @@ public final class CountlySessionReplay {
             host.set(startedHost);
             SessionReplayController started = new SessionReplayController(startedHost.context(), startedHost, this, startedHost.storageDirectory(), config.get().textMaskingEnabled);
             controller.set(started);
-            started.ensureCapture();
+            // an SDK started after the screen was opened hears of its activity before this library starts
+            Activity activity = resumedActivity != null ? resumedActivity.get() : null;
+            if (activity != null) {
+                started.onActivityResumed(activity);
+            } else {
+                started.ensureCapture();
+            }
         }
 
         @Override public void onActivityResumed(@NonNull Activity activity) {
