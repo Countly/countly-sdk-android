@@ -26,7 +26,8 @@ public class ModuleUserProfile extends ModuleBase {
     static final String GENDER_KEY = "gender";
     static final String BYEAR_KEY = "byear";
     static final String CUSTOM_KEY = "custom";
-    private static final long MAX_SAFE_INTEGER = (1L << 53) - 1;
+    //the server stores a number longer than 16 characters, the minus sign included, as text and then refuses the whole update
+    private static final long MAX_COMBINED_NUMBER = 999_999_999_999_999L;
     String[] namedFields = { NAME_KEY, USERNAME_KEY, EMAIL_KEY, ORG_KEY, PHONE_KEY, PICTURE_KEY, PICTURE_PATH_KEY, GENDER_KEY, BYEAR_KEY };
     boolean isSynced = true;
     UserProfile userProfileInterface;
@@ -300,46 +301,57 @@ public class ModuleUserProfile extends ModuleBase {
         if (!(current instanceof Number) || !(value instanceof Number)) {
             return false;
         }
-        double x = ((Number) current).doubleValue();
-        double y = ((Number) value).doubleValue();
-        long a = ((Number) current).longValue();
-        long b = ((Number) value).longValue();
-        double result;
-        long exact;
-        switch (mod) {
-            case "$inc":
-                result = x + y;
-                exact = a + b;
-                break;
-            case "$mul":
-                result = x * y;
-                exact = a * b;
-                break;
-            case "$max":
-                if (y > x) {
-                    pending.put(mod, value);
-                }
-                return true;
-            case "$min":
-                if (y < x) {
-                    pending.put(mod, value);
-                }
-                return true;
-            default:
-                return false;
-        }
-
-        boolean whole = !(current instanceof Double) && !(value instanceof Double);
-        //the server reads JSON numbers as doubles, so a whole number past 2^53 would change
-        if (UtilsInternalLimits.isNonFiniteNumber(result) || (whole && Math.abs(result) > MAX_SAFE_INTEGER)) {
+        Number combined = combineNumbers((Number) current, (Number) value, mod);
+        if (combined == null) {
             return false;
         }
-        if (whole) {
-            pending.put(mod, exact);
-        } else {
-            pending.put(mod, result);
-        }
+        pending.put(mod, combined);
         return true;
+    }
+
+    /**
+     * Combines two numbers of the same modifier
+     *
+     * @param current the pending number
+     * @param value the new number
+     * @param mod "$inc", "$mul", "$max" or "$min"
+     * @return the combined number, null when it can not be sent as one
+     */
+    @Nullable
+    private static Number combineNumbers(@NonNull Number current, @NonNull Number value, @NonNull String mod) {
+        double x = current.doubleValue();
+        double y = value.doubleValue();
+        boolean whole = !(current instanceof Double || value instanceof Double);
+        switch (mod) {
+            case "$inc":
+                return numberToSend(x + y, whole);
+            case "$mul":
+                return numberToSend(x * y, whole);
+            case "$max":
+                return y > x ? value : current;
+            case "$min":
+                return y < x ? value : current;
+            default:
+                return null;
+        }
+    }
+
+    /**
+     * The form in which a combined number is sent: whole numbers stay whole, so the request carries 3 and not 3.0
+     *
+     * @param result the combined number
+     * @param whole true when it was made of whole numbers
+     * @return the number, null when it is past the number limit or not a finite number
+     */
+    @Nullable
+    private static Number numberToSend(double result, boolean whole) {
+        if (!(Math.abs(result) <= MAX_COMBINED_NUMBER)) {
+            return null;
+        }
+        if (whole) {
+            return (long) result;
+        }
+        return result;
     }
 
     /**

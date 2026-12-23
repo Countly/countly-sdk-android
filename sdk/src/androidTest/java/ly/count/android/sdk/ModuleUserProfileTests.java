@@ -189,8 +189,8 @@ public class ModuleUserProfileTests {
     }
 
     /**
-     * Whole numbers are combined past the int range, and a result past 2^53, which the server can not read exactly,
-     * is not combined: the pending change is saved first
+     * Whole numbers are combined past the int range, up to 15 digits. A longer result, which the server would store as
+     * text, is not combined: the pending change is saved first
      */
     @Test
     public void combine_outOfRange_savesPendingFirst() throws JSONException {
@@ -198,18 +198,38 @@ public class ModuleUserProfileTests {
 
         mCountly.userProfile().incrementBy("inc", Integer.MAX_VALUE);
         mCountly.userProfile().incrementBy("inc", Integer.MAX_VALUE);
-        mCountly.userProfile().multiply("mul", 65_536);
-        mCountly.userProfile().multiply("mul", 65_536);
-        mCountly.userProfile().multiply("mul", 65_536);
-        mCountly.userProfile().multiply("big", Integer.MAX_VALUE);
-        mCountly.userProfile().multiply("big", Integer.MAX_VALUE);
+        mCountly.userProfile().multiply("edge", 2_906_161);
+        mCountly.userProfile().multiply("edge", 344_096_559);
+        mCountly.userProfile().multiply("edge", -1);
+        mCountly.userProfile().multiply("big", -1_000_000_000);
+        mCountly.userProfile().multiply("big", 1_000_000);
         mCountly.userProfile().save();
 
         validateUserProfileRequest(0, 2, TestUtils.map(), TestUtils.map(
             "inc", json("{\"$inc\":4294967294}"),
-            "mul", json("{\"$mul\":281474976710656}"),
-            "big", json("{\"$mul\":2147483647}")));
-        validateUserProfileRequest(1, 2, TestUtils.map(), TestUtils.map("big", json("{\"$mul\":2147483647}")));
+            "edge", json("{\"$mul\":-999999999999999}"),
+            "big", json("{\"$mul\":-1000000000}")));
+        validateUserProfileRequest(1, 2, TestUtils.map(), TestUtils.map("big", json("{\"$mul\":1000000}")));
+    }
+
+    /**
+     * A decimal result past 15 digits or past the range of a double is not combined: the pending change is saved first
+     */
+    @Test
+    public void combine_decimalOutOfRange_savesPendingFirst() throws JSONException {
+        Countly mCountly = new Countly().init(TestUtils.createBaseConfig());
+
+        mCountly.moduleUserProfile.modifyCustomData("long", 1e15, "$inc");
+        mCountly.moduleUserProfile.modifyCustomData("long", 0.5, "$inc");
+        mCountly.moduleUserProfile.modifyCustomData("infinite", 1e200, "$mul");
+        mCountly.moduleUserProfile.modifyCustomData("infinite", 1e200, "$mul");
+        mCountly.userProfile().save();
+
+        validateUserProfileRequest(0, 3, TestUtils.map(), TestUtils.map("long", json("{\"$inc\":1.0E15}")));
+        validateUserProfileRequest(1, 3, TestUtils.map(), TestUtils.map(
+            "long", json("{\"$inc\":0.5}"),
+            "infinite", json("{\"$mul\":1.0E200}")));
+        validateUserProfileRequest(2, 3, TestUtils.map(), TestUtils.map("infinite", json("{\"$mul\":1.0E200}")));
     }
 
     /**
