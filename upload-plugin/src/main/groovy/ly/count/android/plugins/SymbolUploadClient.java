@@ -7,11 +7,13 @@ import java.io.InputStream;
 import java.io.InterruptedIOException;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.IDN;
 import java.net.ProtocolException;
 import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ExecutionException;
@@ -253,7 +255,7 @@ final class SymbolUploadClient {
    * Sends {@code form} to {@code url}, and again when the answer asks for that, up to {@value #MAX_FOLLOW_UPS} times.
    */
   private static Result send(String url, Form form, Progress progress) throws IOException {
-    Result result = sendTo(new URL(url), 0, form, progress);
+    Result result = sendTo(requestUrl(null, url), 0, form, progress);
     for (int followUps = 0; result.next != null && followUps < MAX_FOLLOW_UPS; followUps++) {
       result = sendTo(result.next, result.statusCode, form, progress);
     }
@@ -346,13 +348,32 @@ final class SymbolUploadClient {
       if (location == null || location.isEmpty()) {
         return null;
       }
-      URL next = new URL(current, location);
+      // Java reads headers as ISO 8859-1, servers write addresses in UTF-8.
+      URL next = requestUrl(current, new String(location.getBytes(StandardCharsets.ISO_8859_1), StandardCharsets.UTF_8));
       return next.getProtocol().startsWith("http") ? next : null;
     }
     String retryAfter = conn.getHeaderField("Retry-After");
     boolean again = status == HttpURLConnection.HTTP_CLIENT_TIMEOUT && (retryAfter == null || "0".equals(retryAfter))
         || status == HttpURLConnection.HTTP_UNAVAILABLE && "0".equals(retryAfter);
     return again && status != lastStatus ? current : null;
+  }
+
+  /**
+   * Returns the address that {@code location} means when seen from {@code base}, the way a request has to write
+   * it: a host name in small letters and with umlauts in their ASCII form, and a path with spaces or umlauts
+   * percent-encoded.
+   */
+  private static URL requestUrl(URL base, String location) throws IOException {
+    URL url = new URL(base, location);
+    StringBuilder file = new StringBuilder(location.length());
+    for (byte b : url.getFile().getBytes(StandardCharsets.UTF_8)) {
+      if (b > ' ' && b < 0x7F && "\"<>\\^`{|}".indexOf(b) < 0) {
+        file.append((char) b);
+      } else {
+        file.append(String.format("%%%02X", b));
+      }
+    }
+    return new URL(url.getProtocol(), IDN.toASCII(url.getHost()).toLowerCase(Locale.ROOT), url.getPort(), file.toString());
   }
 
   /**

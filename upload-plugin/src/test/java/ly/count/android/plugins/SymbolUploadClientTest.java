@@ -24,6 +24,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -202,7 +203,7 @@ public class SymbolUploadClientTest {
     AtomicReference<String> redirectedCt = new AtomicReference<>();
 
     redirect("/path", 308, "/v2/upload_symbol");
-    redirect("/host", 307, "http://" + otherHost + "/v2/upload_symbol");
+    redirect("/host", 307, "http://" + otherHost.toUpperCase(Locale.ROOT) + "/v2/upload_symbol");
     redirect("/ftp", 307, "ftp://" + otherHost + "/v2/upload_symbol");
     server.createContext("/v2/upload_symbol", exchange -> {
       targetHits.incrementAndGet();
@@ -274,6 +275,35 @@ public class SymbolUploadClientTest {
     assertEquals("408 after 1", outcomeOf("408 5"));
     assertEquals("503 after 1", outcomeOf("503 5"));
     assertEquals("503 after 1", outcomeOf("503"));
+  }
+
+  /**
+   * Verifies that spaces and umlauts in an address reach the server encoded, and that an address that is encoded
+   * already stays as it is.
+   */
+  @Test
+  public void encodesTheAddressItUploadsTo() throws Exception {
+    List<String> paths = Collections.synchronizedList(new ArrayList<>());
+    server.createContext("/", exchange -> {
+      paths.add(exchange.getRequestURI().getRawPath());
+      readAll(exchange);
+      respond(exchange, 200, "ok");
+    });
+    // The server writes each of these characters as one byte.
+    redirect("/moved", 307, new String("/new home/\"\u00f6|b\"".getBytes(StandardCharsets.UTF_8), StandardCharsets.ISO_8859_1));
+    server.start();
+    File file = fileOfSize(1024);
+
+    for (String base : new String[] { "/my server", "/my%20server", "/\u00f6l\u00e7\u00fcm", "/moved" }) {
+      assertTrue(SymbolUploadClient.upload(
+          SymbolUploadClient.endpointUrl(baseUrl + base), file, "text/plain", Collections.emptyMap(), 5).isSuccessful());
+    }
+
+    assertEquals(Arrays.asList(
+        "/my%20server/i/crash_symbols/upload_symbol",
+        "/my%20server/i/crash_symbols/upload_symbol",
+        "/%C3%B6l%C3%A7%C3%BCm/i/crash_symbols/upload_symbol",
+        "/new%20home/%22%C3%B6%7Cb%22"), paths);
   }
 
   /**
