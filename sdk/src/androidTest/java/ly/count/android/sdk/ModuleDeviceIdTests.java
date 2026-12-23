@@ -289,6 +289,20 @@ public class ModuleDeviceIdTests {
     }
 
     /**
+     * A request that an SDK version without the type left in temporary ID mode gets the real ID and the type of it
+     */
+    @Test
+    public void exitTemporaryIdMode_requestWithoutATypeGetsOne() {
+        new Countly().init(TestUtils.createBaseConfig((String) null).enableTemporaryDeviceIdMode());
+        TestUtils.getCountlyStore().addRequest("app_key=" + TestUtils.commonAppKey + "&device_id=" + DeviceId.temporaryCountlyDeviceId + "&timestamp=" + UtilsTime.currentTimestampMs() + "&attribution_data=older", true);
+
+        Countly countly = new Countly().init(TestUtils.createBaseConfig((String) null).enableTemporaryDeviceIdMode());
+        countly.deviceId().setID("REAL_ID");
+
+        validateAttribution("older", "REAL_ID", "0");
+    }
+
+    /**
      * "t" is set by the SDK, so a direct request can't carry a second one
      */
     @Test

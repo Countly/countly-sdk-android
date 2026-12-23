@@ -86,12 +86,16 @@ public class ModuleDeviceId extends ModuleBase implements OpenUDIDProvider, Devi
             boolean foundOne = false;
             List<String> rewritten = new ArrayList<>(storedRequests.length);
             for (String storedRequest : storedRequests) {
-                if (storedRequest.contains(temporaryIdTag)) {
-                    L.d("[ModuleDeviceId] [exitTemporaryIdMode] Found a tag to replace in: [" + storedRequest + "]");
-                    foundOne = true;
-                    storedRequest = storedRequest.replace(temporaryIdTag, newIdTag).replace(temporaryTypeTag, newTypeTag);
+                if (!storedRequest.contains(temporaryIdTag)) {
+                    rewritten.add(storedRequest);
+                    continue;
                 }
-                rewritten.add(storedRequest);
+
+                L.d("[ModuleDeviceId] [exitTemporaryIdMode] Found a tag to replace in: [" + storedRequest + "]");
+                foundOne = true;
+                String withRealId = storedRequest.replace(temporaryIdTag, newIdTag);
+                //a request that an SDK version without the type stored gets it here
+                rewritten.add(withRealId.contains(temporaryTypeTag) ? withRealId.replace(temporaryTypeTag, newTypeTag) : withRealId + newTypeTag);
             }
             return foundOne ? rewritten : null;
         });

@@ -1,7 +1,7 @@
 ## XX.XX.XX
 * Added a new configuration option `setConnectionFactory(ConnectionFactory)` that sends the SDK's server requests through connections the app creates, for example to pass them to another app on the device that holds the network access, as the new "ly.count.android:sdk-hub" library does.
   Such a connection can answer with the `X-Countly-Final-Refusal` header (`ConnectionFactory.FINAL_REFUSAL_HEADER`) to have the SDK drop a request that can never be accepted instead of retrying it. The SDK ignores this header on connections it opens itself.
-* Added the device ID type ("t") to every request. Users whose device ID the developer provided are now counted as identified on the dashboard, also without a merge or user details.
+* Added the device ID type ("t") to every request. Users whose device ID the developer provided are now counted as identified on the dashboard, also without a merge or user details. "t" is now a reserved key of "addDirectRequest".
 
 * Mitigated an issue where a view stopped while SDK behavior settings turned view tracking off stayed open. Once view tracking was back on, stopping it again reported the time in between. Such a view now ends without an event.
 * Mitigated an issue where an SDK behavior settings answer could start log gathering for the new user, when the app changed the device ID without merge while the settings were being requested or the answer was arriving. The change now comes before or after each of the two, as one step.
