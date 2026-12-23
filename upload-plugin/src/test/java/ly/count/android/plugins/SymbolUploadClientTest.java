@@ -355,21 +355,6 @@ public class SymbolUploadClientTest {
   }
 
   /**
-   * Verifies that a limit below one second is refused with the name of the option to correct.
-   */
-  @Test
-  public void refusesALimitBelowOneSecond() throws Exception {
-    for (int limit : new int[] { 0, -1 }) {
-      try {
-        SymbolUploadClient.upload(SymbolUploadClient.endpointUrl(baseUrl), fileOfSize(1), "text/plain", Collections.emptyMap(), limit);
-        fail("expected a limit of " + limit + " to be refused");
-      } catch (IllegalArgumentException e) {
-        assertEquals("countly { uploadTimeout } must be at least 1 second, but it is " + limit, e.getMessage());
-      }
-    }
-  }
-
-  /**
    * Uploads {@code file} with a limit of one second and expects the failure of an upload that is stuck.
    */
   private void assertNoProgressFailure(File file) throws IOException {

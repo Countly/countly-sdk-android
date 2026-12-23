@@ -61,12 +61,14 @@ abstract class UploadNativeSymbolsTask extends DefaultTask {
     group = 'countly'
     // An upload is a side effect. Never let Gradle decide it already happened.
     outputs.upToDateWhen { false }
+    uploadTimeout.convention(SymbolUploadClient.DEFAULT_TIMEOUT_SECONDS)
   }
 
   @TaskAction
   void dumpAndUpload() {
     requireSetting(server, 'server')
     requireSetting(appKey, 'app_key')
+    SymbolUploadClient.requireTimeout(name, uploadTimeout.get())
 
     File libsDir = nativeLibs.get().asFile
     File work = workDir.get().asFile

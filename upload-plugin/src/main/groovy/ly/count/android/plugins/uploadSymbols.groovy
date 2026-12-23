@@ -51,6 +51,7 @@ class UploadSymbolsPlugin implements Plugin<Project> {
       }
 
       doLast {
+        SymbolUploadClient.requireTimeout('uploadJavaSymbols', uploadTimeout)
         String url = SymbolUploadClient.endpointUrl(serverUrl)
         logger.debug("uploadJavaSymbols, Version name:[ {} ], Upload symbol url:[ {} ], Mapping file path:[ {} ]", buildVersion, url, mappingFilePath)
         File file = new File(mappingFilePath)

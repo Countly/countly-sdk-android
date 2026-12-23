@@ -20,6 +20,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import org.gradle.api.GradleException;
 
 /**
  * Uploads symbol files and metadata to Countly's {@code /i/crash_symbols/upload_symbol} endpoint
@@ -123,14 +124,20 @@ final class SymbolUploadClient {
   }
 
   /**
+   * Fails the task {@code taskName} when its limit leaves an upload no time.
+   */
+  static void requireTimeout(String taskName, int timeoutSeconds) {
+    if (timeoutSeconds < 1) {
+      throw new GradleException(taskName + ": countly { uploadTimeout } is " + timeoutSeconds + ", but it has to be at least 1 second.");
+    }
+  }
+
+  /**
    * Streams {@code symbolFile} and {@code fields} to {@code url} as {@code multipart/form-data}. The
    * upload may take as long as it needs, but fails with a {@link SocketTimeoutException} once
    * {@code timeoutSeconds} pass in which the server neither takes more of the file nor answers.
    */
   static Result upload(String url, File symbolFile, String contentType, Map<String, String> fields, int timeoutSeconds) throws IOException {
-    if (timeoutSeconds < 1) {
-      throw new IllegalArgumentException("countly { uploadTimeout } must be at least 1 second, but it is " + timeoutSeconds);
-    }
     if (!symbolFile.canRead()) {
       throw new IOException("cannot read " + symbolFile);
     }
