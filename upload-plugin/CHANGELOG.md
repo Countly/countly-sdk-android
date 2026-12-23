@@ -1,5 +1,6 @@
 ## XX.XX.XX
 * Added "uploadTimeout" to the `countly` block: the seconds an upload may go without progress before it fails the build, 300 by default.
+* Improved uploads that the server refuses, for example because the file is too large. They now fail before the file is sent.
 
 * Mitigated an issue where an upload failed with a timeout when the server took more than 10 seconds to answer, as it can for a large mapping file.
 * Replaced the OkHttp runtime dependency with `HttpURLConnection`, removing OkHttp, Okio and `kotlin-stdlib` from the plugin's classpath.

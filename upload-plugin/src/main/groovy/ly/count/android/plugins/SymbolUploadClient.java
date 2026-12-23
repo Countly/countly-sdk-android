@@ -7,6 +7,7 @@ import java.io.InputStream;
 import java.io.InterruptedIOException;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.ProtocolException;
 import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -27,7 +28,10 @@ import java.util.concurrent.atomic.AtomicReference;
 final class SymbolUploadClient {
   static final int DEFAULT_TIMEOUT_SECONDS = 300;
   private static final int CONNECT_TIMEOUT_MS = 30_000;
+  /** How long {@link HttpURLConnection} waits for "100 Continue" before it sends the body anyway. */
+  private static final int CONTINUE_WAIT_MS = 5_000;
   private static final long PROGRESS_CHECK_NANOS = TimeUnit.MILLISECONDS.toNanos(250);
+  private static final int HTTP_EXPECTATION_FAILED = 417;
   private static final int MAX_REDIRECTS = 5;
   private static final int BUFFER_SIZE = 8192;
   private static final String CRLF = "\r\n";
@@ -80,11 +84,11 @@ final class SymbolUploadClient {
     }
 
     /**
-     * Notes that {@code conn} is about to be opened, which has a time limit of its own on top.
+     * Notes that {@code conn} is about to be opened, which has time limits of its own on top.
      */
     void opening(HttpURLConnection conn) {
       connection.set(conn);
-      stuckAt.set(System.nanoTime() + limitNanos + TimeUnit.MILLISECONDS.toNanos(CONNECT_TIMEOUT_MS));
+      stuckAt.set(System.nanoTime() + limitNanos + TimeUnit.MILLISECONDS.toNanos(CONNECT_TIMEOUT_MS + CONTINUE_WAIT_MS));
     }
 
     /**
@@ -170,7 +174,9 @@ final class SymbolUploadClient {
    */
   private static Result send(String url, File symbolFile, String contentType, Map<String, String> fields, Progress progress) throws IOException {
     URL current = new URL(url);
-    for (int hop = 0; ; hop++) {
+    boolean askFirst = true;
+    int hop = 0;
+    while (true) {
       String boundary = "countly-" + UUID.randomUUID().toString();
       byte[] preamble = buildFilePreamble(boundary, symbolFile.getName(), contentType);
       byte[] epilogue = buildFieldsAndClosing(boundary, fields);
@@ -187,10 +193,27 @@ final class SymbolUploadClient {
       conn.setRequestMethod("POST");
       conn.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);
       conn.setFixedLengthStreamingMode(contentLength);
+      if (askFirst) {
+        // A server that refuses the upload closes mid-body, and its answer is then lost, so let it answer before the body.
+        conn.setRequestProperty("Expect", "100-continue");
+      }
 
       try {
         progress.opening(conn);
-        OutputStream body = conn.getOutputStream();
+        OutputStream body;
+        try {
+          body = conn.getOutputStream();
+        } catch (ProtocolException answeredEarly) {
+          int early = conn.getResponseCode();
+          if (early >= 400 && early != HTTP_EXPECTATION_FAILED) {
+            return new Result(early, early == HttpURLConnection.HTTP_ENTITY_TOO_LARGE ? "the server does not accept a file this large" : "");
+          }
+          if (!askFirst) {
+            throw answeredEarly;
+          }
+          askFirst = false;
+          continue;
+        }
         progress.advance();
         writeBody(body, preamble, symbolFile, epilogue, progress);
 
@@ -203,6 +226,8 @@ final class SymbolUploadClient {
             if (isSameHostHttp(current, next)) {
               readBody(conn, status);
               current = next;
+              askFirst = true;
+              hop++;
               continue;
             }
           }
@@ -228,6 +253,8 @@ final class SymbolUploadClient {
       out.write(epilogue);
       out.flush();
       progress.advance();
+    } catch (IOException e) {
+      throw new IOException("the whole file could not be sent, the server may have closed the connection (" + e.getMessage() + ")", e);
     }
   }
 

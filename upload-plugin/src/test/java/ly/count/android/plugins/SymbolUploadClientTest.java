@@ -8,7 +8,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.RandomAccessFile;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -37,8 +40,8 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 /**
- * Verifies {@link SymbolUploadClient} multipart framing, binary integrity, error bodies, redirects, and the
- * progress limit.
+ * Verifies {@link SymbolUploadClient} multipart framing, binary integrity, error bodies, redirects, the
+ * progress limit, and answers that arrive before the body.
  */
 public class SymbolUploadClientTest {
   @Rule
@@ -288,6 +291,56 @@ public class SymbolUploadClientTest {
   }
 
   /**
+   * Verifies that a refusal the server gives from the headers alone is reported without sending the file.
+   */
+  @Test
+  public void reportsARefusalGivenBeforeTheFileIsSent() throws Exception {
+    try (EarlyServer early = new EarlyServer("413 Request Entity Too Large", null)) {
+      SymbolUploadClient.Result result = SymbolUploadClient.upload(
+          early.url(), fileOfSize(32L * 1024 * 1024), "text/plain", Collections.emptyMap(), 10);
+
+      assertFalse(result.isSuccessful());
+      assertEquals(413, result.statusCode);
+      assertEquals("the server does not accept a file this large", result.body);
+      assertEquals(1, early.requests.size());
+      assertTrue(early.requests.get(0).contains("Expect: 100-continue"));
+    }
+  }
+
+  /**
+   * Verifies that the file is sent after all when the server only refuses to be asked first, or redirects
+   * before it takes the file.
+   */
+  @Test
+  public void sendsTheFileWhenTheEarlyAnswerIsNotARefusal() throws Exception {
+    for (String status : new String[] { "417 Expectation Failed", "308 Permanent Redirect" }) {
+      try (EarlyServer early = new EarlyServer(status, "200 OK")) {
+        SymbolUploadClient.Result result = SymbolUploadClient.upload(
+            early.url(), fileOfSize(1024), "text/plain", Collections.emptyMap(), 10);
+
+        assertEquals(status, 200, result.statusCode);
+        assertEquals(status, 2, early.requests.size());
+        assertFalse(status, early.requests.get(1).contains("Expect:"));
+      }
+    }
+  }
+
+  /**
+   * Verifies that a connection the server drops while the file is sent is reported as such.
+   */
+  @Test
+  public void reportsAConnectionClosedWhileTheFileIsSent() throws Exception {
+    try (EarlyServer early = new EarlyServer("100 Continue", null)) {
+      SymbolUploadClient.upload(early.url(), fileOfSize(32L * 1024 * 1024), "text/plain", Collections.emptyMap(), 10);
+      fail("expected the closed connection to fail the upload");
+    } catch (SocketTimeoutException e) {
+      throw e;
+    } catch (IOException e) {
+      assertTrue(e.getMessage(), e.getMessage().startsWith("the whole file could not be sent, the server may have closed the connection"));
+    }
+  }
+
+  /**
    * Verifies that a limit below one second is refused with the name of the option to correct.
    */
   @Test
@@ -340,6 +393,70 @@ public class SymbolUploadClientTest {
       testOver.await(millis, TimeUnit.MILLISECONDS);
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
+    }
+  }
+
+  /**
+   * A server that answers the first request from its headers alone, which {@link HttpServer} cannot do. It
+   * takes the body of a second request and answers that one too, when it has a status for it.
+   */
+  private static final class EarlyServer implements AutoCloseable {
+    final List<String> requests = Collections.synchronizedList(new ArrayList<>());
+    private final ServerSocket listener = new ServerSocket(0, 2, InetAddress.getByName("127.0.0.1"));
+
+    /**
+     * Starts answering with {@code firstStatus}, then with {@code secondStatus} unless it is null.
+     */
+    EarlyServer(String firstStatus, String secondStatus) throws IOException {
+      Thread thread = new Thread(() -> {
+        try {
+          answer(firstStatus, false);
+          if (secondStatus != null) {
+            answer(secondStatus, true);
+          }
+        } catch (IOException ignored) {
+          // The test sees the missing answer.
+        }
+      });
+      thread.setDaemon(true);
+      thread.start();
+    }
+
+    /**
+     * Returns the address to upload to.
+     */
+    String url() {
+      return "http://127.0.0.1:" + listener.getLocalPort() + "/i/crash_symbols/upload_symbol";
+    }
+
+    /**
+     * Takes one connection, keeps its headers, answers with {@code status} and closes it.
+     */
+    private void answer(String status, boolean takeBody) throws IOException {
+      try (Socket socket = listener.accept()) {
+        InputStream in = socket.getInputStream();
+        StringBuilder head = new StringBuilder();
+        while (head.indexOf("\r\n\r\n") < 0) {
+          head.append((char) in.read());
+        }
+        requests.add(head.toString());
+        if (takeBody) {
+          String length = head.substring(head.indexOf("Content-Length: ") + "Content-Length: ".length());
+          for (int left = Integer.parseInt(length.substring(0, length.indexOf("\r\n"))); left > 0; left--) {
+            in.read();
+          }
+        }
+        String fields = status.startsWith("100") ? "" : "Content-Length: 0\r\nConnection: close\r\n";
+        socket.getOutputStream().write(("HTTP/1.1 " + status + "\r\n" + fields + "\r\n").getBytes(StandardCharsets.UTF_8));
+      }
+    }
+
+    /**
+     * Stops listening.
+     */
+    @Override
+    public void close() throws IOException {
+      listener.close();
     }
   }
 
