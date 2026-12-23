@@ -32,8 +32,10 @@ final class SymbolUploadClient {
   private static final int CONNECT_TIMEOUT_MS = 30_000;
   private static final int READ_GRACE_MS = 2_000;
   private static final int REFUSAL_WAIT_MS = 10_000;
+  private static final int HTTP_TEMPORARY_REDIRECT = 307;
+  private static final int HTTP_PERMANENT_REDIRECT = 308;
   private static final int HTTP_EXPECTATION_FAILED = 417;
-  private static final int MAX_REDIRECTS = 20;
+  private static final int MAX_FOLLOW_UPS = 20;
   private static final int BUFFER_SIZE = 8192;
   private static final String CRLF = "\r\n";
 
@@ -248,26 +250,26 @@ final class SymbolUploadClient {
   }
 
   /**
-   * Sends {@code form} to {@code url}, and again to where a 307 or 308 points, up to {@value #MAX_REDIRECTS} times.
+   * Sends {@code form} to {@code url}, and again when the answer asks for that, up to {@value #MAX_FOLLOW_UPS} times.
    */
   private static Result send(String url, Form form, Progress progress) throws IOException {
-    Result result = sendTo(new URL(url), form, progress);
-    for (int redirects = 0; result.next != null && redirects < MAX_REDIRECTS; redirects++) {
-      result = sendTo(result.next, form, progress);
+    Result result = sendTo(new URL(url), 0, form, progress);
+    for (int followUps = 0; result.next != null && followUps < MAX_FOLLOW_UPS; followUps++) {
+      result = sendTo(result.next, result.statusCode, form, progress);
     }
     return result;
   }
 
   /**
-   * Sends {@code form} to {@code url} and reads the answer.
+   * Sends {@code form} to {@code url}. {@code lastStatus} is the status that led here, or 0.
    */
-  private static Result sendTo(URL url, Form form, Progress progress) throws IOException {
+  private static Result sendTo(URL url, int lastStatus, Form form, Progress progress) throws IOException {
     HttpURLConnection conn = prepareRequest(url, form.boundary, progress);
     // Streams the file from disk with its length stated up front, so a large one is never held in memory.
     conn.setFixedLengthStreamingMode(form.length());
     try {
       int status = exchange(conn, form, progress);
-      URL next = redirectTarget(conn, status, url);
+      URL next = nextTarget(conn, status, lastStatus, url);
       return new Result(status, readBody(conn, status, progress), next);
     } catch (CutOffException e) {
       Result refusal = askForRefusal(url, form, progress);
@@ -335,16 +337,22 @@ final class SymbolUploadClient {
   }
 
   /**
-   * Returns where a 307 or 308 answer sends the upload, or null for any other answer and for a target
-   * that is not HTTP(S).
+   * Returns where the upload has to be sent next, or null when the answer is final. A 307 or 308 points to
+   * another address. A 408, or a 503 with "Retry-After: 0", asks for one more try at the same one.
    */
-  private static URL redirectTarget(HttpURLConnection conn, int status, URL current) throws IOException {
-    String location = status == 307 || status == 308 ? conn.getHeaderField("Location") : null;
-    if (location == null || location.isEmpty()) {
-      return null;
+  private static URL nextTarget(HttpURLConnection conn, int status, int lastStatus, URL current) throws IOException {
+    if (status == HTTP_TEMPORARY_REDIRECT || status == HTTP_PERMANENT_REDIRECT) {
+      String location = conn.getHeaderField("Location");
+      if (location == null || location.isEmpty()) {
+        return null;
+      }
+      URL next = new URL(current, location);
+      return next.getProtocol().startsWith("http") ? next : null;
     }
-    URL next = new URL(current, location);
-    return "http".equals(next.getProtocol()) || "https".equals(next.getProtocol()) ? next : null;
+    String retryAfter = conn.getHeaderField("Retry-After");
+    boolean again = status == HttpURLConnection.HTTP_CLIENT_TIMEOUT && (retryAfter == null || "0".equals(retryAfter))
+        || status == HttpURLConnection.HTTP_UNAVAILABLE && "0".equals(retryAfter);
+    return again && status != lastStatus ? current : null;
   }
 
   /**

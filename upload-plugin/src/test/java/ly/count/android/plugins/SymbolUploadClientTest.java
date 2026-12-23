@@ -260,6 +260,23 @@ public class SymbolUploadClientTest {
   }
 
   /**
+   * Verifies that an upload is sent once more when the server asks for that, and that every other refusal stands.
+   */
+  @Test
+  public void sendsTheUploadOnceMoreWhenTheServerAsksForIt() throws Exception {
+    server.start();
+
+    assertEquals("200 after 2", outcomeOf("408", "200"));
+    assertEquals("200 after 2", outcomeOf("408 0", "200"));
+    assertEquals("200 after 2", outcomeOf("503 0", "200"));
+    assertEquals("408 after 2", outcomeOf("408", "408"));
+    assertEquals("503 after 2", outcomeOf("503 0", "503 0"));
+    assertEquals("408 after 1", outcomeOf("408 5"));
+    assertEquals("503 after 1", outcomeOf("503 5"));
+    assertEquals("503 after 1", outcomeOf("503"));
+  }
+
+  /**
    * Verifies that an upload fails once the server holds its answer back for longer than the limit.
    */
   @Test
@@ -466,6 +483,26 @@ public class SymbolUploadClientTest {
       exchange.sendResponseHeaders(status, -1);
       exchange.close();
     });
+  }
+
+  /**
+   * Uploads to a server that gives {@code answers} in turn, each a status and the "Retry-After" that comes with
+   * it, if any. Returns the status the upload ended with and how many requests that took.
+   */
+  private String outcomeOf(String... answers) throws IOException {
+    AtomicInteger requests = new AtomicInteger();
+    String base = "/" + String.join("-", answers).replace(' ', '.');
+    server.createContext(base + "/i/crash_symbols/upload_symbol", exchange -> {
+      readAll(exchange);
+      String[] answer = answers[requests.getAndIncrement()].split(" ");
+      if (answer.length > 1) {
+        exchange.getResponseHeaders().add("Retry-After", answer[1]);
+      }
+      respond(exchange, Integer.parseInt(answer[0]), "answer");
+    });
+    int status = SymbolUploadClient.upload(
+        SymbolUploadClient.endpointUrl(baseUrl + base), fileOfSize(1024), "text/plain", Collections.emptyMap(), 5).statusCode;
+    return status + " after " + requests.get();
   }
 
   /**
