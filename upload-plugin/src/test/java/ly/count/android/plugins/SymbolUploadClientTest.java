@@ -53,6 +53,9 @@ import static org.junit.Assert.fail;
  * progress limit, and uploads the server cuts off.
  */
 public class SymbolUploadClientTest {
+  /** Windows allows no quotes in a file name, and loses an answer when the connection breaks before it was read. */
+  private static final boolean ON_WINDOWS = File.separatorChar == '\\';
+
   @Rule
   public TemporaryFolder temp = new TemporaryFolder();
 
@@ -261,7 +264,7 @@ public class SymbolUploadClientTest {
   @Test
   public void follows307And308RedirectsToAPathAndToAnotherHost() throws Exception {
     byte[] content = "symbol-data-line\n".getBytes(StandardCharsets.UTF_8);
-    File mapping = temp.newFile("mapping \"v1\".txt");
+    File mapping = temp.newFile(ON_WINDOWS ? "mapping v1.txt" : "mapping \"v1\".txt");
     Files.write(mapping.toPath(), content);
 
     String otherHost = "localhost:" + server.getAddress().getPort();
@@ -294,7 +297,7 @@ public class SymbolUploadClientTest {
 
       String boundary = redirectedCt.get().substring("multipart/form-data; boundary=".length());
       List<ParsedPart> parts = parseMultipart(redirectedBody.get(), boundary);
-      assertTrue(parts.get(0).headers.contains("filename=\"mapping %22v1%22.txt\""));
+      assertTrue(parts.get(0).headers.contains("filename=\"" + mapping.getName().replace("\"", "%22") + "\""));
       assertArrayEquals(content, parts.get(0).content);
       assertEquals("secret-key", parts.get(2).text());
     }
@@ -349,7 +352,7 @@ public class SymbolUploadClientTest {
     File file = fileOfSize(32L * 1024 * 1024);
 
     String redirect = "308 Permanent Redirect\r\nLocation: " + baseUrl + "/new";
-    try (CutOffServer old = new CutOffServer(redirect)) {
+    try (CutOffServer old = new CutOffServer(redirect, redirect)) {
       assertEquals(200, SymbolUploadClient.upload(old.url(), file, "text/plain", Collections.emptyMap(), 10).statusCode);
     }
     assertTrue(received.get() > file.length());
@@ -598,14 +601,15 @@ public class SymbolUploadClientTest {
   @Test
   public void reportsTheRefusalOfAServerThatCutsTheUploadOff() throws Exception {
     for (String status : new String[] { "413 Request Entity Too Large", "301 Moved Permanently", "404 Not Found" }) {
-      try (CutOffServer server = new CutOffServer(status)) {
+      try (CutOffServer server = new CutOffServer(status, status)) {
         SymbolUploadClient.Result result = SymbolUploadClient.upload(
             server.url(), fileOfSize(32L * 1024 * 1024), "text/plain", Collections.emptyMap(), 10);
 
         assertEquals(Integer.parseInt(status.substring(0, 3)), result.statusCode);
         assertEquals("no", result.body);
+        assertTrue("asked again", ON_WINDOWS || server.requests.size() == 1);
       }
-      // The first answer got lost, as it does on Windows when the connection breaks.
+      // The first answer got lost.
       try (CutOffServer server = new CutOffServer(null, "100 Continue\r\n\r\nHTTP/1.1 " + status)) {
         SymbolUploadClient.Result result = SymbolUploadClient.upload(
             server.url(), fileOfSize(32L * 1024 * 1024), "text/plain", Collections.emptyMap(), 10);
