@@ -29,6 +29,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -354,6 +356,34 @@ public class SymbolUploadClientTest {
   }
 
   /**
+   * Verifies that a redirect is followed without waiting for its text, which may never come.
+   */
+  @Test
+  public void followsARedirectWhoseTextNeverComes() throws Exception {
+    ExecutorService threads = Executors.newCachedThreadPool();
+    server.setExecutor(threads);
+    server.createContext("/i/crash_symbols/upload_symbol", exchange -> {
+      readAll(exchange);
+      exchange.getResponseHeaders().add("Location", "/new");
+      // Below 512 KB, closing the connection would take the JDK up to five seconds longer.
+      exchange.sendResponseHeaders(307, 1024 * 1024);
+      exchange.getResponseBody().flush();
+      awaitTestOver();
+    });
+    server.createContext("/new", exchange -> {
+      readAll(exchange);
+      respond(exchange, 200, "ok");
+    });
+    server.start();
+    try {
+      assertEquals(200, SymbolUploadClient.upload(
+          SymbolUploadClient.endpointUrl(baseUrl), fileOfSize(1024), "text/plain", Collections.emptyMap(), 3).statusCode);
+    } finally {
+      threads.shutdown();
+    }
+  }
+
+  /**
    * Verifies that an upload is sent once more when the server asks for that, and that every other refusal stands.
    */
   @Test
@@ -363,6 +393,7 @@ public class SymbolUploadClientTest {
     assertEquals("200 after 2", outcomeOf("408", "200"));
     assertEquals("200 after 2", outcomeOf("408 0", "200"));
     assertEquals("200 after 2", outcomeOf("503 0", "200"));
+    assertEquals("200 after 2", outcomeOf("503 00", "200"));
     assertEquals("408 after 2", outcomeOf("408", "408"));
     assertEquals("503 after 2", outcomeOf("503 0", "503 0"));
     assertEquals("408 after 1", outcomeOf("408 5"));
@@ -407,6 +438,7 @@ public class SymbolUploadClientTest {
   public void judgesAnUploadByTheStatusOfItsAnswer() throws Exception {
     String chunked = "\r\nTransfer-Encoding: chunked\r\n\r\n";
     assertAnswer("HTTP/1.1 200 OK" + chunked + "20\r\n{}", 200, "");
+    assertAnswer("HTTP/1.1 200 \u0423\u0441\u043f\u0435\u0445\r\nContent-Length: 0\r\n\r\n", 200, "");
     assertAnswer("HTTP/1.1 500 Internal Server Error" + chunked + "7\r\nno disk\r\n20\r\n", 500, "no disk");
 
     server.createContext("/i/crash_symbols/upload_symbol", exchange -> {
@@ -494,21 +526,47 @@ public class SymbolUploadClientTest {
   }
 
   /**
-   * Verifies that an upload fails, and leaves no thread behind, when the server stops halfway through a refusal.
+   * Verifies that a refusal whose text comes slowly, but keeps coming, is reported as a whole.
    */
   @Test
-  public void failsWhenServerStopsInTheMiddleOfARefusal() throws Exception {
+  public void waitsForARefusalThatComesSlowly() throws Exception {
+    server.createContext("/i/crash_symbols/upload_symbol", exchange -> {
+      readAll(exchange);
+      exchange.sendResponseHeaders(500, 14);
+      for (int i = 0; i < 14; i++) {
+        exchange.getResponseBody().write('a' + i);
+        exchange.getResponseBody().flush();
+        pause(250);
+      }
+      exchange.close();
+    });
+    server.start();
+
+    SymbolUploadClient.Result result = SymbolUploadClient.upload(
+        SymbolUploadClient.endpointUrl(baseUrl), fileOfSize(1024), "text/plain", Collections.emptyMap(), 3);
+    assertEquals(500, result.statusCode);
+    assertEquals("abcdefghijklmn", result.body);
+  }
+
+  /**
+   * Verifies that a refusal is reported, with what came of its text, when the server stops halfway through it.
+   */
+  @Test
+  public void reportsARefusalThatStopsHalfway() throws Exception {
     server.createContext("/i/crash_symbols/upload_symbol", exchange -> {
       readAll(exchange);
       // Below 512 KB, closing the connection would take the JDK up to five seconds longer.
       exchange.sendResponseHeaders(500, 1024 * 1024);
-      exchange.getResponseBody().write(new byte[5]);
+      exchange.getResponseBody().write("no disk".getBytes(StandardCharsets.UTF_8));
       exchange.getResponseBody().flush();
       awaitTestOver();
     });
     server.start();
 
-    assertNoProgressFailure(fileOfSize(1024));
+    SymbolUploadClient.Result result = SymbolUploadClient.upload(
+        SymbolUploadClient.endpointUrl(baseUrl), fileOfSize(1024), "text/plain", Collections.emptyMap(), 2);
+    assertEquals(500, result.statusCode);
+    assertEquals("no disk", result.body);
   }
 
   /**
@@ -547,6 +605,16 @@ public class SymbolUploadClientTest {
         assertEquals(Integer.parseInt(status.substring(0, 3)), result.statusCode);
         assertEquals("no", result.body);
       }
+      // The first answer got lost, as it does on Windows when the connection breaks.
+      try (CutOffServer server = new CutOffServer(null, "100 Continue\r\n\r\nHTTP/1.1 " + status)) {
+        SymbolUploadClient.Result result = SymbolUploadClient.upload(
+            server.url(), fileOfSize(32L * 1024 * 1024), "text/plain", Collections.emptyMap(), 10);
+
+        assertEquals(Integer.parseInt(status.substring(0, 3)), result.statusCode);
+        assertEquals("no", result.body);
+        assertFalse(server.requests.get(0).contains("Expect: 100-continue"));
+        assertTrue(server.requests.get(1).contains("Expect: 100-continue"));
+      }
     }
   }
 
@@ -555,8 +623,18 @@ public class SymbolUploadClientTest {
    */
   @Test
   public void reportsAConnectionTheServerClosesWithoutARefusal() throws Exception {
-    assertCutOff(new CutOffServer(null, "\r\n\r\n"), 32L * 1024 * 1024, "the connection closed before the whole file was sent (");
-    assertCutOff(new CutOffServer(null, "--\r\n"), 1024, "the connection closed before the server answered (");
+    long tooMuchToBuffer = 32L * 1024 * 1024;
+    String sending = "the connection closed before the whole file was sent (";
+    assertCutOff(new CutOffServer(null, null, null), tooMuchToBuffer, sending);
+    assertCutOff(new CutOffServer(null, "417 Expectation Failed"), tooMuchToBuffer, sending);
+    assertCutOff(new CutOffServer("200 OK", "200 OK"), tooMuchToBuffer, sending);
+    try (ServerSocket listener = new ServerSocket(0, 2, InetAddress.getByName("127.0.0.1"))) {
+      takeWithoutAnswer(listener);
+      SymbolUploadClient.upload("http://127.0.0.1:" + listener.getLocalPort() + "/", fileOfSize(1024), "text/plain", Collections.emptyMap(), 5);
+      fail("expected the missing answer to fail the upload");
+    } catch (IOException e) {
+      assertEquals("the server did not answer properly (the connection closed too early)", e.getMessage());
+    }
   }
 
   /**
@@ -732,29 +810,38 @@ public class SymbolUploadClientTest {
   }
 
   /**
-   * A server that answers one upload from the headers alone and then closes the connection on the body, which
-   * {@link HttpServer} cannot do.
+   * Lets the first upload to {@code listener} arrive as a whole, then closes its connection without an answer.
+   */
+  private static void takeWithoutAnswer(ServerSocket listener) {
+    Thread thread = new Thread(() -> {
+      try (Socket socket = listener.accept()) {
+        readUpTo("--\r\n", socket.getInputStream());
+        listener.close();
+      } catch (IOException ignored) {
+        // The test sees the missing answer.
+      }
+    });
+    thread.setDaemon(true);
+    thread.start();
+  }
+
+  /**
+   * A server that answers from the headers alone and then closes the connection on the body, which
+   * {@link HttpServer} cannot do. It gives one status per connection, or none when that is null, and stops
+   * listening after the last.
    */
   private static final class CutOffServer implements AutoCloseable {
+    final List<String> requests = Collections.synchronizedList(new ArrayList<>());
     private final ServerSocket listener = new ServerSocket(0, 2, InetAddress.getByName("127.0.0.1"));
 
     /**
-     * Starts a server that answers with {@code status} once it has the headers.
+     * Starts a server that answers with each of {@code statuses} in turn.
      */
-    CutOffServer(String status) throws IOException {
-      this("HTTP/1.1 " + status + "\r\nContent-Length: 2\r\nConnection: close\r\n\r\nno", "\r\n\r\n");
-    }
-
-    /**
-     * Starts a server that closes the connection once it has read up to {@code end}, after sending {@code answer}
-     * when that is not null.
-     */
-    CutOffServer(String answer, String end) throws IOException {
+    CutOffServer(String... statuses) throws IOException {
       Thread thread = new Thread(() -> {
-        try (ServerSocket open = listener; Socket socket = open.accept()) {
-          readUpTo(end, socket.getInputStream());
-          if (answer != null) {
-            socket.getOutputStream().write(answer.getBytes(StandardCharsets.UTF_8));
+        try (ServerSocket open = listener) {
+          for (String status : statuses) {
+            answer(open, status);
           }
         } catch (IOException ignored) {
           // The test sees the missing answer.
@@ -762,6 +849,18 @@ public class SymbolUploadClientTest {
       });
       thread.setDaemon(true);
       thread.start();
+    }
+
+    /**
+     * Takes one connection from {@code open}, keeps its headers, answers with {@code status} and closes it.
+     */
+    private void answer(ServerSocket open, String status) throws IOException {
+      try (Socket socket = open.accept()) {
+        requests.add(readUpTo("\r\n\r\n", socket.getInputStream()));
+        if (status != null) {
+          socket.getOutputStream().write(("HTTP/1.1 " + status + "\r\nContent-Length: 2\r\nConnection: close\r\n\r\nno").getBytes(StandardCharsets.UTF_8));
+        }
+      }
     }
 
     /**

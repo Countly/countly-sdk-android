@@ -57,7 +57,7 @@ public class UploadConnectionTest {
     CompletableFuture<String> request = answer("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
 
     assertEquals(200, send(open("http://countly.test:8080/my%20server/upload?a=b")));
-    assertEquals("POST /my%20server/upload?a=b HTTP/1.1\r\nHost: countly.test:8080\r\nConnection: close\r\n"
+    assertEquals("POST /my%20server/upload?a=b HTTP/1.1\r\nHost: countly.test:8080\r\nConnection: Keep-Alive\r\n"
         + "User-Agent: countly-sdk-plugin\r\nContent-Type: text/plain\r\nContent-Length: 10\r\n\r\n" + BODY, request.get(30, TimeUnit.SECONDS));
   }
 
@@ -92,7 +92,7 @@ public class UploadConnectionTest {
     assertText("no disk", start + "Content-Length: 100\r\n\r\nno disk", true);
     assertText("no disk", start + "Transfer-Encoding: chunked\r\n\r\n20\r\nno disk", true);
     assertText("no disk", start + "Transfer-Encoding: chunked\r\n\r\n7\r\nno disk\r\nmany\r\n", true);
-    assertText("", start + "Content-Length: many\r\n\r\nno disk", true);
+    assertText("no disk", start + "Content-Length: many\r\n\r\nno disk", true);
   }
 
   /**
@@ -115,8 +115,9 @@ public class UploadConnectionTest {
   @Test
   public void failsWithoutAnHttpAnswer() throws Exception {
     assertNoAnswer("not an HTTP answer: SSH-2.0-OpenSSH_9.0", "SSH-2.0-OpenSSH_9.0\r\n");
-    assertNoAnswer("no complete answer came", "HTTP/1.1 200 OK\r\nContent-Le");
-    assertNoAnswer("no complete answer came", "");
+    assertNoAnswer("not an HTTP answer: HTTP/1.1 2000 OK", "HTTP/1.1 2000 OK\r\n\r\n");
+    assertNoAnswer("the connection closed too early", "HTTP/1.1 200 OK\r\nContent-Le");
+    assertNoAnswer("the connection closed too early", "");
   }
 
   /**
@@ -189,7 +190,7 @@ public class UploadConnectionTest {
     send(conn);
     ByteArrayOutputStream read = new ByteArrayOutputStream();
     byte[] buffer = new byte[64];
-    try (InputStream in = conn.text()) {
+    try (InputStream in = conn.text(30_000)) {
       for (int count = in.read(buffer); count != -1; count = in.read(buffer)) {
         read.write(buffer, 0, count);
       }

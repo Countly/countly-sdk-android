@@ -33,6 +33,7 @@ final class SymbolUploadClient {
   private static final int READ_GRACE_MS = 2_000;
   private static final int HTTP_TEMPORARY_REDIRECT = 307;
   private static final int HTTP_PERMANENT_REDIRECT = 308;
+  private static final int HTTP_EXPECTATION_FAILED = 417;
   private static final int MAX_FOLLOW_UPS = 20;
   private static final int BUFFER_SIZE = 8192;
   private static final String CRLF = "\r\n";
@@ -80,10 +81,10 @@ final class SymbolUploadClient {
     private static final long serialVersionUID = 1L;
 
     /**
-     * Creates the failure of a connection that ended before {@code missing} had happened.
+     * Creates the failure of an upload in which {@code what} happened because of {@code cause}.
      */
-    CutOffException(String missing, IOException cause) {
-      super("the connection closed before " + missing + " (" + cause.getMessage() + ")", cause);
+    CutOffException(String what, IOException cause) {
+      super(what + " (" + cause.getMessage() + ")", cause);
     }
   }
 
@@ -105,6 +106,13 @@ final class SymbolUploadClient {
       fileLength = file.length();
       preamble = buildFilePreamble(boundary, file.getName(), contentType);
       epilogue = buildFieldsAndClosing(boundary, fields);
+    }
+
+    /**
+     * Returns the type of the body, which names the boundary in it.
+     */
+    String contentType() {
+      return "multipart/form-data; boundary=" + boundary;
     }
 
     /**
@@ -179,6 +187,13 @@ final class SymbolUploadClient {
      */
     int connectTimeoutMs() {
       return (int) Math.min(limitMs / 5 * 4, CONNECT_TIMEOUT_MS);
+    }
+
+    /**
+     * Returns how long to wait for something that may never come, well before the upload counts as stuck.
+     */
+    int questionTimeoutMs() {
+      return (int) Math.min(limitMs / 3, CONNECT_TIMEOUT_MS);
     }
 
     /**
@@ -295,10 +310,52 @@ final class SymbolUploadClient {
   }
 
   /**
-   * Sends {@code form} over {@code route} and returns the answer, also one that came before the whole file was sent.
+   * Sends {@code form} over {@code route} and returns the answer. When the connection ends without one, the server is
+   * asked for it once more.
    */
   private static Result sendOver(UploadRoutes.Route route, Form form, int lastStatus, URL url, Progress progress) throws IOException {
-    try (UploadConnection conn = new UploadConnection(url, route)) {
+    CutOffException cutOff;
+    try (UploadConnection conn = connect(route, url, progress)) {
+      return exchange(conn, form, lastStatus, url, progress);
+    } catch (CutOffException e) {
+      cutOff = e;
+    }
+    // Windows throws an answer away when the connection breaks before it was read.
+    try (UploadConnection conn = connect(route, url, progress)) {
+      conn.askWithoutBody(form.contentType(), form.length(), progress.questionTimeoutMs());
+      Result answer = readRefusalOf(conn, lastStatus, url, progress);
+      // A 417 is only about the question.
+      if (answer != null && answer.statusCode != HTTP_EXPECTATION_FAILED) {
+        return answer;
+      }
+    } catch (IOException e) {
+      cutOff.addSuppressed(e);
+    }
+    throw cutOff;
+  }
+
+  /**
+   * Sends {@code form} over {@code conn} and returns the answer, also one that came before the whole file was sent.
+   */
+  private static Result exchange(UploadConnection conn, Form form, int lastStatus, URL url, Progress progress) throws IOException {
+    try {
+      sendForm(conn, form, progress);
+    } catch (CutOffException e) {
+      Result early = readRefusalOf(conn, lastStatus, url, progress);
+      if (early == null) {
+        throw e;
+      }
+      return early;
+    }
+    return readAnswer(conn, lastStatus, url, progress);
+  }
+
+  /**
+   * Returns a connection to the server of {@code url} over {@code route} that is ready for a request.
+   */
+  private static UploadConnection connect(UploadRoutes.Route route, URL url, Progress progress) throws IOException {
+    UploadConnection conn = new UploadConnection(url, route);
+    try {
       progress.use(conn);
       conn.connect(progress.connectTimeoutMs());
       progress.advance();
@@ -306,16 +363,10 @@ final class SymbolUploadClient {
       progress.advance();
       conn.secure();
       progress.advance();
-
-      CutOffException cutOff = null;
-      try {
-        sendForm(conn, form, progress);
-      } catch (CutOffException e) {
-        cutOff = e;
-      }
-      int status = readStatus(conn, cutOff);
-      progress.advance();
-      return new Result(status, readRefusal(conn, status, progress), nextTarget(conn, status, lastStatus, url));
+      return conn;
+    } catch (IOException e) {
+      conn.close();
+      throw e;
     }
   }
 
@@ -325,9 +376,9 @@ final class SymbolUploadClient {
   private static void sendForm(UploadConnection conn, Form form, Progress progress) throws IOException {
     try (InputStream in = Files.newInputStream(form.file.toPath())) {
       try {
-        conn.startRequest("multipart/form-data; boundary=" + form.boundary, form.length(), progress.readTimeoutMs());
+        conn.startRequest(form.contentType(), form.length(), progress.readTimeoutMs());
       } catch (IOException e) {
-        throw new CutOffException("the whole file was sent", e);
+        throw new CutOffException("the connection closed before the whole file was sent", e);
       }
       write(conn, form.preamble, form.preamble.length, progress);
       byte[] buffer = new byte[BUFFER_SIZE];
@@ -351,24 +402,37 @@ final class SymbolUploadClient {
     try {
       conn.write(bytes, length);
     } catch (IOException e) {
-      throw new CutOffException("the whole file was sent", e);
+      throw new CutOffException("the connection closed before the whole file was sent", e);
     }
     progress.advance();
   }
 
   /**
-   * Returns the status the server answers with. An upload that was {@code cutOff}, which is null for one that was
-   * not, can have an answer too: a server may give it from the headers alone and close the connection on the file.
+   * Returns the answer that comes over {@code conn}. Throws a {@link CutOffException} when none comes.
    */
-  private static int readStatus(UploadConnection conn, CutOffException cutOff) throws IOException {
+  private static Result readAnswer(UploadConnection conn, int lastStatus, URL url, Progress progress) throws IOException {
+    int status;
     try {
-      return conn.readStatus();
+      status = conn.readStatus();
     } catch (IOException e) {
-      if (cutOff == null) {
-        throw new CutOffException("the server answered", e);
-      }
-      cutOff.addSuppressed(e);
-      throw cutOff;
+      throw new CutOffException("the server did not answer properly", e);
+    }
+    progress.advance();
+    URL next = nextTarget(conn, status, lastStatus, url);
+    // The text of an answer that sends the upload on does not matter, and may never come.
+    return new Result(status, next == null ? readRefusal(conn, status, progress) : "", next);
+  }
+
+  /**
+   * Returns the answer of a server that did not take the whole upload, or null when it gives none. A 2xx is none,
+   * since the server does not have the file.
+   */
+  private static Result readRefusalOf(UploadConnection conn, int lastStatus, URL url, Progress progress) throws IOException {
+    try {
+      Result answer = readAnswer(conn, lastStatus, url, progress);
+      return answer.isSuccessful() ? null : answer;
+    } catch (CutOffException noAnswer) {
+      return null;
     }
   }
 
@@ -392,7 +456,8 @@ final class SymbolUploadClient {
       return null;
     }
     String retryAfter = conn.header("Retry-After");
-    return "0".equals(retryAfter) || timedOut && retryAfter == null ? current : null;
+    boolean atOnce = retryAfter == null ? timedOut : retryAfter.matches("0+");
+    return atOnce ? current : null;
   }
 
   /**
@@ -444,15 +509,15 @@ final class SymbolUploadClient {
   }
 
   /**
-   * Returns the text that came with a refusal, as much of it as arrives before the connection ends. Nobody needs
-   * the text of a 2xx answer, so an upload that passed does not wait for it.
+   * Returns the text that came with a refusal, as much of it as arrives before the connection ends or goes silent.
+   * Nobody needs the text of a 2xx answer, so an upload that passed does not wait for it.
    */
   private static String readRefusal(UploadConnection conn, int status, Progress progress) {
     if (status / 100 == 2) {
       return "";
     }
     ByteArrayOutputStream out = new ByteArrayOutputStream();
-    try (InputStream in = conn.text()) {
+    try (InputStream in = conn.text(progress.questionTimeoutMs())) {
       byte[] buffer = new byte[BUFFER_SIZE];
       for (int read = in.read(buffer); read != -1; read = in.read(buffer)) {
         out.write(buffer, 0, read);

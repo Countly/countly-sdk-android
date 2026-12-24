@@ -33,7 +33,6 @@ import javax.net.ssl.SSLSocketFactory;
  */
 final class UploadConnection implements Closeable {
   private static final String USER_AGENT = "countly-sdk-plugin";
-  private static final int HTTP_OK = 200;
   /** The type of a host name among the subject alternative names of a certificate. */
   private static final Integer DNS_NAME = 2;
   /** What makes Java refuse a host name whatever the certificate says, such as an underscore or a hyphen before a dot. */
@@ -62,9 +61,12 @@ final class UploadConnection implements Closeable {
    * Connects to the server or its proxy. This, and each step up to {@link #startRequest}, may take {@code timeoutMs}.
    */
   void connect(int timeoutMs) throws IOException {
+    // Before connecting, since macOS refuses it once the other side has reset the connection.
+    plain.setTcpNoDelay(true);
     plain.connect(route.address, timeoutMs);
     plain.setSoTimeout(timeoutMs);
-    plain.setTcpNoDelay(true);
+    // Unbuffered, so that nothing of what follows the answer of a proxy is taken away from TLS.
+    in = plain.getInputStream();
   }
 
   /**
@@ -75,8 +77,6 @@ final class UploadConnection implements Closeable {
       return;
     }
     String server = url.getHost() + ":" + UploadRoutes.portOf(url);
-    // Unbuffered, so that nothing of what follows the answer is taken away from TLS.
-    in = plain.getInputStream();
     write(ascii("CONNECT " + server + " HTTP/1.1\r\nHost: " + server + "\r\nProxy-Connection: Keep-Alive\r\nUser-Agent: "
         + USER_AGENT + "\r\n\r\n"));
     int status = readStatus();
@@ -131,13 +131,27 @@ final class UploadConnection implements Closeable {
    * Sends the head of a request whose body has {@code length} bytes. From here on a read may take {@code timeoutMs}.
    */
   void startRequest(String contentType, long length, int timeoutMs) throws IOException {
+    sendHead(contentType, length, timeoutMs, "");
+  }
+
+  /**
+   * Sends the same head as {@link #startRequest}, but for a request that lets the server answer before the body.
+   */
+  void askWithoutBody(String contentType, long length, int timeoutMs) throws IOException {
+    sendHead(contentType, length, timeoutMs, "Expect: 100-continue\r\n");
+  }
+
+  /**
+   * Sends the head of a request with the header lines {@code more} at its end.
+   */
+  private void sendHead(String contentType, long length, int timeoutMs, String more) throws IOException {
     plain.setSoTimeout(timeoutMs);
     in = new BufferedInputStream(socket.getInputStream());
     String host = url.getHost() + (url.getPort() < 0 || url.getPort() == url.getDefaultPort() ? "" : ":" + url.getPort());
     // A proxy without a tunnel has to be told the server. Others get the path alone, not every server takes more.
     String target = route.proxy.type() == Proxy.Type.HTTP && !isSecure() ? "http://" + host + url.getFile() : url.getFile();
-    write(ascii("POST " + target + " HTTP/1.1\r\nHost: " + host + "\r\nConnection: close\r\nUser-Agent: " + USER_AGENT
-        + "\r\nContent-Type: " + contentType + "\r\nContent-Length: " + length + "\r\n\r\n"));
+    write(ascii("POST " + target + " HTTP/1.1\r\nHost: " + host + "\r\nConnection: Keep-Alive\r\nUser-Agent: " + USER_AGENT
+        + "\r\nContent-Type: " + contentType + "\r\nContent-Length: " + length + "\r\n" + more + "\r\n"));
   }
 
   /**
@@ -159,7 +173,7 @@ final class UploadConnection implements Closeable {
    */
   int readStatus() throws IOException {
     int status = readHead();
-    while (status < HTTP_OK) {
+    while (status / 100 == 1) {
       status = readHead();
     }
     return status;
@@ -173,9 +187,10 @@ final class UploadConnection implements Closeable {
   }
 
   /**
-   * Returns the text of the answer.
+   * Returns the text of the answer. A read of it may take {@code timeoutMs}.
    */
-  InputStream text() {
+  InputStream text(int timeoutMs) throws IOException {
+    plain.setSoTimeout(timeoutMs);
     return new Text();
   }
 
@@ -232,7 +247,8 @@ final class UploadConnection implements Closeable {
    */
   private int readHead() throws IOException {
     String status = readLine();
-    if (!status.matches("HTTP/1\\.[01] \\d{3}.*")) {
+    // With (?s), since the reason can be in any language and have a byte that Java would take for a line end.
+    if (!status.matches("(?s)HTTP/1\\.[01] \\d{3}( .*)?")) {
       throw new ProtocolException("not an HTTP answer: " + status);
     }
     headers.clear();
@@ -252,7 +268,7 @@ final class UploadConnection implements Closeable {
     StringBuilder line = new StringBuilder();
     for (int c = in.read(); c != '\n'; c = in.read()) {
       if (c < 0) {
-        throw new EOFException("no complete answer came");
+        throw new EOFException("the connection closed too early");
       }
       if (c != '\r') {
         line.append((char) c);
@@ -273,17 +289,38 @@ final class UploadConnection implements Closeable {
      */
     @Override
     public int read() throws IOException {
+      byte[] single = new byte[1];
+      return read(single, 0, 1) < 0 ? -1 : single[0] & 0xFF;
+    }
+
+    /**
+     * Reads what has arrived already, up to {@code length} bytes, and only waits when there is nothing yet.
+     */
+    @Override
+    public int read(byte[] bytes, int offset, int length) throws IOException {
       if (left == 0 && !last) {
-        String length = headers.get("Content-Length");
-        if ("chunked".equalsIgnoreCase(headers.get("Transfer-Encoding"))) {
-          left = readChunkSize();
-          last = left == 0;
-        } else {
-          left = length == null ? Long.MAX_VALUE : parse(length, 10);
-          last = true;
-        }
+        startPart();
       }
-      return left-- > 0 ? in.read() : -1;
+      if (left <= 0) {
+        return -1;
+      }
+      int read = in.read(bytes, offset, (int) Math.min(left, length));
+      left -= Math.max(read, 0);
+      return read;
+    }
+
+    /**
+     * Finds out how long the next part of the text is: a chunk, or all of it.
+     */
+    private void startPart() throws IOException {
+      String length = headers.get("Content-Length");
+      if ("chunked".equalsIgnoreCase(headers.get("Transfer-Encoding"))) {
+        left = readChunkSize();
+        last = left == 0;
+      } else {
+        left = length != null && length.matches("\\d{1,18}") ? Long.parseLong(length) : Long.MAX_VALUE;
+        last = true;
+      }
     }
 
     /**
@@ -291,18 +328,11 @@ final class UploadConnection implements Closeable {
      */
     private long readChunkSize() throws IOException {
       String line = readLine();
-      return parse((line.isEmpty() ? readLine() : line).split(";")[0], 16);
-    }
-
-    /**
-     * Returns the number that {@code digits} stands for.
-     */
-    private long parse(String digits, int radix) throws IOException {
-      try {
-        return Long.parseLong(digits.trim(), radix);
-      } catch (NumberFormatException e) {
-        throw (IOException) new ProtocolException("not a length: " + digits).initCause(e);
+      String size = (line.isEmpty() ? readLine() : line).split(";", 2)[0].trim();
+      if (!size.matches("[0-9a-fA-F]{1,15}")) {
+        throw new ProtocolException("not a length: " + size);
       }
+      return Long.parseLong(size, 16);
     }
   }
 }
