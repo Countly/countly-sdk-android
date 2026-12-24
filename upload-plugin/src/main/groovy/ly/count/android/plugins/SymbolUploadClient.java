@@ -6,12 +6,11 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InterruptedIOException;
 import java.net.HttpURLConnection;
-import java.net.IDN;
+import java.net.MalformedURLException;
 import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ExecutionException;
@@ -190,11 +189,10 @@ final class SymbolUploadClient {
   }
 
   /**
-   * Builds the symbol upload endpoint URL from the configured Countly server base URL. Forgives what is easily typed
-   * wrong or read along from a file: line ends, backslashes, and too few or too many slashes after the scheme.
+   * Builds the symbol upload endpoint URL from the configured Countly server base URL.
    */
   static String endpointUrl(String server) {
-    String base = server.replaceAll("[\t\n\f\r]", "").trim().replace('\\', '/').replaceFirst("^(?i)(https?):/*", "$1://");
+    String base = UploadAddress.withTwoSlashes(UploadAddress.tidy(server));
     return (base.endsWith("/") ? base : base + "/") + "i/crash_symbols/upload_symbol";
   }
 
@@ -248,7 +246,7 @@ final class SymbolUploadClient {
    * Sends {@code form} to {@code url}, and again when the answer asks for that, up to {@value #MAX_FOLLOW_UPS} times.
    */
   private static Result send(String url, Form form, Progress progress) throws IOException {
-    Result result = sendTo(requestUrl(null, url), 0, form, progress);
+    Result result = sendTo(UploadAddress.resolve(null, url), 0, form, progress);
     for (int followUps = 0; result.next != null && followUps < MAX_FOLLOW_UPS; followUps++) {
       result = sendTo(result.next, result.statusCode, form, progress);
     }
@@ -357,15 +355,16 @@ final class SymbolUploadClient {
    * Returns where the upload has to be sent next, or null when the answer is final. A 307 or 308 points to
    * another address. A 408, or a 503 with "Retry-After: 0", asks for one more try at the same one.
    */
-  private static URL nextTarget(UploadConnection conn, int status, int lastStatus, URL current) throws IOException {
+  private static URL nextTarget(UploadConnection conn, int status, int lastStatus, URL current) {
     if (status == HTTP_TEMPORARY_REDIRECT || status == HTTP_PERMANENT_REDIRECT) {
       String location = conn.header("Location");
-      if (location == null || location.isEmpty()) {
+      try {
+        // Headers are read byte by byte, servers write addresses in UTF-8.
+        return location == null ? null
+            : UploadAddress.resolve(current, new String(location.getBytes(StandardCharsets.ISO_8859_1), StandardCharsets.UTF_8));
+      } catch (MalformedURLException notAServer) {
         return null;
       }
-      // Headers are read byte by byte, servers write addresses in UTF-8.
-      URL next = requestUrl(current, new String(location.getBytes(StandardCharsets.ISO_8859_1), StandardCharsets.UTF_8));
-      return next.getProtocol().startsWith("http") ? next : null;
     }
     boolean timedOut = status == HttpURLConnection.HTTP_CLIENT_TIMEOUT;
     if (status == lastStatus || !timedOut && status != HttpURLConnection.HTTP_UNAVAILABLE) {
@@ -373,24 +372,6 @@ final class SymbolUploadClient {
     }
     String retryAfter = conn.header("Retry-After");
     return "0".equals(retryAfter) || timedOut && retryAfter == null ? current : null;
-  }
-
-  /**
-   * Returns the address that {@code location} means when seen from {@code base}, the way a request has to write
-   * it: a host name in small letters and with umlauts in their ASCII form, and a path with spaces or umlauts
-   * percent-encoded.
-   */
-  private static URL requestUrl(URL base, String location) throws IOException {
-    URL url = new URL(base, location);
-    StringBuilder file = new StringBuilder(location.length());
-    for (byte b : url.getFile().getBytes(StandardCharsets.UTF_8)) {
-      if (b > ' ' && b < 0x7F && "\"<>\\^`{|}".indexOf(b) < 0) {
-        file.append((char) b);
-      } else {
-        file.append(String.format("%%%02X", b));
-      }
-    }
-    return new URL(url.getProtocol(), IDN.toASCII(url.getHost()).toLowerCase(Locale.ROOT), url.getPort(), file.toString());
   }
 
   /**

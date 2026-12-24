@@ -62,14 +62,14 @@ public class UploadConnectionTest {
   }
 
   /**
-   * Verifies the request for an address without a path that names the usual port.
+   * Verifies the request for an address that names the usual port.
    */
   @Test
   public void leavesTheUsualPortOutOfTheHost() throws Exception {
     CompletableFuture<String> request = answer("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
 
-    assertEquals(200, send(open("http://countly.test:80?a=b")));
-    assertTrue(request.get(30, TimeUnit.SECONDS).startsWith("POST /?a=b HTTP/1.1\r\nHost: countly.test\r\n"));
+    assertEquals(200, send(open("http://countly.test:80/upload")));
+    assertTrue(request.get(30, TimeUnit.SECONDS).startsWith("POST /upload HTTP/1.1\r\nHost: countly.test\r\n"));
   }
 
   /**

@@ -93,7 +93,7 @@ public class SymbolUploadClientTest {
    */
   @Test
   public void endpointUrlForgivesSmallMistakes() {
-    for (String server : new String[] { "https:/try.count.ly", "https:///try.count.ly/", "https:\\\\try.count.ly\\", " https://try.count.ly\r\n" }) {
+    for (String server : new String[] { "https:/try.count.ly", "https:///try.count.ly/", "https:\\\\try.count.ly\\", " https://try.count.ly\r\n", "https://me:pw@try.count.ly" }) {
       assertEquals("https://try.count.ly/i/crash_symbols/upload_symbol", SymbolUploadClient.endpointUrl(server));
     }
     assertEquals("https://try.count.ly/a//b/i/crash_symbols/upload_symbol", SymbolUploadClient.endpointUrl("https://try.count.ly/a//b\n"));
@@ -270,7 +270,6 @@ public class SymbolUploadClientTest {
 
     redirect("/path", 308, "/v2/upload_symbol");
     redirect("/host", 307, "http://" + otherHost.toUpperCase(Locale.ROOT) + "/v2/upload_symbol");
-    redirect("/ftp", 307, "ftp://" + otherHost + "/v2/upload_symbol");
     server.createContext("/v2/upload_symbol", exchange -> {
       targetHits.incrementAndGet();
       redirectedHost.set(exchange.getRequestHeaders().getFirst("Host"));
@@ -298,11 +297,19 @@ public class SymbolUploadClientTest {
       assertEquals("secret-key", parts.get(2).text());
     }
     assertEquals(otherHost, redirectedHost.get());
+  }
 
-    SymbolUploadClient.Result notHttp = SymbolUploadClient.upload(
-        SymbolUploadClient.endpointUrl(baseUrl + "/ftp"), mapping, "text/plain", fields, 5);
-    assertEquals(307, notHttp.statusCode);
-    assertEquals(hits, targetHits.get());
+  /**
+   * Verifies that a redirect to something that is not the address of an HTTP server is reported with its status.
+   */
+  @Test
+  public void reportsARedirectThatLeadsNowhere() throws Exception {
+    server.start();
+    for (String nowhere : new String[] { "ftp", "http" }) {
+      redirect("/" + nowhere, 307, nowhere + "://");
+      assertEquals(nowhere, 307, SymbolUploadClient.upload(
+          SymbolUploadClient.endpointUrl(baseUrl + "/" + nowhere), fileOfSize(16), "text/plain", Collections.emptyMap(), 5).statusCode);
+    }
   }
 
   /**
