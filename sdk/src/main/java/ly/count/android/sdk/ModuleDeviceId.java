@@ -65,30 +65,36 @@ public class ModuleDeviceId extends ModuleBase implements OpenUDIDProvider, Devi
     private void clearStoredDeviceId() {
         L.w("[ModuleDeviceId] clearStoredDeviceId, clearing the stored device ID, a new one will be resolved for this init");
 
-        storageProvider.setDeviceID(null);
-        storageProvider.setDeviceIDType(null);
+        storageProvider.setDeviceIDAndType(null, null);
         _cly.context_.getSharedPreferences(CountlyStore.namespacedName(PREFS_NAME, _cly.storageNamespace_), Context.MODE_PRIVATE).edit().remove(PREF_KEY).apply();
     }
 
     /**
-     * Gives the requests that were recorded in temporary ID mode the real device ID, as one step against the requests
-     * sent and recorded meanwhile.
+     * Gives the requests that were recorded in temporary ID mode the real device ID and its type, as one step against
+     * the requests sent and recorded meanwhile.
      *
      * @param targetDeviceId the real device ID, not encoded. Stored requests hold it percent-encoded, like every other value
      */
     private void replaceTempIDWithRealIDinRQ(@NonNull String targetDeviceId) {
         final String temporaryIdTag = "&device_id=" + ly.count.android.sdk.DeviceId.temporaryCountlyDeviceId;
         final String newIdTag = "&device_id=" + UtilsNetworking.urlEncodeString(targetDeviceId);
+        final String temporaryTypeTag = "&t=" + DeviceIdType.TEMPORARY_ID.requestValue;
+        final String newTypeTag = "&t=" + deviceIdInstance.getType().requestValue;
 
         requestQueueProvider.rewriteStoredRequests(storedRequests -> {
             boolean foundOne = false;
             List<String> rewritten = new ArrayList<>(storedRequests.length);
             for (String storedRequest : storedRequests) {
-                if (storedRequest.contains(temporaryIdTag)) {
-                    L.d("[ModuleDeviceId] [exitTemporaryIdMode] Found a tag to replace in: [" + storedRequest + "]");
-                    foundOne = true;
+                if (!storedRequest.contains(temporaryIdTag)) {
+                    rewritten.add(storedRequest);
+                    continue;
                 }
-                rewritten.add(storedRequest.replace(temporaryIdTag, newIdTag));
+
+                L.d("[ModuleDeviceId] [exitTemporaryIdMode] Found a tag to replace in: [" + storedRequest + "]");
+                foundOne = true;
+                String withRealId = storedRequest.replace(temporaryIdTag, newIdTag);
+                //a request that an SDK version without the type stored gets it here
+                rewritten.add(withRealId.contains(temporaryTypeTag) ? withRealId.replace(temporaryTypeTag, newTypeTag) : withRealId + newTypeTag);
             }
             return foundOne ? rewritten : null;
         });

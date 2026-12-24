@@ -568,7 +568,6 @@ public class ModuleFeedback extends ModuleBase {
             return;
         }
 
-        StringBuilder requestData = new StringBuilder();
         String widgetDataEndpoint = "";
 
         switch (widgetInfo.type) {
@@ -585,24 +584,13 @@ public class ModuleFeedback extends ModuleBase {
                 break;
         }
 
-        requestData.append("widget_id=");
-        requestData.append(UtilsNetworking.urlEncodeString(widgetInfo.widgetId));
-        requestData.append("&shown=1");
-        requestData.append("&sdk_version=");
-        requestData.append(_cly.COUNTLY_SDK_VERSION_STRING);
-        requestData.append("&sdk_name=");
-        requestData.append(_cly.COUNTLY_SDK_NAME);
-        requestData.append("&platform=android");
-        requestData.append("&app_version=");
-        requestData.append(cachedAppVersion);
-
         ConnectionProcessor cp = requestQueueProvider.createConnectionProcessor();
         final boolean networkingIsEnabled = cp.configProvider_.getNetworkingEnabled();
-        String requestDataStr = requestData.toString();
+        String requestData = requestQueueProvider.prepareFeedbackWidgetDataRequest(widgetInfo.widgetId, cachedAppVersion);
 
-        L.d("[ModuleFeedback] Using following request params for retrieving widget data:[" + requestDataStr + "]");
+        L.d("[ModuleFeedback] Using following request params for retrieving widget data:[" + requestData + "]");
 
-        iRGenerator.CreateImmediateRequestMaker().doWork(requestDataStr, widgetDataEndpoint, cp, false, networkingIsEnabled, new ImmediateRequestMaker.InternalImmediateRequestCallback() {
+        iRGenerator.CreateImmediateRequestMaker().doWork(requestData, widgetDataEndpoint, cp, false, networkingIsEnabled, new ImmediateRequestMaker.InternalImmediateRequestCallback() {
             @Override public void callback(JSONObject checkResponse) {
                 if (checkResponse == null) {
                     L.d("[ModuleFeedback] Not possible to retrieve widget data. Probably due to lack of connection to the server");

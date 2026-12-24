@@ -20,6 +20,11 @@ class UploadSymbolsPluginExtension {
   String nativeObjectFilesDir = null
   String noteJava = "sdk-plugin automatic upload of mapping.txt"
   String noteNative = "sdk-plugin automatic upload of breakpad symbols"
+  /**
+   * Seconds to wait for the server to take more of the file, or to answer once the file is on its way,
+   * before the upload fails the build. The whole upload may take longer than that. At least 1.
+   */
+  int uploadTimeout = SymbolUploadClient.DEFAULT_TIMEOUT_SECONDS
 }
 
 class UploadSymbolsPlugin implements Plugin<Project> {
@@ -35,6 +40,7 @@ class UploadSymbolsPlugin implements Plugin<Project> {
       def appKey = ext.app_key
       def serverUrl = ext.server
       def noteJava = ext.noteJava
+      def uploadTimeout = ext.uploadTimeout
       def mappingFilePath = "${project.buildDir}/${ext.mappingFile}"
 
       if (!appKey || !serverUrl) {
@@ -45,6 +51,7 @@ class UploadSymbolsPlugin implements Plugin<Project> {
       }
 
       doLast {
+        SymbolUploadClient.requireTimeout('uploadJavaSymbols', uploadTimeout)
         String url = SymbolUploadClient.endpointUrl(serverUrl)
         logger.debug("uploadJavaSymbols, Version name:[ {} ], Upload symbol url:[ {} ], Mapping file path:[ {} ]", buildVersion, url, mappingFilePath)
         File file = new File(mappingFilePath)
@@ -59,7 +66,7 @@ class UploadSymbolsPlugin implements Plugin<Project> {
         ]
         SymbolUploadClient.Result response
         try {
-          response = SymbolUploadClient.upload(url, file, "text/plain", fields)
+          response = SymbolUploadClient.upload(url, file, "text/plain", fields, uploadTimeout)
         } catch (IOException e) {
           throw new GradleException("uploadJavaSymbols: uploading ${file.name} to ${url} failed: ${e.message}", e)
         }
@@ -117,6 +124,7 @@ class UploadSymbolsPlugin implements Plugin<Project> {
       task.server.convention(ext.server)
       task.appKey.convention(ext.app_key)
       task.note.convention(ext.noteNative)
+      task.uploadTimeout.convention(ext.uploadTimeout)
       task.dumpSymsPath.convention(ext.dumpSymsPath)
       task.workDir.set(project.layout.buildDirectory.dir("intermediates/countly/${variantName}"))
 

@@ -37,6 +37,14 @@ interface StorageProvider {
 
     void setDeviceIDType(String type);
 
+    /**
+     * Stores the device ID and its type in one write, so that a stored ID never has the type of the one before it.
+     *
+     * @param id the device ID, null to remove the stored one
+     * @param type the type of the device ID, null to remove the stored one
+     */
+    void setDeviceIDAndType(@Nullable String id, @Nullable String type);
+
     void setStarRatingPreferences(String preferences);//not integrated
 
     String getStarRatingPreferences();//not integrated

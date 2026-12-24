@@ -68,13 +68,14 @@ public class ConnectionQueueTests {
         CountlyStore cs = mock(CountlyStore.class);
         when(cs.getCachedAdvertisingId()).thenReturn("");
         connQ.storageProvider = cs;
+        final DeviceId deviceIdInstance = new DeviceId(TestUtils.commonDeviceId, mock(CountlyStore.class), mock(ModuleLog.class), mock(OpenUDIDProvider.class));
         connQ.setDeviceId(new DeviceIdProvider() {
             @Override public String getDeviceId() {
                 return TestUtils.commonDeviceId;
             }
 
             @Override public DeviceId getDeviceIdInstance() {
-                return null;
+                return deviceIdInstance;
             }
 
             @Override public boolean isTemporaryIdEnabled() {
@@ -490,6 +491,7 @@ public class ConnectionQueueTests {
             Assert.assertTrue(commonR.contains("&sdk_version="));
             Assert.assertTrue(commonR.contains("&sdk_name="));
             Assert.assertTrue(commonR.contains("&device_id="));
+            Assert.assertTrue(commonR.contains("&t=0&"));
 
             String[] parts = commonR.split("&");
 

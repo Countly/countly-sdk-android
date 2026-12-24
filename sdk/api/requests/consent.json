@@ -27,6 +27,7 @@
       "hour": "<masked>",
       "sdk_name": "java-native-android",
       "sdk_version": "<masked>",
+      "t": "0",
       "timestamp": "<masked>",
       "tz": "<masked>"
     }
@@ -42,6 +43,7 @@
       "location": "",
       "sdk_name": "java-native-android",
       "sdk_version": "<masked>",
+      "t": "0",
       "timestamp": "<masked>",
       "tz": "<masked>"
     }
@@ -74,6 +76,7 @@
       "hour": "<masked>",
       "sdk_name": "java-native-android",
       "sdk_version": "<masked>",
+      "t": "0",
       "timestamp": "<masked>",
       "tz": "<masked>"
     }
@@ -104,6 +107,7 @@
       },
       "sdk_name": "java-native-android",
       "sdk_version": "<masked>",
+      "t": "0",
       "timestamp": "<masked>",
       "tz": "<masked>"
     }
@@ -131,6 +135,7 @@
       "hour": "<masked>",
       "sdk_name": "java-native-android",
       "sdk_version": "<masked>",
+      "t": "0",
       "timestamp": "<masked>",
       "tz": "<masked>"
     }
@@ -163,6 +168,7 @@
       "hour": "<masked>",
       "sdk_name": "java-native-android",
       "sdk_version": "<masked>",
+      "t": "0",
       "timestamp": "<masked>",
       "tz": "<masked>"
     }
@@ -179,6 +185,7 @@
       "sdk_name": "java-native-android",
       "sdk_version": "<masked>",
       "session_duration": "<masked>",
+      "t": "0",
       "timestamp": "<masked>",
       "tz": "<masked>"
     }

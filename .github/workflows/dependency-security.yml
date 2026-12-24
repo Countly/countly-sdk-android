@@ -173,6 +173,8 @@ jobs:
         with:
           name: ci-report-dependency-scan
           path: ${{ runner.temp }}/ci-report-dependency-scan
+          # the CI report comment lists every fragment of the run, so a restarted scan would show up twice
+          overwrite: true
           if-no-files-found: ignore
 
       - name: Upload dependency list

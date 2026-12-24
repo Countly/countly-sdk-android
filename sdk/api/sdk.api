@@ -395,6 +395,7 @@ public class ly.count.android.sdk.CountlyStore implements ly.count.android.sdk.S
   public void setContentTriggerGaps(java.lang.String);
   public void setDataSchemaVersion(int);
   public void setDeviceID(java.lang.String);
+  public void setDeviceIDAndType(java.lang.String, java.lang.String);
   public void setDeviceIDType(java.lang.String);
   public void setHealthCheckCounterState(java.lang.String);
   public void setLimits(int);

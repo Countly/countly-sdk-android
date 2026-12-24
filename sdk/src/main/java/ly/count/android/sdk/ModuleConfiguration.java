@@ -914,7 +914,7 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
             + (autoContentTriggersDisabled ? "" : requestKeyContentTriggers);
         ConnectionProcessor cp = requestQueueProvider.createConnectionProcessor();
         final long fetchStartNs = System.nanoTime();
-        final String requestedForDeviceId = deviceIdProvider.getDeviceId();
+        final DeviceId.Snapshot requestedFor = deviceIdProvider.getDeviceIdInstance().snapshot();
         final int mergesAtRequest = connectionTestMergesSoFar();
         //this module is built before the request queue module, so its own baseInfoProvider is not set
         final BaseInfoProvider baseInfo = _cly.baseInfoProvider;
@@ -945,7 +945,7 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
 
                 long fetchLatencyMs = (System.nanoTime() - fetchStartNs) / 1_000_000L;
                 noteRequestCompressionSupport(checkResponse, requestedFromServerUrl);
-                applyConfigResponse(config, checkResponse, requestedForDeviceId, mergesAtRequest, fetchLatencyMs);
+                applyConfigResponse(config, checkResponse, requestedFor, mergesAtRequest, fetchLatencyMs);
             }
         }, L);
     }
@@ -975,16 +975,16 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
      *
      * @param config the config of this instance
      * @param checkResponse the SDK behavior settings answer
-     * @param requestedForDeviceId the device ID the settings were requested for
+     * @param requestedFor the device ID the settings were requested for and its type
      * @param mergesAtRequest value of 'connectionTestMergesSoFar' when the settings were requested
      * @param fetchLatencyMs how long the server took to answer
      */
-    private void applyConfigResponse(@NonNull CountlyConfig config, @NonNull JSONObject checkResponse, @Nullable String requestedForDeviceId, int mergesAtRequest, long fetchLatencyMs) {
+    private void applyConfigResponse(@NonNull CountlyConfig config, @NonNull JSONObject checkResponse, @NonNull DeviceId.Snapshot requestedFor, int mergesAtRequest, long fetchLatencyMs) {
         //read only here, from a live response, and stripped before the config is cached
         boolean connectionTestArmed = extractConnectionTestFlag(checkResponse);
 
         //a gather is armed for the device the request was made for, not for whoever the device ID is by now
-        final boolean sameDevice = Objects.equals(requestedForDeviceId, deviceIdProvider.getDeviceId());
+        final boolean sameDevice = Objects.equals(requestedFor.id, deviceIdProvider.getDeviceId());
         if (!sameDevice) {
             L.d("[ModuleConfiguration] fetchConfigFromServer, the device ID changed since the request, its log gathering directive is ignored");
         }
@@ -995,7 +995,7 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
 
         //the report goes under the fetch-time ID, so after a merge, which folds that user away, the test does not run
         if (connectionTestArmed && connectionTestMergesSoFar() == mergesAtRequest) {
-            notifyConnectionTestArmed(fetchLatencyMs, requestedForDeviceId, mergesAtRequest);
+            notifyConnectionTestArmed(fetchLatencyMs, requestedFor, mergesAtRequest);
         } else if (connectionTestArmed) {
             L.d("[ModuleConfiguration] fetchConfigFromServer, the device ID was changed with merge since the request, skipping the connection test armed for it");
         }
@@ -1048,15 +1048,15 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
      * Starts the probe battery the server armed.
      *
      * @param fetchLatencyMs latency of the fetch that delivered the flag
-     * @param armedForDeviceId the device ID the fetch was made for, which the server armed the test for
+     * @param armedFor the device ID the fetch was made for, which the server armed the test for, and its type
      */
-    private void notifyConnectionTestArmed(final long fetchLatencyMs, @Nullable final String armedForDeviceId, final int mergesAtRequest) {
+    private void notifyConnectionTestArmed(final long fetchLatencyMs, @NonNull final DeviceId.Snapshot armedFor, final int mergesAtRequest) {
         ModuleConnectionTest connectionTest = sibling(_cly.moduleConnectionTest);
         if (connectionTest == null) {
             L.d("[ModuleConfiguration] notifyConnectionTestArmed, instance torn down before the response arrived, ignoring");
             return;
         }
-        connectionTest.startBattery(fetchLatencyMs, armedForDeviceId, mergesAtRequest);
+        connectionTest.startBattery(fetchLatencyMs, armedFor, mergesAtRequest);
     }
 
     /** @return the device ID changes with merge so far, as the connection test counts them; 0 once it is torn down */

@@ -243,28 +243,8 @@ public class ModuleConnectionTestTests {
         return (path != null && path.contains("app_key=")) || request.getBody().clone().readUtf8().contains("app_key=");
     }
 
-    private static Map<String, String> sdkParams(RecordedRequest request) {
-        String path = request.getPath();
-        String query = "";
-        if (path != null && path.contains("?")) {
-            query = path.substring(path.indexOf('?') + 1);
-        }
-        String body = request.getBody().clone().readUtf8();
-        String raw = body.contains("app_key=") ? body : query;
-        Map<String, String> params = new HashMap<>();
-        for (String pair : raw.split("&")) {
-            int eq = pair.indexOf('=');
-            if (eq < 0) {
-                params.put(UtilsNetworking.urlDecodeString(pair), "");
-            } else {
-                params.put(UtilsNetworking.urlDecodeString(pair.substring(0, eq)), UtilsNetworking.urlDecodeString(pair.substring(eq + 1)));
-            }
-        }
-        return params;
-    }
-
     private static @Nullable JSONObject extractReport(RecordedRequest request) throws JSONException {
-        Map<String, String> params = sdkParams(request);
+        Map<String, String> params = TestUtils.sdkParams(request);
         if (!params.containsKey("ct_results")) {
             return null;
         }
@@ -397,12 +377,12 @@ public class ModuleConnectionTestTests {
         // the report is its own request with the normal identity params and the custom header
         RecordedRequest reportRequest = null;
         for (RecordedRequest r : recorded.sdkRequests) {
-            if (sdkParams(r).containsKey("ct_results")) {
+            if (TestUtils.sdkParams(r).containsKey("ct_results")) {
                 reportRequest = r;
             }
         }
         Assert.assertNotNull(reportRequest);
-        Map<String, String> params = sdkParams(reportRequest);
+        Map<String, String> params = TestUtils.sdkParams(reportRequest);
         Assert.assertEquals("appKeyCt", params.get("app_key"));
         Assert.assertEquals("deviceCt", params.get("device_id"));
         Assert.assertEquals(countly.COUNTLY_SDK_VERSION_STRING, params.get("sdk_version"));
@@ -540,15 +520,48 @@ public class ModuleConnectionTestTests {
         Assert.assertEquals(1, recorded.reports.size());
         RecordedRequest reportRequest = null;
         for (RecordedRequest r : recorded.sdkRequests) {
-            if (sdkParams(r).containsKey("ct_results")) {
+            if (TestUtils.sdkParams(r).containsKey("ct_results")) {
                 reportRequest = r;
             }
         }
         Assert.assertNotNull(reportRequest);
-        Assert.assertEquals("deviceCt", sdkParams(reportRequest).get("device_id"));
-        Assert.assertEquals("appKeyCt", sdkParams(reportRequest).get("app_key"));
+        Assert.assertEquals("deviceCt", TestUtils.sdkParams(reportRequest).get("device_id"));
+        Assert.assertEquals("appKeyCt", TestUtils.sdkParams(reportRequest).get("app_key"));
         Assert.assertEquals("deviceCtNext", countly.deviceId().getID());
         Assert.assertEquals(PROBES, transport.probes.get());
+    }
+
+    /**
+     * The report filed under the device ID the test was armed for carries the type of that ID, here one the SDK
+     * generated, not the type of the ID the app switched to during the battery
+     */
+    @Test
+    public void report_carriesTheTypeOfTheDeviceIdTheTestWasArmedFor() throws Exception {
+        final String[] scHolder = { null };
+        CountlyConfig cc = new CountlyConfig(TestUtils.getApplication(), "appKeyCt", prefixedUrl())
+            .setLoggingEnabled(true);
+        cc.immediateRequestGenerator = switchableIRG(scHolder);
+        countly = new Countly().init(cc);
+        String generatedId = countly.deviceId().getID();
+        GatedTransport transport = new GatedTransport(400);
+        countly.moduleConnectionTest.transport = transport;
+        scHolder[0] = scResponse(1, null);
+        countly.moduleConfiguration.fetchConfigFromServer(cc);
+        Assert.assertTrue(transport.firstProbeStarted.await(5, TimeUnit.SECONDS));
+
+        countly.deviceId().changeWithoutMerge("deviceCtNext");
+        transport.gate.countDown();
+
+        Recorded recorded = awaitReports(1, 15_000);
+        Map<String, String> report = null;
+        for (RecordedRequest r : recorded.sdkRequests) {
+            if (TestUtils.sdkParams(r).containsKey("ct_results")) {
+                report = TestUtils.sdkParams(r);
+            }
+        }
+        Assert.assertNotNull(report);
+        Assert.assertEquals(generatedId, report.get("device_id"));
+        Assert.assertEquals("1", report.get("t"));
     }
 
     /**
@@ -572,12 +585,12 @@ public class ModuleConnectionTestTests {
         Assert.assertEquals(1, recorded.reports.size());
         RecordedRequest reportRequest = null;
         for (RecordedRequest r : recorded.sdkRequests) {
-            if (sdkParams(r).containsKey("ct_results")) {
+            if (TestUtils.sdkParams(r).containsKey("ct_results")) {
                 reportRequest = r;
             }
         }
         Assert.assertNotNull(reportRequest);
-        Assert.assertEquals("deviceCt", sdkParams(reportRequest).get("device_id"));
+        Assert.assertEquals("deviceCt", TestUtils.sdkParams(reportRequest).get("device_id"));
         Assert.assertEquals("deviceCtNext", countly.deviceId().getID());
     }
 
@@ -790,12 +803,12 @@ public class ModuleConnectionTestTests {
         GatedTransport transport = new GatedTransport(400);
         module.transport = transport;
 
-        module.startBattery(12, null);
+        module.startBattery(12);
         Assert.assertTrue(transport.firstProbeStarted.await(5, TimeUnit.SECONDS));
         Assert.assertTrue(module.batteryRunning.get());
 
-        module.startBattery(13, null);
-        module.startBattery(14, null);
+        module.startBattery(13);
+        module.startBattery(14);
         Thread.sleep(200);
         Assert.assertEquals(1, transport.probes.get());
 
@@ -811,7 +824,7 @@ public class ModuleConnectionTestTests {
         GatedTransport second = new GatedTransport(400);
         second.gate.countDown();
         module.transport = second;
-        module.startBattery(99, null);
+        module.startBattery(99);
         awaitBatteryIdle(countly, 10_000);
         Assert.assertEquals(PROBES, second.probes.get());
         recorded = awaitReports(1, 10_000);
@@ -832,7 +845,7 @@ public class ModuleConnectionTestTests {
         final AtomicInteger sent = new AtomicInteger();
         module.requestQueueProvider = new CountingRequestQueue(sent);
 
-        module.startBattery(5, null);
+        module.startBattery(5);
         Assert.assertTrue(transport.firstProbeStarted.await(5, TimeUnit.SECONDS));
         module.halt();
         transport.gate.countDown();
@@ -846,7 +859,7 @@ public class ModuleConnectionTestTests {
         // the battery stops at the next row boundary once halted
         Assert.assertTrue(transport.probes.get() < PROBES);
 
-        module.startBattery(6, null);
+        module.startBattery(6);
         Thread.sleep(200);
         Assert.assertFalse(module.batteryRunning.get());
         Assert.assertEquals(0, sent.get());
@@ -919,7 +932,7 @@ public class ModuleConnectionTestTests {
             this.sent = sent;
         }
 
-        @Override public boolean sendConnectionTestResults(@NonNull String resultsJson, @Nullable String deviceId) {
+        @Override public boolean sendConnectionTestResults(@NonNull String resultsJson, @Nullable DeviceId.Snapshot armedFor) {
             sent.incrementAndGet();
             return true;
         }
@@ -988,7 +1001,7 @@ public class ModuleConnectionTestTests {
         JSONObject reportA = null;
         JSONObject reportB = null;
         for (RecordedRequest r : recorded.sdkRequests) {
-            Map<String, String> params = sdkParams(r);
+            Map<String, String> params = TestUtils.sdkParams(r);
             if (!params.containsKey("ct_results")) {
                 continue;
             }

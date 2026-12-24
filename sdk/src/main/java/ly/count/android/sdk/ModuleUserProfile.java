@@ -5,6 +5,7 @@ import androidx.annotation.Nullable;
 import java.io.File;
 import java.io.UnsupportedEncodingException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashSet;
@@ -25,6 +26,8 @@ public class ModuleUserProfile extends ModuleBase {
     static final String GENDER_KEY = "gender";
     static final String BYEAR_KEY = "byear";
     static final String CUSTOM_KEY = "custom";
+    //the server stores a number longer than 16 characters, the minus sign included, as text and then refuses the whole update
+    private static final long MAX_COMBINED_NUMBER = 999_999_999_999_999L;
     String[] namedFields = { NAME_KEY, USERNAME_KEY, EMAIL_KEY, ORG_KEY, PHONE_KEY, PICTURE_KEY, PICTURE_PATH_KEY, GENDER_KEY, BYEAR_KEY };
     boolean isSynced = true;
     UserProfile userProfileInterface;
@@ -247,28 +250,119 @@ public class ModuleUserProfile extends ModuleBase {
                 return;
             }
 
+            JSONObject pending = customMods == null ? null : customMods.get(truncatedKey);
+            if (pending != null && pending.has(mod) && combineModifier(pending, mod, valueAdded)) {
+                onUserPropertiesChanged(customMods);
+                return;
+            }
+            if (pending != null || (custom != null && custom.containsKey(truncatedKey))) {
+                saveBeforeDifferentChange();
+            }
+
             if (customMods == null) {
                 customMods = new HashMap<>();
             }
 
-            JSONObject ob;
-            if (!mod.equals("$pull") && !mod.equals("$push") && !mod.equals("$addToSet")) {
-                ob = new JSONObject();
-                ob.put(mod, valueAdded);
-            } else {
-                if (customMods.containsKey(truncatedKey)) {
-                    ob = customMods.get(truncatedKey);
-                } else {
-                    ob = new JSONObject();
-                }
-                ob.accumulate(mod, valueAdded);
-            }
-
+            JSONObject ob = new JSONObject();
+            ob.put(mod, valueAdded);
             customMods.put(truncatedKey, ob);
             onUserPropertiesChanged(customMods);
         } catch (JSONException e) {
             e.printStackTrace();
         }
+    }
+
+    /**
+     * Saves the pending changes before a change of the same key that can not be combined with them. Without the "users"
+     * consent a save discards every pending change, so then the new change only replaces the pending one of its own key
+     */
+    private void saveBeforeDifferentChange() {
+        if (!consentProvider.getConsent(Countly.CountlyFeatureNames.users)) {
+            return;
+        }
+        L.d("[ModuleUserProfile] saveBeforeDifferentChange, a pending change can not be combined with the new one, saving the pending changes first");
+        saveInternal();
+    }
+
+    /**
+     * Combines a modifier with the pending change of the same modifier: increments add up, multiplications multiply,
+     * "$max" keeps the highest value and "$min" the lowest, "$setOnce" keeps the first value, and "$push", "$addToSet"
+     * and "$pull" collect the values in call order
+     *
+     * @param pending the pending change of the key, changed in place
+     * @param mod the modifier
+     * @param value the new value
+     * @return false when the values can not be combined, so the pending change is saved first
+     * @throws JSONException when the combined value can not be stored
+     */
+    private static boolean combineModifier(@NonNull JSONObject pending, @NonNull String mod, @NonNull Object value) throws JSONException {
+        switch (mod) {
+            case "$push":
+            case "$addToSet":
+            case "$pull":
+                pending.accumulate(mod, value);
+                return true;
+            case "$setOnce":
+                return true;
+            default:
+                break;
+        }
+
+        Object current = pending.opt(mod);
+        if (!(current instanceof Number) || !(value instanceof Number)) {
+            return false;
+        }
+        Number combined = combineNumbers((Number) current, (Number) value, mod);
+        if (combined == null) {
+            return false;
+        }
+        pending.put(mod, combined);
+        return true;
+    }
+
+    /**
+     * Combines two numbers of the same modifier
+     *
+     * @param current the pending number
+     * @param value the new number
+     * @param mod "$inc", "$mul", "$max" or "$min"
+     * @return the combined number, null when it can not be sent as one
+     */
+    @Nullable
+    private static Number combineNumbers(@NonNull Number current, @NonNull Number value, @NonNull String mod) {
+        double x = current.doubleValue();
+        double y = value.doubleValue();
+        boolean whole = !(current instanceof Double || value instanceof Double);
+        switch (mod) {
+            case "$inc":
+                return numberToSend(x + y, whole);
+            case "$mul":
+                return numberToSend(x * y, whole);
+            case "$max":
+                return y > x ? value : current;
+            case "$min":
+                return y < x ? value : current;
+            default:
+                return null;
+        }
+    }
+
+    /**
+     * The form in which a combined number is sent: whole numbers stay whole, so the request carries 3 and not 3.0
+     *
+     * @param result the combined number
+     * @param whole true when it was made of whole numbers
+     * @return the number, null when it is past the number limit or not a finite number
+     */
+    @Nullable
+    private static Number numberToSend(double result, boolean whole) {
+        if (Double.isNaN(result) || Math.abs(result) > MAX_COMBINED_NUMBER) {
+            return null;
+        }
+        if (whole) {
+            return (long) result;
+        }
+        return result;
     }
 
     /**
@@ -345,6 +439,13 @@ public class ModuleUserProfile extends ModuleBase {
                     healthTracker.recordLogCode("w700");
                 }
             }
+        }
+
+        if (customMods != null && !Collections.disjoint(customMods.keySet(), dataCustomFields.keySet())) {
+            saveBeforeDifferentChange();
+        }
+        if (customMods != null) {
+            customMods.keySet().removeAll(dataCustomFields.keySet());
         }
 
         //setting predefined properties

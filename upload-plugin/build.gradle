@@ -47,9 +47,14 @@ tasks.named('jacocoTestReport') {
   }
 }
 
-// SymbolUploadClient is package-private; javadoc exits non-zero when given only non-public Java sources.
+// Gives the tests server names with several addresses, whatever the network of the machine knows.
+tasks.named('test') {
+  systemProperty 'jdk.net.hosts.file', file('src/test/resources/hosts')
+}
+
+// The Java sources are package-private; javadoc exits non-zero when given only non-public Java sources.
 tasks.named('javadoc') {
-  exclude 'ly/count/android/plugins/SymbolUploadClient.java'
+  exclude 'ly/count/android/plugins/*.java'
 }
 
 apply plugin: "com.vanniktech.maven.publish"
