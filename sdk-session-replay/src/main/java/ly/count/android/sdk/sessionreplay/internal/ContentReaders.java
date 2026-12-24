@@ -23,6 +23,10 @@ public final class ContentReaders {
 
         @Override public void read(@NonNull View view, @NonNull ContentScene scene) {
         }
+
+        @Override public boolean hidesAt(@NonNull View view, float x, float y) {
+            return false;
+        }
     };
 
     /** Holds only static methods */

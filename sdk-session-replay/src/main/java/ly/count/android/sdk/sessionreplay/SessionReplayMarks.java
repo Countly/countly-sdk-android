@@ -1,5 +1,6 @@
 package ly.count.android.sdk.sessionreplay;
 
+import android.os.Build;
 import android.text.InputType;
 import android.text.method.PasswordTransformationMethod;
 import android.view.View;
@@ -11,6 +12,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.WeakHashMap;
 import ly.count.android.sdk.sessionreplay.internal.ContentReaders;
@@ -106,9 +108,24 @@ final class SessionReplayMarks {
         return false;
     }
 
-    /** Whether a text field holds a secret: a password or a PIN, also while its text is shown */
+    /** Whether a view tells autofill that it takes a one-time code or a password. A code of several fields numbers them. */
+    private static boolean autofillsASecret(@NonNull View view) {
+        String[] hints = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O ? view.getAutofillHints() : null;
+        if (hints == null) {
+            return false;
+        }
+        for (String hint : hints) {
+            String name = hint == null ? "" : hint.toLowerCase(Locale.ROOT);
+            if (name.contains("otpcode") || name.contains("password")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Whether a text field holds a secret: a password, a PIN or a one-time code, also while its text is shown */
     static boolean isSecretField(@NonNull TextView field) {
-        if (field.getTransformationMethod() instanceof PasswordTransformationMethod) {
+        if (field.getTransformationMethod() instanceof PasswordTransformationMethod || autofillsASecret(field)) {
             return true;
         }
         int inputType = field.getInputType();

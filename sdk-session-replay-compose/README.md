@@ -38,6 +38,8 @@ Box(modifier = Modifier.size(64.dp).then(countlyBlock())) {   // an empty box, n
 `maskView()` and `blockView()` on the view that holds the Compose screen, and text masking, hide the whole screen's
 texts or the whole screen in the same way.
 
+A touch that starts on a composable hidden with either is not recorded. Hide a keypad of your own as a whole.
+
 ## What is recorded
 
 Compose keeps a description of each screen for accessibility services and tests, its semantics tree, and the library

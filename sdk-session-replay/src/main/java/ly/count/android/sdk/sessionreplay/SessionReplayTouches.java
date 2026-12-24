@@ -161,8 +161,16 @@ final class SessionReplayTouches {
         }
     }
 
-    /** Starts following the finger that went down, and the view it went down on */
+    /**
+     * Starts following the finger that went down, and the view it went down on. One that goes down where the app hides
+     * what is on the screen is not followed at all, as where it is can tell what is hidden.
+     */
     private void startTracking(@NonNull MotionEvent event, @Nullable Window window, float density, long now) {
+        trackedPointerId = -1;
+        trackedTouchView = null;
+        if (window != null && SessionReplayHiddenPlaces.isHidden(window.getDecorView(), event.getRawX(), event.getRawY())) {
+            return;
+        }
         trackedPointerId = event.getPointerId(0);
         trackedStartX = event.getRawX() / density;
         trackedStartY = event.getRawY() / density;

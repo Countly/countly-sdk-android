@@ -55,6 +55,35 @@ final class ComposeContentReader implements ContentReader {
         visit(root, ContentScene.VIEW, false, scene, 0);
     }
 
+    @Override public boolean hidesAt(@NonNull View view, float x, float y) {
+        SemanticsNode root = semanticsRootOf(view);
+        if (root == null) {
+            return false;
+        }
+        view.getLocationInWindow(location);
+        return isMarkedAt(root, x, y, 0);
+    }
+
+    /** Whether a node, or one inside it, has a marker and is drawn at a place. A tree too deep to read counts as one. */
+    private boolean isMarkedAt(@NonNull SemanticsNode node, float x, float y, int depth) {
+        if (depth > MAX_DEPTH) {
+            return true;
+        }
+        if (ComposeVisibility.isHidden(node)) {
+            return false;
+        }
+        SemanticsConfiguration config = node.getConfig();
+        if ((config.contains(ComposeMarks.MASKED) || config.contains(ComposeMarks.BLOCKED)) && boundsOf(node).contains(x, y)) {
+            return true;
+        }
+        for (SemanticsNode child : node.getChildren()) {
+            if (isMarkedAt(child, x, y, depth + 1)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /**
      * The root of the semantics tree of a Compose view, with nothing merged. The Compose root that holds it is marked for
      * tests, and is public since the first stable Compose release as the one way to read the semantics tree of a view.

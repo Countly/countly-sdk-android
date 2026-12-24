@@ -22,6 +22,7 @@ import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.filters.SdkSuppress;
 import androidx.test.platform.app.InstrumentationRegistry;
 import java.io.File;
 import java.util.ArrayList;
@@ -651,6 +652,39 @@ public class SessionReplayTests {
         Assert.assertTrue(SessionReplayMarks.isSecretField(fields[0]));
         Assert.assertTrue(SessionReplayMarks.isSecretField(fields[1]));
         Assert.assertFalse(SessionReplayMarks.isSecretField(fields[2]));
+    }
+
+    /** A masking level this version does not know masks every text, and a missing one changes nothing */
+    @Test
+    public void unknownMaskingLevel_masksEveryText() throws Exception {
+        for (String level : new String[] { "strict", "a level to come" }) {
+            Assert.assertTrue(level, SessionReplaySettings.resolve(new JSONObject().put("rec_mask", level), false, 1000L).maskAllText);
+        }
+        for (String level : new String[] { "inputs", "none" }) {
+            Assert.assertFalse(level, SessionReplaySettings.resolve(new JSONObject().put("rec_mask", level), false, 1000L).maskAllText);
+        }
+        Assert.assertFalse(SessionReplaySettings.resolve(new JSONObject(), false, 1000L).maskAllText);
+        Assert.assertFalse(SessionReplaySettings.resolve(new JSONObject().put("rec_mask", JSONObject.NULL), false, 1000L).maskAllText);
+        Assert.assertTrue(SessionReplaySettings.resolve(new JSONObject().put("rec_mask", "inputs"), true, 1000L).maskAllText);
+    }
+
+    /** A field that says it takes a one-time code or a password is a secret, whatever its input type */
+    @Test
+    @SdkSuppress(minSdkVersion = 26)
+    public void isSecretField_recognisesAutofillHints() throws Exception {
+        for (String hint : new String[] { "smsOTPCode", "smsOTPCode1", "emailOTPCode", "2faAppOTPCode", "password", "newPassword" }) {
+            Assert.assertTrue(hint, SessionReplayMarks.isSecretField(fieldWithHint(hint)));
+        }
+        Assert.assertFalse(SessionReplayMarks.isSecretField(fieldWithHint("emailAddress")));
+    }
+
+    private EditText fieldWithHint(String hint) throws Exception {
+        return callOnMain(() -> {
+            EditText field = new EditText(context);
+            field.setInputType(InputType.TYPE_CLASS_NUMBER);
+            field.setAutofillHints(hint);
+            return field;
+        });
     }
 
     @Test

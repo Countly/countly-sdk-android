@@ -60,6 +60,9 @@ replay.maskView(cardNumberView);   // its text becomes placeholders
 replay.blockView(avatarView);      // the view and everything in it becomes an empty box
 ```
 
+A touch that starts on a masked or a blocked view is not recorded, nor is the tap. Where a finger goes on a keypad can
+tell what is entered, so mask or block a keypad of your own as a whole, also when text masking is on.
+
 Send the last seconds as a recording when your own code decides, for example after a failed payment:
 
 ```java
@@ -79,13 +82,14 @@ screen is one box. It needs Compose UI 1.0.0 or newer and raises no app's Compos
 
 - The view tree of the app's windows as boxes with their positions, colors, borders, corner radius and text. On
   Android 10 and later every window of the app is read, dialogs and menus included.
-- What is typed into a text field is never read: a field is recorded with one `*` per character, a password or a PIN
-  with a fixed number of `*`.
+- What is typed into a text field is never read: a field is recorded with one `*` per character, a password, a PIN
+  or a one-time code with a fixed number of `*`. A one-time code field is known by its autofill hint, such as
+  `smsOTPCode`, on Android 8.0 and later.
 - Text of labels and buttons is recorded unless text masking is on, the server asks for strict masking or the view is
   masked with `maskView()`.
 - Content drawn by something other than views is recorded as a box of its size: web views, maps, video, camera
   previews, `SurfaceView` and `TextureView`, Flutter screens, pictures and icons, and Jetpack Compose screens unless
   `sdk-session-replay-compose` is added.
-- A window that sets `FLAG_SECURE` is recorded as one empty box.
-- Touches, and taps as `[CLY]_action` events while a Behaviour study that collects interactions records. These taps also
+- A window that sets `FLAG_SECURE` is recorded as one empty box, without the touches in it.
+- Touches outside of what is hidden, and taps as `[CLY]_action` events while a Behaviour study that collects interactions records. These taps also
   need the `clicks` consent; without it the recording goes on without them.

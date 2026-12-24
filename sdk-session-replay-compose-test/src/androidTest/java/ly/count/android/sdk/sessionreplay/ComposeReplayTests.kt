@@ -220,6 +220,23 @@ class ComposeReplayTests {
         Assert.assertFalse(texts(nodes).any { it.contains("4111") })
     }
 
+    /** Whether a touch in the middle of what shows the text is kept out of recordings */
+    private fun isHiddenAt(text: String): Boolean = onMain {
+        val bounds = semanticsNodeWithText(text)!!.boundsInWindow
+        val decor = activity.window.decorView
+        val onScreen = IntArray(2).also { decor.getLocationOnScreen(it) }
+        val inWindow = IntArray(2).also { decor.getLocationInWindow(it) }
+        SessionReplayHiddenPlaces.isHidden(decor, bounds.center.x + onScreen[0] - inWindow[0], bounds.center.y + onScreen[1] - inWindow[1])
+    }
+
+    @Test
+    fun touchesOnMarkedComposables_areHidden() {
+        show()
+        Assert.assertTrue("masked", isHiddenAt("Jane Smith"))
+        Assert.assertTrue("inside a blocked one", isHiddenAt("4111 1111"))
+        Assert.assertFalse("not marked", isHiddenAt("Pay now"))
+    }
+
     @Test
     fun checkedCheckbox_isACheckedToggle() {
         show()

@@ -72,6 +72,10 @@ public class SessionReplayContentReaderTests {
             }
         }
 
+        @Override public boolean hidesAt(@NonNull View view, float x, float y) {
+            return dp(220, 10, 300, 90).contains(x, y);
+        }
+
         RectF dp(float left, float top, float right, float bottom) {
             return new RectF(left * density, top * density, right * density, bottom * density);
         }

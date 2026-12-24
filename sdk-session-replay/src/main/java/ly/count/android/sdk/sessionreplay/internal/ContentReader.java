@@ -25,4 +25,15 @@ public interface ContentReader {
      * @param scene where the nodes go, below the node of the view
      */
     void read(@NonNull View view, @NonNull ContentScene scene);
+
+    /**
+     * Whether what the view shows at a place is masked or blocked by a marker of the app. Called on the main thread when
+     * a finger goes down there.
+     *
+     * @param view a view of a class this reader reads
+     * @param x where across the view, in pixels from its left edge
+     * @param y where down the view, in pixels from its top edge
+     * @return true when a touch there may not be recorded
+     */
+    boolean hidesAt(@NonNull View view, float x, float y);
 }

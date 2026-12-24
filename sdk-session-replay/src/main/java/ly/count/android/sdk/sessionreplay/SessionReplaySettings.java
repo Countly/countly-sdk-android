@@ -22,6 +22,11 @@ final class SessionReplaySettings {
     boolean maskAllText;
     @Nullable JSONObject study;
 
+    /** Whether a masking level masks every text: "strict" does, and so does one this version does not know, as it may ask for that */
+    private static boolean masksAllText(@Nullable Object level) {
+        return level instanceof String && !"inputs".equals(level) && !"none".equals(level);
+    }
+
     /** The settings that apply now: the defaults, with what the behavior settings give in their place */
     @NonNull static SessionReplaySettings resolve(@Nullable JSONObject behaviorSettings, boolean maskAllText, long now) {
         SessionReplaySettings settings = new SessionReplaySettings();
@@ -48,7 +53,7 @@ final class SessionReplaySettings {
         if (views != null) {
             settings.views = views;
         }
-        if ("strict".equals(behaviorSettings.opt("rec_mask"))) {
+        if (masksAllText(behaviorSettings.opt("rec_mask"))) {
             settings.maskAllText = true;
         }
 
