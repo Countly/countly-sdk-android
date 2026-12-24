@@ -3,6 +3,7 @@
   Such a connection can answer with the `X-Countly-Final-Refusal` header (`ConnectionFactory.FINAL_REFUSAL_HEADER`) to have the SDK drop a request that can never be accepted instead of retrying it. The SDK ignores this header on connections it opens itself.
 * Added the device ID type ("t") to every request. Users whose device ID the developer provided are now counted as identified on the dashboard, also without a merge or user details. "t" is now a reserved key of "addDirectRequest".
 
+* Mitigated an issue where a user property modifier called more than once on the same key before a save sent only the last value. Calls of the same modifier are now combined, and a different change for a key with a pending one saves the pending changes first.
 * Mitigated an issue where a new device ID could be stored with the type of the one before it, when the app closed during the change.
 * Mitigated an issue where the request for the data of a feedback widget did not have the parameters every request has, like the app key and the device ID.
 * Mitigated an issue where a view stopped while SDK behavior settings turned view tracking off stayed open. Once view tracking was back on, stopping it again reported the time in between. Such a view now ends without an event.
