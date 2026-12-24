@@ -18,6 +18,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.regex.Pattern;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLPeerUnverifiedException;
@@ -35,6 +36,8 @@ final class UploadConnection implements Closeable {
   private static final int HTTP_OK = 200;
   /** The type of a host name among the subject alternative names of a certificate. */
   private static final Integer DNS_NAME = 2;
+  /** What makes Java refuse a host name whatever the certificate says, such as an underscore or a hyphen before a dot. */
+  private static final Pattern REFUSED_BY_JAVA = Pattern.compile("[^a-z0-9.:-]|(^|\\.)-|-(\\.|$)");
 
   private final URL url;
   private final UploadRoutes.Route route;
@@ -112,8 +115,7 @@ final class UploadConnection implements Closeable {
    * Starts {@code tls}. Throws when the certificate of the server is not trusted, or not for {@code host}.
    */
   private static void shakeHands(SSLSocket tls, String host) throws IOException {
-    // Java refuses a name with an underscore, whatever the certificate says, so that check is done here.
-    boolean checkedHere = host.indexOf('_') >= 0;
+    boolean checkedHere = REFUSED_BY_JAVA.matcher(host).find();
     if (!checkedHere) {
       SSLParameters parameters = tls.getSSLParameters();
       parameters.setEndpointIdentificationAlgorithm("HTTPS");
@@ -194,12 +196,14 @@ final class UploadConnection implements Closeable {
    * wildcard in the place of the host's first label.
    */
   private static boolean isNamedInCertificate(String host, SSLSession session) {
-    String wildcard = "*" + host.substring(Math.max(host.indexOf('.'), 0));
+    // A dot at the end is no part of the name.
+    String name = host.replaceFirst("\\.$", "");
+    String wildcard = "*" + name.substring(Math.max(name.indexOf('.'), 0));
     try {
       Collection<List<?>> names = ((X509Certificate) session.getPeerCertificates()[0]).getSubjectAlternativeNames();
-      for (List<?> name : names == null ? Collections.<List<?>>emptyList() : names) {
-        boolean dnsName = name.get(0).equals(DNS_NAME);
-        if (dnsName && (host.equalsIgnoreCase((String) name.get(1)) || wildcard.equalsIgnoreCase((String) name.get(1)))) {
+      for (List<?> entry : names == null ? Collections.<List<?>>emptyList() : names) {
+        boolean dnsName = entry.get(0).equals(DNS_NAME);
+        if (dnsName && (name.equalsIgnoreCase((String) entry.get(1)) || wildcard.equalsIgnoreCase((String) entry.get(1)))) {
           return true;
         }
       }

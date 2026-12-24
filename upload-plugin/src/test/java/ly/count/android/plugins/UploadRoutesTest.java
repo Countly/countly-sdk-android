@@ -324,20 +324,22 @@ public class UploadRoutesTest {
   }
 
   /**
-   * Verifies that a server name with an underscore is accepted over TLS when the certificate is for it.
+   * Verifies that a server name that Java itself refuses is accepted over TLS when the certificate is for it.
    */
   @Test
-  public void acceptsAnUnderscoreInTheNameOfAServer() throws Exception {
+  public void acceptsANameThatOnlyJavaRefuses() throws Exception {
     int port = start(true, "127.0.0.1");
 
     assertEquals(200, uploadTo("https://my_app.in-certificate.test:" + port));
+    assertEquals(200, uploadTo("https://my_app.in-certificate.test.:" + port));
+    assertEquals(200, uploadTo("https://app-.in-certificate.test:" + port));
   }
 
   /**
-   * Verifies that a server name with an underscore is refused when the certificate is for another name.
+   * Verifies that such a name is refused when the certificate is for another one.
    */
   @Test
-  public void refusesAnUnderscoreInANameTheCertificateDoesNotHave() throws Exception {
+  public void refusesANameThatIsNotInTheCertificate() throws Exception {
     int port = start(true, "127.0.0.1");
 
     assertRefused("https://my_app.not-in-certificate.test:" + port);
