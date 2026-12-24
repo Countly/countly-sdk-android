@@ -602,6 +602,13 @@ public class ModuleLog {
         }
     }
 
+    /** Drops the lines whose consent is not given, as the user refused it or is gone. They can quote what was recorded. */
+    void dropLinesAwaitingConsent() {
+        synchronized (logBufferLock) {
+            linesAwaitingConsent.clear();
+        }
+    }
+
     /**
      * @param features the features a line can go with the consent of
      * @param givenFeatures the features whose consent is given

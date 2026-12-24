@@ -464,18 +464,26 @@ public class ModuleEvents extends ModuleBase implements EventProvider {
 
     @Override
     void initFinished(@NonNull CountlyConfig config) {
-        checkCachedPushData(_cly.countlyStore);
+        //a push click from before init waits while the user is undecided about the consent
+        if (!consentProvider.isConsentUndecided()) {
+            checkCachedPushData(_cly.countlyStore);
+        }
     }
 
     /**
      * Drops the running timed events once the "events" consent is removed, so that none of them is recorded after the
-     * consent is given again.
+     * consent is given again. While the user is undecided nothing of them was sent, so the previous event is forgotten too,
+     * and the next one does not name it.
      */
     @Override
     void onConsentChanged(@NonNull final List<String> consentChangeDelta, final boolean newConsent, @NonNull final ModuleConsent.ConsentChangeSource changeSource) {
         if (!newConsent && consentChangeDelta.contains(Countly.CountlyFeatureNames.events)) {
             L.d("[ModuleEvents] onConsentChanged, the events consent was removed, dropping [" + timedEvents.size() + "] running timed events");
             timedEvents.clear();
+            if (consentProvider.isConsentUndecided()) {
+                previousEventId = "";
+                previousEventName = "";
+            }
         }
     }
 

@@ -145,6 +145,8 @@ public class CountlyConfig {
     protected boolean enableAllConsents = false;
     protected String[] enabledFeatureNames = null;
 
+    boolean tempConsentModeEnabled = false;
+
     protected boolean httpPostForced = false;
 
     protected boolean temporaryDeviceIdEnabled = false;
@@ -549,6 +551,22 @@ public class CountlyConfig {
      */
     public synchronized CountlyConfig giveAllConsents() {
         enableAllConsents = true;
+        return this;
+    }
+
+    /**
+     * Until the user gives or removes the consent for all features, the SDK records as with consent, but keeps
+     * everything in memory and sends nothing. Giving all consents stores and sends what was recorded, removing them
+     * deletes it. Remote config, content, feedback, star rating and push wait for the consent. The decision is not stored,
+     * so give or remove the consent after every init. After a device ID change without merge the next user has not decided
+     * yet.
+     * Has an effect only while consent is required. With this option consent is given and removed for all features at
+     * once only. Off by default.
+     *
+     * @return Returns the same config object for convenient linking
+     */
+    public synchronized CountlyConfig enableTempConsentMode() {
+        tempConsentModeEnabled = true;
         return this;
     }
 

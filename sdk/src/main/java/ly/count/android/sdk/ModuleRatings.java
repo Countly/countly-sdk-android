@@ -34,6 +34,8 @@ public class ModuleRatings extends ModuleBase {
     //star rating
     StarRatingCallback starRatingCallback_;// saved callback that is used for automatic star rating
     boolean showStarRatingDialogOnFirstActivity = false;
+    //the session of this run is counted for the current user
+    private boolean appSessionRegistered = false;
     ImmediateRequestGenerator iRGenerator;
 
     final Ratings ratingsInterface;
@@ -179,6 +181,7 @@ public class ModuleRatings extends ModuleBase {
      * @param starRatingCallback
      */
     void registerAppSession(final Context context, final StarRatingCallback starRatingCallback) {
+        appSessionRegistered = true;
         StarRatingPreferences srp = loadStarRatingPreferences(storageProvider, L);
 
         String currentAppVersion = deviceInfo.mp.getAppVersion(context);
@@ -221,6 +224,7 @@ public class ModuleRatings extends ModuleBase {
      * Set the automatic star rating session count back to 0
      */
     void clearAutomaticStarRatingSessionCountInternal() {
+        appSessionRegistered = false;
         StarRatingPreferences srp = loadStarRatingPreferences(storageProvider, L);
         srp.sessionAmount = 0;
         saveStarRatingPreferences(srp);
@@ -806,7 +810,7 @@ public class ModuleRatings extends ModuleBase {
     @Override
     void initFinished(@NonNull CountlyConfig config) {
         //do star rating related things
-        if (consentProvider.getConsent(Countly.CountlyFeatureNames.starRating)) {
+        if (!appSessionRegistered && consentProvider.getConsent(Countly.CountlyFeatureNames.starRating)) {
             registerAppSession(config.context, starRatingCallback_);
         }
     }

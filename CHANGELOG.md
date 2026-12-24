@@ -1,6 +1,7 @@
 ## XX.XX.XX
 * Added a new configuration option `setConnectionFactory(ConnectionFactory)` that sends the SDK's server requests through connections the app creates, for example to pass them to another app on the device that holds the network access, as the new "ly.count.android:sdk-hub" library does.
   Such a connection can answer with the `X-Countly-Final-Refusal` header (`ConnectionFactory.FINAL_REFUSAL_HEADER`) to have the SDK drop a request that can never be accepted instead of retrying it. The SDK ignores this header on connections it opens itself.
+* Added a new configuration option `enableTempConsentMode()` to record in memory until the user gives or removes the consent for all features.
 * Added the device ID type ("t") to every request. Users whose device ID the developer provided are now counted as identified on the dashboard, also without a merge or user details. "t" is now a reserved key of "addDirectRequest".
 
 * Mitigated an issue where a user property modifier called more than once on the same key before a save sent only the last value. Calls of the same modifier are now combined, and a different change for a key with a pending one saves the pending changes first.

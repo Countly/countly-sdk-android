@@ -311,6 +311,10 @@ public class ModuleCrash extends ModuleBase {
      */
     private void recordUnhandledCrash(@NonNull Throwable e) {
         L.d("[ModuleCrash] Uncaught crash handler triggered");
+        if (consentProvider.isConsentUndecided()) {
+            L.d("[ModuleCrash] recordUnhandledCrash, the user has not decided about the consent, so nothing is kept of a crash that ends the app");
+            return;
+        }
         if (consentProvider.getConsent(Countly.CountlyFeatureNames.crashes) && configProvider.getAutomaticCrashReportingEnabled()) {
             healthTracker.stopRecordingForCrash();
             String stackTrace = prepareStackTrace(e);
@@ -463,8 +467,8 @@ public class ModuleCrash extends ModuleBase {
         // whose server does not enable it) keep their own handler intact, avoiding interference with other crash tools.
         installUnhandledCrashHandlerIfEnabled();
 
-        //check for previous native crash dumps
-        if (config.crashes.checkForNativeCrashDumps) {
+        //check for previous native crash dumps, which wait while the user is undecided about the consent
+        if (config.crashes.checkForNativeCrashDumps && !consentProvider.isConsentUndecided()) {
             //sdk-native writes dumps to one fixed process-wide path, so only the storage owner may
             //consume them - otherwise the first instance to init claims every dump under its app key.
             if (_cly.storageNamespace_.isEmpty()) {
