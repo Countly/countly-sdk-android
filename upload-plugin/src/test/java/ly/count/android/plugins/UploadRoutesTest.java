@@ -3,6 +3,7 @@ package ly.count.android.plugins;
 import com.sun.net.httpserver.HttpServer;
 import com.sun.net.httpserver.HttpsConfigurator;
 import com.sun.net.httpserver.HttpsServer;
+import java.io.DataInputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
@@ -17,6 +18,7 @@ import java.net.Socket;
 import java.net.SocketAddress;
 import java.net.SocketException;
 import java.net.URI;
+import java.net.URL;
 import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -25,6 +27,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Properties;
 import java.util.concurrent.Callable;
 import java.util.concurrent.FutureTask;
 import javax.net.ssl.HttpsURLConnection;
@@ -52,11 +55,13 @@ public class UploadRoutesTest {
   @ClassRule
   public static final TemporaryFolder TEMP = new TemporaryFolder();
 
+  private static File certificate;
   private static SSLContext tls;
 
   /** The host and the address each request was for. */
   private final List<String> requests = Collections.synchronizedList(new ArrayList<>());
   private final List<HttpServer> servers = new ArrayList<>();
+  private final Properties originalProperties = (Properties) System.getProperties().clone();
   private final SSLSocketFactory originalTls = HttpsURLConnection.getDefaultSSLSocketFactory();
   private final ProxySelector originalProxies = ProxySelector.getDefault();
 
@@ -67,15 +72,15 @@ public class UploadRoutesTest {
   public static void createCertificate() throws Exception {
     // Java 8 has no way to give a name two addresses.
     Assume.assumeTrue("the names of the hosts file are unknown", isKnown("two-addresses.test"));
-    File file = new File(TEMP.getRoot(), "certificate.p12");
+    certificate = new File(TEMP.getRoot(), "certificate.p12");
     Process keytool = new ProcessBuilder(System.getProperty("java.home") + "/bin/keytool", "-genkeypair",
         "-keyalg", "EC", "-dname", "CN=test", "-ext", "san=dns:two-addresses.test,dns:*.in-certificate.test",
-        "-storetype", "PKCS12", "-storepass", "changeit", "-keystore", file.getPath())
+        "-storetype", "PKCS12", "-storepass", "changeit", "-keystore", certificate.getPath())
         .redirectErrorStream(true).redirectOutput(TEMP.newFile()).start();
     assertEquals(0, keytool.waitFor());
 
     KeyStore store = KeyStore.getInstance("PKCS12");
-    try (InputStream in = new FileInputStream(file)) {
+    try (InputStream in = new FileInputStream(certificate)) {
       store.load(in, "changeit".toCharArray());
     }
     KeyManagerFactory own = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
@@ -87,11 +92,13 @@ public class UploadRoutesTest {
   }
 
   /**
-   * Makes uploads trust the certificate of the test.
+   * Makes Java trust the certificate of the test, the way a build is told to trust one of a company's own.
    */
   @Before
   public void trustCertificate() {
-    HttpsURLConnection.setDefaultSSLSocketFactory(tls.getSocketFactory());
+    System.setProperty("javax.net.ssl.trustStore", certificate.getPath());
+    System.setProperty("javax.net.ssl.trustStoreType", "PKCS12");
+    System.setProperty("javax.net.ssl.trustStorePassword", "changeit");
   }
 
   /**
@@ -99,6 +106,7 @@ public class UploadRoutesTest {
    */
   @After
   public void tearDown() {
+    System.setProperties(originalProperties);
     HttpsURLConnection.setDefaultSSLSocketFactory(originalTls);
     ProxySelector.setDefault(originalProxies);
     for (HttpServer server : servers) {
@@ -179,6 +187,65 @@ public class UploadRoutesTest {
   }
 
   /**
+   * Verifies that the name of a further proxy is only looked up when it is that proxy's turn.
+   */
+  @Test
+  public void looksUpAProxyOnlyWhenItIsItsTurn() throws Exception {
+    URL url = new URL("http://known-to-the-proxy.test");
+    Proxy unknown = proxy("unknown.test", 80);
+    useProxies(proxy("127.0.0.1", 80), unknown);
+
+    assertEquals(2, UploadRoutes.proxiesFor(url).size());
+    try {
+      UploadRoutes.through(unknown, url);
+      fail("expected the name to be unknown");
+    } catch (UnknownHostException e) {
+      assertTrue(e.getMessage(), e.getMessage().startsWith("unknown.test"));
+    }
+  }
+
+  /**
+   * Verifies that a proxy that is given with its address is not looked up by its name.
+   */
+  @Test
+  public void takesTheAddressAProxyIsGivenWith() throws Exception {
+    InetSocketAddress given = new InetSocketAddress(InetAddress.getByAddress("unknown.test", new byte[] { 127, 0, 0, 1 }), start(false, "127.0.0.1"));
+    useProxies(new Proxy(Proxy.Type.HTTP, given));
+
+    assertEquals(200, uploadTo("http://known-to-the-proxy.test"));
+    assertEquals(1, requests.size());
+  }
+
+  /**
+   * Verifies that a server whose name Java cannot read, such as one with an underscore, is reached without a proxy.
+   */
+  @Test
+  public void uploadsWithoutAProxyToANameWithAnUnderscore() throws Exception {
+    useProxies(proxy("127.0.0.1", freePort()));
+
+    assertEquals(200, uploadTo("http://my_app.in-certificate.test:" + start(false, "127.0.0.1")));
+  }
+
+  /**
+   * Verifies that the SOCKS proxy that Java uses for every connection is also used on the way to an HTTP proxy, and to
+   * a server that needs no HTTP proxy.
+   */
+  @Test
+  public void connectsThroughTheSocksProxyOfJava() throws Exception {
+    int port = start(false, "127.0.0.1");
+    List<String> asked = Collections.synchronizedList(new ArrayList<>());
+    try (ServerSocket socks = startSocks(port, asked)) {
+      Proxy behindSocks = proxy("127.0.0.1", port);
+      for (Proxy next : new Proxy[] { Proxy.NO_PROXY, behindSocks }) {
+        ProxySelector.setDefault(new SocksSelector(new Proxy(Proxy.Type.SOCKS, socks.getLocalSocketAddress()), next));
+        assertEquals(200, uploadTo("http://127.0.0.1:" + port));
+      }
+    }
+    assertEquals(Arrays.asList("127.0.0.1:" + port, "127.0.0.1:" + port), asked);
+    assertEquals(2, requests.size());
+  }
+
+  /**
    * Verifies that an upload over TLS goes through a tunnel of the proxy, where the server still has to prove its name.
    */
   @Test
@@ -242,6 +309,18 @@ public class UploadRoutesTest {
     int port = start(true, "::1");
 
     assertRefused("https://not-in-certificate.test:" + port);
+  }
+
+  /**
+   * Verifies that an upload does not trust a certificate only because the build trusts it for its own connections.
+   */
+  @Test
+  public void refusesACertificateThatOnlyTheBuildTrusts() throws Exception {
+    int port = start(true, "127.0.0.1");
+    HttpsURLConnection.setDefaultSSLSocketFactory(tls.getSocketFactory());
+    System.setProperties(originalProperties);
+
+    assertRefused("https://app.in-certificate.test:" + port);
   }
 
   /**
@@ -329,6 +408,33 @@ public class UploadRoutesTest {
   }
 
   /**
+   * Starts a SOCKS proxy that passes every connection on to {@code port}. Adds the IPv4 address and the port each was
+   * asked for to {@code asked}.
+   */
+  private static ServerSocket startSocks(int port, List<String> asked) throws IOException {
+    ServerSocket listener = new ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"));
+    inBackground(() -> {
+      while (true) {
+        Socket client = listener.accept();
+        DataInputStream in = new DataInputStream(client.getInputStream());
+        in.readByte();
+        in.readFully(new byte[in.readByte()]);
+        client.getOutputStream().write(new byte[] { 5, 0 });
+        in.readFully(new byte[4]);
+        byte[] address = new byte[4];
+        in.readFully(address);
+        asked.add(InetAddress.getByAddress(address).getHostAddress() + ":" + in.readUnsignedShort());
+        client.getOutputStream().write(new byte[] { 5, 0, 0, 1, 0, 0, 0, 0, 0, 0 });
+        Socket server = new Socket(Proxy.NO_PROXY);
+        server.connect(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), port));
+        inBackground(() -> copy(client, server));
+        inBackground(() -> copy(server, client));
+      }
+    });
+    return listener;
+  }
+
+  /**
    * Passes on what comes from {@code from} until it ends, then closes both connections.
    */
   private static Void copy(Socket from, Socket to) throws IOException {
@@ -348,6 +454,37 @@ public class UploadRoutesTest {
     Thread thread = new Thread(new FutureTask<>(work));
     thread.setDaemon(true);
     thread.start();
+  }
+
+  /**
+   * Selects one proxy for requests, and a SOCKS proxy for the connections they need.
+   */
+  private static final class SocksSelector extends ProxySelector {
+    private final Proxy socks;
+    private final Proxy next;
+
+    /**
+     * Creates a selector that gives {@code next} for requests and {@code socks} for connections.
+     */
+    SocksSelector(Proxy socks, Proxy next) {
+      this.socks = socks;
+      this.next = next;
+    }
+
+    /**
+     * Returns the proxy for {@code uri}.
+     */
+    @Override
+    public List<Proxy> select(URI uri) {
+      return Collections.singletonList("socket".equals(uri.getScheme()) ? socks : next);
+    }
+
+    /**
+     * Never needed, since the proxies of a test are up.
+     */
+    @Override
+    public void connectFailed(URI uri, SocketAddress address, IOException failure) {
+    }
   }
 
   /**

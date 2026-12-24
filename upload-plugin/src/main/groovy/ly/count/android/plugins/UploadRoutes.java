@@ -40,47 +40,30 @@ final class UploadRoutes {
   }
 
   /**
-   * Returns the ways to connect to {@code url} in the order to try them, at least one.
+   * Returns the ways to connect to {@code url} through {@code proxy} in the order to try them, at least one.
    */
-  static List<Route> to(URL url) throws UnknownHostException {
-    List<Route> routes = new ArrayList<>();
-    UnknownHostException unknown = null;
-    for (Proxy proxy : proxiesFor(url)) {
-      try {
-        addRoutes(routes, proxy, url);
-      } catch (UnknownHostException e) {
-        unknown = e;
-      }
+  static List<Route> through(Proxy proxy, URL url) throws UnknownHostException {
+    InetSocketAddress next = proxy.type() == Proxy.Type.HTTP ? (InetSocketAddress) proxy.address()
+        : InetSocketAddress.createUnresolved(hostOf(url), portOf(url));
+    // A SOCKS proxy looks the name of the server up, since only it may know the server.
+    if (proxy.type() == Proxy.Type.SOCKS || !next.isUnresolved()) {
+      return Collections.singletonList(new Route(proxy, next));
     }
-    if (routes.isEmpty() && unknown != null) {
-      throw unknown;
+    List<Route> routes = new ArrayList<>();
+    for (InetAddress address : InetAddress.getAllByName(next.getHostString())) {
+      routes.add(new Route(proxy, new InetSocketAddress(address, next.getPort())));
     }
     return routes;
   }
 
   /**
-   * Adds the ways through {@code proxy} to {@code routes}.
-   */
-  private static void addRoutes(List<Route> routes, Proxy proxy, URL url) throws UnknownHostException {
-    if (proxy.type() == Proxy.Type.SOCKS) {
-      // The proxy looks the name up, since only it may know the server.
-      routes.add(new Route(proxy, InetSocketAddress.createUnresolved(hostOf(url), portOf(url))));
-      return;
-    }
-    InetSocketAddress httpProxy = (InetSocketAddress) proxy.address();
-    String host = httpProxy == null ? hostOf(url) : httpProxy.getHostString();
-    int port = httpProxy == null ? portOf(url) : httpProxy.getPort();
-    for (InetAddress address : InetAddress.getAllByName(host)) {
-      routes.add(new Route(proxy, new InetSocketAddress(address, port)));
-    }
-  }
-
-  /**
    * Returns the proxies Java is set to use for {@code url}, {@link Proxy#NO_PROXY} when there is none.
    */
-  private static List<Proxy> proxiesFor(URL url) {
+  static List<Proxy> proxiesFor(URL url) {
     ProxySelector selector = ProxySelector.getDefault();
-    List<Proxy> proxies = selector == null ? null : selector.select(URI.create(url.getProtocol() + "://" + url.getAuthority()));
+    URI server = URI.create(url.getProtocol() + "://" + url.getAuthority());
+    // Java finds no host in a name with an underscore. Such a name is an internal one, which a proxy would not know.
+    List<Proxy> proxies = selector == null || server.getHost() == null ? null : selector.select(server);
     return proxies == null || proxies.isEmpty() ? Collections.singletonList(Proxy.NO_PROXY) : proxies;
   }
 

@@ -11,6 +11,7 @@ import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ExecutionException;
@@ -35,6 +36,16 @@ final class SymbolUploadClient {
   private static final int MAX_FOLLOW_UPS = 20;
   private static final int BUFFER_SIZE = 8192;
   private static final String CRLF = "\r\n";
+
+  /**
+   * Something that can be tried in several ways.
+   */
+  private interface Attempt<T> {
+    /**
+     * Tries it the given way.
+     */
+    Result by(T way) throws IOException;
+  }
 
   /**
    * What the server answered: the HTTP status code and, when it refused the upload, the text it gave.
@@ -258,10 +269,20 @@ final class SymbolUploadClient {
    * that led here, or 0.
    */
   private static Result sendTo(URL url, int lastStatus, Form form, Progress progress) throws IOException {
+    // The addresses of a proxy are only looked up when it is its turn, since a lookup can take long.
+    return firstResult(UploadRoutes.proxiesFor(url), progress, proxy ->
+        firstResult(UploadRoutes.through(proxy, url), progress, route -> sendOver(route, form, lastStatus, url, progress)));
+  }
+
+  /**
+   * Returns the result of the first of {@code ways} that has one. Throws the failure of the first when none has.
+   */
+  private static <T> Result firstResult(List<T> ways, Progress progress, Attempt<T> attempt) throws IOException {
     IOException failure = null;
-    for (UploadRoutes.Route route : UploadRoutes.to(url)) {
+    for (T way : ways) {
       try {
-        return sendOver(route, form, lastStatus, url, progress);
+        progress.advance();
+        return attempt.by(way);
       } catch (IOException e) {
         if (failure == null) {
           failure = e;

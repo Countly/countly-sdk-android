@@ -10,6 +10,7 @@ import java.net.Proxy;
 import java.net.Socket;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
 import java.security.cert.CertificateParsingException;
 import java.security.cert.X509Certificate;
 import java.util.Collection;
@@ -17,11 +18,12 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
-import javax.net.ssl.HttpsURLConnection;
+import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLPeerUnverifiedException;
 import javax.net.ssl.SSLSession;
 import javax.net.ssl.SSLSocket;
+import javax.net.ssl.SSLSocketFactory;
 
 /**
  * A single HTTP/1.1 POST over a connection of its own. {@link java.net.HttpURLConnection} does not fit an upload: it
@@ -48,7 +50,8 @@ final class UploadConnection implements Closeable {
   UploadConnection(URL url, UploadRoutes.Route route) {
     this.url = url;
     this.route = route;
-    plain = new Socket(route.proxy.type() == Proxy.Type.SOCKS ? route.proxy : Proxy.NO_PROXY);
+    // A plain socket goes through the SOCKS proxy Java is set to use, if any, also on the way to an HTTP proxy.
+    plain = route.proxy.type() == Proxy.Type.SOCKS ? new Socket(route.proxy) : new Socket();
     socket = plain;
   }
 
@@ -71,7 +74,8 @@ final class UploadConnection implements Closeable {
     String server = url.getHost() + ":" + UploadRoutes.portOf(url);
     // Unbuffered, so that nothing of what follows the answer is taken away from TLS.
     in = plain.getInputStream();
-    write(ascii("CONNECT " + server + " HTTP/1.1\r\nHost: " + server + "\r\nUser-Agent: " + USER_AGENT + "\r\n\r\n"));
+    write(ascii("CONNECT " + server + " HTTP/1.1\r\nHost: " + server + "\r\nProxy-Connection: Keep-Alive\r\nUser-Agent: "
+        + USER_AGENT + "\r\n\r\n"));
     int status = readStatus();
     if (status / 100 != 2) {
       throw new IOException("the proxy refused the connection to " + server + " with HTTP " + status);
@@ -86,8 +90,22 @@ final class UploadConnection implements Closeable {
       return;
     }
     String host = UploadRoutes.hostOf(url);
-    socket = HttpsURLConnection.getDefaultSSLSocketFactory().createSocket(plain, host, UploadRoutes.portOf(url), true);
+    socket = newTls().createSocket(plain, host, UploadRoutes.portOf(url), true);
     shakeHands((SSLSocket) socket, host);
+  }
+
+  /**
+   * Returns what adds TLS to a connection. It trusts what Java is set up to trust, and not what a build has made
+   * {@link javax.net.ssl.HttpsURLConnection} trust for connections of its own.
+   */
+  private static SSLSocketFactory newTls() throws IOException {
+    try {
+      SSLContext context = SSLContext.getInstance("TLS");
+      context.init(null, null, null);
+      return context.getSocketFactory();
+    } catch (GeneralSecurityException e) {
+      throw new IOException("Java has no TLS", e);
+    }
   }
 
   /**
