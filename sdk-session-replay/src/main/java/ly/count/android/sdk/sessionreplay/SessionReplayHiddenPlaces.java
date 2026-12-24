@@ -48,25 +48,29 @@ final class SessionReplayHiddenPlaces {
         if (x < 0 || y < 0 || x >= view.getWidth() || y >= view.getHeight()) {
             return OPEN;
         }
-        if (SessionReplayMarks.marksOf(view) != 0) {
+        if (hides(view, x, y)) {
             return HIDDEN;
         }
+        int inside = view instanceof ViewGroup ? stateInside((ViewGroup) view, screenX, screenY) : OPEN;
+        return inside == OPEN && covers(view) ? COVERED : inside;
+    }
 
-        ContentReader reader = ContentReaders.readerFor(view.getClass());
-        if (reader != null && reader.hidesAt(view, x, y)) {
-            return HIDDEN;
-        }
-        if (view instanceof ViewGroup) {
-            ViewGroup group = (ViewGroup) view;
-            for (int index = group.getChildCount() - 1; index >= 0; index--) {
-                View child = group.getChildAt(index);
-                int state = child != null ? stateAt(child, screenX, screenY) : OPEN;
-                if (state != OPEN) {
-                    return state;
-                }
+    /** What the views inside a view group are at a place, the topmost first */
+    private static int stateInside(@NonNull ViewGroup group, float screenX, float screenY) {
+        for (int index = group.getChildCount() - 1; index >= 0; index--) {
+            View child = group.getChildAt(index);
+            int state = child != null ? stateAt(child, screenX, screenY) : OPEN;
+            if (state != OPEN) {
+                return state;
             }
         }
-        return covers(view) ? COVERED : OPEN;
+        return OPEN;
+    }
+
+    /** Whether a view is masked or blocked, or shows something that is at a place in it */
+    private static boolean hides(@NonNull View view, float x, float y) {
+        ContentReader reader = ContentReaders.readerFor(view.getClass());
+        return SessionReplayMarks.marksOf(view) != 0 || reader != null && reader.hidesAt(view, x, y);
     }
 
     /** Whether a view keeps touches, or the sight, from what lies under it */

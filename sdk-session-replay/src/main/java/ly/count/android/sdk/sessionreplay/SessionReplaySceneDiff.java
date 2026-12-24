@@ -31,7 +31,7 @@ final class SessionReplaySceneDiff {
     }
 
     /** The scene sent last, by the IDs of its nodes, or an empty one */
-    @NonNull Map<Integer, List<Object>> lastScene() {
+    @NonNull Map<Integer, List<Object>> sentScene() {
         return lastScene != null ? lastScene : Collections.<Integer, List<Object>>emptyMap();
     }
 

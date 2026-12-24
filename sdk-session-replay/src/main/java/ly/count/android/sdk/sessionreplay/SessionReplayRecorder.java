@@ -138,7 +138,7 @@ final class SessionReplayRecorder {
         density = context.getResources().getDisplayMetrics().density;
         Point screenPx = SessionReplayScreen.sizePx(context);
         heldLooks.begin();
-        List<List<Object>> scene = heldLooks.hold(readScene(roots, screenPx), sceneDiff.lastScene());
+        List<List<Object>> scene = heldLooks.hold(readScene(roots, screenPx), sceneDiff.sentScene());
         List<Object> frame = sceneDiff.frameOf(scene, keyframe, timestamp, Math.round(screenPx.x / density), Math.round(screenPx.y / density));
         sampledPaint.end(!frame.isEmpty());
         captureMs += (SystemClock.elapsedRealtimeNanos() - started) / 1_000_000.0;

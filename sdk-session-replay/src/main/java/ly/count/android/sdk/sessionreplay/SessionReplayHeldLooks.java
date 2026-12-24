@@ -73,15 +73,13 @@ final class SessionReplayHeldLooks {
     private static boolean showsAPress(@NonNull List<Object> node, @NonNull Map<Integer, List<Object>> last) {
         List<Object> parent = last.get((Integer) node.get(SessionReplayRecorder.NODE_PARENT));
         return parent != null && kindOf(parent) == SessionReplayRecorder.KIND_BUTTON && kindOf(node) == SessionReplayRecorder.KIND_SURFACE
-            && node.get(SessionReplayRecorder.NODE_TEXT) == null;
+            && !hasText(node);
     }
 
     /** A node with the kind, the style and the checked state it had, and with its box when that only changed as one that is pressed does */
     @NonNull private static List<Object> withLookOf(@NonNull List<Object> before, @NonNull List<Object> node) {
-        Object text = node.get(SessionReplayRecorder.NODE_TEXT);
-        Object textBefore = before.get(SessionReplayRecorder.NODE_TEXT);
         boolean otherKind = kindOf(node) != kindOf(before) && (hasNoOtherLook(kindOf(node)) || hasNoOtherLook(kindOf(before)));
-        if (otherKind || (text == null) != (textBefore == null)) {
+        if (otherKind || hasText(node) != hasText(before)) {
             return node;
         }
 
@@ -90,7 +88,8 @@ final class SessionReplayHeldLooks {
         held.set(SessionReplayRecorder.NODE_STYLE, styleOf(before, node));
         int checked = flagsOf(before) & SessionReplayRecorder.FLAG_CHECKED;
         held.set(SessionReplayRecorder.NODE_FLAGS, flagsOf(node) & ~SessionReplayRecorder.FLAG_CHECKED | checked);
-        boolean sameText = text == null || text.equals(textBefore);
+        Object text = node.get(SessionReplayRecorder.NODE_TEXT);
+        boolean sameText = !hasText(node) || text.equals(before.get(SessionReplayRecorder.NODE_TEXT));
         if (sameText && isPressedAlong(0, before, node) && isPressedAlong(1, before, node)) {
             for (int place = SessionReplayRecorder.NODE_LEFT; place < SessionReplayRecorder.NODE_LEFT + 4; place++) {
                 held.set(place, before.get(place));
@@ -124,6 +123,10 @@ final class SessionReplayHeldLooks {
     /** Whether a node of a kind is no box with a look that could be another one's */
     private static boolean hasNoOtherLook(int kind) {
         return kind == SessionReplayRecorder.KIND_BLOCKED || kind == SessionReplayRecorder.KIND_SCROLL;
+    }
+
+    private static boolean hasText(@NonNull List<Object> node) {
+        return node.get(SessionReplayRecorder.NODE_TEXT) != null;
     }
 
     private static int kindOf(@NonNull List<Object> node) {
