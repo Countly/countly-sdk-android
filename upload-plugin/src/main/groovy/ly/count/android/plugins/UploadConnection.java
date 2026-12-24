@@ -147,7 +147,7 @@ final class UploadConnection implements Closeable {
   private void sendHead(String contentType, long length, int timeoutMs, String more) throws IOException {
     plain.setSoTimeout(timeoutMs);
     in = new BufferedInputStream(socket.getInputStream());
-    String host = url.getHost() + (url.getPort() < 0 || url.getPort() == url.getDefaultPort() ? "" : ":" + url.getPort());
+    String host = UploadRoutes.serverOf(url);
     // A proxy without a tunnel has to be told the server. Others get the path alone, not every server takes more.
     String target = route.proxy.type() == Proxy.Type.HTTP && !isSecure() ? "http://" + host + url.getFile() : url.getFile();
     write(ascii("POST " + target + " HTTP/1.1\r\nHost: " + host + "\r\nConnection: Keep-Alive\r\nUser-Agent: " + USER_AGENT

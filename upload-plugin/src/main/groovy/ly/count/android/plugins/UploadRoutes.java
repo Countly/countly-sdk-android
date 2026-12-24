@@ -61,10 +61,18 @@ final class UploadRoutes {
    */
   static List<Proxy> proxiesFor(URL url) {
     ProxySelector selector = ProxySelector.getDefault();
-    URI server = URI.create(url.getProtocol() + "://" + url.getAuthority());
+    // With a slash at the end, since a proxy can be set for a pattern such as "https://*.count.ly/*".
+    URI server = URI.create(url.getProtocol() + "://" + serverOf(url) + "/");
     // Java finds no host in a name with an underscore. Such a name is an internal one, which a proxy would not know.
     List<Proxy> proxies = selector == null || server.getHost() == null ? null : selector.select(server);
     return proxies == null || proxies.isEmpty() ? Collections.singletonList(Proxy.NO_PROXY) : proxies;
+  }
+
+  /**
+   * Returns the host of {@code url} together with its port, unless that is the usual one.
+   */
+  static String serverOf(URL url) {
+    return url.getHost() + (portOf(url) == url.getDefaultPort() ? "" : ":" + url.getPort());
   }
 
   /**

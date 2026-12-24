@@ -187,6 +187,18 @@ public class UploadRoutesTest {
   }
 
   /**
+   * Verifies that a proxy that is set for a pattern of addresses, such as "https://*.count.ly/*", is found.
+   */
+  @Test
+  public void uploadsThroughTheProxyOfAnAddressPattern() throws Exception {
+    useProxiesFor("http://known-to-the-proxy.test/.*", proxy("127.0.0.1", start(false, "127.0.0.1")));
+
+    assertEquals(200, uploadTo("http://known-to-the-proxy.test"));
+    assertEquals(200, uploadTo("http://known-to-the-proxy.test:80"));
+    assertEquals(2, requests.size());
+  }
+
+  /**
    * Verifies that the name of a further proxy is only looked up when it is that proxy's turn.
    */
   @Test
@@ -500,10 +512,17 @@ public class UploadRoutesTest {
    * Sets {@code proxies} as the ones to try for every connection.
    */
   private static void useProxies(Proxy... proxies) {
+    useProxiesFor(".*", proxies);
+  }
+
+  /**
+   * Sets {@code proxies} as the ones to try for every address that matches {@code pattern}, and none for others.
+   */
+  private static void useProxiesFor(String pattern, Proxy... proxies) {
     ProxySelector.setDefault(new ProxySelector() {
       @Override
       public List<Proxy> select(URI uri) {
-        return Arrays.asList(proxies);
+        return uri.toString().matches(pattern) ? Arrays.asList(proxies) : Collections.singletonList(Proxy.NO_PROXY);
       }
 
       @Override
