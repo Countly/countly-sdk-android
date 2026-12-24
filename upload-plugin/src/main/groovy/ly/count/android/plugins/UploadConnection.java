@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLPeerUnverifiedException;
@@ -115,6 +116,8 @@ final class UploadConnection implements Closeable {
    * Starts {@code tls}. Throws when the certificate of the server is not trusted, or not for {@code host}.
    */
   private static void shakeHands(SSLSocket tls, String host) throws IOException {
+    // Old servers prefer these with a key that Java finds too weak, and the connection ends although others would do.
+    tls.setEnabledCipherSuites(Stream.of(tls.getEnabledCipherSuites()).filter(cipher -> !cipher.contains("_DHE_")).toArray(String[]::new));
     boolean checkedHere = REFUSED_BY_JAVA.matcher(host).find();
     if (!checkedHere) {
       SSLParameters parameters = tls.getSSLParameters();

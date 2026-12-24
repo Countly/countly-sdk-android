@@ -2,6 +2,8 @@ package ly.count.android.plugins;
 
 import com.sun.net.httpserver.HttpServer;
 import com.sun.net.httpserver.HttpsConfigurator;
+import com.sun.net.httpserver.HttpsExchange;
+import com.sun.net.httpserver.HttpsParameters;
 import com.sun.net.httpserver.HttpsServer;
 import java.io.DataInputStream;
 import java.io.File;
@@ -33,6 +35,7 @@ import java.util.concurrent.FutureTask;
 import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLSocketFactory;
 import javax.net.ssl.TrustManagerFactory;
 import org.junit.After;
@@ -60,6 +63,8 @@ public class UploadRoutesTest {
 
   /** The host and the address each request was for. */
   private final List<String> requests = Collections.synchronizedList(new ArrayList<>());
+  /** The cipher each request over TLS came with. */
+  private final List<String> ciphers = Collections.synchronizedList(new ArrayList<>());
   private final List<HttpServer> servers = new ArrayList<>();
   private final Properties originalProperties = (Properties) System.getProperties().clone();
   private final SSLSocketFactory originalTls = HttpsURLConnection.getDefaultSSLSocketFactory();
@@ -74,7 +79,7 @@ public class UploadRoutesTest {
     Assume.assumeTrue("the names of the hosts file are unknown", isKnown("two-addresses.test"));
     certificate = new File(TEMP.getRoot(), "certificate.p12");
     Process keytool = new ProcessBuilder(System.getProperty("java.home") + "/bin/keytool", "-genkeypair",
-        "-keyalg", "EC", "-dname", "CN=test", "-ext", "san=dns:two-addresses.test,dns:*.in-certificate.test",
+        "-keyalg", "RSA", "-dname", "CN=test", "-ext", "san=dns:two-addresses.test,dns:*.in-certificate.test",
         "-storetype", "PKCS12", "-storepass", "changeit", "-keystore", certificate.getPath())
         .redirectErrorStream(true).redirectOutput(TEMP.newFile()).start();
     assertEquals(0, keytool.waitFor());
@@ -359,6 +364,28 @@ public class UploadRoutesTest {
   }
 
   /**
+   * Verifies that a server gets no cipher to choose for which old ones have a key that Java finds too weak, since such
+   * a server prefers it to the others it has.
+   */
+  @Test
+  public void leavesOutCiphersThatOldServersHaveWeakKeysFor() throws Exception {
+    int port = start(new HttpsConfigurator(tls) {
+      @Override
+      public void configure(HttpsParameters params) {
+        SSLParameters old = getSSLContext().getDefaultSSLParameters();
+        old.setProtocols(new String[] { "TLSv1.2" });
+        old.setCipherSuites(new String[] { "TLS_DHE_RSA_WITH_AES_128_GCM_SHA256", "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256" });
+        old.setUseCipherSuitesOrder(true);
+        params.setSSLParameters(old);
+      }
+    }, "127.0.0.1");
+
+    assertEquals(200, uploadTo("https://app.in-certificate.test:" + port));
+    assertEquals(200, uploadTo("https://my_app.in-certificate.test:" + port));
+    assertEquals(Collections.nCopies(2, "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256"), ciphers);
+  }
+
+  /**
    * Returns a port that nobody listens on at either address of the test's names.
    */
   private static int freePort() throws IOException {
@@ -375,13 +402,23 @@ public class UploadRoutesTest {
    * Starts a server on {@code address} alone that takes uploads and keeps what they asked for. Returns its port.
    */
   private int start(boolean secure, String address) throws IOException {
+    return start(secure ? new HttpsConfigurator(tls) : null, address);
+  }
+
+  /**
+   * Starts the same server with TLS set up by {@code configurator}, or without TLS when that is null.
+   */
+  private int start(HttpsConfigurator configurator, String address) throws IOException {
     InetSocketAddress listenOn = new InetSocketAddress(InetAddress.getByName(address), freePort());
-    HttpServer server = secure ? HttpsServer.create(listenOn, 0) : HttpServer.create(listenOn, 0);
-    if (secure) {
-      ((HttpsServer) server).setHttpsConfigurator(new HttpsConfigurator(tls));
+    HttpServer server = configurator == null ? HttpServer.create(listenOn, 0) : HttpsServer.create(listenOn, 0);
+    if (configurator != null) {
+      ((HttpsServer) server).setHttpsConfigurator(configurator);
     }
     server.createContext("/i/crash_symbols/upload_symbol", exchange -> {
       requests.add(exchange.getRequestHeaders().getFirst("Host") + " " + exchange.getRequestURI());
+      if (exchange instanceof HttpsExchange) {
+        ciphers.add(((HttpsExchange) exchange).getSSLSession().getCipherSuite());
+      }
       byte[] buffer = new byte[4096];
       while (exchange.getRequestBody().read(buffer) != -1) {
         // The content does not matter here.
