@@ -642,6 +642,22 @@ public class SymbolUploadClientTest {
   }
 
   /**
+   * Verifies the upload of a file whose name was typed with a space at the end. Windows finds the file, but has no
+   * {@link java.nio.file.Path} for such a name.
+   */
+  @Test
+  public void uploadsAFileWithASpaceAfterItsName() throws Exception {
+    server.createContext("/i/crash_symbols/upload_symbol", exchange -> {
+      readAll(exchange);
+      respond(exchange, 200, "");
+    });
+    server.start();
+
+    assertEquals(200, SymbolUploadClient.upload(
+        SymbolUploadClient.endpointUrl(baseUrl), temp.newFile("mapping.txt "), "text/plain", Collections.emptyMap(), 5).statusCode);
+  }
+
+  /**
    * Verifies that a file that cannot be read is reported as such, not as a problem with the server.
    */
   @Test
