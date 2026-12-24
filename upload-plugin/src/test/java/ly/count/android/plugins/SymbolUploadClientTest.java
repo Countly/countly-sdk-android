@@ -35,6 +35,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.After;
+import org.junit.Assume;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -639,6 +640,26 @@ public class SymbolUploadClientTest {
     } catch (IOException e) {
       assertEquals("the server did not answer properly (the connection closed too early)", e.getMessage());
     }
+  }
+
+  /**
+   * Verifies the upload of a file whose name was typed with a space at the end. Windows finds the file, but has no
+   * {@link java.nio.file.Path} for such a name.
+   */
+  @Test
+  public void uploadsAFileWithASpaceAfterItsName() throws Exception {
+    temp.newFile("mapping.txt");
+    File typed = new File(temp.getRoot(), "mapping.txt ");
+    // Outside Windows this is the name of another file. On Windows newer Java versions, such as 25, find none.
+    Assume.assumeTrue(typed.exists() || !ON_WINDOWS && typed.createNewFile());
+    server.createContext("/i/crash_symbols/upload_symbol", exchange -> {
+      readAll(exchange);
+      respond(exchange, 200, "");
+    });
+    server.start();
+
+    assertEquals(200, SymbolUploadClient.upload(
+        SymbolUploadClient.endpointUrl(baseUrl), typed, "text/plain", Collections.emptyMap(), 5).statusCode);
   }
 
   /**

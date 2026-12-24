@@ -1,9 +1,9 @@
-## XX.XX.XX
+## 26.8.1
 * Added "uploadTimeout" to the `countly` block: the seconds an upload may go without progress before it fails the build, 300 by default.
 
-* Mitigated an issue where an upload failed with a timeout when the server took more than 10 seconds to answer, as it can for a large mapping file.
-* Mitigated an issue where an upload passed although the server closed the connection before it had the whole file.
-* Replaced the OkHttp runtime dependency with a small upload client of its own, removing OkHttp, Okio and `kotlin-stdlib` from the plugin's classpath.
+* Mitigated an issue where the upload of a large mapping file timed out when the server took more than 10 seconds to answer.
+* Mitigated an issue where an upload passed although the server had not received the whole file.
+* Removed OkHttp, Okio and `kotlin-stdlib` from the plugin's dependencies.
 
 ## 26.8.0
 * !! Major breaking change !! New plugin versions are published at `https://maven.countly.com` instead of Maven Central. Add the repository to `pluginManagement { repositories { } }` in `settings.gradle`, or to `buildscript { repositories { } }` when the plugin is on the buildscript classpath. Older versions stay on Maven Central.
