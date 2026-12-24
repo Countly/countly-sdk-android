@@ -6,6 +6,7 @@
 * Touches that start on a masked or blocked view, or in a window that sets "FLAG_SECURE", are not recorded.
 * What is masked keeps the look it was first recorded with, so that a key of a masked keypad does not tell that it is pressed. Its texts, as placeholders, and its place still follow the screen.
 * On the screens the SDK behavior settings name, every text is hidden, or nothing is recorded but an empty box.
+* When the SDK behavior settings ask for it, for the app or for a screen, an email, a card number, an IBAN or a phone number in the texts of the screen, or in the label of a tapped control, is recorded only as what it is, such as "[email]". Other personal data, such as names, is not found.
 * Recording needs the "session_replay" consent, also when consents are not required. The taps a Behaviour study records also need the "clicks" consent.
 * React Native screens are recorded with the look of their texts, their borders and round corners, and their modals.
 * A window that sets "FLAG_SECURE", web views, maps, video, camera previews, Flutter screens, pictures and icons, and Jetpack Compose screens without `ly.count.android:sdk-session-replay-compose` ([CHANGELOG](../sdk-session-replay-compose/CHANGELOG.md)), are recorded as boxes of their size.

@@ -55,6 +55,10 @@ seconds kept before and after a trigger, the triggers, the daily limit and the m
 The settings can also name screens to hide more of: all their texts, or the whole screen, which is then recorded as one
 empty box without touches. A screen goes by the name of its view, or of its activity when views are not tracked, so name the views that show something private.
 
+They can also ask to hide sensitive texts, for the whole app or for a screen: an email, a card number, an IBAN or a phone
+number is then recorded only as what it is, such as `[email]`. Names, addresses, balances and other personal data are not
+found, so hide the views or name the screens that show them.
+
 Hide what a view shows:
 
 ```java

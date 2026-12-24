@@ -256,14 +256,14 @@ final class SessionReplayTouches {
      *
      * @param segmentation the segmentation of the tap event
      * @param view the tapped view
-     * @param maskAllText true when every text is masked, and no label is told then
-     * @param recorder the recorder that read the screen, or null when there is none
+     * @param recorder the recorder that read the screen, which says what is hidden, or null when there is none and no label is told
      */
-    static void describeTarget(@NonNull Map<String, Object> segmentation, @NonNull View view, boolean maskAllText, @Nullable SessionReplayRecorder recorder) {
+    static void describeTarget(@NonNull Map<String, Object> segmentation, @NonNull View view, @Nullable SessionReplayRecorder recorder) {
         View target = actionTargetOf(view);
         segmentation.put("sel", selectorOf(target));
         segmentation.put("tag", target.getClass().getSimpleName());
-        String label = maskAllText ? null : labelOf(target);
+        int hides = recorder != null ? recorder.hidesOfTexts() : SessionReplayHiddenScreens.TEXT;
+        String label = hides >= SessionReplayHiddenScreens.TEXT ? null : labelOf(target, hides == SessionReplayHiddenScreens.SENSITIVE);
         if (label != null) {
             segmentation.put("txt", label);
         }
@@ -365,7 +365,7 @@ final class SessionReplayTouches {
     }
 
     /** The visible label of a control, never what a user typed, and nothing where the recording hides text */
-    @Nullable private static String labelOf(@NonNull View view) {
+    @Nullable private static String labelOf(@NonNull View view, boolean hidesSensitive) {
         if (SessionReplayMarks.isViewMasked(view) || SessionReplayMarks.holdsHiddenContent(view)) {
             return null;
         }
@@ -378,7 +378,8 @@ final class SessionReplayTouches {
             return null;
         }
 
-        String text = label.toString().split("\n", 2)[0].trim();
+        String shown = hidesSensitive ? SessionReplaySensitiveTexts.hideIn(label.toString()) : label.toString();
+        String text = shown.split("\n", 2)[0].trim();
         if (text.isEmpty()) {
             return null;
         }

@@ -14,10 +14,12 @@ import org.json.JSONObject;
 final class SessionReplayHiddenScreens {
     /** Only what the other settings hide is hidden */
     static final int NOTHING = 0;
+    /** What reads as an email, a card number, an IBAN or a phone number is hidden too */
+    static final int SENSITIVE = 1;
     /** Every text is hidden */
-    static final int TEXT = 1;
+    static final int TEXT = 2;
     /** The screen is not recorded */
-    static final int ALL = 2;
+    static final int ALL = 3;
     /** A screen can be drawn this much before or after the app names it */
     static final long CHANGE_MS = 1000;
     private static final int MAX_RULES = 50;
@@ -36,6 +38,10 @@ final class SessionReplayHiddenScreens {
     private int held = NOTHING;
     private long lessSince = -1;
 
+    private static int hidesOf(@Nullable Object level) {
+        return "sensitive".equals(level) ? SENSITIVE : "text".equals(level) ? TEXT : ALL;
+    }
+
     /**
      * The rules the server sent. What is none is left out, and something to hide this version does not know counts as all.
      *
@@ -48,23 +54,25 @@ final class SessionReplayHiddenScreens {
             JSONObject rule = value.optJSONObject(index);
             Object pattern = rule != null ? rule.opt("v") : null;
             if (pattern instanceof String && !((String) pattern).isEmpty()) {
-                rules.add(new Rule((String) pattern, "text".equals(rule.opt("m")) ? TEXT : ALL));
+                rules.add(new Rule((String) pattern, hidesOf(rule.opt("m"))));
             }
         }
         return rules;
     }
 
     /**
-     * The most a rule hides on a screen. A screen without a name can be any of them, so its texts are hidden.
+     * The most a rule hides on a screen. A screen without a name can be any of them, so what they hide of texts is hidden.
      *
      * @param rules the rules
      * @param name the name of the screen
      * @return what is hidden
      */
     static int hiddenOn(@NonNull List<Rule> rules, @NonNull String name) {
-        int most = name.isEmpty() && !rules.isEmpty() ? TEXT : NOTHING;
+        int most = NOTHING;
         for (Rule rule : rules) {
-            if (rule.hides > most && SessionReplayRules.matchesScopePattern(name, rule.pattern)) {
+            if (name.isEmpty()) {
+                most = Math.max(most, Math.min(rule.hides, TEXT));
+            } else if (rule.hides > most && SessionReplayRules.matchesScopePattern(name, rule.pattern)) {
                 most = rule.hides;
             }
         }

@@ -328,7 +328,7 @@ final class SessionReplayController {
             // a chunk shows one user: the one captured under the device ID before ends here
             seal();
         }
-        if (recorder != null && recorder.setMaskAllText(settings().maskAllText)) {
+        if (recorder != null && recorder.followTextSettings(settings())) {
             dropFramesWithUnmaskedText();
         } else if (!SessionReplayHiddenScreens.hideAsMuchAs(hiddenScreensUsed, settings().hiddenScreens)) {
             dropFramesWithUnmaskedText();
@@ -360,7 +360,7 @@ final class SessionReplayController {
         isEnding = false;
         generation++;
         recorder = new SessionReplayRecorder();
-        recorder.maskAllText = settings().maskAllText;
+        recorder.followTextSettings(settings());
         hiddenScreensUsed = settings().hiddenScreens;
         hiddenScreens.reset();
         lastActivity = System.currentTimeMillis();
@@ -741,7 +741,7 @@ final class SessionReplayController {
 
         Map<String, Object> segmentation = SessionReplayTouches.tapSegmentation(x, y, SessionReplayScreen.describe(context), screens.currentViewName());
         if (view != null) {
-            SessionReplayTouches.describeTarget(segmentation, view, settings().maskAllText || recorder == null || recorder.hides != SessionReplayHiddenScreens.NOTHING, recorder);
+            SessionReplayTouches.describeTarget(segmentation, view, recorder);
         }
         host.recordEvent(EVENT_ACTION, new HashMap<>(segmentation), timestamp);
 

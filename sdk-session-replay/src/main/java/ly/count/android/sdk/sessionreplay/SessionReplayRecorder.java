@@ -57,6 +57,8 @@ final class SessionReplayRecorder {
     static final int FLAG_KEYBOARD = 32;
     /** The box stands for a whole screen the project does not record */
     static final int FLAG_HIDDEN_SCREEN = 2048;
+    /** What was sensitive in the text is there as its kind, as "[email]" */
+    static final int FLAG_SENSITIVE = 4096;
 
     static final int MAX_NODES = 1500;
     static final int MAX_TEXT = 300;
@@ -91,20 +93,29 @@ final class SessionReplayRecorder {
     static final List<String> NO_PAINT_STYLE = Collections.unmodifiableList(Arrays.asList("", "", "", "", "", "", "", "", "1", "", ""));
 
     boolean maskAllText;
+    boolean maskSensitiveText;
+    private final SessionReplaySensitiveTexts sensitiveTexts = new SessionReplaySensitiveTexts();
     /** What the project hides on the screen shown now, one of the values of {@link SessionReplayHiddenScreens} */
     int hides = SessionReplayHiddenScreens.NOTHING;
     private final Object hiddenScreenKey = new Object();
 
     /**
-     * Masks every text, or stops masking what the developer did not mask.
+     * Hides the texts the settings ask to hide.
      *
-     * @param maskAll whether every text is masked from now on
-     * @return true when every text is masked from now on and was not before
+     * @param settings the settings that apply from now on
+     * @return true when they hide more than was hidden before
      */
-    boolean setMaskAllText(boolean maskAll) {
-        boolean switchedOn = maskAll && !maskAllText;
-        maskAllText = maskAll;
-        return switchedOn;
+    boolean followTextSettings(@NonNull SessionReplaySettings settings) {
+        boolean hidesMore = !maskAllText && (settings.maskAllText || settings.maskSensitiveText && !maskSensitiveText);
+        maskAllText = settings.maskAllText;
+        maskSensitiveText = settings.maskSensitiveText;
+        return hidesMore;
+    }
+
+    /** What is hidden of the texts of the screen shown now, one of the values of {@link SessionReplayHiddenScreens} */
+    int hidesOfTexts() {
+        int always = maskAllText ? SessionReplayHiddenScreens.TEXT : maskSensitiveText ? SessionReplayHiddenScreens.SENSITIVE : SessionReplayHiddenScreens.NOTHING;
+        return Math.max(always, hides);
     }
 
     private final Map<Object, Integer> ids = new WeakHashMap<>();
@@ -190,6 +201,9 @@ final class SessionReplayRecorder {
             visit(root, 0, location[0] - rootLeft, location[1] - rootTop, offsetRect(screenRect, rootLeft - location[0], rootTop - location[1]), false, scene);
         }
         innerNodes.addKeyboard(roots.get(roots.size() - 1), screenPx, scene);
+        if (hidesOfTexts() == SessionReplayHiddenScreens.SENSITIVE) {
+            sensitiveTexts.hideInScene(scene);
+        }
         return scene;
     }
 
@@ -271,7 +285,7 @@ final class SessionReplayRecorder {
         }
 
         int viewMarks = SessionReplayMarks.marksOf(view);
-        boolean masked = maskedAbove || maskAllText || hides != SessionReplayHiddenScreens.NOTHING || (viewMarks & SessionReplayMarks.MARK_MASKED) != 0;
+        boolean masked = maskedAbove || hidesOfTexts() >= SessionReplayHiddenScreens.TEXT || (viewMarks & SessionReplayMarks.MARK_MASKED) != 0;
         SessionReplayPaint paint = backgrounds.read(view);
         if (readRoot != null && (viewMarks & SessionReplayMarks.MARK_BLOCKED) == 0) {
             sampledPaint.consider(view, readRoot, paint, density);

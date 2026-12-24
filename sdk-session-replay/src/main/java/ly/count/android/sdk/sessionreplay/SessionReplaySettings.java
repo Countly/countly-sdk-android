@@ -22,12 +22,13 @@ final class SessionReplaySettings {
     @NonNull JSONArray events = new JSONArray();
     @NonNull JSONArray views = new JSONArray();
     boolean maskAllText;
+    boolean maskSensitiveText;
     @NonNull List<SessionReplayHiddenScreens.Rule> hiddenScreens = Collections.emptyList();
     @Nullable JSONObject study;
 
     /** Whether a masking level masks every text: "strict" does, and so does one this version does not know, as it may ask for that */
     private static boolean masksAllText(@Nullable Object level) {
-        return level instanceof String && !"inputs".equals(level) && !"none".equals(level);
+        return level instanceof String && !"inputs".equals(level) && !"none".equals(level) && !"sensitive".equals(level);
     }
 
     /** The settings that apply now: the defaults, with what the behavior settings give in their place */
@@ -56,7 +57,9 @@ final class SessionReplaySettings {
         if (views != null) {
             settings.views = views;
         }
-        if (masksAllText(behaviorSettings.opt("rec_mask"))) {
+        Object level = behaviorSettings.opt("rec_mask");
+        settings.maskSensitiveText = "sensitive".equals(level);
+        if (masksAllText(level)) {
             settings.maskAllText = true;
         }
         settings.hiddenScreens = SessionReplayHiddenScreens.rulesOf(behaviorSettings.optJSONArray("rec_scr"));

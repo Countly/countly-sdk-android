@@ -1,0 +1,186 @@
+package ly.count.android.sdk.sessionreplay;
+
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import androidx.annotation.NonNull;
+import androidx.test.ext.junit.runners.AndroidJUnit4;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.junit.After;
+import org.junit.Assert;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+
+/** What reads as an email, a card number, an IBAN or a phone number, in projects that hide it */
+@RunWith(AndroidJUnit4.class)
+public class SessionReplaySensitiveTextTests {
+    private ReplayHarness harness;
+    private final FakeHost host = new FakeHost();
+    private SessionReplayController controller;
+
+    @Before
+    public void setUp() {
+        harness = new ReplayHarness();
+    }
+
+    @After
+    public void tearDown() {
+        if (controller != null) {
+            controller.shutdown(true);
+        }
+        harness.finish();
+        TestFiles.deleteRecursively(host.directory);
+    }
+
+    /** The examples every SDK that records shares */
+    @Test
+    public void theSharedExamples() throws Exception {
+        String json;
+        try (InputStream file = harness.instrumentation.getContext().getAssets().open("sensitive-texts.json")) {
+            byte[] bytes = new byte[file.available()];
+            Assert.assertEquals(bytes.length, file.read(bytes));
+            json = new String(bytes, StandardCharsets.UTF_8);
+        }
+        JSONArray examples = new JSONObject(json).getJSONArray("texts");
+        Assert.assertTrue(examples.length() > 40);
+        for (int index = 0; index < examples.length(); index++) {
+            JSONObject example = examples.getJSONObject(index);
+            Assert.assertEquals(example.getString("text"), example.getString("shown"), SessionReplaySensitiveTexts.hideIn(example.getString("text")));
+        }
+    }
+
+    @NonNull private static List<Object> node(int id, int parent, String text) {
+        return new ArrayList<>(Arrays.<Object>asList(id, parent, SessionReplayRecorder.KIND_TEXT, 0, 0, 10, 10, SessionReplayRecorder.NO_PAINT_STYLE, text, 0));
+    }
+
+    /** A row of texts, each this far from the one before */
+    @NonNull private static List<List<Object>> row(int gap, @NonNull String... texts) {
+        List<List<Object>> nodes = new ArrayList<>();
+        for (String text : texts) {
+            List<Object> node = node(nodes.size() + 1, 0, text);
+            node.set(SessionReplayRecorder.NODE_LEFT, nodes.size() * (40 + gap));
+            node.set(SessionReplayRecorder.NODE_LEFT + 2, 40);
+            node.set(SessionReplayRecorder.NODE_LEFT + 3, 20);
+            nodes.add(node);
+        }
+        return nodes;
+    }
+
+    @NonNull private static List<Object> textsAfterHiding(@NonNull List<List<Object>> scene) {
+        new SessionReplaySensitiveTexts().hideInScene(scene);
+        List<Object> texts = new ArrayList<>();
+        for (List<Object> node : scene) {
+            texts.add(node.get(SessionReplayRecorder.NODE_TEXT));
+        }
+        return texts;
+    }
+
+    @Test
+    public void aCardInFourBoxes_isHiddenInAllOfThem_andATableIsNot() {
+        List<List<Object>> card = row(30, "Card", "4111", "1111", "1111", "1111");
+        Assert.assertEquals(Arrays.asList("Card", "[card]", null, null, null), textsAfterHiding(card));
+        Assert.assertEquals(SessionReplayRecorder.FLAG_SENSITIVE, card.get(1).get(SessionReplayRecorder.NODE_FLAGS));
+        Assert.assertEquals(Arrays.asList("4111", "1111", "1111", "1111"), textsAfterHiding(row(90, "4111", "1111", "1111", "1111")));
+    }
+
+    @Test
+    public void theStartOfANumberThatWasCut_isHidden() {
+        Assert.assertEquals(Collections.<Object>singletonList("Card\u2026"), textsAfterHiding(new ArrayList<>(Collections.singletonList(node(1, 0, "Card 4111 1111 11\u2026")))));
+        Assert.assertEquals(Collections.<Object>singletonList("Order 12\u2026"), textsAfterHiding(new ArrayList<>(Collections.singletonList(node(1, 0, "Order 12\u2026")))));
+        StringBuilder text = new StringBuilder();
+        while (text.length() < SessionReplayRecorder.MAX_TEXT - 9) {
+            text.append('a').append(text.length() % 10 == 9 ? " " : "a");
+        }
+        text.append(" 4111 1111 1111");
+        String shown = (String) textsAfterHiding(new ArrayList<>(Collections.singletonList(node(1, 0, SessionReplayTexts.cutText(text))))).get(0);
+        Assert.assertFalse(shown, shown.contains("4111"));
+        Assert.assertTrue(shown.length() > 200);
+    }
+
+    /** What a recording and a tap say of a screen, by the privacy setting and by a rule of the screen */
+    @Test
+    public void aScreen_showsOnlyWhatItWas() throws Exception {
+        List<JSONObject> ways = Arrays.asList(ReplayHarness.studySettings().put("rec_mask", "sensitive"),
+            ReplayHarness.studySettings().put("rec_scr", new JSONArray("[{\"v\":\"Order*\",\"m\":\"sensitive\"}]")));
+        for (JSONObject way : ways) {
+            FakeHost started = new FakeHost();
+            started.settings = way;
+            harness.viewName = "OrderDone";
+            Button call = harness.onMain(() -> {
+                Button made = new Button(harness.activity);
+                made.setAllCaps(false);
+                made.setText("Call 0532 123 45 67");
+                return made;
+            });
+            LinearLayout screen = harness.onMain(() -> {
+                LinearLayout made = new LinearLayout(harness.activity);
+                made.setOrientation(LinearLayout.VERTICAL);
+                TextView sent = new TextView(harness.activity);
+                sent.setText("Order 12500 was sent to jane@example.com");
+                EditText field = new EditText(harness.activity);
+                field.setHint("you@example.com");
+                LinearLayout card = new LinearLayout(harness.activity);
+                for (String part : new String[] { "4111", "1111", "1111", "1111" }) {
+                    TextView box = new TextView(harness.activity);
+                    box.setText(part);
+                    box.setPadding(20, 10, 20, 10);
+                    card.addView(box);
+                }
+                made.addView(sent);
+                made.addView(card);
+                made.addView(field);
+                made.addView(call);
+                return made;
+            });
+            harness.show(screen);
+            SessionReplayRecorder recorder = new SessionReplayRecorder();
+            recorder.followTextSettings(SessionReplaySettings.resolve(way, false, System.currentTimeMillis()));
+            recorder.hides = SessionReplayHiddenScreens.hiddenOn(SessionReplaySettings.resolve(way, false, 0).hiddenScreens, "OrderDone");
+            String shown = harness.onMain(() -> recorder.captureFrame(Collections.singletonList(screen.getRootView()), true, 1).toString());
+            Assert.assertTrue(shown, shown.contains("Order 12500 was sent to [email]"));
+            Assert.assertTrue(shown, shown.contains("Call [phone]"));
+            Assert.assertTrue(shown, shown.contains("[card]"));
+            Assert.assertFalse(shown, shown.contains("@") || shown.contains("1111"));
+
+            controller = harness.start(started);
+            Thread.sleep(600);
+            harness.tap(call);
+            ReplayHarness.waitUntil("the tap", () -> !started.eventsWithKey("[CLY]_action").isEmpty());
+            Assert.assertEquals("Call [phone]", started.eventsWithKey("[CLY]_action").get(0).segmentation.get("txt"));
+            controller.shutdown(true);
+            TestFiles.deleteRecursively(started.directory);
+        }
+    }
+
+    @Test
+    public void hidingMoreFromNowOn_saysSo() throws Exception {
+        SessionReplayRecorder recorder = new SessionReplayRecorder();
+        SessionReplaySettings open = new SessionReplaySettings();
+        SessionReplaySettings sensitive = SessionReplaySettings.resolve(new JSONObject().put("rec_mask", "sensitive"), false, 0);
+        SessionReplaySettings strict = SessionReplaySettings.resolve(new JSONObject().put("rec_mask", "strict"), false, 0);
+        Assert.assertFalse(recorder.followTextSettings(open));
+        Assert.assertTrue(recorder.followTextSettings(sensitive));
+        Assert.assertFalse(recorder.followTextSettings(sensitive));
+        Assert.assertTrue(recorder.followTextSettings(strict));
+        Assert.assertFalse(recorder.followTextSettings(sensitive));
+        Assert.assertEquals(SessionReplayHiddenScreens.SENSITIVE, recorder.hidesOfTexts());
+        Assert.assertTrue("a developer who masks every text keeps it", SessionReplaySettings.resolve(new JSONObject().put("rec_mask", "sensitive"), true, 0).maskAllText);
+    }
+
+    @Test
+    public void aScreenWithoutAName_hidesOfTextsWhatTheRulesDo() throws Exception {
+        List<SessionReplayHiddenScreens.Rule> rules = SessionReplayHiddenScreens.rulesOf(new JSONArray("[{\"v\":\"Help\",\"m\":\"sensitive\"}]"));
+        Assert.assertEquals(SessionReplayHiddenScreens.SENSITIVE, SessionReplayHiddenScreens.hiddenOn(rules, ""));
+        Assert.assertEquals(SessionReplayHiddenScreens.SENSITIVE, SessionReplayHiddenScreens.hiddenOn(rules, "Help"));
+        Assert.assertEquals(SessionReplayHiddenScreens.NOTHING, SessionReplayHiddenScreens.hiddenOn(rules, "Home"));
+    }
+}
