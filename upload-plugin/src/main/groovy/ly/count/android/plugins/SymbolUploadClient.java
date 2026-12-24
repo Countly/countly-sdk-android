@@ -5,12 +5,12 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InterruptedIOException;
+import java.io.RandomAccessFile;
 import java.net.HttpURLConnection;
 import java.net.MalformedURLException;
 import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -374,7 +374,8 @@ final class SymbolUploadClient {
    * Sends {@code form} over {@code conn}. Throws a {@link CutOffException} when the connection ends before that.
    */
   private static void sendForm(UploadConnection conn, Form form, Progress progress) throws IOException {
-    try (InputStream in = Files.newInputStream(form.file.toPath())) {
+    // Not by its path, since Windows has none for a name with a space at the end, although it finds the file.
+    try (RandomAccessFile in = new RandomAccessFile(form.file, "r")) {
       try {
         conn.startRequest(form.contentType(), form.length(), progress.readTimeoutMs());
       } catch (IOException e) {
