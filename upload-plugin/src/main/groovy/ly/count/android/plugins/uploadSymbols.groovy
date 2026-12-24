@@ -36,7 +36,7 @@ class UploadSymbolsPlugin implements Plugin<Project> {
 
       // Resolve project/extension values at configuration time to avoid
       // capturing non-serializable Project reference in task actions
-      def buildVersion = project.android.defaultConfig.versionName
+      def buildVersion = project.android.defaultConfig.versionName?.toString()
       def appKey = ext.app_key
       def serverUrl = ext.server
       def noteJava = ext.noteJava
