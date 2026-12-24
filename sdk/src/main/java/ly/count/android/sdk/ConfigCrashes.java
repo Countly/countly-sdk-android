@@ -10,6 +10,8 @@ public class ConfigCrashes {
     protected Map<String, Object> customCrashSegment = null;
     protected boolean recordAllThreadsWithCrash = false;
     protected boolean enableUnhandledCrashReporting = false;
+    boolean reportAnrs = false;
+    AnrRecordProvider anrRecordProvider = null;
 
     /**
      * @param callback the callback that will be called for each crash, allowing you to filter it
@@ -46,6 +48,18 @@ public class ConfigCrashes {
      */
     public synchronized ConfigCrashes enableCrashReporting() {
         this.enableUnhandledCrashReporting = true;
+        return this;
+    }
+
+    /**
+     * Reports when Android closed the app because it did not respond (ANR), with the stack of its main thread. Android keeps
+     * the record, and the SDK sends it as an unhandled crash at the next start. Needs Android 11 (API level 30) or higher,
+     * nothing is reported below that.
+     *
+     * @return Returns the same config object for convenient linking
+     */
+    public synchronized ConfigCrashes enableANRReporting() {
+        this.reportAnrs = true;
         return this;
     }
 }

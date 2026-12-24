@@ -51,6 +51,7 @@ public class ly.count.android.sdk.ConfigCrashes {
   protected java.util.Map<java.lang.String, java.lang.Object> customCrashSegment;
   protected ly.count.android.sdk.GlobalCrashFilterCallback globalCrashFilterCallback;
   public ly.count.android.sdk.ConfigCrashes();
+  public synchronized ly.count.android.sdk.ConfigCrashes enableANRReporting();
   public synchronized ly.count.android.sdk.ConfigCrashes enableCrashReporting();
   public synchronized ly.count.android.sdk.ConfigCrashes enableRecordAllThreadsWithCrash();
   public synchronized ly.count.android.sdk.ConfigCrashes setCustomCrashSegmentation(java.util.Map<java.lang.String, java.lang.Object>);
@@ -353,11 +354,13 @@ public class ly.count.android.sdk.CountlyStore implements ly.count.android.sdk.S
   public boolean anythingSetInStorage();
   public int getDataSchemaVersion();
   public int getMaxRequestQueueSize();
+  public java.lang.String getAnrAppVersion();
   public java.lang.String getContentTriggerGaps();
   public java.lang.String getDeviceID();
   public java.lang.String getDeviceIDType();
   public java.lang.String getHealthCheckCounterState();
   public java.lang.String getServerConfig();
+  public long getAnrHandledUntilMs();
   public ly.count.android.sdk.CountlyStore(android.content.Context, ly.count.android.sdk.ModuleLog);
   public ly.count.android.sdk.CountlyStore(android.content.Context, ly.count.android.sdk.ModuleLog, boolean);
   public ly.count.android.sdk.CountlyStore(android.content.Context, ly.count.android.sdk.ModuleLog, boolean, java.lang.String);
@@ -390,6 +393,7 @@ public class ly.count.android.sdk.CountlyStore implements ly.count.android.sdk.S
   public synchronized void setRemoteConfigValues(java.lang.String);
   public synchronized void setStarRatingPreferences(java.lang.String);
   public void recordEventToEventQueue(java.lang.String, java.util.Map<java.lang.String, java.lang.Object>, int, double, double, long, int, int, java.lang.String, java.lang.String, java.lang.String, java.lang.String);
+  public void setAnrState(long, java.lang.String);
   public void setConfigurationProvider(ly.count.android.sdk.ConfigurationProvider);
   public void setContentTriggerGaps(java.lang.String);
   public void setDataSchemaVersion(int);

@@ -99,4 +99,22 @@ interface StorageProvider {
      * @return the stored count of automatically detected crashes
      */
     int takeAutomaticCrashCount();
+
+    /**
+     * Stores up to when the ANR records of Android were handled and which app version runs now, in one write.
+     *
+     * @param handledUntilMs records up to this time are handled, in milliseconds since the epoch
+     * @param appVersion the version of the app in this run, the one a record of this run belongs to
+     */
+    void setAnrState(long handledUntilMs, @NonNull String appVersion);
+
+    /**
+     * @return up to when the ANR records were handled, in milliseconds since the epoch, 0 before the first start that reads them
+     */
+    long getAnrHandledUntilMs();
+
+    /**
+     * @return the version of the app in the last run that read the ANR records, "" when there was none
+     */
+    @NonNull String getAnrAppVersion();
 }
