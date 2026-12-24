@@ -4,6 +4,7 @@
 * Typed text is never recorded. A text field is recorded with one placeholder per character, and a password, PIN or one-time code field with the same number of placeholders whatever its length.
 * Added `maskView` and `blockView` to hide the text of a view, or the whole view, in recordings, and `enableTextMasking()` on `SessionReplayConfig` to hide every text.
 * Touches that start on a masked or blocked view, or in a window that sets "FLAG_SECURE", are not recorded.
+* What is masked keeps the look it was first recorded with, so that a key of a masked keypad does not tell that it is pressed. Its texts, as placeholders, and its place still follow the screen.
 * Recording needs the "session_replay" consent, also when consents are not required. The taps a Behaviour study records also need the "clicks" consent.
 * React Native screens are recorded with the look of their texts, their borders and round corners, and their modals.
 * A window that sets "FLAG_SECURE", web views, maps, video, camera previews, Flutter screens, pictures and icons, and Jetpack Compose screens without `ly.count.android:sdk-session-replay-compose` ([CHANGELOG](../sdk-session-replay-compose/CHANGELOG.md)), are recorded as boxes of their size.

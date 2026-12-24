@@ -191,4 +191,84 @@ public class SessionReplayHiddenTouchTests {
             TestFiles.deleteRecursively(host.directory);
         }
     }
+
+    /** What a recorder reads of the screen, as a whole */
+    @NonNull private Object read(@NonNull SessionReplayRecorder recorder) throws Exception {
+        return harness.onMain(() -> recorder.captureFrame(Collections.singletonList((View) screen), true, 1000L).get(4));
+    }
+
+    /** Whether the screen is recorded the same before and after the key looks pressed: in another color, dimmed and with a box in it */
+    private boolean isUnchangedByAPress() throws Exception {
+        SessionReplayRecorder recorder = new SessionReplayRecorder();
+        harness.onMain(() -> {
+            key.setBackgroundColor(Color.WHITE);
+            return null;
+        });
+        Object before = read(recorder);
+        harness.onMain(() -> {
+            key.setBackgroundColor(Color.BLUE);
+            key.setTextColor(Color.RED);
+            key.setAlpha(0.5f);
+            return null;
+        });
+        return before.equals(read(recorder));
+    }
+
+    /** Control: a key that is not hidden is recorded as it looks */
+    @Test
+    public void control_aPressedKey_looksPressed() throws Exception {
+        Assert.assertFalse(isUnchangedByAPress());
+    }
+
+    /** A key that is masked, itself or with its pad, does not tell that it is pressed */
+    @Test
+    public void aPressedKeyThatIsMasked_keepsItsLook() throws Exception {
+        SessionReplayMarks.setMasked(pad, true);
+        Assert.assertTrue(isUnchangedByAPress());
+        SessionReplayMarks.setMasked(pad, false);
+        SessionReplayMarks.setMasked(key, true);
+        harness.onMain(() -> {
+            key.setAlpha(1f);
+            return null;
+        });
+        Assert.assertTrue(isUnchangedByAPress());
+    }
+
+    /** A blocked key does not tell that it is pressed either */
+    @Test
+    public void aPressedKeyThatIsBlocked_keepsItsLook() throws Exception {
+        SessionReplayMarks.setBlocked(key, true);
+        Assert.assertTrue(isUnchangedByAPress());
+    }
+
+    /** What is masked still follows the screen: its text, its place and a fade in */
+    @Test
+    public void whatIsMasked_followsItsTextItsPlaceAndAFadeIn() throws Exception {
+        SessionReplayMarks.setMasked(key, true);
+        harness.onMain(() -> {
+            key.setAlpha(0.3f);
+            return null;
+        });
+        SessionReplayRecorder recorder = new SessionReplayRecorder();
+        List<Object> before = nodeOfKey(recorder);
+        harness.onMain(() -> {
+            key.setAlpha(1f);
+            key.setText("12345");
+            key.setTranslationY(200f);
+            return null;
+        });
+        List<Object> after = nodeOfKey(recorder);
+        Assert.assertEquals("*****", after.get(SessionReplayRecorder.NODE_TEXT));
+        Assert.assertTrue((Integer) after.get(4) > (Integer) before.get(4));
+        Assert.assertEquals("1", ((List<?>) after.get(SessionReplayRecorder.NODE_STYLE)).get(8));
+    }
+
+    @SuppressWarnings("unchecked") @NonNull private List<Object> nodeOfKey(@NonNull SessionReplayRecorder recorder) throws Exception {
+        for (List<Object> node : (List<List<Object>>) read(recorder)) {
+            if (node.get(SessionReplayRecorder.NODE_ID).equals(recorder.nodeIdForView(key))) {
+                return node;
+            }
+        }
+        throw new AssertionError("the key is not recorded");
+    }
 }

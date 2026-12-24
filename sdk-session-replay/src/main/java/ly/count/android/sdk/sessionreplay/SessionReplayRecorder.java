@@ -65,8 +65,11 @@ final class SessionReplayRecorder {
 
     static final int NODE_ID = 0;
     static final int NODE_PARENT = 1;
-    private static final int NODE_KIND = 2;
+    static final int NODE_KIND = 2;
+    static final int NODE_LEFT = 3;
     static final int NODE_STYLE = 7;
+    static final int NODE_TEXT = 8;
+    static final int NODE_FLAGS = 9;
 
     /** A read of a view another toolkit draws that takes longer than this is done less often, and twice as long still less */
     private static final float SLOW_READ_MS = 8f;
@@ -107,6 +110,7 @@ final class SessionReplayRecorder {
     private final SessionReplayInnerNodes innerNodes = new SessionReplayInnerNodes(this);
     private final SessionReplaySampledPaint sampledPaint = new SessionReplaySampledPaint();
     private final SessionReplaySceneDiff sceneDiff = new SessionReplaySceneDiff();
+    private final SessionReplayHeldLooks heldLooks = new SessionReplayHeldLooks();
     @Nullable private View readRoot;
     private final int[] location = new int[2];
     int nextId = 1;
@@ -133,7 +137,8 @@ final class SessionReplayRecorder {
         Context context = roots.get(0).getContext();
         density = context.getResources().getDisplayMetrics().density;
         Point screenPx = SessionReplayScreen.sizePx(context);
-        List<List<Object>> scene = readScene(roots, screenPx);
+        heldLooks.begin();
+        List<List<Object>> scene = heldLooks.hold(readScene(roots, screenPx), sceneDiff.lastScene());
         List<Object> frame = sceneDiff.frameOf(scene, keyframe, timestamp, Math.round(screenPx.x / density), Math.round(screenPx.y / density));
         sampledPaint.end(!frame.isEmpty());
         captureMs += (SystemClock.elapsedRealtimeNanos() - started) / 1_000_000.0;
@@ -217,8 +222,17 @@ final class SessionReplayRecorder {
         return moved;
     }
 
-    /** Reads a view and the views it holds into nodes of the scene, within the clip of the views above it */
+    /** Reads a view and the views it holds, and notes what is masked or blocked, whose look is held */
     private void visit(@NonNull View view, int parentId, float offsetX, float offsetY, @NonNull RectF clip, boolean maskedAbove, @NonNull List<List<Object>> scene) {
+        int first = scene.size();
+        readView(view, parentId, offsetX, offsetY, clip, maskedAbove, scene);
+        if (scene.size() > first && SessionReplayMarks.marksOf(view) != 0) {
+            heldLooks.hide(scene, first);
+        }
+    }
+
+    /** Reads a view and the views it holds into nodes of the scene, within the clip of the views above it */
+    private void readView(@NonNull View view, int parentId, float offsetX, float offsetY, @NonNull RectF clip, boolean maskedAbove, @NonNull List<List<Object>> scene) {
         if (!isShown(view, scene)) {
             return;
         }

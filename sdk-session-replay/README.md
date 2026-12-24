@@ -61,7 +61,8 @@ replay.blockView(avatarView);      // the view and everything in it becomes an e
 ```
 
 A touch that starts on a masked or a blocked view is not recorded, nor is the tap. Where a finger goes on a keypad can
-tell what is entered, so mask or block a keypad of your own as a whole, also when text masking is on.
+tell what is entered, so mask or block a keypad of your own as a whole, also when text masking is on. What is masked keeps
+the look it was first recorded with, so a key does not tell that it is pressed; its texts and its place still change.
 
 Send the last seconds as a recording when your own code decides, for example after a failed payment:
 

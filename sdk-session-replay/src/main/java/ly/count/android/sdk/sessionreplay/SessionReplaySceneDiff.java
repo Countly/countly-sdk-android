@@ -30,6 +30,11 @@ final class SessionReplaySceneDiff {
         return lastScene != null && lastScene.containsKey(id);
     }
 
+    /** The scene sent last, by the IDs of its nodes, or an empty one */
+    @NonNull Map<Integer, List<Object>> lastScene() {
+        return lastScene != null ? lastScene : Collections.<Integer, List<Object>>emptyMap();
+    }
+
     /**
      * The frame of a scene.
      *
