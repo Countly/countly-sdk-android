@@ -1,4 +1,4 @@
-## XX.XX.XX
+## 26.8.1
 * Added "uploadTimeout" to the `countly` block: the seconds an upload may go without progress before it fails the build, 300 by default.
 
 * Mitigated an issue where the upload of a large mapping file timed out when the server took more than 10 seconds to answer.
