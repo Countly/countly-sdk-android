@@ -25,6 +25,23 @@ interface RequestQueueProvider {
 
     void sendDirectAttributionTest(@NonNull String attributionData);
 
+    /**
+     * Sends a raw attribution signal the server parses: attribution={"type":type,"value":value}
+     *
+     * @param type the signal type
+     * @param value the raw value
+     * @return false when the request was not queued (no consent, tracking disabled), so the caller keeps it for later
+     */
+    boolean sendAttributionSignal(@NonNull String type, @NonNull String value);
+
+    /**
+     * Sends a signal with fields beyond type and value, or a list of signals: attribution=signalsJson
+     *
+     * @param signalsJson one signal as a JSON object, or several as a JSON array
+     * @return false when the request was not queued, as sendAttributionSignal
+     */
+    boolean sendAttributionSignals(@NonNull String signalsJson);
+
     void sendCrashReport(@NonNull final String crashData, final boolean nonFatalCrash);
 
     /**

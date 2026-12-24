@@ -10,7 +10,7 @@ import org.junit.runner.notification.RunListener;
  * to later tests and causes order-dependent, flaky failures (the classic "expected:&lt;N&gt; but
  * was:&lt;N±1&gt;" / "was:&lt;null&gt;" pattern across the session, view, user-profile and store tests).
  *
- * <p>Three leaks are reset:
+ * <p>Four leaks are reset:
  * <ul>
  *   <li><b>Instances / timers.</b> Most tests create a detached {@code new Countly().init(...)} but
  *       only halt {@code Countly.sharedInstance()} (a different, unused instance), so the detached
@@ -24,6 +24,8 @@ import org.junit.runner.notification.RunListener;
  *       deterministic background default (a test that needs foreground injects its own observer).</li>
  *   <li><b>Held Activity.</b> {@link CountlyActivityHolder} is a process-wide singleton holding the
  *       last Activity; it is cleared so a prior test's Activity does not seed a later init.</li>
+ *   <li><b>Opened link.</b> {@link LaunchLinkFinder} remembers for the whole process which link opened the
+ *       app; it forgets the one of a prior test.</li>
  * </ul>
  *
  * <p>The reset runs on the main thread. {@code halt()} nulls each instance's module fields, and
@@ -59,6 +61,7 @@ public class CountlyInstanceLeakCleanup extends RunListener {
             // CountlyConfig.lifecycleObserver, which is consulted directly and ignores this override.
             Countly.lifecycleStateOverrideForTests = false;
             CountlyActivityHolder.getInstance().resetForTests();
+            CountlyLifecycleDispatcher.getInstance().launchLinks.reset();
             //each instance records the app start once per process, and every test starts as a new process
             ModuleAPM.appStartRecordedInstances.clear();
         });

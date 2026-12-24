@@ -1,6 +1,7 @@
 package ly.count.android.demo;
 
 import android.app.Activity;
+import android.net.Uri;
 import android.os.Bundle;
 import android.util.Log;
 import android.view.View;
@@ -8,6 +9,7 @@ import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import ly.count.android.sdk.AdRevenueDetails;
 import ly.count.android.sdk.AttributionIndirectKey;
 import ly.count.android.sdk.Countly;
 import org.json.JSONArray;
@@ -102,5 +104,27 @@ public class ActivityExampleOthers extends AppCompatActivity {
     public void onClickAttributionTest(View v) {
         Countly.sharedInstance().attribution().recordDirectAttribution("_special_test", "{'test_object':'some value', 'other value':'123'}");
         Toast.makeText(this, "Attribution test reported", Toast.LENGTH_SHORT).show();
+    }
+
+    /**
+     * Reports a link the way an activity does it in onNewIntent, links that start an activity are captured by the SDK
+     */
+    public void onClickRecordDeepLink(View v) {
+        Countly.sharedInstance().attribution().recordDeepLink(Uri.parse("https://example.com/product/42?utm_source=demo&utm_campaign=spring"));
+        Toast.makeText(this, "Deep link recorded", Toast.LENGTH_SHORT).show();
+    }
+
+    /**
+     * Reports what one ad impression earned, as the impression callback of an ad mediation SDK does
+     */
+    public void onClickRecordAdRevenue(View v) {
+        AdRevenueDetails details = new AdRevenueDetails()
+            .setNetwork("AdMob")
+            .setPlacement("home_banner")
+            .setFormat("banner")
+            .setCurrency("USD")
+            .setPrecision("estimated");
+        Countly.sharedInstance().attribution().recordAdRevenue(0.0042, details);
+        Toast.makeText(this, "Ad revenue recorded", Toast.LENGTH_SHORT).show();
     }
 }

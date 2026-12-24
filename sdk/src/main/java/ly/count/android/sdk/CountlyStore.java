@@ -68,6 +68,8 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
     private static final String PREFERENCE_CONTENT_TRIGGER_GAPS = "CONTENT_TRIGGER_GAPS";
 
     private static final String PREFERENCE_HEALTH_CHECK_STATE = "HEALTH_CHECK";
+    private static final String PREFERENCE_ATTRIBUTION_STATE = "ATTRIBUTION_STATE";
+    private static final String PREFERENCE_FIRST_LAUNCH_ANSWERED = "FIRST_LAUNCH_ANSWERED";
     private static final String PREFERENCE_HEALTH_CHECK_AUTOMATIC_CRASHES = "HEALTH_CHECK_AUTOMATIC_CRASHES";
 
     private static final String CACHED_PUSH_ACTION_ID = "PUSH_ACTION_ID";
@@ -123,6 +125,7 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
     String esRequestQueueCache = null;//'null' is a special value that indicates that it hasn't read what is in persistent storage
     String esEventQueueCache = null;//'null' is a special value that indicates that it hasn't read what is in persistent storage
     String esHealthCheckCache = null;//'null' is a special value that indicates that it hasn't read what is in persistent storage
+    String esAttributionStateCache = null;//'null' is a special value that indicates that it hasn't read what is in persistent storage
 
     public PerformanceCounterCollector pcc;
 
@@ -384,6 +387,9 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
                         spe.putString(PREFERENCE_HEALTH_CHECK_STATE, esHealthCheckCache);
                     }
                 }
+
+                //in the same commit as the request queue: the sent markers must never outlive the requests they stand for
+                writePerformed |= putCachedAttributionState(spe);
 
                 if (writePerformed) {
                     //commit the changes if needed
@@ -1040,6 +1046,7 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
         esDirtyFlag = false;
         esRequestQueueCache = null;
         esEventQueueCache = null;
+        esAttributionStateCache = null;
 
         //The generated-UUID cache lives in its own (namespaced) file, not in the main store. Without
         //wiping it too, a halt-then-init would silently re-adopt the pre-halt device id through
@@ -1159,6 +1166,36 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
         return false;
     }
 
+    /**
+     * Tells whether this instance stored anything. Unlike {@link #anythingSetInStorage()} it does not count the push data,
+     * which an app can store before its first init.
+     *
+     * @return true when the instance was started before
+     */
+    boolean anythingSetByInstance() {
+        return !preferences_.getAll().isEmpty();
+    }
+
+    /**
+     * Tells whether the first launch was answered. It is stored at once, also in explicit storage mode: it stands for no
+     * request, so it does not wait for the write of the request queue as {@link #getAttributionState()} does.
+     *
+     * @param notStored the answer while nothing is stored
+     * @return true when the first launch was answered
+     */
+    boolean isFirstLaunchAnswered(boolean notStored) {
+        return preferences_.getBoolean(PREFERENCE_FIRST_LAUNCH_ANSWERED, notStored);
+    }
+
+    /**
+     * Stores whether the first launch was answered, see {@link #isFirstLaunchAnswered(boolean)}
+     *
+     * @param answered false while the answer is still open
+     */
+    void setFirstLaunchAnswered(boolean answered) {
+        preferences_.edit().putBoolean(PREFERENCE_FIRST_LAUNCH_ANSWERED, answered).apply();
+    }
+
     public @NonNull String getHealthCheckCounterState() {
         if (explicitStorageModeEnabled) {
             //L.v("[CountlyStore] Returning health check state from cache");
@@ -1228,5 +1265,49 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
 
     public int getMaxRequestQueueSize() {
         return maxRequestQueueSize;
+    }
+
+    /**
+     * Reads which attribution signals were already sent. In explicit storage mode the state is cached and written with
+     * the request queue, so a process death before the write loses both and the next launch sends the signals again.
+     *
+     * @return the state as a JSON object, or an empty text
+     */
+    public synchronized @NonNull String getAttributionState() {
+        if (explicitStorageModeEnabled) {
+            if (esAttributionStateCache == null) {
+                esAttributionStateCache = preferences_.getString(PREFERENCE_ATTRIBUTION_STATE, "");
+            }
+            return esAttributionStateCache;
+        }
+        return preferences_.getString(PREFERENCE_ATTRIBUTION_STATE, "");
+    }
+
+    /**
+     * Adds the cached attribution state to a write when it differs from the stored one
+     *
+     * @param editor the editor of the write
+     * @return true when it was added
+     */
+    private boolean putCachedAttributionState(@NonNull SharedPreferences.Editor editor) {
+        if (esAttributionStateCache == null || esAttributionStateCache.equals(preferences_.getString(PREFERENCE_ATTRIBUTION_STATE, ""))) {
+            return false;
+        }
+        editor.putString(PREFERENCE_ATTRIBUTION_STATE, esAttributionStateCache);
+        return true;
+    }
+
+    /**
+     * Stores which attribution signals were already sent, see {@link #getAttributionState()}
+     *
+     * @param state the state as a JSON object
+     */
+    public synchronized void setAttributionState(@NonNull String state) {
+        if (explicitStorageModeEnabled) {
+            esAttributionStateCache = state;
+            esDirtyFlag = true;
+        } else {
+            preferences_.edit().putString(PREFERENCE_ATTRIBUTION_STATE, state).apply();
+        }
     }
 }

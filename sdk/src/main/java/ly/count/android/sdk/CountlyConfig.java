@@ -206,6 +206,14 @@ public class CountlyConfig {
     String daCampaignType = null;
     String daCampaignData = null;
     Map<String, String> iaAttributionValues = null;
+    String attributionChannel = null;
+    DeepLinkCallback deepLinkCallback = null;
+    //the readers are replaced by tests, null means the default ones
+    InstallReferrerReader installReferrerReader = null;
+    String facebookAppId = null;
+    MetaReferrerReader metaReferrerReader = null;
+    InstallReferrerReader huaweiReferrerReader = null;
+    InstallReferrerReader samsungReferrerReader = null;
 
     boolean explicitStorageModeEnabled = false;
 
@@ -914,6 +922,45 @@ public class CountlyConfig {
      */
     public synchronized CountlyConfig setIndirectAttribution(Map<String, String> attributionValues) {
         iaAttributionValues = attributionValues;
+        return this;
+    }
+
+    /**
+     * Set the channel this build is distributed through, for example the store or partner a separate APK
+     * was built for. It is sent once (again only when it changes) and needs the "attribution" consent.
+     *
+     * @param channel the build channel, null or empty for none
+     * @return Returns the same config object for convenient linking
+     */
+    public synchronized CountlyConfig setAttributionChannel(String channel) {
+        attributionChannel = channel;
+        return this;
+    }
+
+    /**
+     * Set the app's Facebook app id to read the Meta Install Referrer: on first launch the SDK asks the
+     * Facebook, Instagram and Facebook Lite apps which Meta ad led to the install and sends their encrypted
+     * answer once. The server decrypts it with the decryption key set in the Attribution settings.
+     * Nothing is read without it. Needs the "attribution" consent.
+     *
+     * @param facebookAppId the app id from Meta for Developers, null or empty for none
+     * @return Returns the same config object for convenient linking
+     */
+    public synchronized CountlyConfig setFacebookAppId(String facebookAppId) {
+        this.facebookAppId = facebookAppId;
+        return this;
+    }
+
+    /**
+     * Set the callback that tells the app where a link wants to take the user: a link that opened the app,
+     * a deferred deep link from the install referrer on first launch, or none on first launch.
+     * It is called on the main thread.
+     *
+     * @param callback the callback, null to remove it
+     * @return Returns the same config object for convenient linking
+     */
+    public synchronized CountlyConfig setDeepLinkCallback(DeepLinkCallback callback) {
+        deepLinkCallback = callback;
         return this;
     }
 

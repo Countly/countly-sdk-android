@@ -235,6 +235,9 @@ public class Countly {
     //fields are still being published.
     volatile boolean sdkIsInitialised = false;
 
+    //true when the current run is the first one of this instance in this install, set by init before it creates the modules
+    boolean newInstall = false;
+
     BaseInfoProvider baseInfoProvider;
     RequestQueueProvider requestQueueProvider;
 
@@ -1021,6 +1024,9 @@ public class Countly {
                 config.locationIpAddress = locationFallback[3];
             }
 
+            //read before the migration, which stores its version also in a new install
+            newInstall = !countlyStore.anythingSetByInstance();
+
             //perform data migration if needed
             try {
                 Map<String, Object> migrationParams = new HashMap<>();
@@ -1731,15 +1737,16 @@ public class Countly {
      * point of the gate: the alternative was an NPE escaping {@code Activity.onStop}, which Android turns
      * into a host-app crash.
      */
-    //No module consumes these four callbacks - the module loops were already commented out before the
-    //dispatcher existed. They are kept as log-only so the SDK's log output, which support reads off
-    //customer devices, is byte-identical to what the per-instance callbacks produced.
     void dispatchActivityCreated(@NonNull Activity activity) {
         if (tearingDown || !sdkIsInitialised) {
             return;
         }
         if (L.logEnabled()) {
             L.d("[Countly] onActivityCreated, " + activity.getClass().getSimpleName());
+        }
+        ModuleAttribution attribution = moduleAttribution;
+        if (attribution != null) {
+            attribution.onActivityCreated(activity);
         }
     }
 
@@ -1750,8 +1757,15 @@ public class Countly {
         if (L.logEnabled()) {
             L.d("[Countly] onActivityPaused, " + activity.getClass().getSimpleName());
         }
+        ModuleAttribution attribution = moduleAttribution;
+        if (attribution != null) {
+            attribution.onActivityPaused();
+        }
     }
 
+    //No module consumes these two callbacks - the module loops were already commented out before the
+    //dispatcher existed. They are kept as log-only so the SDK's log output, which support reads off
+    //customer devices, is byte-identical to what the per-instance callbacks produced.
     void dispatchActivitySaveInstanceState(@NonNull Activity activity) {
         if (tearingDown || !sdkIsInitialised) {
             return;

@@ -68,6 +68,9 @@ class CountlyLifecycleDispatcher implements Application.ActivityLifecycleCallbac
     // the Application the callbacks are on; Robolectric builds a new one per test within one process
     private volatile Application registeredApplication;
 
+    // Sees every activity from the start of the process, also those before an instance starts
+    final LaunchLinkFinder launchLinks = new LaunchLinkFinder();
+
     private CountlyLifecycleDispatcher() {
     }
 
@@ -110,6 +113,7 @@ class CountlyLifecycleDispatcher implements Application.ActivityLifecycleCallbac
                 synchronized (stateLock) {
                     startedActivityCount = 0;
                 }
+                launchLinks.reset();
             }
             application.registerActivityLifecycleCallbacks(this);
             application.registerComponentCallbacks(this);
@@ -167,6 +171,7 @@ class CountlyLifecycleDispatcher implements Application.ActivityLifecycleCallbac
             instances.clear();
             startedActivityCount = 0;
         }
+        launchLinks.reset();
     }
 
     /**
@@ -230,7 +235,21 @@ class CountlyLifecycleDispatcher implements Application.ActivityLifecycleCallbac
         instances.remove(countly);
     }
 
+    /**
+     * Called on API 29 and later, with the state the system kept. {@link #onActivityCreated} only gets what the activity
+     * passes to {@code super.onCreate}, which is null in some apps, those with React Native screens for example.
+     */
+    @Override public void onActivityPreCreated(@NonNull Activity activity, @Nullable Bundle savedInstanceState) {
+        if (savedInstanceState != null) {
+            launchLinks.skip(activity);
+        }
+    }
+
     @Override public void onActivityCreated(@NonNull Activity activity, @Nullable Bundle savedInstanceState) {
+        if (savedInstanceState != null) {
+            launchLinks.skip(activity);
+        }
+        launchLinks.look(activity, true);
         CountlyActivityHolder.getInstance().setActivity(activity);
         for (Countly countly : instances) {
             countly.dispatchActivityCreated(activity);
@@ -253,6 +272,8 @@ class CountlyLifecycleDispatcher implements Application.ActivityLifecycleCallbac
     }
 
     @Override public void onActivityResumed(@NonNull Activity activity) {
+        launchLinks.look(activity, false);
+        launchLinks.opened();
         CountlyActivityHolder.getInstance().setActivity(activity);
         for (Countly countly : instances) {
             countly.dispatchActivityResumed(activity);
@@ -268,11 +289,17 @@ class CountlyLifecycleDispatcher implements Application.ActivityLifecycleCallbac
     @Override public void onActivityStopped(@NonNull Activity activity) {
         //see onActivityStarted for the count/snapshot pairing
         Object[] toNotify;
+        boolean inBackground;
         synchronized (stateLock) {
             if (startedActivityCount > 0) {
                 startedActivityCount--;
             }
+            inBackground = countExactSinceProcessStart && startedActivityCount == 0;
             toNotify = instances.toArray();
+        }
+        //a rotation stops the activity too, but the app stays open
+        if (inBackground && !activity.isChangingConfigurations()) {
+            launchLinks.closed();
         }
         for (Object countly : toNotify) {
             ((Countly) countly).dispatchActivityStopped(activity);

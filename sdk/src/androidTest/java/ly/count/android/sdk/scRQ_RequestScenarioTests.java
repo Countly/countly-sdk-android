@@ -167,11 +167,12 @@ public class scRQ_RequestScenarioTests {
             JSONArray result = new JSONArray();
             for (int i = 0; i < events.length(); i++) {
                 JSONObject event = events.getJSONObject(i);
-                List<String> fields = new ArrayList<>(MASKED_EVENT_FIELDS);
+                JSONObject maskedEvent = masked(event, MASKED_EVENT_FIELDS);
                 if ("[CLY]_view".equals(event.optString("key"))) {
-                    fields.add("dur");
+                    // written only when it is above zero (Event.toJSON), so it depends on how fast the device is
+                    maskedEvent.remove("dur");
                 }
-                result.put(masked(event, fields));
+                result.put(maskedEvent);
             }
             return result;
         }

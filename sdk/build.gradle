@@ -10,6 +10,14 @@ buildscript {
   }
 }
 
+repositories {
+  // only for the optional HUAWEI install referrer library (compileOnly, not in the published POM)
+  maven {
+    url 'https://developer.huawei.com/repo/'
+    content { includeGroup 'com.huawei.hms' }
+  }
+}
+
 android {
   namespace 'ly.count.android.sdk'
   // Kotlin, bytecode level and the consumer contract check for library modules are set once in the
@@ -26,9 +34,9 @@ android {
     // declare. CountlyWebViewClient overrides shouldOverrideUrlLoading(WebView, WebResourceRequest)
     // (API 24) and onReceivedError/onReceivedHttpError (API 23), so below 24 a minified app loses the
     // SDK's link routing and scheme blocking on API 24+ devices while its build stays green (measured
-    // on AGP 7.4.2 and 9.3.2). Raise this whenever an override of a newer platform callback is added.
-    // consumer-rules.pro covers the platform classes referenced above 24; verifyConsumerContract
-    // checks that the declaration is present.
+    // on AGP 7.4.2 and 9.3.2). Raise this whenever an override of a newer platform callback is added, or
+    // keep the override in consumer-rules.pro. That file also covers the platform classes referenced
+    // above 24; verifyConsumerContract checks that the declaration is present.
     aarMetadata {
       minCompileSdk 24
     }
@@ -81,6 +89,12 @@ dependencies {
   implementation "androidx.annotation:annotation:${annotationVersion}"
   implementation "androidx.lifecycle:lifecycle-common:${lifecycleVersion}"
   implementation "androidx.lifecycle:lifecycle-process:${lifecycleVersion}"
+  // Optional, the app adds the store libraries it needs: the Play Install Referrer (PlayInstallReferrerReader)
+  compileOnly "com.android.installreferrer:installreferrer:2.2"
+  // Optional, for the HUAWEI AppGallery install referrer (HuaweiInstallReferrerReader), from HUAWEI's repository above
+  compileOnly "com.huawei.hms:ads-installreferrer:3.4.62.300"
+  // Optional, for the Samsung Galaxy Store install referrer (SamsungInstallReferrerReader)
+  compileOnly "store.galaxy.samsung.installreferrer:samsung_galaxystore_install_referrer:4.0.0"
 
   androidTestImplementation 'androidx.test:runner:1.7.0'
   androidTestImplementation 'androidx.test:rules:1.7.0'

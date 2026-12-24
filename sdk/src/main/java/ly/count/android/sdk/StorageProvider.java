@@ -79,6 +79,16 @@ interface StorageProvider {
     void setHealthCheckCounterState(String counterState);
 
     /**
+     * @return which attribution signals were already sent, as a JSON object, or an empty text
+     */
+    @NonNull String getAttributionState();
+
+    /**
+     * @param state which attribution signals were already sent, as a JSON object
+     */
+    void setAttributionState(@NonNull String state);
+
+    /**
      * Adds one automatically detected crash to the count the next start reports in the health check, without the health
      * check counters, because it runs while the crash is reported. Call it before the crash report is queued: the
      * synchronous save of the report writes the count to storage too.
