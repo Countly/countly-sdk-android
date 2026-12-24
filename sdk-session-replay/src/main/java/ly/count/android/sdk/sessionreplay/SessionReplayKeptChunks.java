@@ -2,7 +2,9 @@ package ly.count.android.sdk.sessionreplay;
 
 import androidx.annotation.NonNull;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 /** The chunks kept for a trigger, and the triggered recordings that are still open. Main thread only. */
 final class SessionReplayKeptChunks {
@@ -65,6 +67,15 @@ final class SessionReplayKeptChunks {
     /** The open triggered recordings */
     @NonNull List<SessionReplayRecording> openRecordings() {
         return new ArrayList<>(triggeredRecordings);
+    }
+
+    /** The chunks kept and those of the open recordings, each once */
+    @NonNull Set<SessionReplayChunk> all() {
+        Set<SessionReplayChunk> chunks = new LinkedHashSet<>(kept);
+        for (SessionReplayRecording recording : triggeredRecordings) {
+            chunks.addAll(recording.chunks);
+        }
+        return chunks;
     }
 
     /** Drops every frame read so far: the chunks kept and those of the open recordings, which stay open */

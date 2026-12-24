@@ -89,6 +89,7 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
     final static String keyRRecordingEvents = "rec_te";
     final static String keyRRecordingViews = "rec_tv";
     final static String keyRRecordingMask = "rec_mask";
+    final static String keyRRecordingHiddenScreens = "rec_scr";
     final static String keyRRecordingStudy = "rec_st";
     final static String keyRLogGathering = "lg"; //top level key, a sibling of 'c', not a member of it
     final static String keyRConnectionTest = "ct"; //top level key, a sibling of 'c', read from a live response and never stored
@@ -887,6 +888,7 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
                     break;
                 case keyRRecordingEvents:
                 case keyRRecordingViews:
+                case keyRRecordingHiddenScreens:
                     isValid = value instanceof JSONArray;
                     break;
                 case keyRRecordingRecorder:

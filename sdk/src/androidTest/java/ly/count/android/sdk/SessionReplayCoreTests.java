@@ -53,6 +53,24 @@ public class SessionReplayCoreTests {
         }
     }
 
+    /** The screens to hide more of reach the library, and a value that is no list does not */
+    @Test
+    public void serverSettings_theHiddenScreensAreKept() throws Exception {
+        Countly countly = new Countly();
+        try {
+            countly.init(new CountlyConfig(context, "appkey", "http://test.count.ly").setDeviceId("1234").setLoggingEnabled(true));
+            JSONObject list = new JSONObject().put("v", 1).put("t", 1).put("c", new JSONObject("{\"rec_scr\":[{\"v\":\"Pin\",\"m\":\"all\"}]}"));
+            Assert.assertTrue(countly.moduleConfiguration.validateServerConfig(list));
+            Assert.assertEquals("Pin", list.getJSONObject("c").getJSONArray("rec_scr").getJSONObject(0).getString("v"));
+
+            JSONObject text = new JSONObject().put("v", 1).put("t", 1).put("c", new JSONObject("{\"rec_scr\":\"Pin\"}"));
+            countly.moduleConfiguration.validateServerConfig(text);
+            Assert.assertFalse(text.getJSONObject("c").has("rec_scr"));
+        } finally {
+            countly.halt();
+        }
+    }
+
     /** "session_replay" is a consent feature of its own */
     @Test
     public void consent_sessionReplayIsAFeatureOfItsOwn() {

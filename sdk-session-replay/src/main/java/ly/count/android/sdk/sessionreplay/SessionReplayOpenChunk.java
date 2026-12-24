@@ -13,8 +13,8 @@ final class SessionReplayOpenChunk {
     long t0;
     @Nullable String deviceId;
     JSONObject screen;
-    final List<List<Object>> frames = new ArrayList<>();
-    final JSONArray pointer = new JSONArray();
+    List<List<Object>> frames = new ArrayList<>();
+    JSONArray pointer = new JSONArray();
     final JSONArray viewport = new JSONArray();
     final JSONArray visibility = new JSONArray();
     final JSONArray location = new JSONArray();
@@ -87,6 +87,39 @@ final class SessionReplayOpenChunk {
             entry.put(value);
         }
         track.put(entry);
+    }
+
+    /** The frames read until a time */
+    @NonNull static List<List<Object>> framesUntil(@NonNull List<List<Object>> frames, long until) {
+        List<List<Object>> kept = new ArrayList<>();
+        for (List<Object> frame : frames) {
+            if ((Long) frame.get(0) <= until) {
+                kept.add(frame);
+            }
+        }
+        return kept;
+    }
+
+    /** The entries of a track until a time */
+    @NonNull static JSONArray entriesUntil(@Nullable JSONArray track, long until) {
+        JSONArray kept = new JSONArray();
+        for (int index = 0; track != null && index < track.length(); index++) {
+            JSONArray entry = track.optJSONArray(index);
+            if (entry != null && entry.optLong(0) <= until) {
+                kept.put(entry);
+            }
+        }
+        return kept;
+    }
+
+    /**
+     * Drops what the chunk shows since a time.
+     *
+     * @param since the time, in milliseconds
+     */
+    void dropSince(long since) {
+        frames = framesUntil(frames, since);
+        pointer = entriesUntil(pointer, since);
     }
 
     /**

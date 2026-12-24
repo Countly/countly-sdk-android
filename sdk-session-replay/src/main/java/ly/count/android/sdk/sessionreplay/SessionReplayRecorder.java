@@ -55,6 +55,8 @@ final class SessionReplayRecorder {
     static final int FLAG_CLIP = 16;
     /** The box is the on screen keyboard, so that it is not drawn as a part of the app kept out of the recording */
     static final int FLAG_KEYBOARD = 32;
+    /** The box stands for a whole screen the project does not record */
+    static final int FLAG_HIDDEN_SCREEN = 2048;
 
     static final int MAX_NODES = 1500;
     static final int MAX_TEXT = 300;
@@ -89,6 +91,9 @@ final class SessionReplayRecorder {
     static final List<String> NO_PAINT_STYLE = Collections.unmodifiableList(Arrays.asList("", "", "", "", "", "", "", "", "1", "", ""));
 
     boolean maskAllText;
+    /** What the project hides on the screen shown now, one of the values of {@link SessionReplayHiddenScreens} */
+    int hides = SessionReplayHiddenScreens.NOTHING;
+    private final Object hiddenScreenKey = new Object();
 
     /**
      * Masks every text, or stops masking what the developer did not mask.
@@ -138,11 +143,33 @@ final class SessionReplayRecorder {
         density = context.getResources().getDisplayMetrics().density;
         Point screenPx = SessionReplayScreen.sizePx(context);
         heldLooks.begin();
-        List<List<Object>> scene = heldLooks.hold(readScene(roots, screenPx), sceneDiff.sentScene());
-        List<Object> frame = sceneDiff.frameOf(scene, keyframe, timestamp, Math.round(screenPx.x / density), Math.round(screenPx.y / density));
+        int width = Math.round(screenPx.x / density);
+        int height = Math.round(screenPx.y / density);
+        boolean hidden = hides == SessionReplayHiddenScreens.ALL;
+        List<List<Object>> scene = hidden ? hiddenScene(width, height) : heldLooks.hold(readScene(roots, screenPx), sceneDiff.sentScene());
+        List<Object> frame = sceneDiff.frameOf(scene, keyframe, timestamp, width, height);
         sampledPaint.end(!frame.isEmpty());
         captureMs += (SystemClock.elapsedRealtimeNanos() - started) / 1_000_000.0;
         return frame;
+    }
+
+    /** A screen that is not recorded: one box in its place */
+    @NonNull private List<List<Object>> hiddenScene(int width, int height) {
+        List<List<Object>> scene = new ArrayList<>();
+        scene.add(new ArrayList<>(Arrays.<Object>asList(nodeIdForObject(hiddenScreenKey), 0, KIND_BLOCKED, 0, 0, width, height, NO_PAINT_STYLE, null, FLAG_HIDDEN_SCREEN)));
+        return scene;
+    }
+
+    /**
+     * A whole frame that shows a screen that is not recorded.
+     *
+     * @param timestamp when, in milliseconds
+     * @param width the width of the screen in dp
+     * @param height the height of the screen in dp
+     * @return the frame
+     */
+    @NonNull List<Object> hiddenFrame(long timestamp, int width, int height) {
+        return new ArrayList<>(Arrays.<Object>asList(timestamp, 1, width, height, hiddenScene(width, height), new ArrayList<Integer>()));
     }
 
     /** Reads every window into one scene, with a secure window as one blocked box and the keyboard on top */
@@ -244,7 +271,7 @@ final class SessionReplayRecorder {
         }
 
         int viewMarks = SessionReplayMarks.marksOf(view);
-        boolean masked = maskedAbove || maskAllText || (viewMarks & SessionReplayMarks.MARK_MASKED) != 0;
+        boolean masked = maskedAbove || maskAllText || hides != SessionReplayHiddenScreens.NOTHING || (viewMarks & SessionReplayMarks.MARK_MASKED) != 0;
         SessionReplayPaint paint = backgrounds.read(view);
         if (readRoot != null && (viewMarks & SessionReplayMarks.MARK_BLOCKED) == 0) {
             sampledPaint.consider(view, readRoot, paint, density);

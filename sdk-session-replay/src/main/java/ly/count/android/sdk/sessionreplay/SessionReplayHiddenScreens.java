@@ -1,0 +1,118 @@
+package ly.count.android.sdk.sessionreplay;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import java.util.ArrayList;
+import java.util.List;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+/**
+ * The screens the project hides more of, the server's "rec_scr", and what is hidden on the screen shown now. More is
+ * hidden at once, less only a moment later, as the screen left behind can still be there. Main thread only.
+ */
+final class SessionReplayHiddenScreens {
+    /** Only what the other settings hide is hidden */
+    static final int NOTHING = 0;
+    /** Every text is hidden */
+    static final int TEXT = 1;
+    /** The screen is not recorded */
+    static final int ALL = 2;
+    /** A screen can be drawn this much before or after the app names it */
+    static final long CHANGE_MS = 1000;
+    private static final int MAX_RULES = 50;
+
+    /** What is hidden on the screens a pattern names */
+    static final class Rule {
+        final String pattern;
+        final int hides;
+
+        Rule(@NonNull String pattern, int hides) {
+            this.pattern = pattern;
+            this.hides = hides;
+        }
+    }
+
+    private int held = NOTHING;
+    private long lessSince = -1;
+
+    /**
+     * The rules the server sent. What is none is left out, and something to hide this version does not know counts as all.
+     *
+     * @param value the list, or null for none
+     * @return the rules
+     */
+    @NonNull static List<Rule> rulesOf(@Nullable JSONArray value) {
+        List<Rule> rules = new ArrayList<>();
+        for (int index = 0; value != null && index < value.length() && rules.size() < MAX_RULES; index++) {
+            JSONObject rule = value.optJSONObject(index);
+            Object pattern = rule != null ? rule.opt("v") : null;
+            if (pattern instanceof String && !((String) pattern).isEmpty()) {
+                rules.add(new Rule((String) pattern, "text".equals(rule.opt("m")) ? TEXT : ALL));
+            }
+        }
+        return rules;
+    }
+
+    /**
+     * The most a rule hides on a screen. A screen without a name can be any of them, so its texts are hidden.
+     *
+     * @param rules the rules
+     * @param name the name of the screen
+     * @return what is hidden
+     */
+    static int hiddenOn(@NonNull List<Rule> rules, @NonNull String name) {
+        int most = name.isEmpty() && !rules.isEmpty() ? TEXT : NOTHING;
+        for (Rule rule : rules) {
+            if (rule.hides > most && SessionReplayRules.matchesScopePattern(name, rule.pattern)) {
+                most = rule.hides;
+            }
+        }
+        return most;
+    }
+
+    /**
+     * Whether rules hide everything other ones do.
+     *
+     * @param rules the rules
+     * @param wanted the other ones
+     * @return false when something the others hide is not hidden
+     */
+    static boolean hideAsMuchAs(@NonNull List<Rule> rules, @NonNull List<Rule> wanted) {
+        for (Rule want : wanted) {
+            boolean hidden = false;
+            for (Rule rule : rules) {
+                hidden = hidden || rule.pattern.equals(want.pattern) && rule.hides >= want.hides;
+            }
+            if (!hidden) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * What is hidden now.
+     *
+     * @param rules the rules
+     * @param name the name of the screen shown
+     * @param now the time, in milliseconds
+     * @return what is hidden
+     */
+    int follow(@NonNull List<Rule> rules, @NonNull String name, long now) {
+        int hides = hiddenOn(rules, name);
+        if (hides >= held || lessSince >= 0 && now - lessSince >= CHANGE_MS) {
+            held = hides;
+            lessSince = -1;
+        } else if (lessSince < 0) {
+            lessSince = now;
+        }
+        return held;
+    }
+
+    /** Forgets the screen that was shown */
+    void reset() {
+        held = NOTHING;
+        lessSince = -1;
+    }
+}

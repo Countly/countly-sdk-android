@@ -2,6 +2,8 @@ package ly.count.android.sdk.sessionreplay;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -20,6 +22,7 @@ final class SessionReplaySettings {
     @NonNull JSONArray events = new JSONArray();
     @NonNull JSONArray views = new JSONArray();
     boolean maskAllText;
+    @NonNull List<SessionReplayHiddenScreens.Rule> hiddenScreens = Collections.emptyList();
     @Nullable JSONObject study;
 
     /** Whether a masking level masks every text: "strict" does, and so does one this version does not know, as it may ask for that */
@@ -56,6 +59,7 @@ final class SessionReplaySettings {
         if (masksAllText(behaviorSettings.opt("rec_mask"))) {
             settings.maskAllText = true;
         }
+        settings.hiddenScreens = SessionReplayHiddenScreens.rulesOf(behaviorSettings.optJSONArray("rec_scr"));
 
         JSONObject study = behaviorSettings.optJSONObject("rec_st");
         if (study != null && study.opt("id") instanceof String && study.opt("until") instanceof Number && study.optLong("until") > now) {

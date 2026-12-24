@@ -18,6 +18,8 @@ import org.junit.Assert;
 final class ReplayHarness {
     final Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
     final ReplayTestActivity activity;
+    /** The name of the screen shown, as the app gives it */
+    volatile String viewName = "TestScreen";
 
     ReplayHarness() {
         Intent intent = new Intent(instrumentation.getTargetContext(), ReplayTestActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -42,7 +44,7 @@ final class ReplayHarness {
         }
 
         @NonNull @Override public String currentViewName() {
-            return "TestScreen";
+            return viewName;
         }
     }
 

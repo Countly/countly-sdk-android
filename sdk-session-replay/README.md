@@ -52,6 +52,9 @@ Countly.sharedInstance().init(config);
 What is recorded and when is decided by the SDK behavior settings on the server: the share of devices that record, the
 seconds kept before and after a trigger, the triggers, the daily limit and the masking level.
 
+The settings can also name screens to hide more of: all their texts, or the whole screen, which is then recorded as one
+empty box without touches. A screen goes by the name of its view, or of its activity when views are not tracked, so name the views that show something private.
+
 Hide what a view shows:
 
 ```java

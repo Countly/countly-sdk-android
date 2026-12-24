@@ -29,6 +29,28 @@ final class SessionReplayChunk {
     private boolean isPacked;
     private int packedSize = -1;
 
+    /**
+     * Drops what the chunk shows since a time. A chunk left with nothing shows a hidden screen instead, so that its
+     * recording has no gap. Main thread only, before the chunk is sent.
+     *
+     * @param since the time, in milliseconds
+     * @param recorder the recorder the chunk is from
+     */
+    void hideSince(long since, @NonNull SessionReplayRecorder recorder) {
+        if (t1 <= since || frames == null) {
+            return;
+        }
+        frames = SessionReplayOpenChunk.framesUntil(frames, since);
+        if (frames.isEmpty()) {
+            frames.add(recorder.hiddenFrame(t0, screen.optInt("w"), screen.optInt("h")));
+        }
+        try {
+            overlay.put("pointer", SessionReplayOpenChunk.entriesUntil(overlay.optJSONArray("pointer"), since));
+        } catch (JSONException e) {
+            overlay.remove("pointer");
+        }
+    }
+
     /** The packed frames, or null when they could not be packed. Pack thread only. */
     @Nullable JSONObject data() {
         if (!isPacked && frames != null) {

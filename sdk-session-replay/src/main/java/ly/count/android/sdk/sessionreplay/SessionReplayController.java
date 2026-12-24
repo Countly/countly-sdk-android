@@ -10,8 +10,12 @@ import android.view.Window;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import java.io.File;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicReference;
@@ -72,6 +76,11 @@ final class SessionReplayController {
     @Nullable private SessionReplayOpenChunk currentChunk;
     private final SessionReplayKeptChunks keptChunks = new SessionReplayKeptChunks();
     @Nullable private SessionReplayRecording studyRecording;
+    private final SessionReplayHiddenScreens hiddenScreens = new SessionReplayHiddenScreens();
+    // the rules the frames read so far follow
+    private List<SessionReplayHiddenScreens.Rule> hiddenScreensUsed = Collections.emptyList();
+    // what waits a moment before it is sent, in case it shows a screen that turns out to be hidden
+    private final List<WaitingChunks> waiting = new ArrayList<>();
     private long lastActivity;
     private int generation;
 
@@ -109,7 +118,7 @@ final class SessionReplayController {
             if (!capturing.get()) {
                 return;
             }
-            seal();
+            sealOnTime();
             handler.postDelayed(this, KEYFRAME_INTERVAL_MS);
         }
     };
@@ -126,6 +135,23 @@ final class SessionReplayController {
         this.dayCount = new SessionReplayDayCount(directory, packExecutor);
         this.sender = new SessionReplaySender(host, uploader, packExecutor, stream);
         dayCount.restore();
+    }
+
+    /** Chunks that are sent after a moment */
+    private final class WaitingChunks implements Runnable {
+        final List<SessionReplayChunk> chunks;
+        private final Runnable send;
+
+        WaitingChunks(@NonNull List<SessionReplayChunk> chunks, @NonNull Runnable send) {
+            this.chunks = chunks;
+            this.send = send;
+        }
+
+        @Override public void run() {
+            if (waiting.remove(this)) {
+                send.run();
+            }
+        }
     }
 
     /** The settings that apply now. Can be called on any thread. */
@@ -304,19 +330,23 @@ final class SessionReplayController {
         }
         if (recorder != null && recorder.setMaskAllText(settings().maskAllText)) {
             dropFramesWithUnmaskedText();
+        } else if (!SessionReplayHiddenScreens.hideAsMuchAs(hiddenScreensUsed, settings().hiddenScreens)) {
+            dropFramesWithUnmaskedText();
         }
+        hiddenScreensUsed = settings().hiddenScreens;
         if (!bufferWanted.get()) {
             keptChunks.clearKept();
         }
     }
 
     /**
-     * Masks every text from now on and drops the frames read before, which show it: the kept chunks, the chunks of
-     * the open triggered recordings and the current chunk, which starts again with a masked keyframe.
+     * Drops the frames read before more was hidden: the kept chunks, the chunks of the open triggered recordings and
+     * the current chunk, which starts again with a keyframe.
      */
     private void dropFramesWithUnmaskedText() {
-        host.log().d("[SessionReplayController] every text is masked from now on, the frames read before are dropped, keptChunkCount: [" + keptChunks.keptCount() + "], openRecordingCount: [" + keptChunks.openCount() + "]");
+        host.log().d("[SessionReplayController] more is hidden from now on, the frames read before are dropped, keptChunkCount: [" + keptChunks.keptCount() + "], openRecordingCount: [" + keptChunks.openCount() + "]");
         keptChunks.dropFrames();
+        dropWaiting();
         if (currentChunk != null) {
             beginChunk();
         }
@@ -331,6 +361,8 @@ final class SessionReplayController {
         generation++;
         recorder = new SessionReplayRecorder();
         recorder.maskAllText = settings().maskAllText;
+        hiddenScreensUsed = settings().hiddenScreens;
+        hiddenScreens.reset();
         lastActivity = System.currentTimeMillis();
         host.setRecordingStream(stream);
 
@@ -365,6 +397,7 @@ final class SessionReplayController {
         currentChunk = null;
         studyRecording = null;
         keptChunks.clear();
+        dropWaiting();
         touches.forgetTaps();
         host.setRecordingStream(null);
     }
@@ -376,6 +409,7 @@ final class SessionReplayController {
         }
 
         isEnding = true;
+        sendWaiting();
         seal();
         for (SessionReplayRecording recording : keptChunks.openRecordings()) {
             sendTriggeredRecording(recording);
@@ -398,12 +432,75 @@ final class SessionReplayController {
         SessionReplayOpenChunk chunk = SessionReplayOpenChunk.begin(now, host.deviceId(), SessionReplayScreen.describe(context), screens.currentViewName());
         currentChunk = chunk;
         if (recorder != null) {
+            recorder.hides = hiddenScreens.follow(settings().hiddenScreens, screens.currentViewName(), now);
             chunk.addFrame(recorder.captureFrame(screens.windowRoots(), true, now));
         }
     }
 
+    /**
+     * Looks at whether the screen shown now is one the project hides. When it hides more than the one before, what was
+     * read since a moment before is dropped, as the screen can have been drawn before the app named it.
+     */
+    private void followHiddenScreens() {
+        SessionReplayOpenChunk chunk = currentChunk;
+        if (!capturing.get() || recorder == null || chunk == null) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        int before = recorder.hides;
+        recorder.hides = hiddenScreens.follow(settings().hiddenScreens, screens.currentViewName(), now);
+        if (recorder.hides <= before) {
+            return;
+        }
+
+        host.log().d("[SessionReplayController] the screen is one the project hides, hides: [" + recorder.hides + "]");
+        long since = now - SessionReplayHiddenScreens.CHANGE_MS;
+        Set<SessionReplayChunk> recent = keptChunks.all();
+        for (WaitingChunks chunks : waiting) {
+            recent.addAll(chunks.chunks);
+        }
+        for (SessionReplayChunk kept : recent) {
+            kept.hideSince(since, recorder);
+        }
+        chunk.dropSince(since);
+        if (chunk.frames.isEmpty()) {
+            beginChunk();
+        } else {
+            seal();
+        }
+    }
+
+    /** Sends chunks: at once, or after a moment while the project hides screens, so that what turns out to show one can still be dropped */
+    private void sendSoon(@NonNull List<SessionReplayChunk> chunks, @NonNull Runnable send) {
+        if (isEnding || settings().hiddenScreens.isEmpty()) {
+            sendWaiting();
+            send.run();
+            return;
+        }
+        WaitingChunks later = new WaitingChunks(chunks, send);
+        waiting.add(later);
+        handler.postDelayed(later, SessionReplayHiddenScreens.CHANGE_MS);
+    }
+
+    /** Sends what waits to be sent now */
+    private void sendWaiting() {
+        for (WaitingChunks chunks : new ArrayList<>(waiting)) {
+            handler.removeCallbacks(chunks);
+            chunks.run();
+        }
+    }
+
+    /** Lets go of what waits to be sent */
+    private void dropWaiting() {
+        for (WaitingChunks chunks : waiting) {
+            handler.removeCallbacks(chunks);
+        }
+        waiting.clear();
+    }
+
     /** Reads the screen into the current chunk, with changes of its size and of the view shown */
     private void onCaptureTick() {
+        followHiddenScreens();
         SessionReplayOpenChunk chunk = currentChunk;
         if (!capturing.get() || chunk == null || recorder == null) {
             return;
@@ -412,6 +509,12 @@ final class SessionReplayController {
         chunk.follow(now, SessionReplayScreen.describe(context), screens.currentViewName());
         // a chunk that could not start with the whole screen, as no window was shown yet, starts with it now
         chunk.addFrame(recorder.captureFrame(screens.windowRoots(), chunk.frames.isEmpty(), now));
+    }
+
+    /** Closes the current chunk and starts the next one, after a look at the screen, which more can be hidden of */
+    private void sealOnTime() {
+        followHiddenScreens();
+        seal();
     }
 
     /** Closes the current chunk and starts the next one */
@@ -440,11 +543,15 @@ final class SessionReplayController {
     }
 
     /** Sends a chunk of the study recording, and ends the recording when the chunk is its last */
-    private void sendStudyChunk(@NonNull SessionReplayRecording recording, @NonNull SessionReplayChunk chunk) {
-        String ending = isEnding ? "closed" : recording.endingWith(chunk, lastActivity);
-        int sequence = recording.sequence;
+    private void sendStudyChunk(@NonNull final SessionReplayRecording recording, @NonNull final SessionReplayChunk chunk) {
+        final String ending = isEnding ? "closed" : recording.endingWith(chunk, lastActivity);
+        final int sequence = recording.sequence;
         recording.sequence = sequence + 1;
-        sender.sendChunk(chunk, recording, sequence, ending != null, SessionReplayScreen.describe(context));
+        sendSoon(Collections.singletonList(chunk), new Runnable() {
+            @Override public void run() {
+                sender.sendChunk(chunk, recording, sequence, ending != null, SessionReplayScreen.describe(context));
+            }
+        });
         if (ending == null) {
             return;
         }
@@ -459,6 +566,7 @@ final class SessionReplayController {
         if ("max duration".equals(ending) && study != null && chunk.t1 - lastActivity < RECENT_ACTIVITY_MS) {
             startStudyRecording(study);
         } else if (!bufferWanted.get() && !isEnding) {
+            sendWaiting();
             stopCapture();
         }
     }
@@ -517,7 +625,7 @@ final class SessionReplayController {
             return null;
         }
 
-        seal();
+        sealOnTime();
 
         long now = System.currentTimeMillis();
         final SessionReplayRecording recording = SessionReplayRecording.triggered(recordingId != null ? recordingId : SessionReplayRules.randomId("r"), type, key, now);
@@ -533,7 +641,7 @@ final class SessionReplayController {
                 if (scheduledGeneration != generation || !keptChunks.isOpen(recording)) {
                     return;
                 }
-                seal();
+                sealOnTime();
                 sendTriggeredRecording(recording);
             }
         }, after * 1000);
@@ -542,9 +650,13 @@ final class SessionReplayController {
     }
 
     /** Sends a triggered recording, which is then no longer open */
-    private void sendTriggeredRecording(@NonNull SessionReplayRecording recording) {
+    private void sendTriggeredRecording(@NonNull final SessionReplayRecording recording) {
         keptChunks.close(recording);
-        sender.sendTriggered(recording, settings().maxBytes, SessionReplayScreen.describe(context));
+        sendSoon(recording.chunks, new Runnable() {
+            @Override public void run() {
+                sender.sendTriggered(recording, settings().maxBytes, SessionReplayScreen.describe(context));
+            }
+        });
     }
 
     // Triggers
@@ -568,6 +680,7 @@ final class SessionReplayController {
                 if (!capturing.get() && settings().study == null) {
                     return;
                 }
+                followHiddenScreens();
                 // a study scoped to some screens starts when one of them is reached
                 if (studyRecording == null) {
                     applyCaptureState();
@@ -611,6 +724,11 @@ final class SessionReplayController {
         }
         long now = System.currentTimeMillis();
         lastActivity = now;
+        followHiddenScreens();
+        if (recorder != null && recorder.hides == SessionReplayHiddenScreens.ALL) {
+            // where a finger goes can tell what the screen shows
+            return;
+        }
         touches.follow(event, window, context.getResources().getDisplayMetrics().density, now);
     }
 
@@ -623,7 +741,7 @@ final class SessionReplayController {
 
         Map<String, Object> segmentation = SessionReplayTouches.tapSegmentation(x, y, SessionReplayScreen.describe(context), screens.currentViewName());
         if (view != null) {
-            SessionReplayTouches.describeTarget(segmentation, view, settings().maskAllText, recorder);
+            SessionReplayTouches.describeTarget(segmentation, view, settings().maskAllText || recorder == null || recorder.hides != SessionReplayHiddenScreens.NOTHING, recorder);
         }
         host.recordEvent(EVENT_ACTION, new HashMap<>(segmentation), timestamp);
 
