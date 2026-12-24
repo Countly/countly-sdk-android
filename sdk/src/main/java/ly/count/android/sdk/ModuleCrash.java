@@ -228,9 +228,8 @@ public class ModuleCrash extends ModuleBase {
 
     private void reportAnr(@NonNull AnrRecord record, @NonNull String appVersion, @NonNull Context context) {
         AnrTrace trace = new AnrTrace(record);
-        String stackTrace = trace.stackTrace(recordAllThreads, _cly.sdkInternalLimits_);
-        stackTrace = stackTrace.substring(0, Math.min(MAX_STACK_TRACE_LENGTH, stackTrace.length()));
-        stackTrace = UtilsInternalLimits.applyInternalLimitsToStackTraces(stackTrace, _cly.sdkInternalLimits_.maxStackTraceLineLength, "[ModuleCrash] reportAnr", L);
+        String stackTrace = UtilsInternalLimits.applyInternalLimitsToStackTraces(withinMaxLength(trace.stackTrace(recordAllThreads, _cly.sdkInternalLimits_)),
+            _cly.sdkInternalLimits_.maxStackTraceLineLength, "[ModuleCrash] reportAnr", L);
 
         Map<String, Object> metrics = deviceInfo.getCrashMetricsOfEarlierRun(context, metricOverride, L);
         metrics.put("_app_version", appVersion);
@@ -248,17 +247,18 @@ public class ModuleCrash extends ModuleBase {
     private CrashData prepareCrashData(@NonNull String error, final boolean handled, final boolean isNativeCrash, @Nullable Map<String, Object> customSegmentation) {
         assert error != null;
 
-        if (!isNativeCrash) {
-            error = error.substring(0, Math.min(MAX_STACK_TRACE_LENGTH, error.length()));
-        }
-
+        String stackTrace = isNativeCrash ? error : withinMaxLength(error);
         Map<String, Object> combinedSegmentationValues = prepareCrashSegmentation(customSegmentation);
 
         //the crash gets a copy of its own, as the list is cleared for the next one
         List<String> breadcrumbs = new ArrayList<>(breadcrumbHelper.getBreadcrumbs());
         breadcrumbHelper.clearBreadcrumbs();
 
-        return new CrashData(error, combinedSegmentationValues, breadcrumbs, deviceInfo.getCrashMetrics(_cly.context_, isNativeCrash, metricOverride, L), !handled);
+        return new CrashData(stackTrace, combinedSegmentationValues, breadcrumbs, deviceInfo.getCrashMetrics(_cly.context_, isNativeCrash, metricOverride, L), !handled);
+    }
+
+    private static @NonNull String withinMaxLength(@NonNull String stackTrace) {
+        return stackTrace.substring(0, Math.min(MAX_STACK_TRACE_LENGTH, stackTrace.length()));
     }
 
     /**
