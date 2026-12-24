@@ -607,6 +607,21 @@ public class CountlyStoreTests {
     }
 
     /**
+     * Setting the device ID together with its type stores both, and null removes both
+     */
+    @Test
+    public void setDeviceIDAndType() {
+        sp.setDeviceIDAndType("aa", "11");
+        assertEquals("aa", sp.getDeviceID());
+        assertEquals("11", sp.getDeviceIDType());
+
+        sp.setDeviceIDAndType(null, null);
+        assertNull(sp.getDeviceID());
+        assertNull(sp.getDeviceIDType());
+        assertFalse(sp.anythingSetInStorage());
+    }
+
+    /**
      * Validating basic functionality of setting and retrieving schema version
      */
     @Test

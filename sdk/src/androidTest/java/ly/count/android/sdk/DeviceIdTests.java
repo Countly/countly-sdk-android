@@ -12,7 +12,10 @@ import org.junit.runner.RunWith;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 
 @RunWith(AndroidJUnit4.class)
 public class DeviceIdTests {
@@ -227,6 +230,21 @@ public class DeviceIdTests {
         did = new DeviceId(null, store, mock(ModuleLog.class), openUDIDProvider);
         assertEquals(initialValue, did.getCurrentId());
         assertEquals(DeviceIdType.OPEN_UDID, did.getType());
+    }
+
+    /**
+     * A change stores the ID and its type in one write, so a stored ID never has the type of the one before it
+     */
+    @Test
+    public void changeToCustomId_storesTheIdWithItsType() {
+        StorageProvider storage = mock(StorageProvider.class);
+        DeviceId did = new DeviceId("123", storage, mock(ModuleLog.class), openUDIDProvider);
+        clearInvocations(storage);
+
+        did.changeToCustomId("456");
+
+        verify(storage).setDeviceIDAndType("456", DeviceIdType.DEVELOPER_SUPPLIED.toString());
+        verifyNoMoreInteractions(storage);
     }
 
     /**
