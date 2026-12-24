@@ -7,3 +7,5 @@
 127.0.0.1 my_app.in-certificate.test
 127.0.0.1 my_app.not-in-certificate.test
 127.0.0.1 my_app.too.deep.in-certificate.test
+127.0.0.1 app.in-certificate.test
+127.0.0.1 other-name.test

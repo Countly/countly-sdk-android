@@ -8,8 +8,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.RandomAccessFile;
+import java.net.Authenticator;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.PasswordAuthentication;
 import java.net.Proxy;
 import java.net.ProxySelector;
 import java.net.ServerSocket;
@@ -209,17 +211,46 @@ public class SymbolUploadClientTest {
     assertEquals(400, badReq.statusCode);
     assertEquals("{\"error\":\"Invalid app_key\"}", badReq.body);
 
-    // Java drops the text of the first 401, so a second request without the file asks for it.
     SymbolUploadClient.Result unauth = SymbolUploadClient.upload(
         SymbolUploadClient.endpointUrl(baseUrl + "/unauthorized"), mapping, "text/plain", fields, 5);
     assertFalse(unauth.isSuccessful());
     assertEquals(401, unauth.statusCode);
     assertEquals("{\"result\":\"App does not exist\"}", unauth.body);
-    assertEquals(2, unauthorized.size());
-    assertTrue(unauthorized.get(0).contains("name=\"symbols\""));
-    assertTrue(unauthorized.get(1).startsWith("--countly-"));
-    assertTrue(unauthorized.get(1).contains("name=\"app_key\""));
-    assertFalse(unauthorized.get(1).contains("name=\"symbols\""));
+    assertEquals(1, unauthorized.size());
+  }
+
+  /**
+   * Verifies that a login the build has stored for its own servers never goes to the one an upload is for, nor to
+   * one that server redirects to.
+   */
+  @Test
+  public void keepsStoredLoginsToItself() throws Exception {
+    List<String> logins = Collections.synchronizedList(new ArrayList<>());
+    server.createContext("/i/crash_symbols/upload_symbol", exchange -> {
+      logins.add(String.valueOf(exchange.getRequestHeaders().getFirst("Authorization")));
+      readAll(exchange);
+      exchange.getResponseHeaders().add("WWW-Authenticate", "Basic realm=\"symbols\"");
+      exchange.sendResponseHeaders(401, -1);
+      exchange.close();
+    });
+    redirect("/moved", 307, "http://localhost:" + server.getAddress().getPort() + "/i/crash_symbols/upload_symbol");
+    server.start();
+
+    Authenticator.setDefault(new Authenticator() {
+      @Override
+      protected PasswordAuthentication getPasswordAuthentication() {
+        return new PasswordAuthentication("user", "password".toCharArray());
+      }
+    });
+    try {
+      for (String from : new String[] { "", "/moved" }) {
+        assertEquals(401, SymbolUploadClient.upload(
+            SymbolUploadClient.endpointUrl(baseUrl + from), fileOfSize(1024), "text/plain", Collections.emptyMap(), 5).statusCode);
+      }
+    } finally {
+      Authenticator.setDefault(null);
+    }
+    assertEquals(Arrays.asList("null", "null"), logins);
   }
 
   /**
@@ -309,14 +340,10 @@ public class SymbolUploadClientTest {
     File file = fileOfSize(32L * 1024 * 1024);
 
     String redirect = "308 Permanent Redirect\r\nLocation: " + baseUrl + "/new";
-    // nginx asks for the body before it redirects, others do not.
-    for (String early : new String[] { "100 Continue\r\n\r\nHTTP/1.1 " + redirect, redirect }) {
-      received.set(0);
-      try (CutOffServer old = new CutOffServer(redirect, early, redirect)) {
-        assertEquals(200, SymbolUploadClient.upload(old.url(), file, "text/plain", Collections.emptyMap(), 10).statusCode);
-      }
-      assertTrue(received.get() > file.length());
+    try (CutOffServer old = new CutOffServer(redirect)) {
+      assertEquals(200, SymbolUploadClient.upload(old.url(), file, "text/plain", Collections.emptyMap(), 10).statusCode);
     }
+    assertTrue(received.get() > file.length());
   }
 
   /**
@@ -394,7 +421,14 @@ public class SymbolUploadClientTest {
   public void waitsForTheAnswerBehindAnInterimOne() throws Exception {
     String interim = "HTTP/1.1 102 Processing\r\n\r\nHTTP/1.1 103 Early Hints\r\nLink: </style.css>\r\n\r\n";
     assertAnswer(interim + "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}", 200, "");
-    assertAnswer(interim + "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n", 403, "");
+    assertAnswer(interim + "HTTP/1.1 403 Forbidden\r\nContent-Length: 6\r\n\r\nno app", 403, "no app");
+
+    server.createContext("/new", exchange -> {
+      readAll(exchange);
+      respond(exchange, 200, "ok");
+    });
+    server.start();
+    assertAnswer(interim + "HTTP/1.1 307 Temporary Redirect\r\nLocation: " + baseUrl + "/new\r\nContent-Length: 0\r\n\r\n", 200, "");
   }
 
   /**
@@ -498,9 +532,15 @@ public class SymbolUploadClientTest {
    */
   @Test
   public void reportsTheRefusalOfAServerThatCutsTheUploadOff() throws Exception {
-    assertRefusal(413, "the server does not accept a file this large", "413 Request Entity Too Large", "413 Request Entity Too Large");
-    assertRefusal(301, "the server answered without taking the file", "301 Moved Permanently", "301 Moved Permanently");
-    assertRefusal(404, "", "404 Not Found", "100 Continue\r\n\r\nHTTP/1.1 404 Not Found", "404 Not Found");
+    for (String status : new String[] { "413 Request Entity Too Large", "301 Moved Permanently", "404 Not Found" }) {
+      try (CutOffServer server = new CutOffServer(status)) {
+        SymbolUploadClient.Result result = SymbolUploadClient.upload(
+            server.url(), fileOfSize(32L * 1024 * 1024), "text/plain", Collections.emptyMap(), 10);
+
+        assertEquals(Integer.parseInt(status.substring(0, 3)), result.statusCode);
+        assertEquals("no", result.body);
+      }
+    }
   }
 
   /**
@@ -508,13 +548,8 @@ public class SymbolUploadClientTest {
    */
   @Test
   public void reportsAConnectionTheServerClosesWithoutARefusal() throws Exception {
-    long tooMuchToBuffer = 32L * 1024 * 1024;
-    String sending = "the connection closed before the whole file was sent (";
-    assertCutOff(new CutOffServer("503 Service Unavailable", "100 Continue"), tooMuchToBuffer, sending);
-    assertCutOff(new CutOffServer("503 Service Unavailable", "417 Expectation Failed"), tooMuchToBuffer, sending);
-    assertCutOff(new CutOffServer("503 Service Unavailable", "100 Continue", "400 Bad Request"), tooMuchToBuffer, sending);
-    assertCutOff(new CutOffServer("503 Service Unavailable"), tooMuchToBuffer, sending);
-    assertCutOff(new CutOffServer(null, "100 Continue"), 1024, "the connection closed before the server answered (");
+    assertCutOff(new CutOffServer(null, "\r\n\r\n"), 32L * 1024 * 1024, "the connection closed before the whole file was sent (");
+    assertCutOff(new CutOffServer(null, "--\r\n"), 1024, "the connection closed before the server answered (");
   }
 
   /**
@@ -551,26 +586,6 @@ public class SymbolUploadClientTest {
       SymbolUploadClient.Result result = SymbolUploadClient.upload("http://127.0.0.1:" + listener.getLocalPort() + "/", fileOfSize(16), "text/plain", Collections.emptyMap(), 5);
       assertEquals(statusCode, result.statusCode);
       assertEquals(text, result.body);
-    }
-  }
-
-  /**
-   * Uploads to a server that cuts the file off with {@code status} and answers the questions about it with
-   * {@code later}. Expects the upload to end with {@code statusCode} and {@code text} without the file being sent again.
-   */
-  private void assertRefusal(int statusCode, String text, String status, String... later) throws IOException {
-    try (CutOffServer server = new CutOffServer(status, later)) {
-      SymbolUploadClient.Result result = SymbolUploadClient.upload(
-          server.url(), fileOfSize(32L * 1024 * 1024), "text/plain", Collections.emptyMap(), 10);
-
-      assertFalse(result.isSuccessful());
-      assertEquals(statusCode, result.statusCode);
-      assertEquals(text, result.body);
-      assertEquals(1 + later.length, server.requests.size());
-      for (int i = 0; i <= later.length; i++) {
-        assertEquals(i == 1, server.requests.get(i).contains("Expect: 100-continue"));
-        assertEquals(i > 1, server.requests.get(i).matches("(?s).*Content-Length: \\d{1,3}\r\n.*"));
-      }
     }
   }
 
@@ -710,23 +725,29 @@ public class SymbolUploadClientTest {
   }
 
   /**
-   * A server that answers from the headers alone and then closes the connection on the body, which
-   * {@link HttpServer} cannot do. It gives one status per connection, or takes the whole upload and closes it
-   * without an answer when the status is null, and stops listening after the last.
+   * A server that answers one upload from the headers alone and then closes the connection on the body, which
+   * {@link HttpServer} cannot do.
    */
   private static final class CutOffServer implements AutoCloseable {
-    final List<String> requests = Collections.synchronizedList(new ArrayList<>());
     private final ServerSocket listener = new ServerSocket(0, 2, InetAddress.getByName("127.0.0.1"));
 
     /**
-     * Starts answering with {@code status}, then with each status of {@code later}.
+     * Starts a server that answers with {@code status} once it has the headers.
      */
-    CutOffServer(String status, String... later) throws IOException {
+    CutOffServer(String status) throws IOException {
+      this("HTTP/1.1 " + status + "\r\nContent-Length: 2\r\nConnection: close\r\n\r\nno", "\r\n\r\n");
+    }
+
+    /**
+     * Starts a server that closes the connection once it has read up to {@code end}, after sending {@code answer}
+     * when that is not null.
+     */
+    CutOffServer(String answer, String end) throws IOException {
       Thread thread = new Thread(() -> {
-        try (ServerSocket open = listener) {
-          answer(open, status);
-          for (String next : later) {
-            answer(open, next);
+        try (ServerSocket open = listener; Socket socket = open.accept()) {
+          readUpTo(end, socket.getInputStream());
+          if (answer != null) {
+            socket.getOutputStream().write(answer.getBytes(StandardCharsets.UTF_8));
           }
         } catch (IOException ignored) {
           // The test sees the missing answer.
@@ -741,21 +762,6 @@ public class SymbolUploadClientTest {
      */
     String url() {
       return "http://127.0.0.1:" + listener.getLocalPort() + "/i/crash_symbols/upload_symbol";
-    }
-
-    /**
-     * Takes one connection from {@code open}, keeps its headers, answers with {@code status} and closes it.
-     */
-    private void answer(ServerSocket open, String status) throws IOException {
-      try (Socket socket = open.accept()) {
-        requests.add(readUpTo("\r\n\r\n", socket.getInputStream()));
-        if (status == null) {
-          readUpTo("--\r\n", socket.getInputStream());
-          return;
-        }
-        String fields = status.startsWith("100") ? "" : "Content-Length: 0\r\nConnection: close\r\n";
-        socket.getOutputStream().write(("HTTP/1.1 " + status + "\r\n" + fields + "\r\n").getBytes(StandardCharsets.UTF_8));
-      }
     }
 
     /**

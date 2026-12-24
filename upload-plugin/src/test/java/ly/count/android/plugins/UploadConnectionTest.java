@@ -3,11 +3,9 @@ package ly.count.android.plugins;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
-import java.net.HttpURLConnection;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
-import java.net.ProtocolException;
+import java.net.Proxy;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.URL;
@@ -26,12 +24,12 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 /**
- * Verifies the request that {@link AddressConnection} sends and how it reads the answers a server can give.
+ * Verifies the request that {@link UploadConnection} sends and how it reads the answers a server can give.
  */
-public class AddressConnectionTest {
+public class UploadConnectionTest {
   private static final String BODY = "0123456789";
 
-  private final List<HttpURLConnection> connections = new ArrayList<>();
+  private final List<UploadConnection> connections = new ArrayList<>();
   private ServerSocket listener;
 
   /**
@@ -47,7 +45,7 @@ public class AddressConnectionTest {
    */
   @After
   public void close() throws IOException {
-    connections.forEach(HttpURLConnection::disconnect);
+    connections.forEach(UploadConnection::close);
     listener.close();
   }
 
@@ -57,12 +55,10 @@ public class AddressConnectionTest {
   @Test
   public void asksTheServerForThePath() throws Exception {
     CompletableFuture<String> request = answer("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
-    HttpURLConnection conn = open("http://countly.test:8080/my%20server/upload?a=b");
-    conn.setRequestProperty("Content-Type", "text/plain");
 
-    assertEquals(200, send(conn));
+    assertEquals(200, send(open("http://countly.test:8080/my%20server/upload?a=b")));
     assertEquals("POST /my%20server/upload?a=b HTTP/1.1\r\nHost: countly.test:8080\r\nConnection: close\r\n"
-        + "Content-Length: 10\r\nContent-Type: text/plain\r\n\r\n" + BODY, request.get(30, TimeUnit.SECONDS));
+        + "User-Agent: countly-sdk-plugin\r\nContent-Type: text/plain\r\nContent-Length: 10\r\n\r\n" + BODY, request.get(30, TimeUnit.SECONDS));
   }
 
   /**
@@ -106,47 +102,11 @@ public class AddressConnectionTest {
   public void passesOverInterimAnswers() throws Exception {
     answer("HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 103 Early Hints\r\nLink: </style.css>\r\n\r\n"
         + "HTTP/1.1 503 Service Unavailable\r\nretry-after: 0\r\nContent-Length: 0\r\n\r\n");
-    HttpURLConnection conn = open("http://countly.test/");
+    UploadConnection conn = open("http://countly.test/");
 
     assertEquals(503, send(conn));
-    assertEquals("0", conn.getHeaderField("Retry-After"));
-    assertNull(conn.getHeaderField("Link"));
-  }
-
-  /**
-   * Verifies that a request that asks first only gets to send its body when the server wants it.
-   */
-  @Test
-  public void sendsTheBodyOnlyWhenTheServerWantsIt() throws Exception {
-    answer("HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
-    HttpURLConnection wanted = open("http://countly.test/");
-    wanted.setRequestProperty("Expect", "100-continue");
-    assertEquals(200, send(wanted));
-
-    answer("HTTP/1.1 413 Request Entity Too Large\r\nContent-Length: 0\r\n\r\n");
-    HttpURLConnection refused = open("http://countly.test/");
-    refused.setRequestProperty("Expect", "100-continue");
-    try {
-      refused.getOutputStream();
-      fail("expected the server not to want the body");
-    } catch (ProtocolException e) {
-      assertEquals(413, refused.getResponseCode());
-    }
-  }
-
-  /**
-   * Verifies that a body whose length was not stated up front is sent as a whole, with the length it has.
-   */
-  @Test
-  public void statesTheLengthOfABodyItself() throws Exception {
-    CompletableFuture<String> request = answer("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
-    HttpURLConnection conn = new AddressConnection(new URL("http://countly.test/"), (InetSocketAddress) listener.getLocalSocketAddress());
-    connections.add(conn);
-    conn.setRequestMethod("POST");
-    conn.setReadTimeout(30_000);
-
-    assertEquals(200, send(conn));
-    assertEquals("POST / HTTP/1.1\r\nHost: countly.test\r\nConnection: close\r\nContent-Length: 10\r\n\r\n" + BODY, request.get(30, TimeUnit.SECONDS));
+    assertEquals("0", conn.header("Retry-After"));
+    assertNull(conn.header("Link"));
   }
 
   /**
@@ -196,24 +156,20 @@ public class AddressConnectionTest {
   /**
    * Prepares a request for {@code url} that goes to the port of the test.
    */
-  private HttpURLConnection open(String url) throws IOException {
-    HttpURLConnection conn = new AddressConnection(new URL(url), (InetSocketAddress) listener.getLocalSocketAddress());
+  private UploadConnection open(String url) throws IOException {
+    UploadConnection conn = new UploadConnection(new URL(url), new UploadRoutes.Route(Proxy.NO_PROXY, (InetSocketAddress) listener.getLocalSocketAddress()));
     connections.add(conn);
-    conn.setRequestMethod("POST");
-    conn.setDoOutput(true);
-    conn.setFixedLengthStreamingMode(BODY.length());
-    conn.setReadTimeout(30_000);
+    conn.connect(30_000);
     return conn;
   }
 
   /**
    * Sends the body over {@code conn} and returns the status of the answer.
    */
-  private static int send(HttpURLConnection conn) throws IOException {
-    try (OutputStream out = conn.getOutputStream()) {
-      out.write(BODY.getBytes(StandardCharsets.UTF_8));
-    }
-    return conn.getResponseCode();
+  private static int send(UploadConnection conn) throws IOException {
+    conn.startRequest("text/plain", BODY.length(), 30_000);
+    conn.write(BODY.getBytes(StandardCharsets.UTF_8), BODY.length());
+    return conn.readStatus();
   }
 
   /**
@@ -229,11 +185,11 @@ public class AddressConnectionTest {
    */
   private void assertText(String text, String answer, boolean broken) throws IOException {
     answer(answer, broken);
-    HttpURLConnection conn = open("http://countly.test/");
+    UploadConnection conn = open("http://countly.test/");
     send(conn);
     ByteArrayOutputStream read = new ByteArrayOutputStream();
     byte[] buffer = new byte[64];
-    try (InputStream in = conn.getErrorStream()) {
+    try (InputStream in = conn.text()) {
       for (int count = in.read(buffer); count != -1; count = in.read(buffer)) {
         read.write(buffer, 0, count);
       }

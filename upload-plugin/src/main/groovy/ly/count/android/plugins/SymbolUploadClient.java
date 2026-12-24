@@ -1,17 +1,12 @@
 package ly.count.android.plugins;
 
-import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
-import java.io.EOFException;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.InputStreamReader;
 import java.io.InterruptedIOException;
-import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.IDN;
-import java.net.ProtocolException;
 import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -30,19 +25,16 @@ import org.gradle.api.GradleException;
 
 /**
  * Uploads symbol files and metadata to Countly's {@code /i/crash_symbols/upload_symbol} endpoint
- * as {@code multipart/form-data} over {@link HttpURLConnection} using fixed-length streaming.
+ * as {@code multipart/form-data}, straight from disk and with the length stated up front.
  */
 final class SymbolUploadClient {
   static final int DEFAULT_TIMEOUT_SECONDS = 300;
   private static final int CONNECT_TIMEOUT_MS = 10_000;
   private static final int READ_GRACE_MS = 2_000;
-  private static final int REFUSAL_WAIT_MS = 10_000;
   private static final int HTTP_TEMPORARY_REDIRECT = 307;
   private static final int HTTP_PERMANENT_REDIRECT = 308;
-  private static final int HTTP_EXPECTATION_FAILED = 417;
   private static final int MAX_FOLLOW_UPS = 20;
   private static final int BUFFER_SIZE = 8192;
-  private static final String USER_AGENT = "countly-sdk-plugin";
   private static final String CRLF = "\r\n";
 
   /**
@@ -92,6 +84,7 @@ final class SymbolUploadClient {
     final String boundary = "countly-" + UUID.randomUUID().toString();
     final byte[] preamble;
     final File file;
+    final long fileLength;
     final byte[] epilogue;
 
     /**
@@ -99,6 +92,7 @@ final class SymbolUploadClient {
      */
     Form(File file, String contentType, Map<String, String> fields) {
       this.file = file;
+      fileLength = file.length();
       preamble = buildFilePreamble(boundary, file.getName(), contentType);
       epilogue = buildFieldsAndClosing(boundary, fields);
     }
@@ -107,7 +101,7 @@ final class SymbolUploadClient {
      * Returns the size of the whole body in bytes.
      */
     long length() {
-      return preamble.length + file.length() + epilogue.length;
+      return preamble.length + fileLength + epilogue.length;
     }
   }
 
@@ -118,7 +112,7 @@ final class SymbolUploadClient {
   private static final class Progress {
     private final long limitMs;
     private final AtomicLong stuckAt = new AtomicLong();
-    private final AtomicReference<HttpURLConnection> connection = new AtomicReference<>();
+    private final AtomicReference<UploadConnection> connection = new AtomicReference<>();
     private final AtomicBoolean givenUp = new AtomicBoolean();
 
     /**
@@ -149,7 +143,7 @@ final class SymbolUploadClient {
     /**
      * Notes that the upload goes on over {@code conn}.
      */
-    void use(HttpURLConnection conn) throws InterruptedIOException {
+    void use(UploadConnection conn) throws InterruptedIOException {
       connection.set(conn);
       advance();
     }
@@ -170,21 +164,21 @@ final class SymbolUploadClient {
     }
 
     /**
-     * Returns how long to wait for a refusal, short enough to be over before the upload counts as stuck.
+     * Returns how long each step of connecting may take, short enough to leave time for the next address before
+     * the upload counts as stuck.
      */
-    int refusalWaitMs() {
-      return (int) Math.min(limitMs / 3, REFUSAL_WAIT_MS);
+    int connectTimeoutMs() {
+      return (int) Math.min(limitMs / 5 * 4, CONNECT_TIMEOUT_MS);
     }
 
     /**
-     * Ends the upload. Closes its connection in the background, since that can block as long as the upload does.
+     * Ends the upload by closing its connection.
      */
     void giveUp() {
       givenUp.set(true);
-      HttpURLConnection conn = connection.get();
+      UploadConnection conn = connection.get();
       if (conn != null) {
-        // A FutureTask keeps the exception the JDK can throw when the upload closes its connection at the same time.
-        startDaemon(new FutureTask<>(conn::disconnect, null), "countly-symbol-upload-close");
+        conn.close();
       }
     }
   }
@@ -225,8 +219,10 @@ final class SymbolUploadClient {
     Progress progress = new Progress(timeoutSeconds);
     Form form = new Form(symbolFile, contentType, fields);
     FutureTask<Result> transfer = new FutureTask<>(() -> send(url, form, progress));
-    // On a thread of its own, since nothing ends a blocked socket write: closing a TLS socket waits for that write.
-    startDaemon(transfer, "countly-symbol-upload");
+    // On a thread of its own, since a socket write has no timeout.
+    Thread thread = new Thread(transfer, "countly-symbol-upload");
+    thread.setDaemon(true);
+    thread.start();
     try {
       for (long left = progress.nanosLeft(); left > 0; left = progress.nanosLeft()) {
         try {
@@ -246,15 +242,6 @@ final class SymbolUploadClient {
         progress.giveUp();
       }
     }
-  }
-
-  /**
-   * Runs {@code work} on a new thread that does not keep the JVM alive.
-   */
-  private static void startDaemon(Runnable work, String name) {
-    Thread thread = new Thread(work, name);
-    thread.setDaemon(true);
-    thread.start();
   }
 
   /**
@@ -292,105 +279,58 @@ final class SymbolUploadClient {
    * Sends {@code form} over {@code route} and returns the answer, also one that came before the whole file was sent.
    */
   private static Result sendOver(UploadRoutes.Route route, Form form, int lastStatus, URL url, Progress progress) throws IOException {
-    HttpURLConnection conn = prepareRequest(route, form.boundary, progress);
-    // Streams the file from disk with its length stated up front, so a large one is never held in memory.
-    conn.setFixedLengthStreamingMode(form.length());
-    try {
-      Result result = readAnswer(conn, exchange(conn, form, progress), lastStatus, url, progress);
-      if (result.statusCode == HttpURLConnection.HTTP_UNAUTHORIZED && result.body.isEmpty()) {
-        // Java drops the text of a 401 when the request was streamed.
-        Result withText = sendFields(route, form, lastStatus, url, progress);
-        return withText != null && withText.statusCode == result.statusCode ? withText : result;
-      }
-      return result;
-    } catch (CutOffException e) {
-      Result lost = askForLostAnswer(route, form, lastStatus, url, progress);
-      if (lost == null) {
-        throw e;
-      }
-      return lost;
-    } finally {
-      conn.disconnect();
-    }
-  }
-
-  /**
-   * Prepares a request over {@code route} for a body with {@code boundary} in it, without connecting yet.
-   */
-  private static HttpURLConnection prepareRequest(UploadRoutes.Route route, String boundary, Progress progress) throws IOException {
-    HttpURLConnection conn = route.open();
-    // Java cannot follow a redirect with a streamed body, since the file has to be read from disk again.
-    conn.setInstanceFollowRedirects(false);
-    conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
-    conn.setReadTimeout(progress.readTimeoutMs());
-    conn.setUseCaches(false);
-    conn.setDoInput(true);
-    conn.setDoOutput(true);
-    conn.setRequestMethod("POST");
-    // Cloudflare's browser check refuses the default one of Java 8, for example "Java/1.8.0_392".
-    conn.setRequestProperty("User-Agent", USER_AGENT);
-    conn.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);
-    progress.use(conn);
-    return conn;
-  }
-
-  /**
-   * Prepares a request that only asks what the server had to say about an upload, so it does not wait long.
-   */
-  private static HttpURLConnection prepareQuestion(UploadRoutes.Route route, String boundary, Progress progress) throws IOException {
-    HttpURLConnection conn = prepareRequest(route, boundary, progress);
-    conn.setConnectTimeout(progress.refusalWaitMs());
-    conn.setReadTimeout(progress.refusalWaitMs());
-    return conn;
-  }
-
-  /**
-   * Sends the body over {@code conn} and returns the status the server answers with. Throws a
-   * {@link CutOffException} when the connection ends before that, and other failures as they are.
-   */
-  private static int exchange(HttpURLConnection conn, Form form, Progress progress) throws IOException {
-    try (InputStream in = Files.newInputStream(form.file.toPath()); OutputStream out = conn.getOutputStream()) {
+    try (UploadConnection conn = new UploadConnection(url, route)) {
+      progress.use(conn);
+      conn.connect(progress.connectTimeoutMs());
       progress.advance();
-      write(out, form.preamble, form.preamble.length, progress);
+      conn.openTunnel();
+      progress.advance();
+      conn.secure();
+      progress.advance();
+
+      CutOffException cutOff = null;
+      try {
+        sendForm(conn, form, progress);
+      } catch (CutOffException e) {
+        cutOff = e;
+      }
+      int status = readStatus(conn, cutOff);
+      progress.advance();
+      return new Result(status, readRefusal(conn, status, progress), nextTarget(conn, status, lastStatus, url));
+    }
+  }
+
+  /**
+   * Sends {@code form} over {@code conn}. Throws a {@link CutOffException} when the connection ends before that.
+   */
+  private static void sendForm(UploadConnection conn, Form form, Progress progress) throws IOException {
+    try (InputStream in = Files.newInputStream(form.file.toPath())) {
+      try {
+        conn.startRequest("multipart/form-data; boundary=" + form.boundary, form.length(), progress.readTimeoutMs());
+      } catch (IOException e) {
+        throw new CutOffException("the whole file was sent", e);
+      }
+      write(conn, form.preamble, form.preamble.length, progress);
       byte[] buffer = new byte[BUFFER_SIZE];
-      for (int read = in.read(buffer); read != -1; read = in.read(buffer)) {
-        write(out, buffer, read, progress);
+      long left = form.fileLength;
+      while (left > 0) {
+        int read = in.read(buffer, 0, (int) Math.min(left, buffer.length));
+        if (read < 0) {
+          throw new IOException(form.file + " became shorter during the upload");
+        }
+        write(conn, buffer, read, progress);
+        left -= read;
       }
-      write(out, form.epilogue, form.epilogue.length, progress);
+      write(conn, form.epilogue, form.epilogue.length, progress);
     }
-    int status;
-    try {
-      status = conn.getResponseCode();
-      if (status / 100 == 1) {
-        status = readFinalStatus(conn.getInputStream());
-      }
-    } catch (IOException e) {
-      throw new CutOffException("the server answered", e);
-    }
-    progress.advance();
-    return status;
   }
 
   /**
-   * Returns the status of the answer that follows an interim one, such as a 103. Java before 21 takes the interim
-   * answer for the final one, and gives the final one as its text.
+   * Sends the first {@code length} of {@code bytes} over {@code conn}.
    */
-  private static int readFinalStatus(InputStream text) throws IOException {
-    BufferedReader lines = new BufferedReader(new InputStreamReader(text, StandardCharsets.UTF_8));
-    for (String line = lines.readLine(); line != null; line = lines.readLine()) {
-      if (line.matches("HTTP/1\\.[01] [2-5]\\d\\d.*")) {
-        return Integer.parseInt(line.substring(9, 12));
-      }
-    }
-    throw new EOFException("only an interim answer came");
-  }
-
-  /**
-   * Writes the first {@code length} of {@code bytes} to the connection behind {@code out}.
-   */
-  private static void write(OutputStream out, byte[] bytes, int length, Progress progress) throws IOException {
+  private static void write(UploadConnection conn, byte[] bytes, int length, Progress progress) throws IOException {
     try {
-      out.write(bytes, 0, length);
+      conn.write(bytes, length);
     } catch (IOException e) {
       throw new CutOffException("the whole file was sent", e);
     }
@@ -398,24 +338,32 @@ final class SymbolUploadClient {
   }
 
   /**
-   * Returns the result of the answer over {@code conn}, whose status is {@code status}.
+   * Returns the status the server answers with. An upload that was {@code cutOff}, which is null for one that was
+   * not, can have an answer too: a server may give it from the headers alone and close the connection on the file.
    */
-  private static Result readAnswer(HttpURLConnection conn, int status, int lastStatus, URL url, Progress progress) throws IOException {
-    URL next = nextTarget(conn, status, lastStatus, url);
-    return new Result(status, readRefusal(conn, status, progress), next);
+  private static int readStatus(UploadConnection conn, CutOffException cutOff) throws IOException {
+    try {
+      return conn.readStatus();
+    } catch (IOException e) {
+      if (cutOff == null) {
+        throw new CutOffException("the server answered", e);
+      }
+      cutOff.addSuppressed(e);
+      throw cutOff;
+    }
   }
 
   /**
    * Returns where the upload has to be sent next, or null when the answer is final. A 307 or 308 points to
    * another address. A 408, or a 503 with "Retry-After: 0", asks for one more try at the same one.
    */
-  private static URL nextTarget(HttpURLConnection conn, int status, int lastStatus, URL current) throws IOException {
+  private static URL nextTarget(UploadConnection conn, int status, int lastStatus, URL current) throws IOException {
     if (status == HTTP_TEMPORARY_REDIRECT || status == HTTP_PERMANENT_REDIRECT) {
-      String location = conn.getHeaderField("Location");
+      String location = conn.header("Location");
       if (location == null || location.isEmpty()) {
         return null;
       }
-      // Java reads headers as ISO 8859-1, servers write addresses in UTF-8.
+      // Headers are read byte by byte, servers write addresses in UTF-8.
       URL next = requestUrl(current, new String(location.getBytes(StandardCharsets.ISO_8859_1), StandardCharsets.UTF_8));
       return next.getProtocol().startsWith("http") ? next : null;
     }
@@ -423,7 +371,7 @@ final class SymbolUploadClient {
     if (status == lastStatus || !timedOut && status != HttpURLConnection.HTTP_UNAVAILABLE) {
       return null;
     }
-    String retryAfter = conn.getHeaderField("Retry-After");
+    String retryAfter = conn.header("Retry-After");
     return "0".equals(retryAfter) || timedOut && retryAfter == null ? current : null;
   }
 
@@ -443,73 +391,6 @@ final class SymbolUploadClient {
       }
     }
     return new URL(url.getProtocol(), IDN.toASCII(url.getHost()).toLowerCase(Locale.ROOT), url.getPort(), file.toString());
-  }
-
-  /**
-   * Returns the answer that got lost when the server cut an upload off, or null when none can be found. A refusal
-   * for the size only shows with the headers of the whole upload. Every other answer shows without the file as well,
-   * but a 400 is about the missing file then.
-   */
-  private static Result askForLostAnswer(UploadRoutes.Route route, Form form, int lastStatus, URL url, Progress progress) throws IOException {
-    Result early = sendHeaders(route, form, lastStatus, url, progress);
-    if (early != null) {
-      return early;
-    }
-    Result answer = sendFields(route, form, lastStatus, url, progress);
-    boolean found = answer != null && answer.statusCode >= HttpURLConnection.HTTP_MULT_CHOICE && answer.statusCode != HttpURLConnection.HTTP_BAD_REQUEST;
-    return found ? answer : null;
-  }
-
-  /**
-   * Returns the answer to the headers of the upload, or null when the server asks for the body or does not answer.
-   * Sends them with "Expect: 100-continue", so that the server answers before there is a body to cut off. An upload
-   * cannot ask that way itself: {@link HttpURLConnection} loses an answer that comes right behind the "100 Continue".
-   */
-  private static Result sendHeaders(UploadRoutes.Route route, Form form, int lastStatus, URL url, Progress progress) throws IOException {
-    HttpURLConnection conn = prepareQuestion(route, form.boundary, progress);
-    conn.setFixedLengthStreamingMode(form.length());
-    conn.setRequestProperty("Expect", "100-continue");
-    try {
-      int status = readEarlyStatus(conn);
-      if (status < HttpURLConnection.HTTP_MULT_CHOICE || status == HTTP_EXPECTATION_FAILED) {
-        return null;
-      }
-      return new Result(status, status == HttpURLConnection.HTTP_ENTITY_TOO_LARGE
-          ? "the server does not accept a file this large"
-          : "the server answered without taking the file", nextTarget(conn, status, lastStatus, url));
-    } catch (IOException noAnswer) {
-      return null;
-    } finally {
-      conn.disconnect();
-    }
-  }
-
-  /**
-   * Returns the answer to the fields of the upload without the file, or null when none comes. They are too small to
-   * be streamed or cut off, so {@link HttpURLConnection} gives that answer with everything in it.
-   */
-  private static Result sendFields(UploadRoutes.Route route, Form form, int lastStatus, URL url, Progress progress) throws IOException {
-    HttpURLConnection conn = prepareQuestion(route, form.boundary, progress);
-    try (OutputStream out = conn.getOutputStream()) {
-      out.write(form.epilogue, CRLF.length(), form.epilogue.length - CRLF.length());
-      return readAnswer(conn, conn.getResponseCode(), lastStatus, url, progress);
-    } catch (IOException noAnswer) {
-      return null;
-    } finally {
-      conn.disconnect();
-    }
-  }
-
-  /**
-   * Sends the headers of {@code conn} and returns the status the server gives them, 100 when it asks for the body.
-   */
-  private static int readEarlyStatus(HttpURLConnection conn) throws IOException {
-    try {
-      conn.getOutputStream();
-      return 100;
-    } catch (ProtocolException notContinue) {
-      return conn.getResponseCode();
-    }
   }
 
   /**
@@ -564,14 +445,14 @@ final class SymbolUploadClient {
    * Returns the text that came with a refusal, as much of it as arrives before the connection ends. Nobody needs
    * the text of a 2xx answer, so an upload that passed does not wait for it.
    */
-  private static String readRefusal(HttpURLConnection conn, int status, Progress progress) {
+  private static String readRefusal(UploadConnection conn, int status, Progress progress) {
     if (status / 100 == 2) {
       return "";
     }
     ByteArrayOutputStream out = new ByteArrayOutputStream();
-    try (InputStream in = status < HttpURLConnection.HTTP_BAD_REQUEST ? conn.getInputStream() : conn.getErrorStream()) {
+    try (InputStream in = conn.text()) {
       byte[] buffer = new byte[BUFFER_SIZE];
-      for (int read = in == null ? -1 : in.read(buffer); read != -1; read = in.read(buffer)) {
+      for (int read = in.read(buffer); read != -1; read = in.read(buffer)) {
         out.write(buffer, 0, read);
         progress.advance();
       }
