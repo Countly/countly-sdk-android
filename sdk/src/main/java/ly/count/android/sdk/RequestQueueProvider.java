@@ -57,10 +57,10 @@ interface RequestQueueProvider {
      * Queues the connection test report as its own request.
      *
      * @param resultsJson the report
-     * @param deviceId the device ID the test was armed for, null for the current one
+     * @param armedFor the device ID the test was armed for and its type, null for the current ones
      * @return false when the queue refused the report
      */
-    boolean sendConnectionTestResults(@NonNull String resultsJson, @Nullable String deviceId);
+    boolean sendConnectionTestResults(@NonNull String resultsJson, @Nullable DeviceId.Snapshot armedFor);
 
     void enrollToKeys(@NonNull String[] keys);
 
@@ -84,6 +84,8 @@ interface RequestQueueProvider {
     String prepareRatingWidgetRequest(String widgetId);
 
     String prepareFeedbackListRequest();
+
+    String prepareFeedbackWidgetDataRequest(@NonNull String widgetId, @NonNull String appVersion);
 
     String prepareServerConfigRequest();
 

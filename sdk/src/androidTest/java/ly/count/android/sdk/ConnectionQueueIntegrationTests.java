@@ -277,7 +277,7 @@ public class ConnectionQueueIntegrationTests {
             }
 
             @Override public DeviceId getDeviceIdInstance() {
-                return null;
+                return new DeviceId("test-device-123", mock(CountlyStore.class), mock(ModuleLog.class), mock(OpenUDIDProvider.class));
             }
 
             @Override public boolean isTemporaryIdEnabled() {
@@ -297,6 +297,7 @@ public class ConnectionQueueIntegrationTests {
         Assert.assertTrue("Should contain sdk_version", commonRequest.contains("&sdk_version="));
         Assert.assertTrue("Should contain sdk_name", commonRequest.contains("&sdk_name="));
         Assert.assertTrue("Should contain device_id", commonRequest.contains("&device_id="));
+        Assert.assertTrue("Should contain the developer supplied device ID type", commonRequest.contains("&t=0&"));
 
         // Verify app_key value
         Assert.assertTrue("Should contain correct app_key value",
@@ -322,7 +323,7 @@ public class ConnectionQueueIntegrationTests {
             }
 
             @Override public DeviceId getDeviceIdInstance() {
-                return null;
+                return new DeviceId("test-device", mock(CountlyStore.class), mock(ModuleLog.class), mock(OpenUDIDProvider.class));
             }
 
             @Override public boolean isTemporaryIdEnabled() {

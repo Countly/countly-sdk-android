@@ -8,9 +8,10 @@ buildscript {
     }
     google()
     mavenCentral()
-    // CycloneDX publishes its Gradle plugin 3.x only on the Gradle Plugin Portal.
-    gradlePluginPortal {
-      content { includeGroup 'org.cyclonedx' }
+    // CycloneDX publishes its Gradle plugin 3.x only on the Gradle Plugin Portal, so no other repository is asked for it.
+    exclusiveContent {
+      forRepository { gradlePluginPortal() }
+      filter { includeModule 'org.cyclonedx', 'cyclonedx-gradle-plugin' }
     }
   }
   dependencies {

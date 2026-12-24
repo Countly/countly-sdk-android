@@ -24,6 +24,7 @@
       },
       "sdk_name": "java-native-android",
       "sdk_version": "<masked>",
+      "t": "0",
       "timestamp": "<masked>",
       "tz": "<masked>"
     }
@@ -86,6 +87,7 @@
       "hour": "<masked>",
       "sdk_name": "java-native-android",
       "sdk_version": "<masked>",
+      "t": "0",
       "timestamp": "<masked>",
       "tz": "<masked>"
     }
@@ -101,6 +103,7 @@
       "hour": "<masked>",
       "sdk_name": "java-native-android",
       "sdk_version": "<masked>",
+      "t": "0",
       "timestamp": "<masked>",
       "tz": "<masked>"
     }

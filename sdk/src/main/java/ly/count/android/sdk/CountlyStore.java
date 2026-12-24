@@ -1080,6 +1080,12 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
         }
     }
 
+    @Override
+    public void setDeviceIDAndType(@Nullable String id, @Nullable String type) {
+        //putting null removes the value
+        preferences_.edit().putString(PREFERENCE_KEY_ID_ID, id).putString(PREFERENCE_KEY_ID_TYPE, type).apply();
+    }
+
     public int getDataSchemaVersion() {
         return preferences_.getInt(STORAGE_SCHEMA_VERSION, -1);
     }

@@ -7,6 +7,7 @@ import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.InputDirectory
+import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
@@ -44,6 +45,10 @@ abstract class UploadNativeSymbolsTask extends DefaultTask {
   @Input
   abstract Property<String> getNote()
 
+  /** Seconds to wait for the server to take more of the archive, or to answer, before the task fails. */
+  @Internal
+  abstract Property<Integer> getUploadTimeout()
+
   /** The directory holding the dump_syms executable. */
   @Input
   abstract Property<String> getDumpSymsPath()
@@ -56,12 +61,14 @@ abstract class UploadNativeSymbolsTask extends DefaultTask {
     group = 'countly'
     // An upload is a side effect. Never let Gradle decide it already happened.
     outputs.upToDateWhen { false }
+    uploadTimeout.convention(SymbolUploadClient.DEFAULT_TIMEOUT_SECONDS)
   }
 
   @TaskAction
   void dumpAndUpload() {
     requireSetting(server, 'server')
     requireSetting(appKey, 'app_key')
+    SymbolUploadClient.requireTimeout(name, uploadTimeout.get())
 
     File libsDir = nativeLibs.get().asFile
     File work = workDir.get().asFile
@@ -155,7 +162,7 @@ abstract class UploadNativeSymbolsTask extends DefaultTask {
     ]
     SymbolUploadClient.Result response
     try {
-      response = SymbolUploadClient.upload(url, archive, 'application/gzip', fields)
+      response = SymbolUploadClient.upload(url, archive, 'application/gzip', fields, uploadTimeout.get())
     } catch (IOException e) {
       throw new GradleException("${name}: uploading ${archive.name} to ${url} failed: ${e.message}", e)
     }
