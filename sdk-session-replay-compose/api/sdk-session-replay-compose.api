@@ -6,4 +6,5 @@
 public final class ly.count.android.sdk.sessionreplay.compose.CountlySessionReplayCompose {
   public static androidx.compose.ui.Modifier countlyBlock();
   public static androidx.compose.ui.Modifier countlyMask();
+  public static androidx.compose.ui.Modifier countlyShow();
 }

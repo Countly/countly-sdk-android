@@ -67,6 +67,15 @@ replay.maskView(cardNumberView);   // its text becomes placeholders
 replay.blockView(avatarView);      // the view and everything in it becomes an empty box
 ```
 
+Where every text is masked, by `enableTextMasking()` or by the settings, show the parts that say nothing private:
+
+```java
+replay.showView(priceListView);    // its texts, and those of the views in it, are recorded
+```
+
+What a user types, what is masked or blocked, and the screens the settings name stay hidden there, and an email, a card
+number, an IBAN or a phone number is recorded only as what it is. `unshowView()` takes it back.
+
 A touch that starts on a masked or a blocked view is not recorded, nor is the tap. Where a finger goes on a keypad can
 tell what is entered, so mask or block a keypad of your own as a whole, also when text masking is on. What is masked keeps
 the look it was first recorded with, so a key does not tell that it is pressed; its texts and its place still change.

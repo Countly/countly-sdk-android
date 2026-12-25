@@ -73,16 +73,18 @@ public interface ContentScene {
     void addBlocked(int key, int parent, @NonNull RectF bounds);
 
     /**
-     * Adds a text. It is cut to the recording's limit and masked when the reader or the scene masks it.
+     * Adds a text. It is cut to the recording's limit and masked when the reader or the scene masks it, also when it is
+     * marked to be shown, unless the scene only masks what is not.
      *
      * @param key the element's key
      * @param parent the parent node
      * @param bounds where the text is
      * @param text the text shown
      * @param masked whether the reader masks it, as a marker of the app asks
+     * @param shown whether a marker of the app asks to show it where every text is masked
      * @param look how the text looks, or null when it can not be read
      */
-    void addText(int key, int parent, @NonNull RectF bounds, @NonNull CharSequence text, boolean masked, @Nullable TextLook look);
+    void addText(int key, int parent, @NonNull RectF bounds, @NonNull CharSequence text, boolean masked, boolean shown, @Nullable TextLook look);
 
     /**
      * Adds a text field. What is typed is never recorded, only how long it is, and not even that for a secret.

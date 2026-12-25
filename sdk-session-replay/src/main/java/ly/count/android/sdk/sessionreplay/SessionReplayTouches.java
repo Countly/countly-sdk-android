@@ -263,7 +263,8 @@ final class SessionReplayTouches {
         segmentation.put("sel", selectorOf(target));
         segmentation.put("tag", target.getClass().getSimpleName());
         int hides = recorder != null ? recorder.hidesOfTexts() : SessionReplayHiddenScreens.TEXT;
-        String label = hides >= SessionReplayHiddenScreens.TEXT ? null : labelOf(target, hides == SessionReplayHiddenScreens.SENSITIVE);
+        boolean shown = hides < SessionReplayHiddenScreens.TEXT || recorder != null && recorder.canShowMarked() && SessionReplayMarks.isViewShown(target);
+        String label = shown ? labelOf(target, hides != SessionReplayHiddenScreens.NOTHING) : null;
         if (label != null) {
             segmentation.put("txt", label);
         }

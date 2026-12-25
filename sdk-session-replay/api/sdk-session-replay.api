@@ -11,10 +11,12 @@ public final class ly.count.android.sdk.sessionreplay.CountlySessionReplay {
   public void enable(ly.count.android.sdk.CountlyConfig);
   public void enable(ly.count.android.sdk.CountlyConfig, ly.count.android.sdk.sessionreplay.SessionReplayConfig);
   public void maskView(android.view.View);
+  public void showView(android.view.View);
   public void start();
   public void stop();
   public void unblockView(android.view.View);
   public void unmaskView(android.view.View);
+  public void unshowView(android.view.View);
 }
 
 public class ly.count.android.sdk.sessionreplay.SessionReplayConfig {

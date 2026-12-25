@@ -173,6 +173,32 @@ public final class CountlySessionReplay {
     }
 
     /**
+     * Records the text of a view and of the views inside it where every text is masked. What a user types, what is masked
+     * or blocked, and the screens the SDK behavior settings name stay hidden, and an email, a card number, an IBAN or a
+     * phone number is recorded only as what it is.
+     *
+     * @param view the view to show. A null view is ignored with a warning.
+     * @apiNote This is an EXPERIMENTAL feature, and it can have breaking changes
+     */
+    public void showView(@Nullable View view) {
+        if (canMarkView(view, "showView")) {
+            SessionReplayMarks.setShown(view, true);
+        }
+    }
+
+    /**
+     * Takes back {@link #showView(View)}: the text of the view is masked again where every text is.
+     *
+     * @param view the view to no longer show. A null view is ignored with a warning.
+     * @apiNote This is an EXPERIMENTAL feature, and it can have breaking changes
+     */
+    public void unshowView(@Nullable View view) {
+        if (canMarkView(view, "unshowView")) {
+            SessionReplayMarks.setShown(view, false);
+        }
+    }
+
+    /**
      * Replaces a view and everything inside it with an empty box in recordings.
      *
      * @param view the view to block. A null view is ignored with a warning.

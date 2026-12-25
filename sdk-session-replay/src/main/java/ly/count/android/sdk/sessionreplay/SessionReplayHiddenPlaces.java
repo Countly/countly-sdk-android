@@ -70,7 +70,7 @@ final class SessionReplayHiddenPlaces {
     /** Whether a view is masked or blocked, or shows something that is at a place in it */
     private static boolean hides(@NonNull View view, float x, float y) {
         ContentReader reader = ContentReaders.readerFor(view.getClass());
-        return SessionReplayMarks.marksOf(view) != 0 || reader != null && reader.hidesAt(view, x, y);
+        return SessionReplayMarks.isHidden(view) || reader != null && reader.hidesAt(view, x, y);
     }
 
     /** Whether a view keeps touches, or the sight, from what lies under it */

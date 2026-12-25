@@ -255,6 +255,30 @@ class ComposeReplayTests {
     }
 
     @Test
+    fun countlyShow_showsTextsWhereEveryTextIsMasked_butNotOnAMaskedView_norByARule() {
+        show {
+            Column {
+                Column(Modifier.then(CountlySessionReplayCompose.countlyShow())) {
+                    Text("Our prices")
+                    Text("Write to jane@example.com")
+                    Text("Secret", modifier = Modifier.then(CountlySessionReplayCompose.countlyMask()))
+                }
+                Text("Hello from Compose")
+            }
+        }
+        val recorder = SessionReplayRecorder()
+        recorder.maskAllText = true
+        val shown = texts(read(recorder))
+        Assert.assertTrue(shown.toString(), shown.containsAll(listOf("Our prices", "Write to [email]", "******", "***** **** *******")))
+        recorder.hides = SessionReplayHiddenScreens.TEXT
+        Assert.assertFalse(texts(read(recorder)).any { it.contains("prices") })
+        recorder.hides = SessionReplayHiddenScreens.NOTHING
+        Assert.assertTrue(texts(read(recorder)).any { it.contains("prices") })
+        SessionReplayMarks.setMasked(composeView(), true)
+        Assert.assertFalse(texts(read(recorder)).any { it.contains("prices") })
+    }
+
+    @Test
     fun maskView_masksTheTextsOfAComposeView() {
         show()
         SessionReplayMarks.setMasked(composeView(), true)

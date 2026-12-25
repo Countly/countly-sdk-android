@@ -97,6 +97,8 @@ final class SessionReplayRecorder {
     private final SessionReplaySensitiveTexts sensitiveTexts = new SessionReplaySensitiveTexts();
     /** What the project hides on the screen shown now, one of the values of {@link SessionReplayHiddenScreens} */
     int hides = SessionReplayHiddenScreens.NOTHING;
+    /** Whether every text is masked where the view being read is, by the settings or for the screen */
+    private boolean masksEveryText;
     private final Object hiddenScreenKey = new Object();
 
     /**
@@ -116,6 +118,11 @@ final class SessionReplayRecorder {
     int hidesOfTexts() {
         int always = maskAllText ? SessionReplayHiddenScreens.TEXT : maskSensitiveText ? SessionReplayHiddenScreens.SENSITIVE : SessionReplayHiddenScreens.NOTHING;
         return Math.max(always, hides);
+    }
+
+    /** Whether every text is masked, but for what the app marked as shown. The rule of a screen allows no exception. */
+    boolean canShowMarked() {
+        return maskAllText && hides < SessionReplayHiddenScreens.TEXT;
     }
 
     private final Map<Object, Integer> ids = new WeakHashMap<>();
@@ -188,6 +195,7 @@ final class SessionReplayRecorder {
         List<List<Object>> scene = new ArrayList<>();
         RectF screenRect = new RectF(0, 0, screenPx.x, screenPx.y);
         sampledPaint.begin();
+        masksEveryText = hidesOfTexts() >= SessionReplayHiddenScreens.TEXT;
         for (View root : roots) {
             root.getLocationOnScreen(location);
             float rootLeft = root.getLeft() + root.getTranslationX();
@@ -201,7 +209,7 @@ final class SessionReplayRecorder {
             visit(root, 0, location[0] - rootLeft, location[1] - rootTop, offsetRect(screenRect, rootLeft - location[0], rootTop - location[1]), false, scene);
         }
         innerNodes.addKeyboard(roots.get(roots.size() - 1), screenPx, scene);
-        if (hidesOfTexts() == SessionReplayHiddenScreens.SENSITIVE) {
+        if (hidesOfTexts() == SessionReplayHiddenScreens.SENSITIVE || canShowMarked()) {
             sensitiveTexts.hideInScene(scene);
         }
         return scene;
@@ -266,8 +274,13 @@ final class SessionReplayRecorder {
     /** Reads a view and the views it holds, and notes what is masked or blocked, whose look is held */
     private void visit(@NonNull View view, int parentId, float offsetX, float offsetY, @NonNull RectF clip, boolean maskedAbove, @NonNull List<List<Object>> scene) {
         int first = scene.size();
+        boolean masksAround = masksEveryText;
+        if (masksEveryText && canShowMarked() && (SessionReplayMarks.marksOf(view) & SessionReplayMarks.MARK_SHOWN) != 0) {
+            masksEveryText = false;
+        }
         readView(view, parentId, offsetX, offsetY, clip, maskedAbove, scene);
-        if (scene.size() > first && SessionReplayMarks.marksOf(view) != 0) {
+        masksEveryText = masksAround;
+        if (scene.size() > first && SessionReplayMarks.isHidden(view)) {
             heldLooks.hide(scene, first);
         }
     }
@@ -285,12 +298,12 @@ final class SessionReplayRecorder {
         }
 
         int viewMarks = SessionReplayMarks.marksOf(view);
-        boolean masked = maskedAbove || hidesOfTexts() >= SessionReplayHiddenScreens.TEXT || (viewMarks & SessionReplayMarks.MARK_MASKED) != 0;
+        boolean masked = maskedAbove || (viewMarks & SessionReplayMarks.MARK_MASKED) != 0;
         SessionReplayPaint paint = backgrounds.read(view);
         if (readRoot != null && (viewMarks & SessionReplayMarks.MARK_BLOCKED) == 0) {
             sampledPaint.consider(view, readRoot, paint, density);
         }
-        SessionReplayViewRead read = SessionReplayViewRead.of(view, viewMarks, masked, paint, density);
+        SessionReplayViewRead read = SessionReplayViewRead.of(view, viewMarks, masked || masksEveryText, paint, density);
         read.left = left;
         read.top = top;
         if (!read.isEmitted(parentId, view.getAlpha())) {
@@ -405,7 +418,7 @@ final class SessionReplayRecorder {
     private static final class ReadState implements ViewTreeObserver.OnDrawListener, View.OnAttachStateChangeListener {
         boolean drawn = true;
         boolean failed;
-        boolean masked;
+        int masking;
         boolean dark;
         boolean backdropWaits;
         final long since = SystemClock.uptimeMillis();
@@ -471,11 +484,12 @@ final class SessionReplayRecorder {
             return;
         }
         boolean dark = state.backdrop.isDark();
-        if (state.nodes != null && state.masked == masked && state.dark == dark && (!state.drawn || now < state.readAfter)) {
+        int masking = masked ? MASKS_ALL : !masksEveryText ? MASKS_NONE : canShowMarked() ? MASKS_UNLESS_SHOWN : MASKS_ALL;
+        if (state.nodes != null && state.masking == masking && state.dark == dark && (!state.drawn || now < state.readAfter)) {
             addKeptNodes(state.nodes, scene);
             return;
         }
-        readAgain(reader, view, viewNode, new boolean[] { masked, dark }, state, scene);
+        readAgain(reader, view, viewNode, masking, dark, state, scene);
     }
 
     /** The state of the reads of a view, which starts to follow the draws of its window at the first read */
@@ -511,20 +525,21 @@ final class SessionReplayRecorder {
     /**
      * Reads a view through its reader and keeps what it added. A reader that fails is not asked again.
      *
-     * @param looks whether text is masked, then whether the view paints a dark color
+     * @param masking which of its texts are masked: MASKS_NONE, MASKS_UNLESS_SHOWN or MASKS_ALL
+     * @param dark whether the view paints a dark color
      */
-    private void readAgain(@NonNull ContentReader reader, @NonNull View view, @NonNull List<Object> viewNode, @NonNull boolean[] looks, @NonNull ReadState state,
+    private void readAgain(@NonNull ContentReader reader, @NonNull View view, @NonNull List<Object> viewNode, int masking, boolean dark, @NonNull ReadState state,
         @NonNull List<List<Object>> scene) {
         state.drawn = false;
         int before = scene.size();
         long started = SystemClock.elapsedRealtimeNanos();
-        ReaderScene readerScene = new ReaderScene(view, (Integer) viewNode.get(NODE_ID), looks[0], looks[1], scene);
+        ReaderScene readerScene = new ReaderScene(view, (Integer) viewNode.get(NODE_ID), masking, dark, scene);
         try {
             reader.read(view, readerScene);
             readerIds.put(view, readerScene.keptIds);
             state.nodes = new ArrayList<>(scene.subList(before, scene.size()));
-            state.masked = looks[0];
-            state.dark = looks[1];
+            state.masking = masking;
+            state.dark = dark;
             float tookMs = (SystemClock.elapsedRealtimeNanos() - started) / 1_000_000f;
             state.readAfter = tookMs > SLOW_READ_MS ? SystemClock.uptimeMillis() + (tookMs > 2 * SLOW_READ_MS ? 2 : 1) * SLOW_READ_PAUSE_MS : 0;
         } catch (RuntimeException e) {
@@ -535,6 +550,13 @@ final class SessionReplayRecorder {
         }
     }
 
+    /** No text of a view another toolkit draws is masked but what its markers mask */
+    private static final int MASKS_NONE = 0;
+    /** Every text of it is, but for what its markers show */
+    private static final int MASKS_UNLESS_SHOWN = 1;
+    /** Every text of it is */
+    private static final int MASKS_ALL = 2;
+
     /** Where a {@link ContentReader} adds what a view shows, under the rules every other view is read by */
     private final class ReaderScene implements ContentScene {
         @NonNull private final List<List<Object>> scene;
@@ -543,15 +565,15 @@ final class SessionReplayRecorder {
         @NonNull private final Set<Integer> addedKeys = new HashSet<>();
         @NonNull private final Map<Integer, RectF> boundsOfNode = new HashMap<>();
         private final int viewNodeId;
-        private final boolean masksText;
+        private final int masking;
         private final boolean onDark;
 
-        ReaderScene(@NonNull View view, int viewNodeId, boolean masksText, boolean onDark, @NonNull List<List<Object>> scene) {
+        ReaderScene(@NonNull View view, int viewNodeId, int masking, boolean onDark, @NonNull List<List<Object>> scene) {
             this.onDark = onDark;
             Map<Integer, Integer> earlier = readerIds.get(view);
             this.earlierIds = earlier != null ? earlier : Collections.<Integer, Integer>emptyMap();
             this.viewNodeId = viewNodeId;
-            this.masksText = masksText;
+            this.masking = masking;
             this.scene = scene;
             boundsOfNode.put(viewNodeId, new RectF());
         }
@@ -638,12 +660,12 @@ final class SessionReplayRecorder {
             add(key, parent, KIND_BLOCKED, bounds, NO_PAINT_STYLE, null, 0);
         }
 
-        @Override public void addText(int key, int parent, @NonNull RectF bounds, @NonNull CharSequence text, boolean masked, @Nullable TextLook look) {
+        @Override public void addText(int key, int parent, @NonNull RectF bounds, @NonNull CharSequence text, boolean masked, boolean shown, @Nullable TextLook look) {
             if (text.length() == 0) {
                 return;
             }
-            boolean hidden = masked || masksText;
-            String shown = hidden ? SessionReplayTexts.maskedText(SessionReplayTexts.cutText(text)) : SessionReplayTexts.cutText(text);
+            boolean hidden = masked || masking == MASKS_ALL || masking == MASKS_UNLESS_SHOWN && !shown;
+            String drawn = hidden ? SessionReplayTexts.maskedText(SessionReplayTexts.cutText(text)) : SessionReplayTexts.cutText(text);
             boolean singleLine = look != null && look.isSingleLine();
             RectF placed = new RectF(bounds);
             if (singleLine) {
@@ -652,7 +674,7 @@ final class SessionReplayRecorder {
                 placed.left -= SessionReplayTexts.roomBefore(look.getAlignment(), room);
                 placed.right = placed.left + bounds.width() + room;
             }
-            add(key, parent, KIND_TEXT, placed, textStyle(look, 0, bounds), shown, (singleLine ? 0 : FLAG_CLIP) | (hidden ? FLAG_MASKED : 0));
+            add(key, parent, KIND_TEXT, placed, textStyle(look, 0, bounds), drawn, (singleLine ? 0 : FLAG_CLIP) | (hidden ? FLAG_MASKED : 0));
         }
 
         @Override public int addField(int key, int parent, @NonNull RectF bounds, int typedLength, boolean secret, @Nullable TextLook look) {

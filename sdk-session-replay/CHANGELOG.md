@@ -3,6 +3,7 @@
 * Added Session Replay (Experimental!). It records what the screens of the app show as boxes, colors and text, never as pictures of the screen, together with touches, and sends a recording for a Behaviour study or when a trigger set in the SDK behavior settings fires.
 * Typed text is never recorded. A text field is recorded with one placeholder per character, and a password, PIN or one-time code field with the same number of placeholders whatever its length.
 * Added `maskView` and `blockView` to hide the text of a view, or the whole view, in recordings, and `enableTextMasking()` on `SessionReplayConfig` to hide every text.
+* Added `showView` to record the texts of a view where every text is masked. Typed text, masked and blocked views and the screens the SDK behavior settings name stay hidden, and an email, a card number, an IBAN or a phone number is recorded only as what it is.
 * Touches that start on a masked or blocked view, or in a window that sets "FLAG_SECURE", are not recorded.
 * What is masked keeps the look it was first recorded with, so that a key of a masked keypad does not tell that it is pressed. Its texts, as placeholders, and its place still follow the screen.
 * On the screens the SDK behavior settings name, every text is hidden, or nothing is recorded but an empty box.

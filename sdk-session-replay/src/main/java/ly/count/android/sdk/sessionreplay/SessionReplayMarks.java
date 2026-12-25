@@ -17,10 +17,12 @@ import java.util.Map;
 import java.util.WeakHashMap;
 import ly.count.android.sdk.sessionreplay.internal.ContentReaders;
 
-/** The views the app marked as masked or blocked, and the views whose content a recording never shows */
+/** The views the app marked as masked, blocked or shown, and the views whose content a recording never shows */
 final class SessionReplayMarks {
     static final int MARK_MASKED = 1;
     static final int MARK_BLOCKED = 2;
+    static final int MARK_SHOWN = 4;
+    private static final int MARKS_THAT_HIDE = MARK_MASKED | MARK_BLOCKED;
     private static final Map<View, Integer> marks = new WeakHashMap<>();
     /** How many views a label check looks at inside a view before it treats the view as one that hides something */
     private static final int MAX_LABEL_CHECK_VIEWS = 300;
@@ -37,6 +39,11 @@ final class SessionReplayMarks {
     /** Marks a view to be recorded as a blocked box, or takes the mark away */
     static void setBlocked(@NonNull View view, boolean blocked) {
         setMark(view, MARK_BLOCKED, blocked);
+    }
+
+    /** Marks a view to have its text shown where every text is masked, or takes the mark away */
+    static void setShown(@NonNull View view, boolean shown) {
+        setMark(view, MARK_SHOWN, shown);
     }
 
     /** Sets or clears a mark of a view */
@@ -63,11 +70,29 @@ final class SessionReplayMarks {
         }
     }
 
+    /** Whether the app masked or blocked a view */
+    static boolean isHidden(@NonNull View view) {
+        return (marksOf(view) & MARKS_THAT_HIDE) != 0;
+    }
+
+    /** Whether a view or one above it is marked to have its text shown where every text is masked */
+    static boolean isViewShown(@Nullable View view) {
+        View current = view;
+        while (current != null) {
+            if ((marksOf(current) & MARK_SHOWN) != 0) {
+                return true;
+            }
+            ViewParent parent = current.getParent();
+            current = parent instanceof View ? (View) parent : null;
+        }
+        return false;
+    }
+
     /** Whether a view or one above it is masked or blocked, so that nothing it says may be recorded */
     static boolean isViewMasked(@Nullable View view) {
         View current = view;
         while (current != null) {
-            if (marksOf(current) != 0) {
+            if (isHidden(current)) {
                 return true;
             }
             ViewParent parent = current.getParent();
@@ -91,7 +116,7 @@ final class SessionReplayMarks {
                 return true;
             }
             View current = waiting.remove(waiting.size() - 1);
-            if (marksOf(current) != 0 || current instanceof EditText || (current instanceof TextView && isSecretField((TextView) current))
+            if (isHidden(current) || current instanceof EditText || (current instanceof TextView && isSecretField((TextView) current))
                 || ContentReaders.readerFor(current.getClass()) != null) {
                 return true;
             }

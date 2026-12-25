@@ -52,7 +52,7 @@ final class ComposeContentReader implements ContentReader {
         view.getLocationInWindow(location);
         metrics = view.getResources().getDisplayMetrics();
         added = 0;
-        visit(root, ContentScene.VIEW, false, scene, 0);
+        visit(root, ContentScene.VIEW, false, false, scene, 0);
     }
 
     @Override public boolean hidesAt(@NonNull View view, float x, float y) {
@@ -105,7 +105,7 @@ final class ComposeContentReader implements ContentReader {
     }
 
     /** Reads a node and what is inside it, unless it is not on the screen or blocked */
-    private void visit(@NonNull SemanticsNode node, int parent, boolean maskedAbove, @NonNull ContentScene scene, int depth) {
+    private void visit(@NonNull SemanticsNode node, int parent, boolean maskedAbove, boolean shownAbove, @NonNull ContentScene scene, int depth) {
         if (scene.isFull() || depth > MAX_DEPTH) {
             return;
         }
@@ -121,11 +121,12 @@ final class ComposeContentReader implements ContentReader {
         }
 
         boolean masked = maskedAbove || config.contains(ComposeMarks.MASKED);
+        boolean shown = shownAbove || config.contains(ComposeMarks.SHOWN);
         List<SemanticsNode> children = node.getChildren();
         int before = added;
-        int inside = add(node.getId(), config, parent, bounds, masked, children.isEmpty(), scene);
+        int inside = add(node.getId(), config, parent, bounds, new boolean[] { masked, shown }, children.isEmpty(), scene);
         for (SemanticsNode child : children) {
-            visit(child, inside, masked, scene, depth + 1);
+            visit(child, inside, masked, shown, scene, depth + 1);
         }
         if (added == before && !children.isEmpty() && config.contains(SemanticsProperties.INSTANCE.getContentDescription())) {
             // it says what it shows and nothing inside it could be read, as with a drawing or an animation
@@ -143,9 +144,10 @@ final class ComposeContentReader implements ContentReader {
     /**
      * Adds what a node shows.
      *
+     * @param marks whether its text is masked by a marker, then whether a marker shows it
      * @return the node to place what is inside it under: its own, or the parent when it shows nothing itself
      */
-    private int add(int key, @NonNull SemanticsConfiguration config, int parent, @NonNull RectF bounds, boolean masked, boolean leaf, @NonNull ContentScene scene) {
+    private int add(int key, @NonNull SemanticsConfiguration config, int parent, @NonNull RectF bounds, @NonNull boolean[] marks, boolean leaf, @NonNull ContentScene scene) {
         SemanticsProperties properties = SemanticsProperties.INSTANCE;
         if (config.contains(properties.getEditableText()) || config.contains(properties.getPassword())) {
             // what is typed is never read, only how long it is
@@ -159,7 +161,7 @@ final class ComposeContentReader implements ContentReader {
         if (texts != null && !texts.isEmpty()) {
             String text = joined(texts);
             added++;
-            scene.addText(key, parent, bounds, text, masked, looks.lookOf(config, masked ? null : text, metrics));
+            scene.addText(key, parent, bounds, text, marks[0], marks[1], looks.lookOf(config, marks[0] ? null : text, metrics));
             return parent;
         }
         return addControl(key, config, parent, bounds, leaf, scene);

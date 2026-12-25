@@ -161,6 +161,80 @@ public class SessionReplaySensitiveTextTests {
         }
     }
 
+    /** A text on a screen, and one inside a view on it */
+    @NonNull private TextView text(@NonNull String shown) {
+        TextView made = new TextView(harness.activity);
+        made.setText(shown);
+        return made;
+    }
+
+    /** Where every text is masked, a marked view shows its texts, but nothing a mask, a rule or the person typing hides */
+    @Test
+    public void aMarkedView_isShownWhereEveryTextIsMasked() throws Exception {
+        CountlySessionReplay replay = CountlySessionReplay.sharedInstance();
+        host.settings = ReplayHarness.studySettings().put("rec_mask", "strict");
+        Button buy = harness.onMain(() -> {
+            Button made = new Button(harness.activity);
+            made.setAllCaps(false);
+            made.setText("Buy now");
+            return made;
+        });
+        LinearLayout prices = harness.onMain(() -> {
+            LinearLayout made = new LinearLayout(harness.activity);
+            made.setOrientation(LinearLayout.VERTICAL);
+            made.addView(text("Our prices"));
+            made.addView(text("Write to jane@example.com"));
+            TextView masked = text("Secret one");
+            replay.maskView(masked);
+            replay.showView(masked);
+            made.addView(masked);
+            EditText typed = new EditText(harness.activity);
+            typed.setText("Typed");
+            made.addView(typed);
+            made.addView(buy);
+            replay.showView(made);
+            return made;
+        });
+        LinearLayout screen = harness.onMain(() -> {
+            LinearLayout made = new LinearLayout(harness.activity);
+            made.setOrientation(LinearLayout.VERTICAL);
+            made.addView(prices);
+            made.addView(text("Balance 512"));
+            LinearLayout hidden = new LinearLayout(harness.activity);
+            TextView inside = text("Secret two");
+            replay.showView(inside);
+            hidden.addView(inside);
+            replay.maskView(hidden);
+            made.addView(hidden);
+            return made;
+        });
+        harness.show(screen);
+        SessionReplayRecorder recorder = new SessionReplayRecorder();
+        recorder.followTextSettings(SessionReplaySettings.resolve(host.settings, false, 0));
+        String shown = harness.onMain(() -> recorder.captureFrame(Collections.singletonList(screen.getRootView()), true, 1).toString());
+        for (String text : new String[] { "Our prices", "Write to [email]", "Buy now" }) {
+            Assert.assertTrue(shown, shown.contains(text));
+        }
+        for (String text : new String[] { "Secret", "Typed", "Balance", "jane" }) {
+            Assert.assertFalse(shown, shown.contains(text));
+        }
+
+        recorder.hides = SessionReplayHiddenScreens.TEXT;
+        String ruled = harness.onMain(() -> recorder.captureFrame(Collections.singletonList(screen.getRootView()), true, 2).toString());
+        Assert.assertFalse(ruled, ruled.contains("prices") || ruled.contains("Buy"));
+        recorder.hides = SessionReplayHiddenScreens.NOTHING;
+        replay.unshowView(prices);
+        String again = harness.onMain(() -> recorder.captureFrame(Collections.singletonList(screen.getRootView()), true, 3).toString());
+        Assert.assertFalse(again, again.contains("prices") || again.contains("Buy"));
+        replay.showView(prices);
+
+        controller = harness.start(host);
+        Thread.sleep(600);
+        harness.tap(buy);
+        ReplayHarness.waitUntil("the tap", () -> !host.eventsWithKey("[CLY]_action").isEmpty());
+        Assert.assertEquals("Buy now", host.eventsWithKey("[CLY]_action").get(0).segmentation.get("txt"));
+    }
+
     @Test
     public void hidingMoreFromNowOn_saysSo() throws Exception {
         SessionReplayRecorder recorder = new SessionReplayRecorder();

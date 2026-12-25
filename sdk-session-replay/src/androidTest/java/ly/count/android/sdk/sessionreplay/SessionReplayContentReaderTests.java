@@ -49,10 +49,10 @@ public class SessionReplayContentReaderTests {
         @Override public void read(@NonNull View view, @NonNull ContentScene scene) {
             reads++;
             int card = scene.addContainer(1, ContentScene.VIEW, dp(10, 10, 210, 110), true);
-            scene.addText(2, card, dp(20, 20, 120, 40), "Jane Smith", false, new TextLook(14 * density, 20 * density, 400, "system-ui", "left", true));
-            scene.addText(3, card, dp(20, 50, 120, 70), "Card holder", true, null);
+            scene.addText(2, card, dp(20, 20, 120, 40), "Jane Smith", false, false, new TextLook(14 * density, 20 * density, 400, "system-ui", "left", true));
+            scene.addText(3, card, dp(20, 50, 120, 70), "Card holder", true, false, null);
             int field = scene.addField(4, ContentScene.VIEW, dp(10, 120, 210, 160), 5, false, null);
-            scene.addText(5, field, dp(14, 124, 60, 140), "Email", false, null);
+            scene.addText(5, field, dp(14, 124, 60, 140), "Email", false, false, null);
             scene.addField(6, ContentScene.VIEW, dp(10, 170, 210, 210), 3, true, null);
             scene.addBlocked(7, ContentScene.VIEW, dp(220, 10, 300, 90));
             scene.addButton(8, ContentScene.VIEW, dp(10, 215, 110, 255));
@@ -61,7 +61,7 @@ public class SessionReplayContentReaderTests {
             scene.addToggle(11, ContentScene.VIEW, dp(10, 262, 34, 286), true, false);
             scene.addToggle(12, ContentScene.VIEW, dp(40, 262, 92, 294), false, true);
             if (addsAKeyTwice) {
-                scene.addText(2, card, dp(20, 80, 120, 100), "Jane Smith again", false, null);
+                scene.addText(2, card, dp(20, 80, 120, 100), "Jane Smith again", false, false, null);
             }
             if (readMs > 0) {
                 SystemClock.sleep(readMs);

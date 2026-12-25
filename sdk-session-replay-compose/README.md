@@ -38,6 +38,9 @@ Box(modifier = Modifier.size(64.dp).then(countlyBlock())) {   // an empty box, n
 `maskView()` and `blockView()` on the view that holds the Compose screen, and text masking, hide the whole screen's
 texts or the whole screen in the same way.
 
+Where every text is masked, `Modifier.then(countlyShow())` records the texts of a composable and of what is in it, as
+`showView()` does for views. What a user types and what is masked or blocked stay hidden.
+
 A touch that starts on a composable hidden with either is not recorded. Block a keypad of your own as a
 whole: masking hides its texts, but not that a key gets smaller while it is pressed.
 
