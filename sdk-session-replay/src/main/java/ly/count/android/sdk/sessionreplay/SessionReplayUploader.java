@@ -495,7 +495,7 @@ final class SessionReplayUploader {
         try {
             String query = "app_key=" + encode(host.appKey()) + "&device_id=" + encode(deviceId) + "&rid=" + encode(job.recordingId) + "&stream=" + encode(job.stream)
                 + "&seq=" + job.sequence + "&final=" + (job.isFinal ? 1 : 0) + "&ct0=" + job.chunkStart + "&ct1=" + job.chunkEnd + "&t=" + System.currentTimeMillis();
-            connection = host.openConnection(new URL(host.serverUrl() + ENDPOINT_CHUNK + "?" + query));
+            connection = host.openConnection(new URL(host.serverUrl() + ENDPOINT_CHUNK + "?" + host.signedQuery(query)));
             sending.set(connection);
             if (cancelCountAtStart != cancelCount.get()) {
                 return new Answer(0, null);

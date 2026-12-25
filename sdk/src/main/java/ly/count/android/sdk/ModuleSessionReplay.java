@@ -267,6 +267,10 @@ final class ModuleSessionReplay extends ModuleBase {
             return requestQueueProvider.createConnectionProcessor().openConnection(url);
         }
 
+        @Override @NonNull public String signedQuery(@NonNull String query) {
+            return requestQueueProvider.createConnectionProcessor().signedQuery(query);
+        }
+
         @Override @NonNull public File storageDirectory() {
             String namespace = _cly.storageNamespace_ == null || _cly.storageNamespace_.isEmpty() ? "" : "_" + _cly.storageNamespace_;
             return new File(hostContext.getFilesDir(), DIRECTORY_NAME + namespace);

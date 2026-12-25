@@ -126,6 +126,15 @@ public interface SessionReplayHost {
     @NonNull HttpURLConnection openConnection(@NonNull URL url) throws IOException;
 
     /**
+     * Signs the query string of a request as the SDK does its own when it was given a salt for parameter tampering
+     * protection.
+     *
+     * @param query the url encoded query string
+     * @return the query string with its checksum, or as it was given when there is no salt
+     */
+    @NonNull String signedQuery(@NonNull String query);
+
+    /**
      * The folder the library keeps its files in, separate for each SDK instance.
      *
      * @return the folder; it may not exist yet

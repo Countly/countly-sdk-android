@@ -8,6 +8,7 @@
 * On the screens the SDK behavior settings name, every text is hidden, or nothing is recorded but an empty box.
 * When the SDK behavior settings ask for it, for the app or for a screen, an email, a card number, an IBAN or a phone number in the texts of the screen, or in the label of a tapped control, is recorded only as what it is, such as "[email]". Other personal data, such as names, is not found.
 * Recording needs the "session_replay" consent, also when consents are not required. The taps a Behaviour study records also need the "clicks" consent.
+* Recordings are sent with the checksum of the parameter tampering protection when the SDK is given a salt.
 * React Native screens are recorded with the look of their texts, their borders and round corners, and their modals.
 * A window that sets "FLAG_SECURE", web views, maps, video, camera previews, Flutter screens, pictures and icons, and Jetpack Compose screens without `ly.count.android:sdk-session-replay-compose` ([CHANGELOG](../sdk-session-replay-compose/CHANGELOG.md)), are recorded as boxes of their size.
 * A view that holds views and paints a background that can not be read, such as a tab bar that draws its own, is recorded on the color it shows, read from a small copy of the screen that is dropped at once. Needs Android 8.0 or newer, never for dialogs or windows that set "FLAG_SECURE".

@@ -117,6 +117,30 @@ public class SessionReplayCoreTests {
         }
     }
 
+    /** The query string the host of an SDK started with the given salt gives back for "app_key=a%26b&seq=0" */
+    private String signedQuery(@Nullable String salt) {
+        RecordingHooks hooks = new RecordingHooks();
+        CountlyConfig config = new CountlyConfig(context, "appkey", "http://test.count.ly").setDeviceId("1234").setLoggingEnabled(true).setSessionReplayHooks(hooks);
+        if (salt != null) {
+            config.setParameterTamperingProtectionSalt(salt);
+        }
+        Countly countly = new Countly();
+        try {
+            countly.init(config);
+            return hooks.hosts.get(0).signedQuery("app_key=a%26b&seq=0");
+        } finally {
+            countly.halt();
+        }
+    }
+
+    /** With a salt the host adds SHA-256 of the query string and the salt; without one it changes nothing */
+    @Test
+    public void host_signsAQueryWithTheSalt() {
+        Assert.assertEquals("app_key=a%26b&seq=0&checksum256=67771e5c8321be24931cc2be3b1ef8dae0818f522a7ea1c24bebfcf9ab6e6211", signedQuery("secret"));
+        Assert.assertEquals("app_key=a%26b&seq=0", signedQuery(null));
+        Assert.assertEquals("app_key=a%26b&seq=0", signedQuery(""));
+    }
+
     /** The host of a halted start no longer reaches the SDK, so it can not clear the stream the next start names */
     @Test
     public void hostOfAHaltedStart_doesNotReachTheNextStart() {

@@ -63,6 +63,21 @@ public class SessionReplayUploaderTests {
         Assert.assertEquals("the chunk the server took is gone, the others wait for the next start", 2, TestFiles.chunkCount(queue));
     }
 
+    /** A chunk is sent with the query string the SDK signed, which holds every field of the chunk */
+    @Test
+    public void send_usesTheQueryTheSdkSigned() throws Exception {
+        host.querySuffix = "&checksum256=signed";
+        SessionReplayUploader uploader = new SessionReplayUploader(queue, host, SessionReplayUploader.newExecutor(), 0);
+        addChunk(uploader, 0);
+        Assert.assertTrue("the chunk is sent", host.sent.await(5, TimeUnit.SECONDS));
+        uploader.stop(true);
+
+        synchronized (host.sentUrls) {
+            String url = host.sentUrls.get(0);
+            Assert.assertTrue(url, url.matches(".*\\?app_key=key&device_id=device-recorded&rid=r1&stream=s1&seq=0&final=0&ct0=10&ct1=20&t=\\d+&checksum256=signed"));
+        }
+    }
+
     /** Control: without a stop every chunk is sent and none is left on disk */
     @Test
     public void control_withoutAStop_everyChunkIsSent() throws Exception {

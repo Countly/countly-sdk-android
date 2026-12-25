@@ -56,6 +56,8 @@ class FakeHost implements SessionReplayHost {
     volatile boolean realConnections;
     @Nullable volatile JSONObject settings;
     volatile String viewName = "";
+    // what the host adds to a query string to sign it
+    volatile String querySuffix = "";
     volatile CountDownLatch sent = new CountDownLatch(1);
     // when set, a send waits for it until the connection is disconnected, and then fails as a cancelled one does
     @Nullable volatile CountDownLatch hold;
@@ -243,6 +245,10 @@ class FakeHost implements SessionReplayHost {
                 return new ByteArrayInputStream(reply.getBytes(StandardCharsets.UTF_8));
             }
         };
+    }
+
+    @NonNull @Override public String signedQuery(@NonNull String query) {
+        return query + querySuffix;
     }
 
     @NonNull @Override public File storageDirectory() {
