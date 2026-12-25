@@ -2,10 +2,12 @@ package ly.count.android.sdk.sessionreplay;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 /** The settings recording follows: the defaults with what the server sent on top */
@@ -51,6 +53,36 @@ final class SessionReplaySettings {
             }
         }
         return maskTextPart;
+    }
+
+    /** What these settings hide, as a chunk that waits keeps it */
+    @NonNull JSONObject privacy() {
+        JSONObject privacy = new JSONObject();
+        try {
+            JSONArray rules = new JSONArray();
+            for (SessionReplayHiddenScreens.Rule rule : hiddenScreens) {
+                rules.put(new JSONObject().put("v", rule.pattern).put("h", rule.hides));
+            }
+            privacy.put("hides", hidesEverywhere()).put("parts", showsParts()).put("end", showsEnd).put("rules", rules);
+        } catch (JSONException ignored) {
+            // a number or a text always goes in
+        }
+        return privacy;
+    }
+
+    /** Whether a chunk was made with all hidden that these settings hide */
+    boolean hidesNoMoreThan(@NonNull JSONObject privacy) {
+        List<SessionReplayHiddenScreens.Rule> rules = new ArrayList<>();
+        JSONArray had = privacy.optJSONArray("rules");
+        for (int index = 0; had != null && index < had.length(); index++) {
+            JSONObject rule = had.optJSONObject(index);
+            if (rule != null) {
+                rules.add(new SessionReplayHiddenScreens.Rule(rule.optString("v"), rule.optInt("h")));
+            }
+        }
+        int hides = privacy.optInt("hides");
+        boolean showsOther = hides < SessionReplayHiddenScreens.TEXT && showsParts() && privacy.optBoolean("parts") && showsEnd != privacy.optBoolean("end");
+        return hides >= hidesEverywhere() && !showsOther && SessionReplayHiddenScreens.hideAsMuchAs(rules, hiddenScreens);
     }
 
     /** The settings that apply now: the defaults, with what the behavior settings give in their place */

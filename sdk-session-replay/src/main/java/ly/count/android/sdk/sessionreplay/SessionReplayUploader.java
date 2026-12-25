@@ -80,6 +80,8 @@ final class SessionReplayUploader {
         long chunkEnd;
         String meta;
         String deviceId;
+        // the app it was recorded for and what was hidden in it, or null when that is not known
+        JSONObject owner;
         long created;
         File file;
     }
@@ -151,7 +153,16 @@ final class SessionReplayUploader {
      * @param deviceId the device ID of the user who was recorded, null while it is temporary; the chunk is sent under it
      * @param meta the fields of the recording, the same for each of its chunks
      */
-    void addChunk(@NonNull final byte[] chunk, @Nullable String deviceId, @NonNull String recordingId, @NonNull String stream, int sequence, boolean isFinal, long chunkStart, long chunkEnd, @NonNull String meta) {
+    void addChunk(@NonNull byte[] chunk, @Nullable String deviceId, @NonNull String recordingId, @NonNull String stream, int sequence, boolean isFinal, long chunkStart, long chunkEnd, @NonNull String meta) {
+        addChunk(chunk, deviceId, recordingId, stream, sequence, isFinal, chunkStart, chunkEnd, meta, null);
+    }
+
+    /**
+     * Queues one chunk, as {@link #addChunk(byte[], String, String, String, int, boolean, long, long, String)}.
+     *
+     * @param owner the "app_key" it was recorded for, and what was hidden in it as "privacy"
+     */
+    void addChunk(@NonNull final byte[] chunk, @Nullable String deviceId, @NonNull String recordingId, @NonNull String stream, int sequence, boolean isFinal, long chunkStart, long chunkEnd, @NonNull String meta, @Nullable JSONObject owner) {
         if (chunk.length == 0) {
             return;
         }
@@ -164,6 +175,7 @@ final class SessionReplayUploader {
         job.chunkStart = chunkStart;
         job.chunkEnd = chunkEnd;
         job.meta = meta;
+        job.owner = owner;
         job.created = System.currentTimeMillis();
         // the chunk belongs to the user who was recorded, also when the device ID changes before it is sent
         job.deviceId = deviceId != null && !deviceId.isEmpty() ? deviceId : null;
@@ -219,6 +231,32 @@ final class SessionReplayUploader {
                 }
             }
         });
+    }
+
+    /**
+     * Drops the waiting chunks of this app in which less is hidden than the settings ask for now.
+     *
+     * @param settings the settings
+     */
+    void keepMaskedAs(@NonNull final SessionReplaySettings settings) {
+        execute(new Runnable() {
+            @Override public void run() {
+                for (int index = jobs.size() - 1; index >= 0; index--) {
+                    Job job = jobs.get(index);
+                    JSONObject privacy = job.owner != null ? job.owner.optJSONObject("privacy") : null;
+                    if (privacy != null && isOfThisApp(job) && !settings.hidesNoMoreThan(privacy)) {
+                        host.log().d("[SessionReplayUploader] more is hidden than when a recording chunk was made, it is dropped, sequence: [" + job.sequence + "]");
+                        forgetJob(index);
+                    }
+                }
+            }
+        });
+    }
+
+    /** Whether a chunk was recorded for the app the SDK sends to now. One of another app waits for that one. */
+    private boolean isOfThisApp(@NonNull Job job) {
+        String appKey = job.owner != null ? job.owner.optString("app_key") : "";
+        return appKey.isEmpty() || appKey.equals(host.appKey());
     }
 
     /** The device ID the user of the given one goes on with after the merges of this run */
@@ -377,6 +415,9 @@ final class SessionReplayUploader {
         if (job.deviceId != null) {
             header.put("device_id", job.deviceId);
         }
+        if (job.owner != null) {
+            header.put("owner", job.owner);
+        }
         return header;
     }
 
@@ -397,6 +438,7 @@ final class SessionReplayUploader {
             job.meta = header.getString("meta");
             job.created = header.getLong("created");
             job.deviceId = header.has("device_id") ? header.getString("device_id") : null;
+            job.owner = header.optJSONObject("owner");
             job.file = file;
             return job;
         } catch (JSONException e) {
@@ -479,7 +521,7 @@ final class SessionReplayUploader {
         }
     }
 
-    /** The first waiting chunk of a recording the server did not put off, or null when every recording waits */
+    /** The first waiting chunk of this app whose recording the server did not put off, or null when every one waits */
     @Nullable private Job nextJob() {
         long now = System.currentTimeMillis();
         for (Iterator<Long> until = putOffUntilMs.values().iterator(); until.hasNext(); ) {
@@ -488,7 +530,7 @@ final class SessionReplayUploader {
             }
         }
         for (Job job : jobs) {
-            if (!putOffUntilMs.containsKey(job.recordingId)) {
+            if (!putOffUntilMs.containsKey(job.recordingId) && isOfThisApp(job)) {
                 return job;
             }
         }
@@ -516,7 +558,7 @@ final class SessionReplayUploader {
         if (job == null) {
             // a chunk of another recording that comes meanwhile is sent at once
             isSending = false;
-            retryAfterMs(Math.max(1, Collections.min(putOffUntilMs.values()) - System.currentTimeMillis()));
+            retryAfterMs(putOffUntilMs.isEmpty() ? Math.max(1, notReadyDelayMs) : Math.max(1, Collections.min(putOffUntilMs.values()) - System.currentTimeMillis()));
             return;
         }
 

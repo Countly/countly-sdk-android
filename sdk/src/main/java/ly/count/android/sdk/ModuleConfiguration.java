@@ -1008,6 +1008,25 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
      * "lg":{"e":true,"i":"gatherId","l":"ewidv","b":100}
      * }
      */
+    /**
+     * The study a user records for is one the server chose for them: the next user of the device asks for their own.
+     */
+    @Override
+    void deviceIdChanged(boolean withoutMerge) {
+        JSONObject settings = sessionReplaySettings.get();
+        if (!withoutMerge || settings == null || !settings.has("rec_st")) {
+            return;
+        }
+        try {
+            JSONObject others = new JSONObject(settings.toString());
+            others.remove("rec_st");
+            sessionReplaySettings.set(others);
+        } catch (JSONException e) {
+            sessionReplaySettings.set(null);
+        }
+        fetchConfigFromServer(_cly.config_);
+    }
+
     void fetchConfigFromServer(@NonNull CountlyConfig config) {
         L.v("[ModuleConfiguration] fetchConfigFromServer");
         if (serverConfigRequestsDisabled) {

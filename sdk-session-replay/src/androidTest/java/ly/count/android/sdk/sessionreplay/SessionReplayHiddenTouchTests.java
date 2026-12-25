@@ -12,7 +12,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import org.junit.After;
 import org.junit.Assert;
 import org.junit.Before;
@@ -232,6 +234,40 @@ public class SessionReplayHiddenTouchTests {
             return null;
         });
         Assert.assertTrue(isUnchangedByAPress());
+    }
+
+    /** The nodes of a scene in which a key, a letter without a box, gets one, is made again, or gets its letter drawn large */
+    @Test
+    public void aKeyMadeOfSeveralViews_doesNotTellThatItIsPressed() {
+        List<Object> root = nodeAt(1, 0, SessionReplayRecorder.KIND_SURFACE, new int[] { 0, 0, 390, 800 }, null, "white");
+        List<Object> letter = nodeAt(2, 1, SessionReplayRecorder.KIND_TEXT, new int[] { 40, 300, 12, 18 }, "*", "");
+        List<Object> key = nodeAt(3, 1, SessionReplayRecorder.KIND_SURFACE, new int[] { 140, 290, 60, 40 }, null, "grey");
+        List<List<Object>> before = Arrays.asList(root, letter, key);
+        Assert.assertEquals(before, heldAfter(before, root, nodeAt(9, 1, SessionReplayRecorder.KIND_SURFACE, new int[] { 16, 290, 60, 40 }, null, "blue"),
+            nodeAt(2, 9, SessionReplayRecorder.KIND_TEXT, new int[] { 24, 10, 12, 18 }, "*", ""), key));
+        Assert.assertEquals(before, heldAfter(before, root, letter, nodeAt(12, 1, SessionReplayRecorder.KIND_SURFACE, new int[] { 141, 291, 60, 40 }, null, "blue")));
+        Assert.assertEquals(before, heldAfter(before, root, letter, key, nodeAt(15, 1, SessionReplayRecorder.KIND_TEXT, new int[] { 30, 280, 30, 40 }, "*", "")));
+        List<Object> other = nodeAt(20, 1, SessionReplayRecorder.KIND_TEXT, new int[] { 40, 300, 12, 18 }, "*****", "");
+        Assert.assertEquals("another screen", Arrays.asList(root, other), heldAfter(before, root, other));
+    }
+
+    @NonNull private static List<Object> nodeAt(int id, int parent, int kind, @NonNull int[] box, @Nullable String text, @NonNull String background) {
+        List<String> style = Arrays.asList(background, "", "", "", "", "", "", "", "1", "");
+        return new ArrayList<>(Arrays.<Object>asList(id, parent, kind, box[0], box[1], box[2], box[3], style, text, 0));
+    }
+
+    @SafeVarargs @NonNull private static List<List<Object>> heldAfter(@NonNull List<List<Object>> before, @NonNull List<Object>... scene) {
+        SessionReplayHeldLooks looks = new SessionReplayHeldLooks();
+        Map<Integer, List<Object>> last = new HashMap<>();
+        for (List<Object> node : before) {
+            last.put((Integer) node.get(SessionReplayRecorder.NODE_ID), node);
+        }
+        looks.begin();
+        looks.hide(new ArrayList<>(before), 1);
+        looks.begin();
+        List<List<Object>> now = new ArrayList<>(Arrays.asList(scene));
+        looks.hide(now, 1);
+        return looks.hold(now, last);
     }
 
     /** A blocked key does not tell that it is pressed either */

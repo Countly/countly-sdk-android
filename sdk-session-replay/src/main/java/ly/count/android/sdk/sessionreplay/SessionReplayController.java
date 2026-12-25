@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.Message;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.Window;
@@ -15,6 +16,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -76,6 +78,11 @@ final class SessionReplayController {
     @Nullable private SessionReplayOpenChunk currentChunk;
     private final SessionReplayKeptChunks keptChunks = new SessionReplayKeptChunks();
     @Nullable private SessionReplayRecording studyRecording;
+    // set while the last chunk of a study that is paused or deleted is sealed
+    private boolean isStudyOver;
+    // the app recorded for, and what is hidden, as the waiting chunks were last looked through for
+    @Nullable private String capturedAppKey;
+    @Nullable private String followedPrivacy;
     private final SessionReplayHiddenScreens hiddenScreens = new SessionReplayHiddenScreens();
     private final SessionReplayShownNames shownNames = new SessionReplayShownNames();
     // the rules the frames read so far follow
@@ -109,8 +116,8 @@ final class SessionReplayController {
             if (!capturing.get()) {
                 return;
             }
-            onCaptureTick();
             handler.postDelayed(this, CAPTURE_INTERVAL_MS);
+            onCaptureTick();
         }
     };
 
@@ -119,8 +126,8 @@ final class SessionReplayController {
             if (!capturing.get()) {
                 return;
             }
-            sealOnTime();
             handler.postDelayed(this, KEYFRAME_INTERVAL_MS);
+            sealOnTime();
         }
     };
 
@@ -129,14 +136,23 @@ final class SessionReplayController {
         this.host = host;
         this.screens = screens;
         this.maskAllTextByDeveloper = maskAllText;
-        this.handler = new Handler(Looper.getMainLooper());
-        this.packExecutor = Executors.newSingleThreadExecutor();
+        this.handler = new GuardedHandler();
+        this.packExecutor = Executors.newSingleThreadExecutor(work -> {
+            Thread thread = new Thread(work, "CountlySessionReplayPack");
+            // a chunk that can not be packed is lost, and does not end the app
+            thread.setUncaughtExceptionHandler((failed, error) -> host.log().w("[SessionReplayController] a recording chunk could not be packed, error: [" + error + "]"));
+            return thread;
+        });
         this.stream = SessionReplayRules.randomId("s");
         this.uploader = new SessionReplayUploader(new File(directory, QUEUE_DIRECTORY_NAME), host);
         this.dayCount = new SessionReplayDayCount(directory, packExecutor);
         this.sender = new SessionReplaySender(host, uploader, packExecutor, stream);
         dayCount.restore();
     }
+
+    /** A recorder that fails this often records no more until the app starts it again */
+    private static final int MOST_FAILURES = 10;
+    private int failures;
 
     /** Chunks that are sent after a moment */
     private final class WaitingChunks implements Runnable {
@@ -163,9 +179,38 @@ final class SessionReplayController {
     /** Runs work on the main thread: at once when called there, later otherwise */
     private void runOnMain(@NonNull Runnable work) {
         if (Looper.myLooper() == Looper.getMainLooper()) {
-            work.run();
+            runGuarded(work);
         } else {
             handler.post(work);
+        }
+    }
+
+    /** Runs work of the recorder: what goes wrong in it does not end the app, and a recorder that keeps failing stops */
+    private void runGuarded(@NonNull Runnable work) {
+        try {
+            work.run();
+        } catch (RuntimeException | StackOverflowError error) {
+            failures++;
+            host.log().w("[SessionReplayController] the recorder failed, count: [" + failures + "], error: [" + error + "]");
+            if (failures == MOST_FAILURES) {
+                isStopped = true;
+                try {
+                    stopCapture();
+                } catch (RuntimeException ignored) {
+                    // it reads the screen no more
+                }
+            }
+        }
+    }
+
+    /** The main thread's handler, with what it runs guarded */
+    private final class GuardedHandler extends Handler {
+        GuardedHandler() {
+            super(Looper.getMainLooper());
+        }
+
+        @Override public void dispatchMessage(@NonNull Message message) {
+            runGuarded(() -> super.dispatchMessage(message));
         }
     }
 
@@ -176,6 +221,7 @@ final class SessionReplayController {
         runOnMain(new Runnable() {
             @Override public void run() {
                 isStopped = false;
+                failures = 0;
                 applyCaptureState();
             }
         });
@@ -323,7 +369,23 @@ final class SessionReplayController {
             return;
         }
 
+        String appKey = host.appKey();
+        if (capturing.get() && !Objects.equals(appKey, capturedAppKey)) {
+            // what is recorded so far belongs to the app before
+            closeOpenRecordings();
+            stopCapture();
+        }
+        capturedAppKey = appKey;
+        followPrivacy(appKey);
+
         bufferWanted.set(settings().enabled && SessionReplayRules.sampleUnit(deviceId) < settings().sampleRate);
+        SessionReplayRecording recording = studyRecording;
+        JSONObject current = settings().study;
+        if (recording != null && (current == null || !current.optString("id").equals(recording.studyId))) {
+            isStudyOver = true;
+            seal();
+            isStudyOver = false;
+        }
         JSONObject study = studyEndedIdle ? null : studyInScope();
         if (!bufferWanted.get() && study == null && studyRecording == null) {
             stopCapture();
@@ -333,6 +395,16 @@ final class SessionReplayController {
         followCapture(deviceId);
         if (study != null && studyRecording == null) {
             startStudyRecording(study);
+        }
+    }
+
+    /** Has the chunks that come say what is hidden in them, and drops the waiting ones that hide less */
+    private void followPrivacy(@Nullable String appKey) {
+        sender.follow(appKey, settings());
+        String privacy = settings().privacy().toString();
+        if (!privacy.equals(followedPrivacy)) {
+            followedPrivacy = privacy;
+            uploader.keepMaskedAs(settings());
         }
     }
 
@@ -529,6 +601,10 @@ final class SessionReplayController {
         if (!capturing.get() || chunk == null || recorder == null) {
             return;
         }
+        if (!Objects.equals(host.appKey(), capturedAppKey)) {
+            applyCaptureState();
+            return;
+        }
         long now = System.currentTimeMillis();
         chunk.follow(now, SessionReplayScreen.describe(context), screens.currentViewName());
         // a chunk that could not start with the whole screen, as no window was shown yet, starts with it now
@@ -568,7 +644,7 @@ final class SessionReplayController {
 
     /** Sends a chunk of the study recording, and ends the recording when the chunk is its last */
     private void sendStudyChunk(@NonNull final SessionReplayRecording recording, @NonNull final SessionReplayChunk chunk) {
-        final String ending = isEnding ? "closed" : recording.endingWith(chunk, lastActivity);
+        final String ending = isEnding ? "closed" : isStudyOver ? "study ended" : recording.endingWith(chunk, lastActivity);
         final int sequence = recording.sequence;
         recording.sequence = sequence + 1;
         sendSoon(Collections.singletonList(chunk), new Runnable() {

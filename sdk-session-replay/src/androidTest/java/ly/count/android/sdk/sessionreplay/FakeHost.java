@@ -52,6 +52,7 @@ class FakeHost implements SessionReplayHost {
     volatile String reply = "{}";
     volatile String serverUrl = "http://localhost";
     volatile String deviceId = "device-now";
+    volatile String appKey = "key";
     volatile boolean networking = true;
     volatile boolean consent = true;
     volatile boolean recordingAllowed = true;
@@ -175,7 +176,7 @@ class FakeHost implements SessionReplayHost {
     }
 
     @Nullable @Override public String appKey() {
-        return "key";
+        return appKey;
     }
 
     @Nullable @Override public String deviceId() {

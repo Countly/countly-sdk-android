@@ -4,11 +4,13 @@ import android.os.Build;
 import android.os.StrictMode;
 import android.os.strictmode.UntaggedSocketViolation;
 import android.os.strictmode.Violation;
+import androidx.annotation.NonNull;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import java.io.File;
 import java.net.Socket;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ScheduledExecutorService;
@@ -79,6 +81,46 @@ public class SessionReplayUploaderTests {
         Assert.assertEquals("no other chunk was tried", 1, host.attemptCount());
         Assert.assertEquals("only the chunk in flight was sent", 1, host.sentCount());
         Assert.assertEquals("the chunk the server took is gone, the others wait for the next start", 2, TestFiles.chunkCount(queue));
+    }
+
+    @NonNull private static SessionReplaySettings settings(@NonNull String behaviorSettings) throws Exception {
+        return SessionReplaySettings.resolve(new JSONObject(behaviorSettings), false, 0);
+    }
+
+    /** Adds a chunk recorded for an app under settings */
+    private static void addChunkOf(@NonNull SessionReplayUploader uploader, @NonNull String recordingId, @NonNull String appKey, @NonNull String behaviorSettings) throws Exception {
+        JSONObject owner = new JSONObject().put("app_key", appKey).put("privacy", settings(behaviorSettings).privacy());
+        uploader.addChunk(new byte[] { 1 }, "device", recordingId, "s1", 0, false, 10L, 20L, "{}", owner);
+    }
+
+    /** What waits is dropped once more is hidden than in it, but not what another app recorded, also after a restart */
+    @Test
+    public void whatHidesLess_isDropped_onceMoreIsHidden() throws Exception {
+        host.networking = false;
+        SessionReplayUploader first = new SessionReplayUploader(queue, host, SessionReplayUploader.newExecutor(), 0);
+        addChunkOf(first, "open", "key", "{\"rec_mask\":\"inputs\"}");
+        addChunkOf(first, "strict", "key", "{\"rec_mask\":\"strict\",\"rec_scr\":[{\"v\":\"Pin\",\"m\":\"all\"}]}");
+        addChunkOf(first, "noRule", "key", "{\"rec_mask\":\"strict\"}");
+        addChunkOf(first, "other", "other-app", "{\"rec_mask\":\"inputs\"}");
+        ReplayHarness.waitUntil("the chunks are stored", () -> TestFiles.chunkCount(queue) == 4);
+        first.stop(false);
+
+        SessionReplayUploader next = new SessionReplayUploader(queue, host, SessionReplayUploader.newExecutor(), 0);
+        next.keepMaskedAs(settings("{\"rec_mask\":\"sensitive\",\"rec_scr\":[{\"v\":\"Pin\",\"m\":\"text\"}]}"));
+        ReplayHarness.waitUntil("what hides less is gone", () -> TestFiles.chunkCount(queue) == 2);
+        next.stop(true);
+    }
+
+    /** A chunk of another app waits for that one, and holds no other back */
+    @Test
+    public void aChunkOfAnotherApp_waitsForIt() throws Exception {
+        SessionReplayUploader uploader = new SessionReplayUploader(queue, host, SessionReplayUploader.newExecutor(), 0);
+        addChunkOf(uploader, "other", "other-app", "{}");
+        addChunkOf(uploader, "own", "key", "{}");
+        Assert.assertTrue(host.sent.await(5, TimeUnit.SECONDS));
+        ReplayHarness.waitUntil("only the other one waits", () -> TestFiles.chunkCount(queue) == 1);
+        Assert.assertEquals(Collections.singletonList("own"), sentValues("rid"));
+        uploader.stop(true);
     }
 
     /** A chunk is sent with the query string the SDK signed, which holds every field of the chunk */
