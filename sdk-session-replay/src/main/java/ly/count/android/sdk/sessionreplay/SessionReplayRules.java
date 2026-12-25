@@ -2,8 +2,12 @@ package ly.count.android.sdk.sessionreplay;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import java.io.UnsupportedEncodingException;
+import java.net.URLDecoder;
 import java.security.SecureRandom;
+import java.util.ArrayList;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
@@ -14,6 +18,7 @@ import org.json.JSONObject;
 final class SessionReplayRules {
     private static final int FNV_OFFSET = 0x811C9DC5;
     private static final int FNV_PRIME = 16_777_619;
+    private static final Pattern ORIGIN = Pattern.compile("^https?://[^/]+(?=/)", Pattern.CASE_INSENSITIVE);
     private static final double UNSIGNED_INT_RANGE = 4_294_967_296.0;
 
     /** Holds only static methods */
@@ -40,17 +45,71 @@ final class SessionReplayRules {
         return (hash & 0xFFFFFFFFL) / UNSIGNED_INT_RANGE;
     }
 
-    /** Whether a name matches a pattern in which "*" stands for any text */
+    /** Whether a name matches a pattern in which "*" stands for any text. Read part by part: many "*" make a regular expression slow */
     static boolean matchesScopePattern(@NonNull String name, @NonNull String pattern) {
-        StringBuilder expression = new StringBuilder();
         String[] parts = pattern.split("\\*", -1);
-        for (int index = 0; index < parts.length; index++) {
-            if (index > 0) {
-                expression.append(".*");
-            }
-            expression.append(Pattern.quote(parts[index]));
+        if (parts.length == 1) {
+            return name.equals(pattern);
         }
-        return Pattern.compile(expression.toString(), Pattern.DOTALL).matcher(name).matches();
+        int at = 0;
+        for (int index = 0; index < parts.length - 1; index++) {
+            int found = name.indexOf(parts[index], at);
+            if (found < 0 || index == 0 && found > 0) {
+                return false;
+            }
+            at = found + parts[index].length();
+        }
+        String last = parts[parts.length - 1];
+        return name.length() - last.length() >= at && name.endsWith(last);
+    }
+
+    /** A path or a pattern without what says nothing of the screen: how it is encoded, and a "/" at its end */
+    @NonNull private static String plainPath(@NonNull String path) {
+        String plain = path;
+        try {
+            plain = URLDecoder.decode(path.replace("+", "%2B"), "UTF-8");
+        } catch (IllegalArgumentException | UnsupportedEncodingException ignored) {
+            // not encoded as an address should be: read as it is
+        }
+        return plain.length() > 1 && plain.endsWith("/") ? plain.substring(0, plain.length() - 1) : plain;
+    }
+
+    /**
+     * What a screen can be called in a rule. An address: its path, and what follows its "#", also as the path it often is
+     * ("/app#/pin"). Any other name: also without the package of its class ("com.example.CardActivity").
+     */
+    @NonNull private static List<String> namesOf(@NonNull String name) {
+        List<String> names = new ArrayList<>();
+        if (!name.startsWith("/")) {
+            names.add(name);
+            names.add(name.substring(name.lastIndexOf('.') + 1));
+            return names;
+        }
+        int hash = name.indexOf('#');
+        String path = plainPath(hash < 0 ? name : name.substring(0, hash));
+        names.add(path);
+        String route = hash < 0 ? "" : name.substring(hash + 1);
+        route = plainPath(route.startsWith("!") ? route.substring(1) : route);
+        if (!route.isEmpty()) {
+            names.add("#" + route);
+            names.add(path + "#" + route);
+        }
+        if (route.startsWith("/")) {
+            names.add(route);
+        }
+        return names;
+    }
+
+    /** Whether a rule names a screen: "/checkout/*" is also "/checkout". The server, the player and each SDK read rules the same way */
+    static boolean namesScreen(@NonNull String pattern, @NonNull String name) {
+        String plain = plainPath(ORIGIN.matcher(pattern).replaceFirst(""));
+        String root = plain.endsWith("/*") ? plain.substring(0, plain.length() - 2) : null;
+        for (String one : namesOf(name)) {
+            if (matchesScopePattern(one, plain) || one.equals(root)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Whether two values are equal, numbers by their value whatever their type */

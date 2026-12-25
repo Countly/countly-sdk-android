@@ -13,6 +13,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public class ModuleViews extends ModuleBase implements ViewIdProvider {
     private String currentViewID = null;
@@ -20,6 +21,9 @@ public class ModuleViews extends ModuleBase implements ViewIdProvider {
 
     String previousViewName = "";
     String currentViewName = "";
+    // the name the app gave its screen last, also while views are not recorded, and how many it has given: Session Replay hides screens by it
+    @NonNull volatile String namedScreen = "";
+    final AtomicInteger namedScreenCount = new AtomicInteger();
     private boolean firstView = true;
     boolean autoViewTracker = false;
     boolean restartManualViews = true;
@@ -252,6 +256,11 @@ public class ModuleViews extends ModuleBase implements ViewIdProvider {
         if (!_cly.isInitialized()) {
             L.e("Countly.sharedInstance().init must be called before startViewInternal");
             return null;
+        }
+
+        if (viewName != null && !viewName.isEmpty()) {
+            namedScreen = viewName;
+            namedScreenCount.incrementAndGet();
         }
 
         if (!configProvider.getViewTrackingEnabled()) {

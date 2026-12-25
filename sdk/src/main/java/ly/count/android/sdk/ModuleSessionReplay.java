@@ -194,6 +194,16 @@ final class ModuleSessionReplay extends ModuleBase {
             return name != null ? name : "";
         }
 
+        @Override @NonNull public String namedScreen() {
+            ModuleViews viewsModule = _cly.moduleViews;
+            return viewsModule != null ? viewsModule.namedScreen : "";
+        }
+
+        @Override public int namedScreenCount() {
+            ModuleViews viewsModule = _cly.moduleViews;
+            return viewsModule != null ? viewsModule.namedScreenCount.get() : 0;
+        }
+
         @Override public void recordEvent(@NonNull String key, @NonNull Map<String, Object> segmentation, long timestampMs) {
             if (!isConsentGiven()) {
                 return;

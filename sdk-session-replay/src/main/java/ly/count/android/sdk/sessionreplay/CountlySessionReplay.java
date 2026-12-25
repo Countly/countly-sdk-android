@@ -389,5 +389,15 @@ public final class CountlySessionReplay {
             Activity activity = resumedActivity != null ? resumedActivity.get() : null;
             return activity != null ? activity.getClass().getSimpleName() : "";
         }
+
+        @Override @NonNull public String namedScreen() {
+            SessionReplayHost current = host.get();
+            return current != null ? current.namedScreen() : "";
+        }
+
+        @Override public int namedScreenCount() {
+            SessionReplayHost current = host.get();
+            return current != null ? current.namedScreenCount() : 0;
+        }
     }
 }

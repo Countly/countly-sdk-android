@@ -71,6 +71,21 @@ public class SessionReplayCoreTests {
         }
     }
 
+    /** The name of a screen is known on the device also without the consent for views, so that Session Replay can hide it */
+    @Test
+    public void namedScreen_isKnownWithoutTheConsentForViews() {
+        Countly countly = new Countly();
+        try {
+            countly.init(new CountlyConfig(context, "appkey", "http://test.count.ly").setDeviceId("1234").setRequiresConsent(true));
+            int before = countly.moduleViews.namedScreenCount.get();
+            countly.views().startView("Pin");
+            Assert.assertEquals("Pin", countly.moduleViews.namedScreen);
+            Assert.assertEquals(before + 1, countly.moduleViews.namedScreenCount.get());
+        } finally {
+            countly.halt();
+        }
+    }
+
     /** "session_replay" is a consent feature of its own */
     @Test
     public void consent_sessionReplayIsAFeatureOfItsOwn() {

@@ -146,6 +146,14 @@ class FakeHost implements SessionReplayHost {
         return viewName;
     }
 
+    @NonNull @Override public String namedScreen() {
+        return viewName;
+    }
+
+    @Override public int namedScreenCount() {
+        return viewName.isEmpty() ? 0 : 1;
+    }
+
     @Override public void recordEvent(@NonNull String key, @NonNull Map<String, Object> segmentation, long timestampMs) {
         synchronized (events) {
             events.add(new RecordedEvent(key, new HashMap<>(segmentation), timestampMs));

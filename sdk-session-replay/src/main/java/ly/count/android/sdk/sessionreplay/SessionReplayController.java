@@ -77,6 +77,7 @@ final class SessionReplayController {
     private final SessionReplayKeptChunks keptChunks = new SessionReplayKeptChunks();
     @Nullable private SessionReplayRecording studyRecording;
     private final SessionReplayHiddenScreens hiddenScreens = new SessionReplayHiddenScreens();
+    private final SessionReplayShownNames shownNames = new SessionReplayShownNames();
     // the rules the frames read so far follow
     private List<SessionReplayHiddenScreens.Rule> hiddenScreensUsed = Collections.emptyList();
     // what waits a moment before it is sent, in case it shows a screen that turns out to be hidden
@@ -449,9 +450,15 @@ final class SessionReplayController {
         SessionReplayOpenChunk chunk = SessionReplayOpenChunk.begin(now, host.deviceId(), SessionReplayScreen.describe(context), screens.currentViewName());
         currentChunk = chunk;
         if (recorder != null) {
-            recorder.hides = hiddenScreens.follow(settings().hiddenScreens, screens.currentViewName(), now);
+            recorder.hides = hidesNow(now);
             chunk.addFrame(recorder.captureFrame(screens.windowRoots(), true, now));
         }
+    }
+
+    /** What the project hides of what is on the screen */
+    private int hidesNow(long now) {
+        List<SessionReplayHiddenScreens.Rule> rules = settings().hiddenScreens;
+        return hiddenScreens.follow(rules, rules.isEmpty() ? Collections.emptyList() : shownNames.of(screens, now), now);
     }
 
     /**
@@ -465,7 +472,7 @@ final class SessionReplayController {
         }
         long now = System.currentTimeMillis();
         int before = recorder.hides;
-        recorder.hides = hiddenScreens.follow(settings().hiddenScreens, screens.currentViewName(), now);
+        recorder.hides = hidesNow(now);
         if (recorder.hides <= before) {
             return;
         }

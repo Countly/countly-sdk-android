@@ -1,10 +1,13 @@
 package ly.count.android.sdk.sessionreplay;
 
+import android.view.View;
 import android.widget.Button;
 import androidx.annotation.NonNull;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -86,24 +89,85 @@ public class SessionReplayHiddenScreenTests {
     public void rules_theOneThatHidesTheMostHolds() throws Exception {
         List<SessionReplayHiddenScreens.Rule> rules = SessionReplayHiddenScreens.rulesOf(new JSONArray(RULES).put(5).put(new JSONObject()).put(new JSONObject().put("v", 7)));
         Assert.assertEquals(3, rules.size());
-        Assert.assertEquals(SessionReplayHiddenScreens.NOTHING, SessionReplayHiddenScreens.hiddenOn(rules, "Home"));
-        Assert.assertEquals(SessionReplayHiddenScreens.TEXT, SessionReplayHiddenScreens.hiddenOn(rules, "AccountOrders"));
-        Assert.assertEquals(SessionReplayHiddenScreens.ALL, SessionReplayHiddenScreens.hiddenOn(rules, "AccountCard"));
-        Assert.assertEquals("a level this version does not know", SessionReplayHiddenScreens.ALL, SessionReplayHiddenScreens.hiddenOn(rules, "Pin"));
-        Assert.assertEquals("a screen without a name", SessionReplayHiddenScreens.TEXT, SessionReplayHiddenScreens.hiddenOn(rules, ""));
-        Assert.assertEquals(SessionReplayHiddenScreens.NOTHING, SessionReplayHiddenScreens.hiddenOn(SessionReplayHiddenScreens.rulesOf(null), ""));
+        Assert.assertEquals(SessionReplayHiddenScreens.NOTHING, SessionReplayHiddenScreens.hiddenOn(rules, Collections.singletonList("Home")));
+        Assert.assertEquals(SessionReplayHiddenScreens.TEXT, SessionReplayHiddenScreens.hiddenOn(rules, Collections.singletonList("AccountOrders")));
+        Assert.assertEquals(SessionReplayHiddenScreens.ALL, SessionReplayHiddenScreens.hiddenOn(rules, Collections.singletonList("AccountCard")));
+        Assert.assertEquals("a level this version does not know", SessionReplayHiddenScreens.ALL, SessionReplayHiddenScreens.hiddenOn(rules, Collections.singletonList("Pin")));
+        Assert.assertEquals("a screen without a name", SessionReplayHiddenScreens.TEXT, SessionReplayHiddenScreens.hiddenOn(rules, Collections.emptyList()));
+        Assert.assertEquals(SessionReplayHiddenScreens.NOTHING, SessionReplayHiddenScreens.hiddenOn(SessionReplayHiddenScreens.rulesOf(null), Collections.emptyList()));
         Assert.assertTrue(SessionReplayHiddenScreens.hideAsMuchAs(rules, rules));
         Assert.assertFalse(SessionReplayHiddenScreens.hideAsMuchAs(rules.subList(0, 1), rules));
+    }
+
+    /** The examples the server, the player and the other SDKs follow */
+    @Test
+    public void rulesNameScreens_asTheServerAndThePlayerReadThem() throws Exception {
+        JSONArray screens = TestFiles.examples("screen-names.json", "screens");
+        Assert.assertTrue(screens.length() > 0);
+        for (int index = 0; index < screens.length(); index++) {
+            JSONObject screen = screens.getJSONObject(index);
+            Assert.assertEquals(screen.toString(), screen.getBoolean("holds"), SessionReplayRules.namesScreen(screen.getString("pattern"), screen.getString("name")));
+        }
+    }
+
+    /** A name belongs to the window it was given on, for as long as that is there */
+    @Test
+    public void aWindowKeepsItsName_underOneWithANameOfItsOwn() throws Exception {
+        View card = new View(host.context());
+        View dialog = new View(host.context());
+        List<View> roots = new ArrayList<>(Collections.singletonList(card));
+        String[] name = { "Pin" };
+        int[] count = { 1 };
+        ScreenSource screens = new ScreenSource() {
+            @NonNull @Override public List<View> windowRoots() {
+                return roots;
+            }
+
+            @NonNull @Override public String currentViewName() {
+                return name[0];
+            }
+
+            @NonNull @Override public String namedScreen() {
+                return name[0];
+            }
+
+            @Override public int namedScreenCount() {
+                return count[0];
+            }
+        };
+        SessionReplayShownNames names = new SessionReplayShownNames();
+        Assert.assertEquals(Collections.singletonList("Pin"), names.of(screens, 1000));
+
+        // named a moment before it comes up
+        name[0] = "Terms";
+        count[0]++;
+        Assert.assertEquals(Collections.singletonList("Terms"), names.of(screens, 5000));
+        roots.add(dialog);
+        Assert.assertEquals(Arrays.asList("Pin", "Terms"), names.of(screens, 5400));
+
+        // closed right away: no new name is given
+        roots.remove(dialog);
+        Assert.assertEquals(Collections.singletonList("Pin"), names.of(screens, 5600));
+        Assert.assertEquals(Collections.singletonList("Pin"), names.of(screens, 60000));
+
+        name[0] = "Home";
+        count[0]++;
+        Assert.assertEquals(Collections.singletonList("Home"), names.of(screens, 61000));
+        // a window of its own that nobody named
+        roots.add(new View(host.context()));
+        Assert.assertEquals(Collections.singletonList("Home"), names.of(screens, 70000));
+        roots.clear();
+        Assert.assertEquals(Collections.singletonList("Home"), names.of(screens, 71000));
     }
 
     @Test
     public void lessIsHiddenOnlyAMomentAfterTheScreenChanged() throws Exception {
         List<SessionReplayHiddenScreens.Rule> rules = SessionReplayHiddenScreens.rulesOf(new JSONArray(RULES));
         SessionReplayHiddenScreens screens = new SessionReplayHiddenScreens();
-        Assert.assertEquals(SessionReplayHiddenScreens.ALL, screens.follow(rules, "Pin", 1000));
-        Assert.assertEquals(SessionReplayHiddenScreens.ALL, screens.follow(rules, "Home", 1100));
-        Assert.assertEquals(SessionReplayHiddenScreens.ALL, screens.follow(rules, "Home", 2099));
-        Assert.assertEquals(SessionReplayHiddenScreens.NOTHING, screens.follow(rules, "Home", 2100));
+        Assert.assertEquals(SessionReplayHiddenScreens.ALL, screens.follow(rules, Collections.singletonList("Pin"), 1000));
+        Assert.assertEquals(SessionReplayHiddenScreens.ALL, screens.follow(rules, Collections.singletonList("Home"), 1100));
+        Assert.assertEquals(SessionReplayHiddenScreens.ALL, screens.follow(rules, Collections.singletonList("Home"), 2099));
+        Assert.assertEquals(SessionReplayHiddenScreens.NOTHING, screens.follow(rules, Collections.singletonList("Home"), 2100));
     }
 
     /** A hidden screen is one box, also when it was drawn before the app named it, and touches on it are not recorded */

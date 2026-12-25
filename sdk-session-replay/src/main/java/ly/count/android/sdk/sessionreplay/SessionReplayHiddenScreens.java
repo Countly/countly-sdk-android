@@ -66,16 +66,19 @@ final class SessionReplayHiddenScreens {
      * The most a rule hides on a screen. A screen without a name can be any of them, so what they hide of texts is hidden.
      *
      * @param rules the rules
-     * @param name the name of the screen
+     * @param names the names of what is on the screen
      * @return what is hidden
      */
-    static int hiddenOn(@NonNull List<Rule> rules, @NonNull String name) {
+    static int hiddenOn(@NonNull List<Rule> rules, @NonNull List<String> names) {
         int most = NOTHING;
         for (Rule rule : rules) {
-            if (name.isEmpty()) {
+            if (names.isEmpty()) {
                 most = Math.max(most, Math.min(rule.hides, TEXT));
-            } else if (rule.hides > most && SessionReplayRules.matchesScopePattern(name, rule.pattern)) {
-                most = rule.hides;
+            }
+            for (String name : names) {
+                if (rule.hides > most && SessionReplayRules.namesScreen(rule.pattern, name)) {
+                    most = rule.hides;
+                }
             }
         }
         return most;
@@ -105,12 +108,12 @@ final class SessionReplayHiddenScreens {
      * What is hidden now.
      *
      * @param rules the rules
-     * @param name the name of the screen shown
+     * @param names the names of what is on the screen
      * @param now the time, in milliseconds
      * @return what is hidden
      */
-    int follow(@NonNull List<Rule> rules, @NonNull String name, long now) {
-        int hides = hiddenOn(rules, name);
+    int follow(@NonNull List<Rule> rules, @NonNull List<String> names, long now) {
+        int hides = hiddenOn(rules, names);
         if (hides >= held || lessSince >= 0 && now - lessSince >= CHANGE_MS) {
             held = hides;
             lessSince = -1;

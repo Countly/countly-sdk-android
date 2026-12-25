@@ -19,4 +19,19 @@ interface ScreenSource {
      * @return the name the app gave it, else the name of the activity shown, else an empty string
      */
     @NonNull String currentViewName();
+
+    /**
+     * The name the app gave the screen last, also when it is not recorded as a view. It stays on the device: screens are
+     * hidden by it.
+     *
+     * @return the name, or an empty string when none was given
+     */
+    @NonNull String namedScreen();
+
+    /**
+     * How many names the app has given its screens, to tell when one is given again.
+     *
+     * @return the count
+     */
+    int namedScreenCount();
 }

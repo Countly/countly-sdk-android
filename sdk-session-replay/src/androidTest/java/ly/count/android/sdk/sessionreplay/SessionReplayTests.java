@@ -234,6 +234,14 @@ public class SessionReplayTests {
         @NonNull @Override public String currentViewName() {
             return "";
         }
+
+        @NonNull @Override public String namedScreen() {
+            return "";
+        }
+
+        @Override public int namedScreenCount() {
+            return 0;
+        }
     }
 
     private List<List<Object>> read(@NonNull SessionReplayRecorder recorder, @NonNull View root) throws Exception {

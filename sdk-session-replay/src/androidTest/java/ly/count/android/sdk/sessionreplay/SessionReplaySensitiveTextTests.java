@@ -6,8 +6,6 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
-import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -41,18 +39,10 @@ public class SessionReplaySensitiveTextTests {
         TestFiles.deleteRecursively(host.directory);
     }
 
-    @NonNull private JSONArray examplesIn(@NonNull String name) throws Exception {
-        try (InputStream file = harness.instrumentation.getContext().getAssets().open(name)) {
-            byte[] bytes = new byte[file.available()];
-            Assert.assertEquals(bytes.length, file.read(bytes));
-            return new JSONObject(new String(bytes, StandardCharsets.UTF_8)).getJSONArray("texts");
-        }
-    }
-
     /** The same for texts of which only a part shows */
     @Test
     public void theSharedExamplesOfParts() throws Exception {
-        JSONArray examples = examplesIn("partial-texts.json");
+        JSONArray examples = TestFiles.examples("partial-texts.json", "texts");
         Assert.assertTrue(examples.length() > 10);
         for (int index = 0; index < examples.length(); index++) {
             JSONObject example = examples.getJSONObject(index);
@@ -118,7 +108,7 @@ public class SessionReplaySensitiveTextTests {
     /** The examples every SDK that records shares */
     @Test
     public void theSharedExamples() throws Exception {
-        JSONArray examples = examplesIn("sensitive-texts.json");
+        JSONArray examples = TestFiles.examples("sensitive-texts.json", "texts");
         Assert.assertTrue(examples.length() > 40);
         for (int index = 0; index < examples.length(); index++) {
             JSONObject example = examples.getJSONObject(index);
@@ -212,7 +202,7 @@ public class SessionReplaySensitiveTextTests {
             harness.show(screen);
             SessionReplayRecorder recorder = new SessionReplayRecorder();
             recorder.followTextSettings(SessionReplaySettings.resolve(way, false, System.currentTimeMillis()));
-            recorder.hides = SessionReplayHiddenScreens.hiddenOn(SessionReplaySettings.resolve(way, false, 0).hiddenScreens, "OrderDone");
+            recorder.hides = SessionReplayHiddenScreens.hiddenOn(SessionReplaySettings.resolve(way, false, 0).hiddenScreens, Collections.singletonList("OrderDone"));
             String shown = harness.onMain(() -> recorder.captureFrame(Collections.singletonList(screen.getRootView()), true, 1).toString());
             Assert.assertTrue(shown, shown.contains("Order 12500 was sent to [email]"));
             Assert.assertTrue(shown, shown.contains("Call [phone]"));
@@ -321,8 +311,8 @@ public class SessionReplaySensitiveTextTests {
     @Test
     public void aScreenWithoutAName_hidesOfTextsWhatTheRulesDo() throws Exception {
         List<SessionReplayHiddenScreens.Rule> rules = SessionReplayHiddenScreens.rulesOf(new JSONArray("[{\"v\":\"Help\",\"m\":\"sensitive\"}]"));
-        Assert.assertEquals(SessionReplayHiddenScreens.SENSITIVE, SessionReplayHiddenScreens.hiddenOn(rules, ""));
-        Assert.assertEquals(SessionReplayHiddenScreens.SENSITIVE, SessionReplayHiddenScreens.hiddenOn(rules, "Help"));
-        Assert.assertEquals(SessionReplayHiddenScreens.NOTHING, SessionReplayHiddenScreens.hiddenOn(rules, "Home"));
+        Assert.assertEquals(SessionReplayHiddenScreens.SENSITIVE, SessionReplayHiddenScreens.hiddenOn(rules, Collections.emptyList()));
+        Assert.assertEquals(SessionReplayHiddenScreens.SENSITIVE, SessionReplayHiddenScreens.hiddenOn(rules, Collections.singletonList("Help")));
+        Assert.assertEquals(SessionReplayHiddenScreens.NOTHING, SessionReplayHiddenScreens.hiddenOn(rules, Collections.singletonList("Home")));
     }
 }

@@ -39,12 +39,27 @@ final class ReplayHarness {
 
     /** The windows of the test activity, as the library reads them */
     final class Screens implements ScreenSource {
+        private String lastName = "";
+        private int nameCount;
+
         @NonNull @Override public List<View> windowRoots() {
             return Collections.singletonList(activity.getWindow().getDecorView());
         }
 
         @NonNull @Override public String currentViewName() {
             return viewName;
+        }
+
+        @NonNull @Override public String namedScreen() {
+            return viewName;
+        }
+
+        @Override public int namedScreenCount() {
+            if (!viewName.equals(lastName)) {
+                lastName = viewName;
+                nameCount++;
+            }
+            return nameCount;
         }
     }
 
