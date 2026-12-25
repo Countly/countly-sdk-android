@@ -134,13 +134,35 @@ public class SessionReplaySensitiveTextTests {
     }
 
     @NonNull private static List<Object> textsAfterHiding(@NonNull List<List<Object>> scene) {
-        new SessionReplaySensitiveTexts().hideInScene(scene, false);
+        return textsAfterHiding(scene, "", "");
+    }
+
+    @NonNull private static List<Object> textsAfterHiding(@NonNull List<List<Object>> scene, @NonNull String typed, @NonNull String hint) {
+        SessionReplaySensitiveTexts sensitiveTexts = new SessionReplaySensitiveTexts();
+        sensitiveTexts.begin();
+        sensitiveTexts.noteTyped(typed, hint);
+        sensitiveTexts.hideInScene(scene, false);
         List<Object> texts = new ArrayList<>();
         for (List<Object> node : scene) {
             texts.add(node.get(SessionReplayRecorder.NODE_TEXT));
         }
         return texts;
     }
+
+    /** An app often shows what is typed a second time, also while it is typed */
+    @Test
+    public void aCopyOfWhatIsTyped_isHiddenWholeOrInParts_andNoOtherText() {
+        List<List<Object>> card = new ArrayList<>();
+        for (String text : new String[] { "Card 4111-1111-111", "1111", "Total 1111", "2026", "411111111112" }) {
+            card.add(node(card.size() + 1, 0, text));
+        }
+        Assert.assertEquals(Arrays.asList("Card [card]", "[card]", "Total 1111", "2026", "411111111112"), textsAfterHiding(card, "41111111111", ""));
+        List<List<Object>> email = new ArrayList<>(Arrays.asList(node(1, 0, "Hello Jan!"), node(2, 0, "January")));
+        Assert.assertEquals(Arrays.asList("Hello [email]!", "January"), textsAfterHiding(email, "jan", "email"));
+        List<List<Object>> amount = new ArrayList<>(Arrays.asList(node(1, 0, "Pay 12500 TL")));
+        Assert.assertEquals(Arrays.asList("Pay 12500 TL"), textsAfterHiding(amount, "12500", ""));
+    }
+
 
     @Test
     public void aCardInFourBoxes_isHiddenInAllOfThem_andATableIsNot() {

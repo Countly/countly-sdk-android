@@ -1,9 +1,12 @@
 package ly.count.android.sdk.sessionreplay;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -19,6 +22,10 @@ final class SessionReplaySensitiveTexts {
     private static final int CARD = 1;
     private static final int IBAN = 2;
     private static final int PHONE = 3;
+
+    /** What of a typed value says nothing: all but letters, digits and the signs of an email */
+    private static final Pattern NOT_TYPED = Pattern.compile("[^\\p{L}\\p{N}@._+]");
+    private static final Pattern NUMBER_ONLY = Pattern.compile("[0-9+]+");
 
     /** The first character of a found text says its kind, the rest go on: characters no text holds, as many as it had */
     private static final char FIRST = '﷐';
@@ -46,11 +53,38 @@ final class SessionReplaySensitiveTexts {
         phone("0(?:[0-9]{2,4}" + GAP + "|" + GAP + "?\\([0-9]{2,4}\\)" + GAP + "?)[0-9]{2,4}(?:" + GAP + "[0-9]{2,4}){1,4}"),
         // 01 42 68 53 00
         phone("0[1-9](?:" + GAP + "[0-9]{2}){4}"),
+        // 8 (912) 345-67-89
+        phone("8" + GAP + "?\\(?[0-9]{3}\\)?" + GAP + "?[0-9]{3}" + GAP + "[0-9]{2}" + GAP + "[0-9]{2}"),
         // (555) 123-4567, 555 123 45 67, 1-555-123-4567
         phone("(?:1" + GAP + ")?(?:\\([2-9][0-9]{2}\\)" + GAP + "?|[2-9][0-9]{2}" + GAP + ")[0-9]{3}" + GAP + "[0-9]{2}" + GAP + "?[0-9]{2}"),
         // 05321234567
-        phone("0[1-9][0-9]{8,9}")
+        phone("0[1-9][0-9]{8,9}"),
+        // 0171 2345678, 01632 960001
+        phone("0[1-9][0-9]{1,4}" + GAP + "[0-9]{5,8}"),
+        // (11) 98765-4321
+        phone("\\([0-9]{2}\\)" + GAP + "?[0-9]{4,5}" + GAP + "[0-9]{4}"),
+        // 98765 43210
+        phone("[6-9][0-9]{4}" + GAP + "[0-9]{5}"),
+        // 138 0013 8000
+        phone("1[3-9][0-9]" + GAP + "[0-9]{4}" + GAP + "[0-9]{4}"),
+        // 612 34 56 78
+        phone("[67][0-9]{2}(?:" + GAP + "[0-9]{2}){3}")
     };
+    /** One that is still being typed, at the end of its text or before the marks for what is missing ("4111 1111 1••• ••••") */
+    private static final String REST_TO_TYPE = "(?=[\\s\u2022\u25cf\u00b7*_#xX\\-]*\\z)";
+    private static final Pattern TYPED_CARD = Pattern.compile("(?:[0-9]{4}(?:[ \\-][0-9]{4}){1,2}[ \\-][0-9]{1,4}|3[47][0-9]{2}[ \\-][0-9]{6}(?:[ \\-][0-9]{1,4})?)" + REST_TO_TYPE);
+    private static final Pattern TYPED_IBAN = Pattern.compile("[A-Z]{2}[0-9]{2}(?: [A-Z0-9]{4})+(?: [A-Z0-9]{1,3})?" + REST_TO_TYPE);
+    private static final Pattern TYPED_EMAIL = Pattern.compile("[\\p{L}\\p{N}._%+*'\\-]{0,63}[\\p{L}\\p{N}_*+\\-]@(?:\\p{L}[\\p{L}\\p{N}.\\-]{0,63})?\\z");
+    private static final Pattern AFTER_DIGIT = Pattern.compile("[0-9][ \\-]$");
+    /** The first digits of a card number name its bank, no person */
+    private static final int LEAST_TYPED_DIGITS = 9;
+    private static final int LEAST_TYPED_EMAIL = 3;
+    private static final int LONGEST_TYPED = 80;
+    /** How long an IBAN is, by its country */
+    private static final String IBAN_LENGTHS = "AD24AE23AL28AT20AZ28BA20BE16BG22BH22BR29BY28CH21CR22CY28CZ24DE22DK18DO28EE20EG29ES24FI18FO18FR27GB22GE22GI23GL18GR27GT28HR21HU28IE22IL23IQ23IS26IT27JO30KW30KZ20LB28LC32"
+        + "LI21LT20LU20LV21LY25MC27MD24ME22MK19MR27MT31MU30NL18NO15PK24PL28PS29PT25QA29RO24RS22SA24SC31SE24SI19SK24SM27ST25SV28TN24TR26UA29VA22VG24XK20";
+    /** The zeros of other scripts' digits */
+    private static final char[] ZEROS = { 0x0660, 0x06F0, 0x0966, 0x09E6, 0x0E50, 0xFF10 };
     /** What a number or an IBAN can not come right after: it would be the end of something longer */
     private static final Pattern IN_WORD = Pattern.compile("[\\p{L}\\p{N}]$");
     private static final Pattern IN_NUMBER = Pattern.compile("(?:[\\p{L}\\p{N}@#_]|[0-9][.,:\\-])$");
@@ -81,6 +115,38 @@ final class SessionReplaySensitiveTexts {
         }
     }
 
+    /** A text as it reads, and where in the text each of its characters is, null when nothing changed */
+    private static final class Read {
+        final String text;
+        @Nullable final int[] at;
+
+        Read(@NonNull String text, @Nullable int[] at) {
+            this.text = text;
+            this.at = at;
+        }
+
+        int from(int place) {
+            return at == null ? place : at[place];
+        }
+
+        int to(int place) {
+            return at == null ? place : at[place - 1] + 1;
+        }
+    }
+
+    /** What a field holds that is sensitive, without what is between its parts */
+    private static final class Typed {
+        final int kind;
+        final String text;
+
+        Typed(int kind, @NonNull String text) {
+            this.kind = kind;
+            this.text = text;
+        }
+    }
+
+    /** What the fields of the screen being read hold that is sensitive */
+    private final List<Typed> typed = new ArrayList<>();
     /** The texts of the screen read last, with what was found in them marked */
     private Map<String, String> known = new HashMap<>();
 
@@ -89,6 +155,84 @@ final class SessionReplaySensitiveTexts {
     }
 
     // Finding
+
+    private static boolean isUnseen(char c) {
+        return c == 0x00AD || c >= 0x200B && c <= 0x200F || c >= 0x202A && c <= 0x202E || c >= 0x2060 && c <= 0x2069 || c == 0xFEFF;
+    }
+
+    private static boolean isBlank(char c) {
+        return c == ' ' || c == 0x00A0 || c == 0x2007 || c == 0x2009 || c == 0x202F;
+    }
+
+    private static char plain(char c) {
+        for (char zero : ZEROS) {
+            if (c >= zero && c <= zero + 9) {
+                return (char) ('0' + c - zero);
+            }
+        }
+        return c >= 0xFF01 && c <= 0xFF5E ? (char) (c - 0xFEE0) : c;
+    }
+
+    /**
+     * A text as it reads: no characters that show nothing, one space for several, and digits and signs of other scripts
+     * and widths as the usual ones.
+     */
+    @NonNull private static Read asRead(@NonNull String text) {
+        StringBuilder read = new StringBuilder(text.length());
+        int[] at = new int[text.length()];
+        boolean changed = false;
+        for (int index = 0; index < text.length(); index++) {
+            char c = text.charAt(index);
+            if (isUnseen(c) || isBlank(c) && read.length() > 0 && isBlank(read.charAt(read.length() - 1))) {
+                changed = true;
+                continue;
+            }
+            char plain = plain(c);
+            changed = changed || plain != c;
+            at[read.length()] = index;
+            read.append(plain);
+        }
+        return changed ? new Read(read.toString(), at) : new Read(text, null);
+    }
+
+    /** Finds the start of a card number, an IBAN or an email that is still being typed */
+    private static void findTyped(@NonNull String text, @NonNull List<Found> found) {
+        int start = Math.max(text.length() - LONGEST_TYPED, 0);
+        String end = text.substring(start);
+        Matcher card = TYPED_CARD.matcher(end);
+        Matcher iban = TYPED_IBAN.matcher(end);
+        Matcher email = TYPED_EMAIL.matcher(end);
+        if (card.find() && isTypedCard(card.group(), text.substring(0, start + card.start()))) {
+            add(found, CARD, start + card.start(), start + card.end());
+        } else if (iban.find() && iban.group().replace(" ", "").length() < ibanLengthOf(iban.group()) && !IN_WORD.matcher(text.substring(0, start + iban.start())).find()) {
+            add(found, IBAN, start + iban.start(), start + iban.end());
+        } else if (email.find() && !IN_WORD.matcher(text.substring(0, start + email.start())).find()) {
+            add(found, EMAIL, start + email.start(), start + email.end());
+        }
+    }
+
+    private static boolean isTypedCard(@NonNull String number, @NonNull String before) {
+        int digits = digitCount(number);
+        return digits >= LEAST_TYPED_DIGITS && digits < 16 && CARD_START.matcher(number).find() && !IN_WORD.matcher(before).find() && !AFTER_DIGIT.matcher(before).find();
+    }
+
+    private static int digitCount(@NonNull String text) {
+        int count = 0;
+        for (int index = 0; index < text.length(); index++) {
+            count += text.charAt(index) >= '0' && text.charAt(index) <= '9' ? 1 : 0;
+        }
+        return count;
+    }
+
+    /** How long an IBAN that starts with a country is, or 0 for none */
+    private static int ibanLengthOf(@NonNull String text) {
+        for (int index = 0; text.length() >= 2 && index < IBAN_LENGTHS.length(); index += 4) {
+            if (IBAN_LENGTHS.startsWith(text.substring(0, 2), index)) {
+                return Integer.parseInt(IBAN_LENGTHS.substring(index + 2, index + 4));
+            }
+        }
+        return 0;
+    }
 
     /**
      * Whether the last digit of a card number checks the others (Luhn).
@@ -190,7 +334,6 @@ final class SessionReplaySensitiveTexts {
         if (start[1] - start[0] < 4 || !CARD_START.matcher(text.substring(start[0], start[1])).find()) {
             return -1;
         }
-        int found = -1;
         StringBuilder all = new StringBuilder();
         for (int index = first; index < groups.size() && all.length() < 19; index++) {
             int[] before = groups.get(Math.max(index - 1, 0));
@@ -200,10 +343,11 @@ final class SessionReplaySensitiveTexts {
             }
             all.append(text, groups.get(index)[0], groups.get(index)[1]);
             if (all.length() >= 13 && all.length() <= 19 && checksAsCard(all.toString())) {
-                found = index;
+                // (what comes after it can check too)
+                return index;
             }
         }
-        return found;
+        return -1;
     }
 
     private static void findCards(@NonNull String text, @NonNull List<Found> found) {
@@ -231,7 +375,7 @@ final class SessionReplaySensitiveTexts {
     private static boolean canHoldAny(@NonNull String text) {
         for (int index = 0; index < text.length(); index++) {
             char c = text.charAt(index);
-            if (c == '@' || c >= '0' && c <= '9') {
+            if (c == '@' || c >= '0' && c <= '9' || c > 0x7F && (plain(c) == '@' || plain(c) >= '0' && plain(c) <= '9')) {
                 return true;
             }
         }
@@ -251,7 +395,8 @@ final class SessionReplaySensitiveTexts {
         if (!canHoldAny(text)) {
             return text;
         }
-        String line = text.replaceAll("[\\n\\r\\t\\f]", " ");
+        Read read = asRead(text.replaceAll("[\\n\\r\\t\\f]", " "));
+        String line = read.text;
         List<Found> found = new ArrayList<>();
         Matcher emails = EMAILS.matcher(line);
         while (line.indexOf('@') >= 0 && emails.find()) {
@@ -259,13 +404,14 @@ final class SessionReplaySensitiveTexts {
         }
         findIbans(line, found);
         findCards(line, found);
+        findTyped(line, found);
         findPhones(line, found);
         if (found.isEmpty()) {
             return text;
         }
         StringBuilder marked = new StringBuilder(text);
         for (Found part : found) {
-            mark(marked, part.kind, part.from, part.to, false);
+            mark(marked, part.kind, read.from(part.from), read.to(part.to), false);
         }
         return marked.toString();
     }
@@ -371,6 +517,68 @@ final class SessionReplaySensitiveTexts {
         return node.get(SessionReplayRecorder.NODE_TEXT) instanceof String && ((Integer) node.get(SessionReplayRecorder.NODE_FLAGS) & SessionReplayRecorder.FLAG_MASKED) == 0;
     }
 
+    /** Forgets what the fields of the screen before held */
+    void begin() {
+        typed.clear();
+    }
+
+    /**
+     * Notes what a field holds, when it is or can become something sensitive: an app often shows it a second time, on a
+     * drawing of a card or in "We will write to ...", also while it is typed. It is compared here and never leaves.
+     *
+     * @param value what is typed, not of a secret field
+     * @param hint what the field is for: "email", "phone", "card", or an empty string
+     */
+    void noteTyped(@NonNull CharSequence value, @NonNull String hint) {
+        String read = asRead(value.subSequence(0, Math.min(value.length(), LONGEST_TYPED)).toString()).text;
+        String text = NOT_TYPED.matcher(read).replaceAll("").toLowerCase(Locale.ROOT);
+        int digits = digitCount(text);
+        boolean isNumber = digits >= LEAST_TYPED_DIGITS && NUMBER_ONLY.matcher(text).matches();
+        int kind = -1;
+        if ("email".equals(hint) || text.indexOf('@') > 0) {
+            kind = EMAIL;
+        } else if ("card".equals(hint) || isNumber && !"phone".equals(hint) && CARD_START.matcher(text).find()) {
+            kind = CARD;
+        } else if ("phone".equals(hint) || isNumber) {
+            kind = PHONE;
+        } else if (digits >= LEAST_TYPED_DIGITS && ibanLengthOf(text.toUpperCase(Locale.ROOT)) > 0 && digitCount(text.substring(2, 4)) == 2) {
+            kind = IBAN;
+        }
+        // the first few characters say nothing yet, and are in many texts
+        if (kind >= 0 && text.length() >= (kind == EMAIL ? LEAST_TYPED_EMAIL : LEAST_TYPED_DIGITS)) {
+            typed.add(new Typed(kind, text));
+        }
+    }
+
+    /** Marks what is a copy of what was typed in a text: whole, or as one of its parts ("1111") */
+    private void markTyped(@NonNull StringBuilder text) {
+        Read read = asRead(text.toString());
+        StringBuilder plain = new StringBuilder();
+        int[] at = new int[read.text.length()];
+        for (int index = 0; index < read.text.length(); index++) {
+            char c = read.text.charAt(index);
+            if (Character.isLetterOrDigit(c) || c == '@' || c == '.' || c == '_' || c == '+') {
+                at[plain.length()] = read.from(index);
+                plain.append(Character.toLowerCase(c));
+            }
+        }
+        String all = plain.toString();
+        for (Typed one : typed) {
+            if (one.kind != EMAIL && all.length() >= 4 && digitCount(all) == all.length() && one.text.contains(all)) {
+                mark(text, one.kind, at[0], at[all.length() - 1] + 1, false);
+                return;
+            }
+            for (int from = all.indexOf(one.text); from >= 0; from = all.indexOf(one.text, from + one.text.length())) {
+                int start = at[from];
+                int end = at[from + one.text.length() - 1] + 1;
+                boolean isPart = start > 0 && Character.isLetterOrDigit(text.charAt(start - 1)) || end < text.length() && Character.isLetterOrDigit(text.charAt(end));
+                if (!isPart) {
+                    mark(text, one.kind, start, end, false);
+                }
+            }
+        }
+    }
+
     /**
      * Hides what is sensitive in the texts of a screen, also a number in several texts, as a card number in four boxes.
      *
@@ -400,6 +608,9 @@ final class SessionReplaySensitiveTexts {
             texts.add(new StringBuilder(marked));
         }
         known = read;
+        for (StringBuilder text : typed.isEmpty() ? Collections.<StringBuilder>emptyList() : texts) {
+            markTyped(text);
+        }
         hideAcross(scene, nodes, texts);
         for (int index = 0; index < nodes.size(); index++) {
             scene.set(places.get(index), shown(nodes.get(index), texts.get(index).toString(), showsEnd));
@@ -435,11 +646,12 @@ final class SessionReplaySensitiveTexts {
         for (List<Object> node : scene) {
             nodesById.put((Integer) node.get(SessionReplayRecorder.NODE_ID), node);
         }
-        String all = joined.toString();
+        Read all = asRead(joined.toString());
         List<Found> found = new ArrayList<>();
-        findIbans(all, found);
-        findCards(all, found);
-        for (Found part : found) {
+        findIbans(all.text, found);
+        findCards(all.text, found);
+        for (Found read : found) {
+            Found part = new Found(read.kind, all.from(read.from), all.to(read.to));
             int first = 0;
             while (first + 1 < starts.length && starts[first + 1] <= part.from) {
                 first++;

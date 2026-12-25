@@ -133,6 +133,20 @@ final class SessionReplayMarks {
         return false;
     }
 
+    /** What a field is for, by its input type and what it tells autofill: "email", "phone", "card", or an empty string */
+    @NonNull static String typedHintOf(@NonNull TextView field) {
+        String[] hints = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O ? field.getAutofillHints() : null;
+        String hint = hints != null && hints.length > 0 && hints[0] != null ? hints[0].toLowerCase(Locale.ROOT) : "";
+        int inputType = field.getInputType();
+        int inputClass = inputType & InputType.TYPE_MASK_CLASS;
+        int variation = inputType & InputType.TYPE_MASK_VARIATION;
+        boolean isEmail = inputClass == InputType.TYPE_CLASS_TEXT && (variation == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS || variation == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS);
+        if (isEmail || hint.contains("email")) {
+            return "email";
+        }
+        return hint.contains("creditcardnumber") ? "card" : inputClass == InputType.TYPE_CLASS_PHONE || hint.contains("phone") ? "phone" : "";
+    }
+
     /** Whether a view tells autofill that it takes a one-time code or a password. A code of several fields numbers them. */
     private static boolean autofillsASecret(@NonNull View view) {
         String[] hints = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O ? view.getAutofillHints() : null;

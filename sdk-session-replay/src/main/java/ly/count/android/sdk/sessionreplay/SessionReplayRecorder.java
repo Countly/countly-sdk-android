@@ -201,6 +201,7 @@ final class SessionReplayRecorder {
         RectF screenRect = new RectF(0, 0, screenPx.x, screenPx.y);
         sampledPaint.begin();
         hidesHere = hidesOfTexts();
+        sensitiveTexts.begin();
         for (View root : roots) {
             root.getLocationOnScreen(location);
             float rootLeft = root.getLeft() + root.getTranslationX();
@@ -311,6 +312,9 @@ final class SessionReplayRecorder {
         SessionReplayViewRead read = SessionReplayViewRead.of(view, viewMarks, masked ? SessionReplayHiddenScreens.TEXT : hidesHere, paint, density);
         read.left = left;
         read.top = top;
+        if (read.typedSource != null && hidesHere < SessionReplayHiddenScreens.TEXT) {
+            sensitiveTexts.noteTyped(read.typedSource.getText(), SessionReplayMarks.typedHintOf(read.typedSource));
+        }
         if (!read.isEmitted(parentId, view.getAlpha())) {
             visitChildren(view, read, parentId, offsetX + left, offsetY + top, clip, masked, scene);
             return;
@@ -686,6 +690,10 @@ final class SessionReplayRecorder {
                 flags |= FLAG_MASKED;
             }
             return idOrParent(add(key, parent, KIND_FIELD, bounds, textStyle(look, 4 * density, bounds), typed, flags), parent);
+        }
+
+        @Override public void noteTyped(@NonNull CharSequence typed) {
+            sensitiveTexts.noteTyped(typed, "");
         }
 
         @Override public void addToggle(int key, int parent, @NonNull RectF bounds, boolean checked, boolean round) {

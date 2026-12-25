@@ -27,6 +27,8 @@ final class SessionReplayViewRead {
     @Nullable String text;
     @Nullable TextView textSource;
     @Nullable TextView iconSource;
+    /** The field that was read, when it is no secret: what it holds is looked for in the other texts of the screen */
+    @Nullable EditText typedSource;
     int textColor;
     boolean leaf;
     boolean splitText;
@@ -116,8 +118,10 @@ final class SessionReplayViewRead {
         int length = field.length();
         CharSequence hint = field.getHint();
         if (length > 0) {
-            // what was typed is never read, only how long it is, and not even that for a secret
-            text = SessionReplayTexts.placeholders(SessionReplayMarks.isSecretField(field) ? SessionReplayRecorder.SECRET_MASK_LENGTH : Math.min(length, SessionReplayRecorder.MAX_TEXT));
+            // what was typed is never recorded, only how long it is, and not even that for a secret
+            boolean isSecret = SessionReplayMarks.isSecretField(field);
+            text = SessionReplayTexts.placeholders(isSecret ? SessionReplayRecorder.SECRET_MASK_LENGTH : Math.min(length, SessionReplayRecorder.MAX_TEXT));
+            typedSource = isSecret ? null : field;
             flags |= SessionReplayRecorder.FLAG_MASKED;
         } else if (hint != null && hint.length() > 0) {
             text = hides >= SessionReplayHiddenScreens.TEXT ? SessionReplayTexts.maskedText(SessionReplayTexts.cutText(hint)) : SessionReplayTexts.cutText(hint);

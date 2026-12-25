@@ -100,6 +100,14 @@ public interface ContentScene {
     int addField(int key, int parent, @NonNull RectF bounds, int typedLength, boolean secret, @Nullable TextLook look);
 
     /**
+     * Notes what a field holds, but not a password: it is looked for in the other texts of the screen where sensitive
+     * ones are hidden, and never recorded.
+     *
+     * @param typed what is typed
+     */
+    void noteTyped(@NonNull CharSequence typed);
+
+    /**
      * Adds a checkbox, a switch or a radio button without the text beside it.
      *
      * @param key the element's key

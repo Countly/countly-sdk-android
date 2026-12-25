@@ -150,10 +150,13 @@ final class ComposeContentReader implements ContentReader {
     private int add(int key, @NonNull SemanticsConfiguration config, int parent, @NonNull RectF bounds, @NonNull boolean[] marks, boolean leaf, @NonNull ContentScene scene) {
         SemanticsProperties properties = SemanticsProperties.INSTANCE;
         if (config.contains(properties.getEditableText()) || config.contains(properties.getPassword())) {
-            // what is typed is never read, only how long it is
+            // what is typed is never recorded, only how long it is
             AnnotatedString typed = valueOf(config, properties.getEditableText());
             int typedLength = typed != null ? typed.getText().length() : 0;
             added++;
+            if (typedLength > 0 && !config.contains(properties.getPassword())) {
+                scene.noteTyped(typed.getText());
+            }
             return scene.addField(key, parent, bounds, typedLength, config.contains(properties.getPassword()), looks.lookOf(config, null, metrics));
         }
 
