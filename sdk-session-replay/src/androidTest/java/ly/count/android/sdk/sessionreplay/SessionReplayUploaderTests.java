@@ -184,6 +184,12 @@ public class SessionReplayUploaderTests {
             uploader.mergeDeviceId("device-recorded", "device-second");
             uploader.mergeDeviceId("device-second", "device-third");
             addChunk(uploader, 1);
+            // the uploader works in order: with the second chunk stored, the merges are done
+            long deadline = System.currentTimeMillis() + 5000;
+            while (TestFiles.chunkCount(queue) < 2 && System.currentTimeMillis() < deadline) {
+                Thread.sleep(20);
+            }
+            Assert.assertEquals("both chunks wait", 2, TestFiles.chunkCount(queue));
 
             host.networking = true;
             Assert.assertTrue("both chunks are sent", host.sent.await(5, TimeUnit.SECONDS));
