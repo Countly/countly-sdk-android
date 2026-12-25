@@ -214,6 +214,23 @@ final class SessionReplayController {
         });
     }
 
+    /** Sends what was recorded under a device ID merged into another one under that one, also what is still being packed */
+    void onDeviceIdMerged(@NonNull final String oldDeviceId, @NonNull final String newDeviceId) {
+        runOnMain(new Runnable() {
+            @Override public void run() {
+                try {
+                    packExecutor.execute(new Runnable() {
+                        @Override public void run() {
+                            uploader.mergeDeviceId(oldDeviceId, newDeviceId);
+                        }
+                    });
+                } catch (RuntimeException ignored) {
+                    // recording was shut down
+                }
+            }
+        });
+    }
+
     /** Looks again at whether the screen should be recorded: after new settings, a device ID change or the SDK start */
     void ensureCapture() {
         runOnMain(new Runnable() {

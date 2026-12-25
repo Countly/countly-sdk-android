@@ -47,6 +47,8 @@ class FakeHost implements SessionReplayHost {
     final List<RecordedEvent> events = new ArrayList<>();
     final List<String> streams = new ArrayList<>();
     volatile int status = 200;
+    // when set, only the chunks of this recording are answered with the status, the others arrive
+    @Nullable volatile String statusOnlyFor;
     volatile String reply = "{}";
     volatile String serverUrl = "http://localhost";
     volatile String deviceId = "device-now";
@@ -234,7 +236,8 @@ class FakeHost implements SessionReplayHost {
                     sentBodies.add(new String(output.toByteArray(), StandardCharsets.UTF_8));
                 }
                 sent.countDown();
-                return status;
+                String only = statusOnlyFor;
+                return only == null || url.toString().contains("&rid=" + only + "&") ? status : 200;
             }
 
             @Override public InputStream getInputStream() {

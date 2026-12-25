@@ -108,6 +108,18 @@ final class ModuleSessionReplay extends ModuleBase {
     }
 
     /**
+     * Tells the library that the server merges the user's device ID into a new one.
+     *
+     * @param oldDeviceId the device ID before the merge
+     * @param newDeviceId the device ID now
+     */
+    void onDeviceIdMerged(@NonNull String oldDeviceId, @NonNull String newDeviceId) {
+        if (hooks != null) {
+            hooks.onDeviceIdMerged(oldDeviceId, newDeviceId);
+        }
+    }
+
+    /**
      * Tells the library of an event the app recorded.
      *
      * @param key the key as the app gave it

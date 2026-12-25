@@ -286,8 +286,13 @@ public class ModuleDeviceId extends ModuleBase implements OpenUDIDProvider, Devi
             } else {
                 L.w("[ModuleDeviceId] changeDeviceIdWithMerge, the remote config module is gone, not clearing remote config");
             }
-            requestQueueProvider.changeDeviceId(deviceId, deviceIdInstance.getCurrentId());
+            String oldDeviceId = deviceIdInstance.getCurrentId();
+            requestQueueProvider.changeDeviceId(deviceId, oldDeviceId);
             deviceIdInstance.changeToCustomId(deviceId);
+            ModuleSessionReplay sessionReplayModule = _cly.moduleSessionReplay;
+            if (sessionReplayModule != null && !deviceId.equals(ly.count.android.sdk.DeviceId.temporaryCountlyDeviceId)) {
+                sessionReplayModule.onDeviceIdMerged(oldDeviceId, deviceId);
+            }
             _cly.notifyDeviceIdChange(false);
         }
     }

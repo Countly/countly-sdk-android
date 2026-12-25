@@ -55,6 +55,15 @@ public interface SessionReplayHooks {
     void onDeviceIdChanged();
 
     /**
+     * The user goes on with another device ID, and the server merges the one they had into it. Called before
+     * {@link #onDeviceIdChanged()}.
+     *
+     * @param oldDeviceId the device ID before the merge
+     * @param newDeviceId the device ID now
+     */
+    void onDeviceIdMerged(@NonNull String oldDeviceId, @NonNull String newDeviceId);
+
+    /**
      * The app recorded an event.
      *
      * @param key the key as the app gave it, before it is cut to the key length limit

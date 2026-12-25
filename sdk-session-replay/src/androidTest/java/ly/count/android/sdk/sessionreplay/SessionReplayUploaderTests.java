@@ -8,12 +8,14 @@ import androidx.test.ext.junit.runners.AndroidJUnit4;
 import java.io.File;
 import java.net.Socket;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
+import org.json.JSONObject;
 import org.junit.After;
 import org.junit.Assert;
 import org.junit.Assume;
@@ -40,7 +42,23 @@ public class SessionReplayUploaderTests {
 
     /** Adds a chunk of recording "r1" with the given sequence number */
     private static void addChunk(SessionReplayUploader uploader, int sequence) {
-        uploader.addChunk(new byte[] { 1, 2, 3 }, "device-recorded", "r1", "s1", sequence, false, 10L, 20L, "{}");
+        addChunk(uploader, "r1", sequence);
+    }
+
+    /** Adds a chunk of the given recording */
+    private static void addChunk(SessionReplayUploader uploader, String recordingId, int sequence) {
+        uploader.addChunk(new byte[] { 1, 2, 3 }, "device-recorded", recordingId, "s1", sequence, false, 10L, 20L, "{}");
+    }
+
+    /** The values of a field in the URLs of the chunks that were sent, oldest first */
+    private List<String> sentValues(String field) {
+        List<String> values = new ArrayList<>();
+        synchronized (host.sentUrls) {
+            for (String url : host.sentUrls) {
+                values.add(url.replaceAll(".*&" + field + "=([^&]*).*", "$1"));
+            }
+        }
+        return values;
     }
 
     /** A stop while a chunk is being sent lets that send finish, deletes that chunk and sends nothing else */
@@ -153,6 +171,109 @@ public class SessionReplayUploaderTests {
         } finally {
             uploader.stop(true);
         }
+    }
+
+    /** After a merge the waiting chunks are sent under the new device ID, also those recorded before it that come after */
+    @Test
+    public void mergeDeviceId_sendsWaitingChunksUnderTheNewId() throws Exception {
+        host.networking = false;
+        host.sent = new CountDownLatch(2);
+        SessionReplayUploader uploader = new SessionReplayUploader(queue, host, SessionReplayUploader.newExecutor(), 50);
+        try {
+            addChunk(uploader, 0);
+            uploader.mergeDeviceId("device-recorded", "device-second");
+            uploader.mergeDeviceId("device-second", "device-third");
+            addChunk(uploader, 1);
+
+            host.networking = true;
+            Assert.assertTrue("both chunks are sent", host.sent.await(5, TimeUnit.SECONDS));
+            Assert.assertEquals(Arrays.asList("device-third", "device-third"), sentValues("device_id"));
+        } finally {
+            uploader.stop(true);
+        }
+    }
+
+    /** A merge is kept for the next start, with the chunk itself */
+    @Test
+    public void mergeDeviceId_isKeptOnDisk() throws Exception {
+        FakeHost offline = new FakeHost(host.directory);
+        offline.networking = false;
+        ScheduledExecutorService executor = SessionReplayUploader.newExecutor();
+        SessionReplayUploader earlier = new SessionReplayUploader(queue, offline, executor, 0);
+        addChunk(earlier, 0);
+        earlier.mergeDeviceId("device-recorded", "device-second");
+        earlier.stop(false);
+        Assert.assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
+        Assert.assertEquals(1, TestFiles.chunkCount(queue));
+
+        SessionReplayUploader uploader = new SessionReplayUploader(queue, host, SessionReplayUploader.newExecutor(), 0);
+        try {
+            Assert.assertTrue("the chunk is sent", host.sent.await(5, TimeUnit.SECONDS));
+            Assert.assertEquals(Arrays.asList("device-second"), sentValues("device_id"));
+            synchronized (host.sentUrls) {
+                Assert.assertTrue(host.sentBodies.get(0).contains("\u0001\u0002\u0003"));
+            }
+        } finally {
+            uploader.stop(true);
+        }
+    }
+
+    /** A recording the server puts off waits on its own, the chunks of another one are sent */
+    @Test
+    public void putOffRecording_doesNotHoldTheOthers() throws Exception {
+        host.status = 409;
+        host.statusOnlyFor = "r1";
+        host.reply = "{\"retry_after\":3600}";
+        host.sent = new CountDownLatch(3);
+        SessionReplayUploader uploader = new SessionReplayUploader(queue, host, SessionReplayUploader.newExecutor(), 0);
+        addChunk(uploader, "r1", 0);
+        addChunk(uploader, "r1", 1);
+        addChunk(uploader, "r2", 0);
+        addChunk(uploader, "r2", 1);
+        Assert.assertTrue("the other recording is sent", host.sent.await(5, TimeUnit.SECONDS));
+        uploader.stop(false);
+
+        Assert.assertEquals(Arrays.asList("r1", "r2", "r2"), sentValues("rid"));
+    }
+
+    /** A recording the server puts off is sent when its time has come */
+    @Test
+    public void putOffRecording_isSentAfterItsWait() throws Exception {
+        host.status = 409;
+        host.reply = "{\"retry_after\":1}";
+        SessionReplayUploader uploader = new SessionReplayUploader(queue, host, SessionReplayUploader.newExecutor(), 0);
+        try {
+            addChunk(uploader, 0);
+            Assert.assertTrue("the chunk was put off", host.sent.await(5, TimeUnit.SECONDS));
+            host.sent = new CountDownLatch(1);
+            host.status = 200;
+            Assert.assertTrue("the chunk is sent again", host.sent.await(5, TimeUnit.SECONDS));
+            Assert.assertEquals(2, host.sentCount());
+        } finally {
+            uploader.stop(true);
+        }
+    }
+
+    /** A chunk that waited for more than a week is dropped, a younger one is sent */
+    @Test
+    public void oldChunk_isDropped() throws Exception {
+        long now = System.currentTimeMillis();
+        Assert.assertTrue(queue.mkdirs());
+        writeChunkFile("old", now - SessionReplayUploader.MAX_AGE_MS - 60_000);
+        writeChunkFile("young", now - SessionReplayUploader.MAX_AGE_MS + 60_000);
+
+        SessionReplayUploader uploader = new SessionReplayUploader(queue, host, SessionReplayUploader.newExecutor(), 0);
+        Assert.assertTrue("the younger chunk is sent", host.sent.await(5, TimeUnit.SECONDS));
+        uploader.stop(false);
+
+        Assert.assertEquals(Arrays.asList("young"), sentValues("rid"));
+        Assert.assertFalse(new File(queue, "old.srjob").exists());
+    }
+
+    /** Leaves the file of a chunk made at the given time */
+    private void writeChunkFile(String recordingId, long created) throws Exception {
+        JSONObject header = new JSONObject().put("rid", recordingId).put("stream", "s1").put("seq", 0).put("meta", "{}").put("created", created).put("device_id", "device-recorded");
+        Assert.assertTrue(SessionReplayChunkFiles.write(new File(queue, recordingId + ".srjob"), header, new byte[] { 1, 2, 3 }));
     }
 
     /** Untagged socket violations StrictMode reported from the uploader's code */

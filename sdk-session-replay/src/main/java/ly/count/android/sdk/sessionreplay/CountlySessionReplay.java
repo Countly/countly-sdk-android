@@ -324,6 +324,13 @@ public final class CountlySessionReplay {
             }
         }
 
+        @Override public void onDeviceIdMerged(@NonNull String oldDeviceId, @NonNull String newDeviceId) {
+            SessionReplayController current = controller.get();
+            if (current != null) {
+                current.onDeviceIdMerged(oldDeviceId, newDeviceId);
+            }
+        }
+
         @Override public void onEventRecorded(@NonNull String key, @Nullable Map<String, Object> segmentation) {
             SessionReplayController current = controller.get();
             if (current != null) {

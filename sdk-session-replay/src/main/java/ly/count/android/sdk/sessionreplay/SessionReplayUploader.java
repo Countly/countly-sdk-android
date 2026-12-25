@@ -13,7 +13,10 @@ import java.net.URL;
 import java.net.URLEncoder;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -28,7 +31,8 @@ import org.json.JSONObject;
 
 /**
  * Sends recording chunks to the server one by one, in the order they were made. A chunk waits in a file until it is
- * sent, so chunks that were not sent before the app closed are sent by the next start.
+ * sent, so chunks that were not sent before the app closed are sent by the next start. A recording the server puts off
+ * waits on its own, while the others go on.
  */
 final class SessionReplayUploader {
     static final String ENDPOINT_CHUNK = "/v2/session-replays/chunk";
@@ -37,6 +41,7 @@ final class SessionReplayUploader {
     static final long RETRY_NETWORK_ERROR_SECONDS = 30;
     static final long RETRY_DEFAULT_SECONDS = 60;
     static final long RETRY_MAX_SECONDS = 3600;
+    static final long MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000;
 
     private static final String JOB_FILE_EXTENSION = ".srjob";
     private static final int MAX_REPLY_BYTES = 65_536;
@@ -47,6 +52,10 @@ final class SessionReplayUploader {
     private final SessionReplayHost host;
     private final ScheduledExecutorService executor;
     private final List<Job> jobs = new ArrayList<>();
+    // until when each recording the server put off waits, by its ID
+    private final Map<String, Long> putOffUntilMs = new HashMap<>();
+    // the device IDs merged into another one in this run, for chunks recorded before the merge that come after it
+    private final Map<String, String> mergedInto = new HashMap<>();
     private final long notReadyDelayMs;
     // nothing is sent before this time, so that the consent of this run reaches the server before a chunk does
     private final long notBeforeMs;
@@ -164,6 +173,7 @@ final class SessionReplayUploader {
                 if (isRemoving.get()) {
                     return;
                 }
+                job.deviceId = currentIdOf(job.deviceId);
                 while (jobs.size() >= MAX_JOBS) {
                     // the oldest waiting chunk makes room, unless it is the one being sent
                     int oldest = isSending ? 1 : 0;
@@ -185,6 +195,39 @@ final class SessionReplayUploader {
     }
 
     /**
+     * The server merges a user into another one: the chunks waiting under the first device ID are sent under the second.
+     *
+     * @param oldDeviceId the device ID before the merge
+     * @param newDeviceId the device ID the user goes on with
+     */
+    void mergeDeviceId(@NonNull final String oldDeviceId, @NonNull final String newDeviceId) {
+        execute(new Runnable() {
+            @Override public void run() {
+                for (Map.Entry<String, String> merged : mergedInto.entrySet()) {
+                    if (merged.getValue().equals(oldDeviceId)) {
+                        merged.setValue(newDeviceId);
+                    }
+                }
+                mergedInto.put(oldDeviceId, newDeviceId);
+                mergedInto.remove(newDeviceId);
+
+                for (Job job : jobs) {
+                    if (oldDeviceId.equals(job.deviceId)) {
+                        job.deviceId = newDeviceId;
+                        rewriteHeader(job);
+                    }
+                }
+            }
+        });
+    }
+
+    /** The device ID the user of the given one goes on with after the merges of this run */
+    @Nullable private String currentIdOf(@Nullable String deviceId) {
+        String merged = mergedInto.get(deviceId);
+        return merged != null ? merged : deviceId;
+    }
+
+    /**
      * Drops every chunk that waits to be sent, also from disk, and cancels the one that is being sent. The uploader goes
      * on with chunks that come later.
      */
@@ -194,6 +237,8 @@ final class SessionReplayUploader {
             @Override public void run() {
                 generation++;
                 isSending = false;
+                mergedInto.clear();
+                putOffUntilMs.clear();
                 while (!jobs.isEmpty()) {
                     forgetJob(0);
                 }
@@ -305,6 +350,19 @@ final class SessionReplayUploader {
         return true;
     }
 
+    /** Stores again what a waiting chunk is sent with, after it changed */
+    private static void rewriteHeader(@NonNull Job job) {
+        byte[] chunk = SessionReplayChunkFiles.readChunk(job.file);
+        if (chunk.length == 0) {
+            return;
+        }
+        try {
+            SessionReplayChunkFiles.write(job.file, headerOf(job), chunk);
+        } catch (JSONException ignored) {
+            // the file keeps what it had
+        }
+    }
+
     /** What a waiting chunk is sent with, as it is stored before the chunk */
     @NonNull private static JSONObject headerOf(@NonNull Job job) throws JSONException {
         JSONObject header = new JSONObject();
@@ -362,8 +420,19 @@ final class SessionReplayUploader {
                 forgetJob(index);
             }
         }
+        putOffUntilMs.remove(recordingId);
     }
 
+    /** Drops the chunks that waited for too long */
+    private void forgetOldJobs() {
+        long oldest = System.currentTimeMillis() - MAX_AGE_MS;
+        for (int index = jobs.size() - 1; index >= 0; index--) {
+            if (jobs.get(index).created < oldest) {
+                host.log().w("[SessionReplayUploader] a recording chunk waited for too long and is dropped, sequence: [" + jobs.get(index).sequence + "]");
+                forgetJob(index);
+            }
+        }
+    }
 
     // Sending
 
@@ -378,13 +447,13 @@ final class SessionReplayUploader {
         }
     }
 
-    /** Tries the first waiting chunk again after the given seconds */
+    /** Goes on with the waiting chunks after the given seconds */
     private void retryAfter(long seconds) {
         retryAfterMs(seconds * 1000);
     }
 
     /**
-     * Tries the first waiting chunk again after the given time.
+     * Goes on with the waiting chunks after the given time, instead of a send that waits already.
      *
      * @param delayMs how long to wait, in milliseconds
      */
@@ -400,7 +469,7 @@ final class SessionReplayUploader {
                     sendNext();
                 }
             }, delayMs, TimeUnit.MILLISECONDS);
-            pendingRetry.set(retry);
+            cancelRetry(pendingRetry.getAndSet(retry));
             // a stop that came in between did not see this retry, so it is cancelled here
             if (isStopped.get()) {
                 cancelRetry(pendingRetry.getAndSet(null));
@@ -410,9 +479,29 @@ final class SessionReplayUploader {
         }
     }
 
-    /** Sends the first waiting chunk when the SDK is ready, and goes on with the next one */
+    /** The first waiting chunk of a recording the server did not put off, or null when every recording waits */
+    @Nullable private Job nextJob() {
+        long now = System.currentTimeMillis();
+        for (Iterator<Long> until = putOffUntilMs.values().iterator(); until.hasNext(); ) {
+            if (until.next() <= now) {
+                until.remove();
+            }
+        }
+        for (Job job : jobs) {
+            if (!putOffUntilMs.containsKey(job.recordingId)) {
+                return job;
+            }
+        }
+        return null;
+    }
+
+    /** Sends the first chunk that can go when the SDK is ready, and goes on with the next one */
     private void sendNext() {
-        if (isStopped.get() || isSending || jobs.isEmpty()) {
+        if (isStopped.get() || isSending) {
+            return;
+        }
+        forgetOldJobs();
+        if (jobs.isEmpty()) {
             return;
         }
         isSending = true;
@@ -423,7 +512,14 @@ final class SessionReplayUploader {
             return;
         }
 
-        Job job = jobs.get(0);
+        Job job = nextJob();
+        if (job == null) {
+            // a chunk of another recording that comes meanwhile is sent at once
+            isSending = false;
+            retryAfterMs(Math.max(1, Collections.min(putOffUntilMs.values()) - System.currentTimeMillis()));
+            return;
+        }
+
         String deviceId = job.deviceId != null ? job.deviceId : host.deviceId();
         if (!isReadyToSend(deviceId)) {
             retryAfterMs(notReadyDelayMs);
@@ -432,7 +528,7 @@ final class SessionReplayUploader {
 
         byte[] chunk = SessionReplayChunkFiles.readChunk(job.file);
         if (chunk.length == 0) {
-            forgetJob(0);
+            forgetJob(jobs.indexOf(job));
             isSending = false;
             sendNext();
             return;
@@ -445,7 +541,7 @@ final class SessionReplayUploader {
     }
 
     /**
-     * Acts on what the server answered to a chunk: waits to send it again, drops a refused recording, or forgets the sent chunk.
+     * Acts on what the server answered to a chunk: waits to send it again, puts off its recording, drops a refused recording, or forgets the sent chunk.
      *
      * @return true when the next chunk can be sent now
      */
@@ -453,6 +549,11 @@ final class SessionReplayUploader {
         long delay = retryDelaySeconds(answer.status, answer.reply);
         if (delay > 0) {
             host.log().d("[SessionReplayUploader] recording chunk will be sent again, sequence: [" + job.sequence + "], statusCode: [" + answer.status + "], retryInSeconds: [" + delay + "]");
+            if (answer.status == 409 || answer.status == 429) {
+                // only this recording has to wait
+                putOffUntilMs.put(job.recordingId, System.currentTimeMillis() + delay * 1000);
+                return true;
+            }
             retryAfter(delay);
             return false;
         }
@@ -463,8 +564,9 @@ final class SessionReplayUploader {
             forgetRecording(job.recordingId);
         } else {
             host.log().d("[SessionReplayUploader] recording chunk sent, sequence: [" + job.sequence + "], bytes: [" + chunkBytes + "]");
-            if (!jobs.isEmpty() && job.equals(jobs.get(0))) {
-                forgetJob(0);
+            int index = jobs.indexOf(job);
+            if (index >= 0) {
+                forgetJob(index);
             }
         }
         return true;

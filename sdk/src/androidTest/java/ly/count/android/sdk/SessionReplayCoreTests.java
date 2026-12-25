@@ -81,6 +81,7 @@ public class SessionReplayCoreTests {
     /** Hooks that keep the hosts each start hands them */
     private static final class RecordingHooks implements SessionReplayHooks {
         final List<SessionReplayHost> hosts = new ArrayList<>();
+        final List<String> merges = new ArrayList<>();
 
         @Override public void onStart(@NonNull SessionReplayHost host) {
             hosts.add(host);
@@ -102,6 +103,10 @@ public class SessionReplayCoreTests {
         }
 
         @Override public void onDeviceIdChanged() {
+        }
+
+        @Override public void onDeviceIdMerged(@NonNull String oldDeviceId, @NonNull String newDeviceId) {
+            merges.add(oldDeviceId + ">" + newDeviceId);
         }
 
         @Override public void onEventRecorded(@NonNull String key, @Nullable Map<String, Object> segmentation) {
@@ -278,6 +283,24 @@ public class SessionReplayCoreTests {
 
             countly.deviceId().changeWithoutMerge("5678");
             Assert.assertFalse(countly.consent().getConsent(Countly.CountlyFeatureNames.sessionReplay));
+        } finally {
+            countly.halt();
+        }
+    }
+
+    /** The library hears of the device IDs the server merges, and of no other device ID change */
+    @Test
+    public void deviceIdChange_onlyAMergeNamesBothIds() {
+        RecordingHooks hooks = new RecordingHooks();
+        Countly countly = new Countly();
+        try {
+            countly.init(new CountlyConfig(context, "appkey", "http://test.count.ly").setDeviceId("1234").setLoggingEnabled(true).setSessionReplayHooks(hooks));
+
+            countly.deviceId().changeWithMerge("5678");
+            Assert.assertEquals(Arrays.asList("1234>5678"), hooks.merges);
+
+            countly.deviceId().changeWithoutMerge("9012");
+            Assert.assertEquals(Arrays.asList("1234>5678"), hooks.merges);
         } finally {
             countly.halt();
         }
