@@ -22,6 +22,7 @@
 * Mitigated an issue where the server could not read a trace with a quote or a backslash in its name or in a custom metric key.
 * Mitigated an issue where crash breadcrumbs stayed after the "crashes" consent was removed.
 * Mitigated an issue where the breadcrumbs of a crash report were sent again with every later one.
+* Mitigated an issue where crash reports did not show the manufacturer of the device.
 * Mitigated an issue where "NaN" or infinity in an event, a handled exception or a user property could crash the app or lose data.
 * Mitigated an issue where events recorded within a few milliseconds could be sent out of order.
 * Mitigated an issue where full screen content and feedback widgets were shifted on devices with a display cutout, or left a thin strip of the screen uncovered.
