@@ -650,7 +650,7 @@ public class ModuleConfigurationTests {
      */
     @Test
     public void configurationParameterCount() {
-        int configParameterCount = 64; // plus config, timestamp and version parameters, UPDATE: the session replay settings ("rec" and the "rec_" keys), list filters, user property cache limit, journey trigger events, automatic session/view/crash tracking flags, journey trigger views, the top level log gathering directive, the top level connection test flag, the top level gzip flag, and the top level content triggers
+        int configParameterCount = 65; // plus config, timestamp and version parameters, UPDATE: the session replay settings ("rec" and the "rec_" keys), list filters, user property cache limit, journey trigger events, automatic session/view/crash tracking flags, journey trigger views, the top level log gathering directive, the top level connection test flag, the top level gzip flag, and the top level content triggers
         int count = 0;
         for (Field field : ModuleConfiguration.class.getDeclaredFields()) {
             if (field.getName().startsWith("keyR")) {

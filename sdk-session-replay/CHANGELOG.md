@@ -8,6 +8,7 @@
 * What is masked keeps the look it was first recorded with, so that a key of a masked keypad does not tell that it is pressed. Its texts, as placeholders, and its place still follow the screen.
 * On the screens the SDK behavior settings name, every text is hidden, or nothing is recorded but an empty box.
 * When the SDK behavior settings ask for it, for the app or for a screen, an email, a card number, an IBAN or a phone number in the texts of the screen, or in the label of a tapped control, is recorded only as what it is, such as "[email]". Other personal data, such as names, is not found.
+* When the SDK behavior settings ask for it, for the app or for a screen, only the start or the end of a text is recorded: at most a third of it and ten characters, no digits, and nothing of a text under six characters.
 * Recording needs the "session_replay" consent, also when consents are not required. The taps a Behaviour study records also need the "clicks" consent.
 * Recordings are sent with the checksum of the parameter tampering protection when the SDK is given a salt.
 * React Native screens are recorded with the look of their texts, their borders and round corners, and their modals.

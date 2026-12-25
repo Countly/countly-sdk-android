@@ -262,9 +262,9 @@ final class SessionReplayTouches {
         View target = actionTargetOf(view);
         segmentation.put("sel", selectorOf(target));
         segmentation.put("tag", target.getClass().getSimpleName());
-        int hides = recorder != null ? recorder.hidesOfTexts() : SessionReplayHiddenScreens.TEXT;
-        boolean shown = hides < SessionReplayHiddenScreens.TEXT || recorder != null && recorder.canShowMarked() && SessionReplayMarks.isViewShown(target);
-        String label = shown ? labelOf(target, hides != SessionReplayHiddenScreens.NOTHING) : null;
+        boolean isShown = SessionReplayMarks.isViewShown(target);
+        int hides = recorder == null ? SessionReplayHiddenScreens.TEXT : isShown ? recorder.hidesOfShownTexts() : recorder.hidesOfTexts();
+        String label = hides >= SessionReplayHiddenScreens.TEXT ? null : labelOf(target, hides, recorder.showsEnd);
         if (label != null) {
             segmentation.put("txt", label);
         }
@@ -366,7 +366,7 @@ final class SessionReplayTouches {
     }
 
     /** The visible label of a control, never what a user typed, and nothing where the recording hides text */
-    @Nullable private static String labelOf(@NonNull View view, boolean hidesSensitive) {
+    @Nullable private static String labelOf(@NonNull View view, int hides, boolean showsEnd) {
         if (SessionReplayMarks.isViewMasked(view) || SessionReplayMarks.holdsHiddenContent(view)) {
             return null;
         }
@@ -379,7 +379,9 @@ final class SessionReplayTouches {
             return null;
         }
 
-        String shown = hidesSensitive ? SessionReplaySensitiveTexts.hideIn(label.toString()) : label.toString();
+        String line = label.toString().trim().split("\n", 2)[0];
+        String shown = hides == SessionReplayHiddenScreens.PART ? SessionReplaySensitiveTexts.partIn(line, showsEnd)
+            : hides == SessionReplayHiddenScreens.SENSITIVE ? SessionReplaySensitiveTexts.hideIn(label.toString()) : label.toString();
         String text = shown.split("\n", 2)[0].trim();
         if (text.isEmpty()) {
             return null;

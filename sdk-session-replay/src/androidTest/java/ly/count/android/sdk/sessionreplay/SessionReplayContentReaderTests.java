@@ -204,7 +204,7 @@ public class SessionReplayContentReaderTests {
         SessionReplayMarks.setMasked(foreign, false);
 
         SessionReplayRecorder recorder = new SessionReplayRecorder();
-        recorder.maskAllText = true;
+        recorder.hidesEverywhere = SessionReplayHiddenScreens.TEXT;
         texts = textsOf(read(recorder));
         Assert.assertFalse(texts.toString(), texts.contains("Jane Smith") || texts.contains("Email"));
     }

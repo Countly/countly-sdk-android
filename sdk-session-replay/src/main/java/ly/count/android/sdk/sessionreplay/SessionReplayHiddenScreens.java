@@ -16,10 +16,12 @@ final class SessionReplayHiddenScreens {
     static final int NOTHING = 0;
     /** What reads as an email, a card number, an IBAN or a phone number is hidden too */
     static final int SENSITIVE = 1;
+    /** Every text is hidden but for its start or its end */
+    static final int PART = 2;
     /** Every text is hidden */
-    static final int TEXT = 2;
+    static final int TEXT = 3;
     /** The screen is not recorded */
-    static final int ALL = 3;
+    static final int ALL = 4;
     /** A screen can be drawn this much before or after the app names it */
     static final long CHANGE_MS = 1000;
     private static final int MAX_RULES = 50;
@@ -39,7 +41,7 @@ final class SessionReplayHiddenScreens {
     private long lessSince = -1;
 
     private static int hidesOf(@Nullable Object level) {
-        return "sensitive".equals(level) ? SENSITIVE : "text".equals(level) ? TEXT : ALL;
+        return "sensitive".equals(level) ? SENSITIVE : "partial".equals(level) ? PART : "text".equals(level) ? TEXT : ALL;
     }
 
     /**

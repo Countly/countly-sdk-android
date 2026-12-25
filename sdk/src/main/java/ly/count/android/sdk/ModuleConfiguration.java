@@ -89,6 +89,7 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
     final static String keyRRecordingEvents = "rec_te";
     final static String keyRRecordingViews = "rec_tv";
     final static String keyRRecordingMask = "rec_mask";
+    final static String keyRRecordingShownPart = "rec_part";
     final static String keyRRecordingHiddenScreens = "rec_scr";
     final static String keyRRecordingStudy = "rec_st";
     final static String keyRLogGathering = "lg"; //top level key, a sibling of 'c', not a member of it
@@ -896,6 +897,7 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
                     isValid = value instanceof JSONObject;
                     break;
                 case keyRRecordingMask:
+                case keyRRecordingShownPart:
                     isValid = value instanceof String;
                     break;
                 // --- Unknown keys ---

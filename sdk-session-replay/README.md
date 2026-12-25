@@ -59,6 +59,9 @@ They can also ask to hide sensitive texts, for the whole app or for a screen: an
 number is then recorded only as what it is, such as `[email]`. Names, addresses, balances and other personal data are not
 found, so hide the views or name the screens that show them.
 
+Or they can show only the start or the end of each text: at most a third of it and ten characters, no digits, and nothing
+of a text under six characters. The first letters of a name on its own show, so it hides less than masking every text.
+
 Hide what a view shows:
 
 ```java

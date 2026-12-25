@@ -1,0 +1,19 @@
+{
+    "about": "Texts of which a part shows, and what a recording shows of them. SDKs that record share this list.",
+    "texts": [
+        { "text": "Your order is on its way", "start": "Your or*** ** ** *** ***", "end": "**** ***** ** ** its way" },
+        { "text": "Welcome back Jane", "start": "Welco** **** ****", "end": "******* ***k Jane" },
+        { "text": "Jane Smith", "start": "Jan* *****", "end": "**** **ith" },
+        { "text": "Jane", "start": "****", "end": "****" },
+        { "text": "Hello", "start": "*****", "end": "*****" },
+        { "text": "Thanks", "start": "Th****", "end": "****ks" },
+        { "text": "Balance 12500", "start": "Bala*** *****", "end": "******* *****" },
+        { "text": "12500 points left", "start": "***** ****** ****", "end": "***** *****s left" },
+        { "text": "Write to jane@example.com", "start": "Write to [email]", "end": "***** ** [email]" },
+        { "text": "We sent the receipt of your order to your address", "start": "We sent the r****** ** **** ***** ** **** *******", "end": "** **** *** ******* ** **** ***** ** *our address" },
+        { "text": "Siparişiniz hazırlanıyor", "start": "Sipariş**** ************", "end": "*********** *****lanıyor" },
+        { "text": "تم تأكيد الطلب", "start": "تم تأ*** *****", "end": "** ***** *لطلب" },
+        { "text": "ご注文を発送しました", "start": "ご注文*******", "end": "*******ました" },
+        { "text": "😀😀😀 party time", "start": "😀😀😀 p**** ****", "end": "****** ***** time" }
+    ]
+}

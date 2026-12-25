@@ -326,7 +326,7 @@ public class SessionReplayTests {
     public void captureFrame_masksEveryTextWhenAskedTo() throws Exception {
         ViewGroup screen = buildScreen();
         SessionReplayRecorder recorder = new SessionReplayRecorder();
-        recorder.maskAllText = true;
+        recorder.hidesEverywhere = SessionReplayHiddenScreens.TEXT;
         List<String> texts = textsOf(read(recorder, screen));
 
         Assert.assertFalse(texts.toString(), texts.contains("Order total"));
@@ -1098,7 +1098,7 @@ public class SessionReplayTests {
             });
             Assert.assertTrue(harness.onMain(() -> kept.openRecordings().get(0).chunks.isEmpty()));
             Assert.assertEquals(0, (int) harness.onMain(kept::keptCount));
-            Assert.assertTrue(harness.onMain(() -> ((SessionReplayRecorder) getField(started, "recorder")).maskAllText));
+            Assert.assertEquals(SessionReplayHiddenScreens.TEXT, (int) harness.onMain(() -> ((SessionReplayRecorder) getField(started, "recorder")).hidesEverywhere));
         } finally {
             if (controller != null) {
                 controller.shutdown(true);

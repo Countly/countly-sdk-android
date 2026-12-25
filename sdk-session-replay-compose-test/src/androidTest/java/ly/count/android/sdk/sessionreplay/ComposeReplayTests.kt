@@ -248,7 +248,7 @@ class ComposeReplayTests {
     fun textMasking_masksComposeTexts() {
         show()
         val recorder = SessionReplayRecorder()
-        recorder.maskAllText = true
+        recorder.hidesEverywhere = SessionReplayHiddenScreens.TEXT
         val shown = texts(read(recorder))
         Assert.assertTrue(shown.toString(), shown.contains("***** **** *******"))
         Assert.assertFalse(shown.toString(), shown.any { it.contains("Hello") || it.contains("Pay") || it.contains("Email") })
@@ -267,7 +267,7 @@ class ComposeReplayTests {
             }
         }
         val recorder = SessionReplayRecorder()
-        recorder.maskAllText = true
+        recorder.hidesEverywhere = SessionReplayHiddenScreens.TEXT
         val shown = texts(read(recorder))
         Assert.assertTrue(shown.toString(), shown.containsAll(listOf("Our prices", "Write to [email]", "******", "***** **** *******")))
         recorder.hides = SessionReplayHiddenScreens.TEXT
@@ -276,6 +276,24 @@ class ComposeReplayTests {
         Assert.assertTrue(texts(read(recorder)).any { it.contains("prices") })
         SessionReplayMarks.setMasked(composeView(), true)
         Assert.assertFalse(texts(read(recorder)).any { it.contains("prices") })
+    }
+
+    @Test
+    fun aPartOfTheTexts_showsTheSameAtEveryRead_andWhatIsMarkedToBeShownInWhole() {
+        show {
+            Column {
+                Text("Hello from Compose")
+                Text("Write to jane@example.com now")
+                Text("Our prices", modifier = Modifier.then(CountlySessionReplayCompose.countlyShow()))
+                Text("Secret words", modifier = Modifier.then(CountlySessionReplayCompose.countlyMask()))
+            }
+        }
+        val recorder = SessionReplayRecorder()
+        recorder.hidesEverywhere = SessionReplayHiddenScreens.PART
+        val expected = listOf("Hello **** *******", "Write to [email] ***", "Our prices", "****** *****")
+        repeat(2) { Assert.assertEquals(expected, texts(read(recorder))) }
+        recorder.showsEnd = true
+        Assert.assertEquals("***** **** **mpose", texts(read(recorder))[0])
     }
 
     @Test

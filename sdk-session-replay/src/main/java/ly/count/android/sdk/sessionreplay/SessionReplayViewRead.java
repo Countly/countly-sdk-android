@@ -47,12 +47,12 @@ final class SessionReplayViewRead {
      *
      * @param view the view
      * @param viewMarks the marks the app gave the view
-     * @param masked whether its text is masked
+     * @param hides what is hidden of its text, one of the values of {@link SessionReplayHiddenScreens}
      * @param paint what its background paints
      * @param density the pixels of a dp
      * @return what it shows
      */
-    @NonNull static SessionReplayViewRead of(@NonNull View view, int viewMarks, boolean masked, @NonNull SessionReplayPaint paint, float density) {
+    @NonNull static SessionReplayViewRead of(@NonNull View view, int viewMarks, int hides, @NonNull SessionReplayPaint paint, float density) {
         SessionReplayViewRead read = new SessionReplayViewRead();
         read.width = view.getWidth();
         read.height = view.getHeight();
@@ -67,7 +67,7 @@ final class SessionReplayViewRead {
             read.leaf = true;
             read.flags |= SessionReplayRecorder.FLAG_CLIP;
         } else {
-            read.readByType(view, masked, density);
+            read.readByType(view, hides, density);
         }
         if (view.getClipToOutline()) {
             read.flags |= SessionReplayRecorder.FLAG_CLIP;
@@ -75,21 +75,26 @@ final class SessionReplayViewRead {
         return read;
     }
 
+    /** The flag of a text of which this much is hidden, or 0 */
+    static int flagOf(int hides) {
+        return hides >= SessionReplayHiddenScreens.TEXT ? SessionReplayRecorder.FLAG_MASKED : hides == SessionReplayHiddenScreens.PART ? SessionReplayRecorder.FLAG_PART : 0;
+    }
+
     /** Reads a view by what it is: a view of its own kind, a field, a picker, a text, an image or a scroll container */
-    private void readByType(@NonNull View view, boolean masked, float density) {
+    private void readByType(@NonNull View view, int hides, float density) {
         int special = SessionReplayViewKinds.specialKindForView(view);
         if (special != SessionReplayRecorder.KIND_SURFACE) {
             kind = special;
             leaf = true;
         } else if (view instanceof EditText) {
-            readField((EditText) view, masked);
+            readField((EditText) view, hides);
         } else if (view instanceof Spinner || view instanceof DatePicker || view instanceof TimePicker || view instanceof NumberPicker) {
             // the chosen value can be personal, so the picker is a field without its content
             kind = SessionReplayRecorder.KIND_FIELD;
             flags |= SessionReplayRecorder.FLAG_FIELD;
             leaf = true;
         } else if (view instanceof TextView) {
-            readLabel((TextView) view, masked);
+            readLabel((TextView) view, hides);
         } else if (view instanceof ProgressBar && ((ProgressBar) view).isIndeterminate()) {
             readSpinner((ProgressBar) view, density);
         } else if (view instanceof ImageView && ((ImageView) view).getDrawable() != null) {
@@ -101,7 +106,7 @@ final class SessionReplayViewRead {
     }
 
     /** Reads a text field, of which only the length of what was typed is recorded, or its hint */
-    private void readField(@NonNull EditText field, boolean masked) {
+    private void readField(@NonNull EditText field, int hides) {
         iconSource = field;
         kind = SessionReplayRecorder.KIND_FIELD;
         flags |= SessionReplayRecorder.FLAG_FIELD | SessionReplayRecorder.FLAG_CLIP;
@@ -115,16 +120,14 @@ final class SessionReplayViewRead {
             text = SessionReplayTexts.placeholders(SessionReplayMarks.isSecretField(field) ? SessionReplayRecorder.SECRET_MASK_LENGTH : Math.min(length, SessionReplayRecorder.MAX_TEXT));
             flags |= SessionReplayRecorder.FLAG_MASKED;
         } else if (hint != null && hint.length() > 0) {
-            text = masked ? SessionReplayTexts.maskedText(SessionReplayTexts.cutText(hint)) : SessionReplayTexts.cutText(hint);
+            text = hides >= SessionReplayHiddenScreens.TEXT ? SessionReplayTexts.maskedText(SessionReplayTexts.cutText(hint)) : SessionReplayTexts.cutText(hint);
             textColor = field.getCurrentHintTextColor();
-            if (masked) {
-                flags |= SessionReplayRecorder.FLAG_MASKED;
-            }
+            flags |= flagOf(hides);
         }
     }
 
     /** Reads a text view: its text, and whether it is a chip, a toggle, a button or a text in a box */
-    private void readLabel(@NonNull TextView label, boolean masked) {
+    private void readLabel(@NonNull TextView label, int hides) {
         iconSource = label;
         leaf = true;
         CharSequence shown = SessionReplayTexts.visibleText(label);
@@ -133,9 +136,9 @@ final class SessionReplayViewRead {
             textSource = label;
             textColor = label.getCurrentTextColor();
             text = SessionReplayTexts.cutText(shown);
-            if (masked) {
+            flags |= flagOf(hides);
+            if (hides >= SessionReplayHiddenScreens.TEXT) {
                 text = SessionReplayTexts.maskedText(text);
-                flags |= SessionReplayRecorder.FLAG_MASKED;
             }
         }
 

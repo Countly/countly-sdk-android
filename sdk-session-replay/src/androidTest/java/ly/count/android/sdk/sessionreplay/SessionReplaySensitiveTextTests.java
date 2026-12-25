@@ -41,16 +41,84 @@ public class SessionReplaySensitiveTextTests {
         TestFiles.deleteRecursively(host.directory);
     }
 
+    @NonNull private JSONArray examplesIn(@NonNull String name) throws Exception {
+        try (InputStream file = harness.instrumentation.getContext().getAssets().open(name)) {
+            byte[] bytes = new byte[file.available()];
+            Assert.assertEquals(bytes.length, file.read(bytes));
+            return new JSONObject(new String(bytes, StandardCharsets.UTF_8)).getJSONArray("texts");
+        }
+    }
+
+    /** The same for texts of which only a part shows */
+    @Test
+    public void theSharedExamplesOfParts() throws Exception {
+        JSONArray examples = examplesIn("partial-texts.json");
+        Assert.assertTrue(examples.length() > 10);
+        for (int index = 0; index < examples.length(); index++) {
+            JSONObject example = examples.getJSONObject(index);
+            Assert.assertEquals(example.getString("start"), SessionReplaySensitiveTexts.partIn(example.getString("text"), false));
+            Assert.assertEquals(example.getString("end"), SessionReplaySensitiveTexts.partIn(example.getString("text"), true));
+        }
+    }
+
+    /** Only the start or the end of the texts shows, but of what the app marked, what is typed and what a rule hides */
+    @Test
+    public void aPartOfTheTexts_showsWhereTheProjectAsksForIt() throws Exception {
+        CountlySessionReplay replay = CountlySessionReplay.sharedInstance();
+        host.settings = ReplayHarness.studySettings().put("rec_mask", "partial");
+        Button buy = harness.onMain(() -> {
+            Button made = new Button(harness.activity);
+            made.setAllCaps(false);
+            made.setText("Continue to payment");
+            return made;
+        });
+        LinearLayout screen = harness.onMain(() -> {
+            LinearLayout made = new LinearLayout(harness.activity);
+            made.setOrientation(LinearLayout.VERTICAL);
+            TextView shown = text("Shown in whole");
+            replay.showView(shown);
+            TextView masked = text("Private words");
+            replay.maskView(masked);
+            EditText typed = new EditText(harness.activity);
+            typed.setText("Typed words");
+            EditText empty = new EditText(harness.activity);
+            empty.setHint("Search the shop");
+            for (android.view.View view : new android.view.View[] { text("Your order is on its way"), text("Balance 98765"), text("Write to jane@example.com"), shown, masked, typed, empty, buy }) {
+                made.addView(view);
+            }
+            return made;
+        });
+        harness.show(screen);
+        SessionReplayRecorder recorder = new SessionReplayRecorder();
+        recorder.followTextSettings(SessionReplaySettings.resolve(host.settings, false, 0));
+        String shown = harness.onMain(() -> recorder.captureFrame(Collections.singletonList(screen.getRootView()), true, 1).toString());
+        for (String text : new String[] { "Your or*** ** ** *** ***", "Bala*** *****", "Write to [email]", "Shown in whole", "Sear** *** ****", "Conti*** ** *******" }) {
+            Assert.assertTrue(text + " in " + shown, shown.contains(text));
+        }
+        for (String text : new String[] { "98765", "jane", "Private", "Typed" }) {
+            Assert.assertFalse(shown, shown.contains(text));
+        }
+
+        host.settings.put("rec_part", "end");
+        Assert.assertTrue("what showed before is dropped", recorder.followTextSettings(SessionReplaySettings.resolve(host.settings, false, 0)));
+        String end = harness.onMain(() -> recorder.captureFrame(Collections.singletonList(screen.getRootView()), true, 2).toString());
+        Assert.assertTrue(end, end.contains("**** ***** ** ** its way") && end.contains("******* *****"));
+        recorder.hides = SessionReplayHiddenScreens.TEXT;
+        String ruled = harness.onMain(() -> recorder.captureFrame(Collections.singletonList(screen.getRootView()), true, 3).toString());
+        Assert.assertFalse(ruled, ruled.contains("way") || ruled.contains("whole"));
+
+        host.settings.remove("rec_part");
+        controller = harness.start(host);
+        Thread.sleep(600);
+        harness.tap(buy);
+        ReplayHarness.waitUntil("the tap", () -> !host.eventsWithKey("[CLY]_action").isEmpty());
+        Assert.assertEquals("Conti*** ** *******", host.eventsWithKey("[CLY]_action").get(0).segmentation.get("txt"));
+    }
+
     /** The examples every SDK that records shares */
     @Test
     public void theSharedExamples() throws Exception {
-        String json;
-        try (InputStream file = harness.instrumentation.getContext().getAssets().open("sensitive-texts.json")) {
-            byte[] bytes = new byte[file.available()];
-            Assert.assertEquals(bytes.length, file.read(bytes));
-            json = new String(bytes, StandardCharsets.UTF_8);
-        }
-        JSONArray examples = new JSONObject(json).getJSONArray("texts");
+        JSONArray examples = examplesIn("sensitive-texts.json");
         Assert.assertTrue(examples.length() > 40);
         for (int index = 0; index < examples.length(); index++) {
             JSONObject example = examples.getJSONObject(index);
@@ -76,7 +144,7 @@ public class SessionReplaySensitiveTextTests {
     }
 
     @NonNull private static List<Object> textsAfterHiding(@NonNull List<List<Object>> scene) {
-        new SessionReplaySensitiveTexts().hideInScene(scene);
+        new SessionReplaySensitiveTexts().hideInScene(scene, false);
         List<Object> texts = new ArrayList<>();
         for (List<Object> node : scene) {
             texts.add(node.get(SessionReplayRecorder.NODE_TEXT));

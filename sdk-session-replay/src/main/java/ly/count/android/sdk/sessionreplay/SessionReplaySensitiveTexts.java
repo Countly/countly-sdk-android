@@ -63,6 +63,11 @@ final class SessionReplaySensitiveTexts {
     /** How far apart the parts of one number are at most, in heights of their text */
     private static final double MOST_GAP = 2.5;
 
+    /** A shorter text is a name or a number more often than not: no part of it shows */
+    private static final int LEAST_PART_LENGTH = 6;
+    /** The most characters of a text that show where only a part does */
+    private static final int MOST_PART_SHOWN = 10;
+
     /** A part of a text to hide */
     private static final class Found {
         final int kind;
@@ -317,6 +322,50 @@ final class SessionReplaySensitiveTexts {
         return text.substring(0, end) + (byView ? "…" : "");
     }
 
+    /**
+     * A text of which only the start or the end shows: at most a third of it and ten characters, no digits, and nothing of
+     * a short one. What was found in it is still marked.
+     *
+     * @param marked the text, with what is sensitive in it marked
+     * @param fromEnd whether its end shows
+     * @return the text as long as it was, with '*' for what is hidden
+     */
+    @NonNull private static String partOf(@NonNull String marked, boolean fromEnd) {
+        int length = 0;
+        for (int index = 0; index < marked.length(); index += Character.charCount(marked.codePointAt(index))) {
+            length += isSpace(marked.codePointAt(index)) ? 0 : 1;
+        }
+        int shown = length < LEAST_PART_LENGTH ? 0 : Math.min(MOST_PART_SHOWN, length / 3);
+        int from = fromEnd ? length - shown : 0;
+        StringBuilder text = new StringBuilder();
+        int at = 0;
+        for (int index = 0; index < marked.length(); index += Character.charCount(marked.codePointAt(index))) {
+            int c = marked.codePointAt(index);
+            boolean isKept = isSpace(c) || c >= FIRST && c <= REST;
+            if (isKept || at >= from && at < from + shown && !isNumber(c)) {
+                text.appendCodePoint(c);
+            } else {
+                text.append(Character.charCount(c) > 1 ? "**" : "*");
+            }
+            at += isSpace(c) ? 0 : 1;
+        }
+        return text.toString();
+    }
+
+    private static boolean isSpace(int c) {
+        return Character.isWhitespace(c) || Character.isSpaceChar(c);
+    }
+
+    private static boolean isNumber(int c) {
+        int type = Character.getType(c);
+        return type == Character.DECIMAL_DIGIT_NUMBER || type == Character.LETTER_NUMBER || type == Character.OTHER_NUMBER;
+    }
+
+    /** A text that is on its own, of which only the start or the end shows, with what is sensitive in it as its kind */
+    @NonNull static String partIn(@NonNull String text, boolean fromEnd) {
+        return labelled(partOf(marked(text), fromEnd));
+    }
+
     /** Whether a node shows a text that is not hidden already */
     private static boolean isOpenText(@NonNull List<Object> node) {
         return node.get(SessionReplayRecorder.NODE_TEXT) instanceof String && ((Integer) node.get(SessionReplayRecorder.NODE_FLAGS) & SessionReplayRecorder.FLAG_MASKED) == 0;
@@ -325,13 +374,18 @@ final class SessionReplaySensitiveTexts {
     /**
      * Hides what is sensitive in the texts of a screen, also a number in several texts, as a card number in four boxes.
      *
-     * @param scene the nodes of the screen, whose texts are changed
+     * Of a text of which only a part may show, the rest is hidden too.
+     *
+     * @param scene the nodes of the screen; one whose text changes is replaced, as its reader can keep it
+     * @param showsEnd whether the part that shows is the end
      */
-    void hideInScene(@NonNull List<List<Object>> scene) {
+    void hideInScene(@NonNull List<List<Object>> scene, boolean showsEnd) {
         Map<String, String> read = new HashMap<>();
         List<List<Object>> nodes = new ArrayList<>();
+        List<Integer> places = new ArrayList<>();
         List<StringBuilder> texts = new ArrayList<>();
-        for (List<Object> node : scene) {
+        for (int place = 0; place < scene.size(); place++) {
+            List<Object> node = scene.get(place);
             if (!isOpenText(node)) {
                 continue;
             }
@@ -342,27 +396,31 @@ final class SessionReplaySensitiveTexts {
             }
             read.put(text, marked);
             nodes.add(node);
+            places.add(place);
             texts.add(new StringBuilder(marked));
         }
         known = read;
         hideAcross(scene, nodes, texts);
         for (int index = 0; index < nodes.size(); index++) {
-            show(nodes.get(index), texts.get(index).toString());
+            scene.set(places.get(index), shown(nodes.get(index), texts.get(index).toString(), showsEnd));
         }
     }
 
-    /** Gives a node its text, with a flag when a kind stands in it */
-    private static void show(@NonNull List<Object> node, @NonNull String marked) {
-        String text = labelled(marked);
-        if (text.equals(node.get(SessionReplayRecorder.NODE_TEXT))) {
-            return;
+    /** The node with its text as it is recorded, and with a flag when a kind stands in it */
+    @NonNull private static List<Object> shown(@NonNull List<Object> read, @NonNull String marked, boolean showsEnd) {
+        boolean showsPart = ((Integer) read.get(SessionReplayRecorder.NODE_FLAGS) & SessionReplayRecorder.FLAG_PART) != 0;
+        String text = labelled(showsPart ? partOf(marked, showsEnd) : marked);
+        if (text.equals(read.get(SessionReplayRecorder.NODE_TEXT))) {
+            return read;
         }
+        List<Object> node = new ArrayList<>(read);
         node.set(SessionReplayRecorder.NODE_TEXT, text.isEmpty() ? null : text);
         for (int kind = 0; kind < LABELS.length; kind++) {
             if (marked.indexOf(FIRST + kind) >= 0) {
                 node.set(SessionReplayRecorder.NODE_FLAGS, (Integer) node.get(SessionReplayRecorder.NODE_FLAGS) | SessionReplayRecorder.FLAG_SENSITIVE);
             }
         }
+        return node;
     }
 
     /** Finds the card numbers and IBANs that go on over several texts */
