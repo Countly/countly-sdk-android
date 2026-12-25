@@ -77,7 +77,8 @@ replay.showView(priceListView);    // its texts, and those of the views in it, a
 ```
 
 What a user types, what is masked or blocked, and the screens the settings name stay hidden there, and an email, a card
-number, an IBAN or a phone number is recorded only as what it is. `unshowView()` takes it back.
+number, an IBAN or a phone number is recorded only as what it is. `unshowView()` takes it back. The mark stays on the view:
+for a list row that is used again for other content, set or take it back each time the row is filled.
 
 A touch that starts on a masked or a blocked view is not recorded, nor is the tap. Where a finger goes on a keypad can
 tell what is entered, so mask or block a keypad of your own as a whole, also when text masking is on. What is masked keeps

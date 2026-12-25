@@ -123,9 +123,13 @@ final class SessionReplayHiddenScreens {
         return held;
     }
 
-    /** Forgets the screen that was shown */
-    void reset() {
-        held = NOTHING;
+    /**
+     * Starts anew.
+     *
+     * @param before what the screen before hides, which can still be there
+     */
+    void reset(int before) {
+        held = before;
         lessSince = -1;
     }
 }

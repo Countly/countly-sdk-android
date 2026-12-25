@@ -295,7 +295,7 @@ final class ModuleSessionReplay extends ModuleBase {
 
         @Override @NonNull public File storageDirectory() {
             String namespace = _cly.storageNamespace_ == null || _cly.storageNamespace_.isEmpty() ? "" : "_" + _cly.storageNamespace_;
-            return new File(hostContext.getFilesDir(), DIRECTORY_NAME + namespace);
+            return new File(hostContext.getNoBackupFilesDir(), DIRECTORY_NAME + namespace);
         }
 
         @Override @NonNull public ModuleLog log() {

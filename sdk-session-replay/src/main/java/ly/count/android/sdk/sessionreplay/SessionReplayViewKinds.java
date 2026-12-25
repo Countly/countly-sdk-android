@@ -19,6 +19,7 @@ final class SessionReplayViewKinds {
     static final String[] MEDIA_CLASS_NAMES = { "MapView", "PlayerView", "CameraView", "PreviewView" };
     static final String[] FOREIGN_TOOLKIT_CLASS_NAMES = { "ComposeView", "FlutterView", "FlutterSurfaceView", "FlutterTextureView" };
     static final String[] SCROLL_CLASS_NAMES = { "RecyclerView", "NestedScrollView", "ViewPager", "ViewPager2" };
+    static final String[] PAGE_CLASS_NAMES = { "ViewPager" };
     static final String[] CHIP_CLASS_NAMES = { "Chip" };
     static final String[] SWITCH_CLASS_NAMES = { "Switch" };
     private static final Map<Class<?>, Integer> specialKinds = new HashMap<>();
@@ -32,6 +33,19 @@ final class SessionReplayViewKinds {
     static boolean isSecureWindow(@NonNull View root) {
         ViewGroup.LayoutParams params = root.getLayoutParams();
         return params instanceof WindowManager.LayoutParams && (((WindowManager.LayoutParams) params).flags & WindowManager.LayoutParams.FLAG_SECURE) != 0;
+    }
+
+    /** Whether the root view of a window is that of a menu, a list or a tip that drops out of a view */
+    static boolean isPopup(@NonNull View root) {
+        ViewGroup.LayoutParams params = root.getLayoutParams();
+        int type = params instanceof WindowManager.LayoutParams ? ((WindowManager.LayoutParams) params).type : 0;
+        return type >= WindowManager.LayoutParams.FIRST_SUB_WINDOW && type <= WindowManager.LayoutParams.LAST_SUB_WINDOW;
+    }
+
+    /** Whether the root view of a window is that of an activity, and not one over it */
+    static boolean isActivityWindow(@NonNull View root) {
+        ViewGroup.LayoutParams params = root.getLayoutParams();
+        return params instanceof WindowManager.LayoutParams && ((WindowManager.LayoutParams) params).type == WindowManager.LayoutParams.TYPE_BASE_APPLICATION;
     }
 
     /** Whether the class of a view or a class above it has one of the given names in its name */
@@ -67,6 +81,11 @@ final class SessionReplayViewKinds {
 
         specialKinds.put(viewClass, kind);
         return kind;
+    }
+
+    /** Whether a view shows one page at a time: the pages beside it are ones the user has not seen */
+    static boolean showsPages(@NonNull View view) {
+        return classNameContains(view.getClass(), PAGE_CLASS_NAMES);
     }
 
     /** Whether a view scrolls what it holds */

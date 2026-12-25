@@ -142,6 +142,11 @@ final class SessionReplayRecorder {
     private final SessionReplaySceneDiff sceneDiff = new SessionReplaySceneDiff();
     private final SessionReplayHeldLooks heldLooks = new SessionReplayHeldLooks();
     private final SessionReplayCodeCells codeCells = new SessionReplayCodeCells();
+    private static final long MENU_OPENS_MS = 1000;
+    /** When a finger was last on something hidden, in milliseconds */
+    long hiddenTouchAt = Long.MIN_VALUE / 2;
+    /** The windows seen, and whether each is a menu of something hidden */
+    private final Map<View, Boolean> menus = new WeakHashMap<>();
     @Nullable private View readRoot;
     private final int[] location = new int[2];
     int nextId = 1;
@@ -172,7 +177,7 @@ final class SessionReplayRecorder {
         int width = Math.round(screenPx.x / density);
         int height = Math.round(screenPx.y / density);
         boolean hidden = hides == SessionReplayHiddenScreens.ALL;
-        List<List<Object>> scene = hidden ? hiddenScene(width, height) : heldLooks.hold(readScene(roots, screenPx), sceneDiff.sentScene());
+        List<List<Object>> scene = hidden ? hiddenScene(width, height) : heldLooks.hold(readScene(roots, screenPx, timestamp), sceneDiff.sentScene());
         List<Object> frame = sceneDiff.frameOf(scene, keyframe, timestamp, width, height);
         sampledPaint.end(!frame.isEmpty());
         captureMs += (SystemClock.elapsedRealtimeNanos() - started) / 1_000_000.0;
@@ -199,24 +204,27 @@ final class SessionReplayRecorder {
     }
 
     /** Reads every window into one scene, with a secure window as one blocked box and the keyboard on top */
-    @NonNull private List<List<Object>> readScene(@NonNull List<View> roots, @NonNull Point screenPx) {
+    @NonNull private List<List<Object>> readScene(@NonNull List<View> roots, @NonNull Point screenPx, long timestamp) {
         List<List<Object>> scene = new ArrayList<>();
         RectF screenRect = new RectF(0, 0, screenPx.x, screenPx.y);
         sampledPaint.begin();
         hidesHere = hidesOfTexts();
         sensitiveTexts.begin();
         codeCells.read(roots);
+        boolean isSecure = false;
         for (View root : roots) {
             root.getLocationOnScreen(location);
             float rootLeft = root.getLeft() + root.getTranslationX();
             float rootTop = root.getTop() + root.getTranslationY();
-            if (SessionReplayViewKinds.isSecureWindow(root)) {
+            // a dialog or a menu over a screen the app keeps out of screenshots is part of what it shows
+            isSecure = SessionReplayViewKinds.isSecureWindow(root) || isSecure && !SessionReplayViewKinds.isActivityWindow(root);
+            if (isSecure) {
                 innerNodes.addBlockedWindow(root, location[0], location[1], scene);
                 continue;
             }
             sampledPaint.enter(root);
             readRoot = root;
-            visit(root, 0, location[0] - rootLeft, location[1] - rootTop, offsetRect(screenRect, rootLeft - location[0], rootTop - location[1]), false, scene);
+            visit(root, 0, location[0] - rootLeft, location[1] - rootTop, offsetRect(screenRect, rootLeft - location[0], rootTop - location[1]), isMenuOfHidden(root, timestamp), scene);
         }
         innerNodes.addKeyboard(roots.get(roots.size() - 1), screenPx, scene);
         codeCells.hideIn(scene);
@@ -224,6 +232,16 @@ final class SessionReplayRecorder {
             sensitiveTexts.hideInScene(scene, showsEnd);
         }
         return scene;
+    }
+
+    /** Whether a window is a menu that came up right after a touch on something hidden */
+    private boolean isMenuOfHidden(@NonNull View root, long now) {
+        Boolean known = menus.get(root);
+        if (known == null) {
+            known = SessionReplayViewKinds.isPopup(root) && now - hiddenTouchAt < MENU_OPENS_MS;
+            menus.put(root, known);
+        }
+        return known;
     }
 
     /** The time spent reading the screen since the last call, in whole milliseconds */
@@ -354,6 +372,11 @@ final class SessionReplayRecorder {
         RectF childClip = offsetRect(clip, scrollX - read.left, scrollY - read.top);
         if (read.clips() && !childClip.intersect(scrollX, scrollY, scrollX + read.width, scrollY + read.height)) {
             return;
+        }
+        if (SessionReplayViewKinds.showsPages(view)) {
+            // what is a little outside the clip is read too, which here is a page beside the one shown
+            float band = CULL_BAND_DP * density + 1;
+            childClip.inset(childClip.width() > band * 2 ? band : 0, childClip.height() > band * 2 ? band : 0);
         }
         ViewGroup group = (ViewGroup) view;
         for (int index = 0; index < group.getChildCount(); index++) {

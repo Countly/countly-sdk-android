@@ -83,6 +83,9 @@ final class SessionReplayController {
     // the app recorded for, and what is hidden, as the waiting chunks were last looked through for
     @Nullable private String capturedAppKey;
     @Nullable private String followedPrivacy;
+    @Nullable private String lastViewName;
+    // what the screen before hides, while recording starts on a new one
+    private int hidesAtStart;
     private final SessionReplayHiddenScreens hiddenScreens = new SessionReplayHiddenScreens();
     private final SessionReplayShownNames shownNames = new SessionReplayShownNames();
     // the rules the frames read so far follow
@@ -452,7 +455,7 @@ final class SessionReplayController {
         recorder = new SessionReplayRecorder();
         recorder.followTextSettings(settings());
         hiddenScreensUsed = settings().hiddenScreens;
-        hiddenScreens.reset();
+        hiddenScreens.reset(hidesAtStart);
         lastActivity = System.currentTimeMillis();
         host.setRecordingStream(stream);
 
@@ -522,6 +525,7 @@ final class SessionReplayController {
         SessionReplayOpenChunk chunk = SessionReplayOpenChunk.begin(now, host.deviceId(), SessionReplayScreen.describe(context), screens.currentViewName());
         currentChunk = chunk;
         if (recorder != null) {
+            recorder.hiddenTouchAt = touches.hiddenTouchAt();
             recorder.hides = hidesNow(now);
             chunk.addFrame(recorder.captureFrame(screens.windowRoots(), true, now));
         }
@@ -608,6 +612,7 @@ final class SessionReplayController {
         long now = System.currentTimeMillis();
         chunk.follow(now, SessionReplayScreen.describe(context), screens.currentViewName());
         // a chunk that could not start with the whole screen, as no window was shown yet, starts with it now
+        recorder.hiddenTouchAt = touches.hiddenTouchAt();
         chunk.addFrame(recorder.captureFrame(screens.windowRoots(), chunk.frames.isEmpty(), now));
     }
 
@@ -777,13 +782,18 @@ final class SessionReplayController {
     void onViewStarted(@NonNull final String viewName) {
         handler.post(new Runnable() {
             @Override public void run() {
+                String before = lastViewName;
+                lastViewName = viewName;
                 if (!capturing.get() && settings().study == null) {
                     return;
                 }
                 followHiddenScreens();
                 // a study scoped to some screens starts when one of them is reached
                 if (studyRecording == null) {
+                    // the screen left behind can still be there when recording starts
+                    hidesAtStart = before == null ? SessionReplayHiddenScreens.NOTHING : SessionReplayHiddenScreens.hiddenOn(settings().hiddenScreens, Collections.singletonList(before));
                     applyCaptureState();
+                    hidesAtStart = SessionReplayHiddenScreens.NOTHING;
                 }
                 if (SessionReplayRules.contains(settings().views, viewName)) {
                     trigger(TRIGGER_VIEW, viewName, null);

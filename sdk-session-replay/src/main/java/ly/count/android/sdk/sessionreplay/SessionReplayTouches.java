@@ -73,6 +73,9 @@ final class SessionReplayTouches {
     private final List<WeakReference<Window>> watchedWindows = new ArrayList<>();
     // the one finger that is followed, and where it went down
     private int trackedPointerId = -1;
+    // whether the finger that is down went down on something hidden, and when it was last there
+    private boolean isOnHidden;
+    private long hiddenTouchAt = Long.MIN_VALUE / 2;
     @Nullable private WeakReference<View> trackedTouchView;
     private float trackedStartX;
     private float trackedStartY;
@@ -127,6 +130,11 @@ final class SessionReplayTouches {
         watchedWindows.clear();
     }
 
+    /** When a finger was last on something hidden, in milliseconds: a menu that opens then says what it hides */
+    long hiddenTouchAt() {
+        return hiddenTouchAt;
+    }
+
     /**
      * Follows one touch event of a window.
      *
@@ -139,6 +147,9 @@ final class SessionReplayTouches {
         int action = event.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN) {
             startTracking(event, window, density, now);
+        }
+        hiddenTouchAt = isOnHidden ? now : hiddenTouchAt;
+        if (action == MotionEvent.ACTION_DOWN) {
             return;
         }
         int pointerIndex = event.findPointerIndex(trackedPointerId);
@@ -168,7 +179,8 @@ final class SessionReplayTouches {
     private void startTracking(@NonNull MotionEvent event, @Nullable Window window, float density, long now) {
         trackedPointerId = -1;
         trackedTouchView = null;
-        if (window != null && SessionReplayHiddenPlaces.isHidden(window.getDecorView(), event.getRawX(), event.getRawY())) {
+        isOnHidden = window != null && SessionReplayHiddenPlaces.isHidden(window.getDecorView(), event.getRawX(), event.getRawY());
+        if (isOnHidden) {
             return;
         }
         trackedPointerId = event.getPointerId(0);
