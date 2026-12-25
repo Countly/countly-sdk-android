@@ -29,6 +29,8 @@ import ly.count.android.sdk.sessionreplay.internal.ContentScene;
 final class ComposeContentReader implements ContentReader {
     /** How deep the tree is read, so that a screen nested without end can not exhaust the stack */
     private static final int MAX_DEPTH = 150;
+    /** Something typed that is this long is found in a longer text of its field too */
+    private static final int LEAST_CODE = 4;
     /** How much wider than high a toggle is for it to be a switch */
     private static final float SWITCH_SHAPE = 1.3f;
     /** What the role of a tab reads as; a role has no other form that Java can compare */
@@ -52,7 +54,7 @@ final class ComposeContentReader implements ContentReader {
         view.getLocationInWindow(location);
         metrics = view.getResources().getDisplayMetrics();
         added = 0;
-        visit(root, ContentScene.VIEW, false, false, scene, 0);
+        visit(root, ContentScene.VIEW, false, false, null, scene, 0);
     }
 
     @Override public boolean hidesAt(@NonNull View view, float x, float y) {
@@ -105,7 +107,7 @@ final class ComposeContentReader implements ContentReader {
     }
 
     /** Reads a node and what is inside it, unless it is not on the screen or blocked */
-    private void visit(@NonNull SemanticsNode node, int parent, boolean maskedAbove, boolean shownAbove, @NonNull ContentScene scene, int depth) {
+    private void visit(@NonNull SemanticsNode node, int parent, boolean maskedAbove, boolean shownAbove, @Nullable String typedAround, @NonNull ContentScene scene, int depth) {
         if (scene.isFull() || depth > MAX_DEPTH) {
             return;
         }
@@ -124,15 +126,27 @@ final class ComposeContentReader implements ContentReader {
         boolean shown = shownAbove || config.contains(ComposeMarks.SHOWN);
         List<SemanticsNode> children = node.getChildren();
         int before = added;
-        int inside = add(node.getId(), config, parent, bounds, new boolean[] { masked, shown }, children.isEmpty(), scene);
+        String typed = config.contains(SemanticsProperties.INSTANCE.getEditableText()) ? plain(valueOf(config, SemanticsProperties.INSTANCE.getEditableText())) : typedAround;
+        int inside = add(node.getId(), config, parent, bounds, new boolean[] { masked || showsTyped(config, typedAround), shown }, children.isEmpty(), scene);
         for (SemanticsNode child : children) {
-            visit(child, inside, masked, shown, scene, depth + 1);
+            visit(child, inside, masked, shown, typed, scene, depth + 1);
         }
         if (added == before && !children.isEmpty() && config.contains(SemanticsProperties.INSTANCE.getContentDescription())) {
             // it says what it shows and nothing inside it could be read, as with a drawing or an animation
             scene.addImage(node.getId(), parent, bounds);
             added++;
         }
+    }
+
+    @NonNull private static String plain(@Nullable CharSequence text) {
+        return text == null ? "" : text.toString().replaceAll("[\\s\\-]", "");
+    }
+
+    /** Whether a text in a field shows what is typed in it, or a part, as the cells of a code do */
+    private static boolean showsTyped(@NonNull SemanticsConfiguration config, @Nullable String typed) {
+        List<AnnotatedString> texts = typed != null && !typed.isEmpty() ? valueOf(config, SemanticsProperties.INSTANCE.getText()) : null;
+        String shown = texts == null || texts.isEmpty() ? "" : plain(joined(texts));
+        return !shown.isEmpty() && (typed.contains(shown) || typed.length() >= LEAST_CODE && shown.contains(typed));
     }
 
     /** Where a node is drawn, in pixels from the top left corner of the Compose view, cut to what is on the screen */

@@ -147,6 +147,17 @@ final class SessionReplayMarks {
         return hint.contains("creditcardnumber") ? "card" : inputClass == InputType.TYPE_CLASS_PHONE || hint.contains("phone") ? "phone" : "";
     }
 
+    /** Whether a field tells autofill that it takes a one-time code */
+    static boolean isCodeField(@NonNull View field) {
+        String[] hints = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O ? field.getAutofillHints() : null;
+        for (String hint : hints != null ? hints : new String[0]) {
+            if (hint != null && hint.toLowerCase(Locale.ROOT).contains("otpcode")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** Whether a view tells autofill that it takes a one-time code or a password. A code of several fields numbers them. */
     private static boolean autofillsASecret(@NonNull View view) {
         String[] hints = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O ? view.getAutofillHints() : null;

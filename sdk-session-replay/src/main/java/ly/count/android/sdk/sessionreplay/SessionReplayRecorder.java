@@ -9,6 +9,7 @@ import android.view.ViewGroup;
 import android.view.ViewParent;
 import android.view.ViewTreeObserver;
 import android.widget.CompoundButton;
+import android.widget.EditText;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import java.util.ArrayList;
@@ -21,6 +22,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
 import ly.count.android.sdk.sessionreplay.internal.ContentReader;
+import ly.count.android.sdk.sessionreplay.internal.ContentReaders;
 import ly.count.android.sdk.sessionreplay.internal.ContentScene;
 import ly.count.android.sdk.sessionreplay.internal.TextLook;
 
@@ -139,6 +141,7 @@ final class SessionReplayRecorder {
     private final SessionReplaySampledPaint sampledPaint = new SessionReplaySampledPaint();
     private final SessionReplaySceneDiff sceneDiff = new SessionReplaySceneDiff();
     private final SessionReplayHeldLooks heldLooks = new SessionReplayHeldLooks();
+    private final SessionReplayCodeCells codeCells = new SessionReplayCodeCells();
     @Nullable private View readRoot;
     private final int[] location = new int[2];
     int nextId = 1;
@@ -202,6 +205,7 @@ final class SessionReplayRecorder {
         sampledPaint.begin();
         hidesHere = hidesOfTexts();
         sensitiveTexts.begin();
+        codeCells.read(roots);
         for (View root : roots) {
             root.getLocationOnScreen(location);
             float rootLeft = root.getLeft() + root.getTranslationX();
@@ -215,6 +219,7 @@ final class SessionReplayRecorder {
             visit(root, 0, location[0] - rootLeft, location[1] - rootTop, offsetRect(screenRect, rootLeft - location[0], rootTop - location[1]), false, scene);
         }
         innerNodes.addKeyboard(roots.get(roots.size() - 1), screenPx, scene);
+        codeCells.hideIn(scene);
         if (hidesOfTexts() != SessionReplayHiddenScreens.NOTHING) {
             sensitiveTexts.hideInScene(scene, showsEnd);
         }
@@ -304,7 +309,9 @@ final class SessionReplayRecorder {
         }
 
         int viewMarks = SessionReplayMarks.marksOf(view);
-        boolean masked = maskedAbove || (viewMarks & SessionReplayMarks.MARK_MASKED) != 0;
+        // (a view of the app's own that is typed in shows what is typed as its texts)
+        boolean isTypedIn = !(view instanceof EditText) && ContentReaders.readerFor(view.getClass()) == null && view.onCheckIsTextEditor();
+        boolean masked = maskedAbove || isTypedIn || (viewMarks & SessionReplayMarks.MARK_MASKED) != 0;
         SessionReplayPaint paint = backgrounds.read(view);
         if (readRoot != null && (viewMarks & SessionReplayMarks.MARK_BLOCKED) == 0) {
             sampledPaint.consider(view, readRoot, paint, density);
