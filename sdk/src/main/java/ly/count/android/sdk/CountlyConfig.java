@@ -235,6 +235,9 @@ public class CountlyConfig {
     // If set to true, the SDK will not restart manual views while switching between foreground and background
     boolean disableViewRestartForManualRecording = false;
 
+    // If set to true, taps on one spot in quick succession are recorded as rage clicks
+    boolean rageClickTrackingEnabled = false;
+
     /**
      * THIS VARIABLE SHOULD NOT BE USED
      * IT IS ONLY FOR INTERNAL TESTING
@@ -1128,6 +1131,24 @@ public class CountlyConfig {
      */
     public synchronized CountlyConfig disableViewRestartForManualRecording() {
         this.disableViewRestartForManualRecording = true;
+        return this;
+    }
+
+    /**
+     * Enable recording rage clicks: 4 taps on one spot of the screen within a second, a sign that nothing seemed to happen.
+     * Each is recorded with the current view, the place of the first tap and the class and ID of the view that reacts to it,
+     * never its text, at most 10 times each time the user is on a view. Taps in dialogs are not followed.
+     * To leave out a view that is tapped fast on purpose, such as a quantity button, and the views inside it,
+     * put "cly_frustration_ignore" in its tag. A Jetpack Compose screen is one view, so all of its elements have the same
+     * name, and the tag of its ComposeView leaves out the whole screen.
+     * Update the Countly server first: a server from 26.01 on that does not show frustration clicks yet lists a view named
+     * "[CLY]_action" for them.
+     * When consent is required, this needs the "clicks" consent.
+     *
+     * @return Returns the same config object for convenient linking
+     */
+    public synchronized CountlyConfig enableRageClickTracking() {
+        this.rageClickTrackingEnabled = true;
         return this;
     }
 
