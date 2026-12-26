@@ -622,6 +622,26 @@ public class ConnectionQueueTests {
         store.clear();
     }
 
+    /** The checks for a waiting log batch and for requests of temporary device ID mode see the held requests too. */
+    @Test
+    public void queueContains_seesHeldRequests() {
+        CountlyStore store = new CountlyStore(TestUtils.getContext(), mock(ModuleLog.class));
+        store.clear();
+        ConnectionQueue queue = new ConnectionQueue();
+        queue.setStorageProvider(store);
+        store.startHolding();
+        store.addRequest("app_key=a&device_id=1234&" + ModuleLog.transportMarker + "lines", false);
+        Assert.assertTrue(queue.queueContainsSdkLogs());
+        Assert.assertFalse(queue.queueContainsTemporaryIdItems());
+
+        store.addRequest("app_key=a&device_id=" + DeviceId.temporaryCountlyDeviceId, false);
+        Assert.assertTrue(queue.queueContainsTemporaryIdItems());
+
+        store.dropHeldData();
+        Assert.assertFalse(queue.queueContainsSdkLogs());
+        Assert.assertFalse(queue.queueContainsTemporaryIdItems());
+    }
+
     /**
      * A stopped queue reads the stored requests once more before its processor ends. The request the queue after it has
      * on its way stays that queue's, so it is removed with its answer.

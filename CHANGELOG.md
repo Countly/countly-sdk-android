@@ -1,6 +1,7 @@
 ## XX.XX.XX
 * Added a new configuration option `setConnectionFactory(ConnectionFactory)` for sending the SDK's requests through connections the app creates, as the new "ly.count.android:sdk-hub" library does.
 * Added the device ID type to every request, so users whose device ID the app provides are now counted as identified on the dashboard.
+* Added a new configuration option `enableTempConsentMode()` to record in memory until the user gives or removes the consent for all features.
 
 * Mitigated an issue where only the last call was sent when a user property modifier, such as "incrementBy", was called more than once for the same key.
 * Mitigated an issue where the duration of a view was wrong after SDK behavior settings turned view tracking off and on again.

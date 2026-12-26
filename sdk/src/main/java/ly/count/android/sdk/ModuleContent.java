@@ -51,6 +51,8 @@ public class ModuleContent extends ModuleBase {
     private int contentTriggerChain = 0;
     private final AtomicBoolean behaviorSettingsSettled = new AtomicBoolean(false);
     private final List<ContentTriggers.Trigger> earlyTriggers = new ArrayList<>();
+    //the settings decide about entering the content zone once in a run, with the first consent. Leaving it is up to the app
+    private boolean settingsZoneHandled = false;
 
     //Weak, like CountlyActivityHolder: the clearing path (onActivityDestroyed) only runs when the
     //instance was initialised with an Application class - an instance without one (seeded through
@@ -172,6 +174,10 @@ public class ModuleContent extends ModuleBase {
 
     @Override
     void initFinished(@NonNull CountlyConfig config) {
+        if (settingsZoneHandled) {
+            return;
+        }
+        settingsZoneHandled = consentProvider.getConsentSilently(Countly.CountlyFeatureNames.content);
         if (configProvider.getContentZoneEnabled()) {
             enterContentZoneInternal(null, 0, null);
         }
@@ -591,6 +597,10 @@ public class ModuleContent extends ModuleBase {
                 contentZoneExited.set(true);
             }
             exitContentZoneAndDropRequested();
+            if (consentProvider.isConsentUndecided()) {
+                //on the main thread, like all content trigger state
+                triggerHandler.post(earlyTriggers::clear);
+            }
         }
     }
 

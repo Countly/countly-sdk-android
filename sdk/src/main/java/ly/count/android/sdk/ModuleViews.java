@@ -713,10 +713,18 @@ public class ModuleViews extends ModuleBase implements ViewIdProvider {
         viewTrackingOffSinceSeconds = 0;
     }
 
+    /**
+     * Stops the running views before the "views" consent is removed. While the user is undecided nothing of them was sent, so
+     * the last one is forgotten too, and later views and events do not name it.
+     */
     @Override
     void consentWillChange(@NonNull List<String> consentThatWillChange, final boolean isConsentGiven) {
         if (consentThatWillChange.contains(Countly.CountlyFeatureNames.views) && !isConsentGiven) {
             stopAllViewsInternal(null);
+            if (consentProvider.isConsentUndecided()) {
+                currentViewID = null;
+                currentViewName = "";
+            }
         }
     }
 
