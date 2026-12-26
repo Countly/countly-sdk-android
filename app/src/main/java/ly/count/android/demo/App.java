@@ -202,6 +202,7 @@ public class App extends Application {
             //.enrollABOnRCDownload()
             //.setMaxRequestQueueSize(5)
             .enableAutomaticViewShortNames()
+            .enableRageClickTracking()
             .setGlobalViewSegmentation(automaticViewSegmentation)
             .setAutomaticViewTrackingExclusions(new Class[] { ActivityExampleCustomEvents.class })
             .setPushIntentAddMetadata(true)

@@ -287,6 +287,7 @@ public class ly.count.android.sdk.CountlyConfig {
   public synchronized ly.count.android.sdk.CountlyConfig enableManualSessionControl();
   public synchronized ly.count.android.sdk.CountlyConfig enableManualSessionControlHybridMode();
   public synchronized ly.count.android.sdk.CountlyConfig enablePublicKeyPinning(java.lang.String[]);
+  public synchronized ly.count.android.sdk.CountlyConfig enableRageClickTracking();
   public synchronized ly.count.android.sdk.CountlyConfig enableRecommendedSecuritySettings();
   public synchronized ly.count.android.sdk.CountlyConfig enableRemoteConfigAutomaticTriggers();
   public synchronized ly.count.android.sdk.CountlyConfig enableRemoteConfigValueCaching();
