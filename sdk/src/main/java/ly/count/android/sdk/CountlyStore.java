@@ -70,6 +70,8 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
 
     private static final String PREFERENCE_HEALTH_CHECK_STATE = "HEALTH_CHECK";
     private static final String PREFERENCE_HEALTH_CHECK_AUTOMATIC_CRASHES = "HEALTH_CHECK_AUTOMATIC_CRASHES";
+    private static final String PREFERENCE_ANR_HANDLED_UNTIL = "ANR_HANDLED_UNTIL";
+    private static final String PREFERENCE_ANR_APP_VERSION = "ANR_APP_VERSION";
 
     private static final String CACHED_PUSH_ACTION_ID = "PUSH_ACTION_ID";
     private static final String CACHED_PUSH_ACTION_INDEX = "PUSH_ACTION_INDEX";
@@ -1313,6 +1315,21 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
     public synchronized void incrementAutomaticCrashCount() {
         int count = preferences_.getInt(PREFERENCE_HEALTH_CHECK_AUTOMATIC_CRASHES, 0);
         preferences_.edit().putInt(PREFERENCE_HEALTH_CHECK_AUTOMATIC_CRASHES, count + 1).apply();
+    }
+
+    @Override
+    public void setAnrState(long handledUntilMs, @NonNull String appVersion) {
+        preferences_.edit().putLong(PREFERENCE_ANR_HANDLED_UNTIL, handledUntilMs).putString(PREFERENCE_ANR_APP_VERSION, appVersion).apply();
+    }
+
+    @Override
+    public long getAnrHandledUntilMs() {
+        return preferences_.getLong(PREFERENCE_ANR_HANDLED_UNTIL, 0);
+    }
+
+    @Override
+    public @NonNull String getAnrAppVersion() {
+        return preferences_.getString(PREFERENCE_ANR_APP_VERSION, "");
     }
 
     /**
