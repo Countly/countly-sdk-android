@@ -105,6 +105,8 @@ final class SessionReplayRecorder {
     int hides = SessionReplayHiddenScreens.NOTHING;
     /** What is hidden of the texts where the view being read is */
     private int hidesHere;
+    /** Whether what is read is in a view that shows one page at a time, where nothing outside the clip is read */
+    private boolean inPages;
     private final Object hiddenScreenKey = new Object();
 
     /**
@@ -209,6 +211,7 @@ final class SessionReplayRecorder {
         RectF screenRect = new RectF(0, 0, screenPx.x, screenPx.y);
         sampledPaint.begin();
         hidesHere = hidesOfTexts();
+        inPages = false;
         sensitiveTexts.begin();
         codeCells.read(roots);
         boolean isSecure = false;
@@ -373,11 +376,8 @@ final class SessionReplayRecorder {
         if (read.clips() && !childClip.intersect(scrollX, scrollY, scrollX + read.width, scrollY + read.height)) {
             return;
         }
-        if (SessionReplayViewKinds.showsPages(view)) {
-            // what is a little outside the clip is read too, which here is a page beside the one shown
-            float band = CULL_BAND_DP * density + 1;
-            childClip.inset(childClip.width() > band * 2 ? band : 0, childClip.height() > band * 2 ? band : 0);
-        }
+        boolean inPagesAround = inPages;
+        inPages |= SessionReplayViewKinds.showsPages(view);
         ViewGroup group = (ViewGroup) view;
         for (int index = 0; index < group.getChildCount(); index++) {
             View child = group.getChildAt(index);
@@ -386,11 +386,12 @@ final class SessionReplayRecorder {
                 visit(child, nodeId, baseX - scrollX, baseY - scrollY, childClip, masked, scene);
             }
         }
+        inPages = inPagesAround;
     }
 
-    /** Whether a view lies far enough outside the visible area to be left out */
+    /** Whether a view lies far enough outside the visible area to be left out: in pages, a view there is on one the user has not seen */
     private boolean isOutside(@NonNull RectF clip, float left, float top, float width, float height) {
-        float band = CULL_BAND_DP * density;
+        float band = inPages ? -1 : CULL_BAND_DP * density;
         return left > clip.right + band || left + width < clip.left - band || top > clip.bottom + band || top + height < clip.top - band;
     }
 

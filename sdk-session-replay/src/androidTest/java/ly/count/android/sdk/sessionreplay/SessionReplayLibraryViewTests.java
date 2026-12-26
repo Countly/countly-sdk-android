@@ -350,4 +350,33 @@ public class SessionReplayLibraryViewTests {
             Assert.assertNotEquals("Modal title", node.get(8));
         }
     }
+
+    /** Shows one page at a time, by its name as the pagers of the support libraries do */
+    private static final class TestViewPager extends FrameLayout {
+        TestViewPager(@NonNull Context context) {
+            super(context);
+        }
+    }
+
+    /** A page fills the pager; what is in a card at its top, which cuts what it holds to its shape, is read, and the page beside it is not */
+    @Test
+    public void captureFrame_readsCardsAtTheEdgeOfAPageAndNotThePageBesideIt() {
+        TestViewPager pager = new TestViewPager(context);
+        pager.setClipToOutline(true);
+        for (int index = 0; index < 2; index++) {
+            FrameLayout page = new FrameLayout(context);
+            FrameLayout card = new FrameLayout(context);
+            card.setBackgroundColor(BLUE);
+            card.setClipToOutline(true);
+            TextView label = new TextView(context);
+            label.setText(index == 0 ? "Search" : "Not seen");
+            card.addView(label);
+            page.addView(card, new FrameLayout.LayoutParams(dp(200), dp(48)));
+            page.setTranslationX(dp(300) * index);
+            pager.addView(page);
+        }
+        String nodes = read(pager, 300, 500).toString();
+        Assert.assertTrue(nodes, nodes.contains("Search"));
+        Assert.assertFalse(nodes, nodes.contains("Not seen"));
+    }
 }
