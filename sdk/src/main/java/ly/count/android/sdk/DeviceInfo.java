@@ -720,6 +720,12 @@ class DeviceInfo {
         putIfNotNullAndNotEmpty(crashDataMap, "_error", crashData.getStackTrace());
         putIfNotNullAndNotEmpty(crashDataMap, "_nonfatal", Boolean.toString(!crashData.getFatal()));
 
+        //the server reads the manufacturer of a crash only from "_manufacture", the crash filter knows it as "_manufacturer"
+        Object manufacturer = crashDataMap.remove("_manufacturer");
+        if (manufacturer != null && !crashDataMap.containsKey("_manufacture")) {
+            crashDataMap.put("_manufacture", manufacturer);
+        }
+
         if (!isNativeCrash) {
             String breadcrumbs = crashData.getBreadcrumbsAsString();
             if (!breadcrumbs.isEmpty()) {

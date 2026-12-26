@@ -428,7 +428,10 @@ public class ModuleCrashTests {
         cConfig.metricProviderOverride = mmp;
         cConfig.crashes.setGlobalCrashFilterCallback(crash -> {
             try {
-                validateCrashMetrics(new JSONObject(crash.getCrashMetrics()), false, new HashMap<>(), new ArrayList<>());
+                //the crash filter knows the manufacturer under another name than the request
+                Map<String, Object> metrics = new HashMap<>(crash.getCrashMetrics());
+                metrics.put("_manufacture", metrics.remove("_manufacturer"));
+                validateCrashMetrics(new JSONObject(metrics), false, new HashMap<>(), new ArrayList<>());
             } catch (JSONException e) {
                 Assert.fail(e.getMessage());
             }
@@ -517,7 +520,50 @@ public class ModuleCrashTests {
         countly.crashes().recordHandledException(exception, TestUtils.map("sphinx_no", 324));
 
         validateCrash("", "", true, false, TestUtils.map(), 31, new ConcurrentHashMap<>(),
-            Arrays.asList("_device", "_os", "_os_version", "_resolution", "_app_version", "_manufacturer", "_cpu", "_opengl", "_root", "_has_hinge", "_ram_total", "_disk_total", "_ram_current", "_disk_current", "_run", "_background", "_muted", "_orientation", "_online", "_bat"));
+            Arrays.asList("_device", "_os", "_os_version", "_resolution", "_app_version", "_manufacture", "_cpu", "_opengl", "_root", "_has_hinge", "_ram_total", "_disk_total", "_ram_current", "_disk_current", "_run", "_background", "_muted", "_orientation", "_online", "_bat"));
+    }
+
+    /**
+     * "_manufacture" is the only name the server reads in a crash
+     * Validate that the crash filter still reads and changes the manufacturer as "_manufacturer"
+     * and that the request carries the changed value as "_manufacture"
+     */
+    @Test
+    public void crashFilter_changesManufacturer() throws JSONException {
+        CountlyConfig cConfig = TestUtils.createBaseConfig();
+        cConfig.metricProviderOverride = mmp;
+        List<Object> seen = new ArrayList<>();
+        cConfig.crashes.setGlobalCrashFilterCallback(crash -> {
+            seen.add(crash.getCrashMetrics().put("_manufacturer", "changed"));
+            return false;
+        });
+
+        new Countly().init(cConfig).crashes().recordHandledException(new Exception("Some message"));
+
+        Assert.assertEquals(Collections.singletonList("D"), seen);
+        JSONObject crash = new JSONObject(TestUtils.getCurrentRQ()[0].get("crash"));
+        Assert.assertEquals("changed", crash.getString("_manufacture"));
+        Assert.assertFalse(crash.has("_manufacturer"));
+    }
+
+    /**
+     * An app can name the manufacturer for the server itself
+     * Validate that a "_manufacture" the crash filter adds is sent as it is
+     */
+    @Test
+    public void crashFilter_ownManufactureIsKept() throws JSONException {
+        CountlyConfig cConfig = TestUtils.createBaseConfig();
+        cConfig.metricProviderOverride = mmp;
+        cConfig.crashes.setGlobalCrashFilterCallback(crash -> {
+            crash.getCrashMetrics().put("_manufacture", "own");
+            return false;
+        });
+
+        new Countly().init(cConfig).crashes().recordHandledException(new Exception("Some message"));
+
+        JSONObject crash = new JSONObject(TestUtils.getCurrentRQ()[0].get("crash"));
+        Assert.assertEquals("own", crash.getString("_manufacture"));
+        Assert.assertFalse(crash.has("_manufacturer"));
     }
 
     /**
@@ -854,7 +900,7 @@ public class ModuleCrashTests {
         assertMetricIfNotExcluded(metricsToExclude, "_os_version", "B", crash);
         assertMetricIfNotExcluded(metricsToExclude, "_resolution", "E", crash);
         assertMetricIfNotExcluded(metricsToExclude, "_app_version", Countly.DEFAULT_APP_VERSION, crash);
-        assertMetricIfNotExcluded(metricsToExclude, "_manufacturer", "D", crash);
+        assertMetricIfNotExcluded(metricsToExclude, "_manufacture", "D", crash);
         assertMetricIfNotExcluded(metricsToExclude, "_cpu", "N", crash);
         assertMetricIfNotExcluded(metricsToExclude, "_opengl", "O", crash);
         assertMetricIfNotExcluded(metricsToExclude, "_root", "T", crash);
