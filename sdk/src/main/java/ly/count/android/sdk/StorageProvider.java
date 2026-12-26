@@ -21,6 +21,19 @@ interface StorageProvider {
 
     void replaceRequestList(final List<String> newConns);
 
+    /**
+     * Rewrites the requests that are held in memory apart from the stored ones, in one step against new requests.
+     *
+     * @param rewrite gives the requests to hold in place of the held ones, or null to leave them. Not called when none are held
+     */
+    void rewriteHeldRequests(@NonNull StoredRequestsRewrite rewrite);
+
+    /**
+     * @param text the text to look for
+     * @return true when a request that is held in memory apart from the stored ones has the text
+     */
+    boolean heldRequestsContain(@NonNull String text);
+
     void removeEvents(final List<Event> eventsToRemove);
 
     int getEventQueueSize();

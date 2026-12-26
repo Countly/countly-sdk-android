@@ -848,6 +848,92 @@ public class CountlyStoreTests {
         assertEquals(10, TestUtils.getCurrentRQ().length);
     }
 
+    /**
+     * When holding stops, the held requests go behind the stored ones. If they do not fit together the oldest go, at once and
+     * with a free place for the next request, as whenever the queue is full.
+     */
+    @Test
+    public void stopHolding_keepsTheNewestRequestsWithinTheLimit() {
+        store.setLimits(5);
+        addRequests(3, store);
+        store.startHolding();
+        for (int i = 3; i < 7; i++) {
+            store.addRequest("request" + i, false);
+        }
+        assertArrayEquals(new String[] { "request0", "request1", "request2" }, store.getRequests());
+
+        store.stopHolding();
+        assertArrayEquals(new String[] { "request3", "request4", "request5", "request6" }, store.getRequests());
+    }
+
+    /** The held events go behind the events that are still stored when holding stops. */
+    @Test
+    public void stopHolding_keepsTheStoredEvents() {
+        RecordEvent("stored", store);
+        store.startHolding();
+        RecordEvent("held", store);
+        store.stopHolding();
+
+        List<Event> events = store.getEventList();
+        assertEquals(2, events.size());
+        assertEquals("stored", events.get(0).key);
+        assertEquals("held", events.get(1).key);
+    }
+
+    /**
+     * Another thread adds requests while holding starts and stops over and over, as the update timer does next to a consent
+     * call. Each request is stored once and in its order, and none is stored while they are held.
+     */
+    @Test
+    public void holding_requestsOfAnotherThreadKeepTheirOrder() throws InterruptedException {
+        List<String> added = new ArrayList<>();
+        for (int i = 0; i < 300; i++) {
+            added.add("request" + i);
+        }
+        Thread adding = new Thread(() -> {
+            for (String request : added) {
+                store.addRequest(request, false);
+            }
+        });
+        adding.start();
+        while (adding.isAlive()) {
+            store.startHolding();
+            int stored = store.getRequests().length;
+            Thread.sleep(2);
+            assertEquals(stored, store.getRequests().length);
+            store.stopHolding();
+        }
+        assertEquals(added, Arrays.asList(store.getRequests()));
+    }
+
+    /**
+     * An event that another thread adds while the held ones are deleted does not bring those back. Repeated, as this is only
+     * now and then the same moment.
+     */
+    @Test
+    public void holding_deletedEventsDoNotComeBackWithTheNextOne() throws InterruptedException {
+        for (int round = 0; round < 40; round++) {
+            store.startHolding();
+            Thread recording = new Thread(() -> {
+                for (int i = 0; i < 40; i++) {
+                    RecordEvent("event" + i, store);
+                }
+            });
+            recording.start();
+            while (store.getEventQueueSize() < 15) {
+                Thread.sleep(1);
+            }
+            store.dropHeldData();
+            store.stopHolding();
+            recording.join();
+
+            for (Event event : store.getEventList()) {
+                assertTrue(event.key + " was deleted", Integer.parseInt(event.key.substring("event".length())) >= 15);
+            }
+            store.removeEvents(store.getEventList());
+        }
+    }
+
     private void addRequests(int count, CountlyStore countlyStore) {
         for (int i = 0; i < count; i++) {
             countlyStore.addRequest("request" + i, false);

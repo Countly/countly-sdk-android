@@ -292,6 +292,7 @@ public class ly.count.android.sdk.CountlyConfig {
   public synchronized ly.count.android.sdk.CountlyConfig enableRemoteConfigAutomaticTriggers();
   public synchronized ly.count.android.sdk.CountlyConfig enableRemoteConfigValueCaching();
   public synchronized ly.count.android.sdk.CountlyConfig enableRequestCompression();
+  public synchronized ly.count.android.sdk.CountlyConfig enableTempConsentMode();
   public synchronized ly.count.android.sdk.CountlyConfig enableTemporaryDeviceIdMode();
   public synchronized ly.count.android.sdk.CountlyConfig enrollABOnRCDownload();
   public synchronized ly.count.android.sdk.CountlyConfig giveAllConsents();
@@ -368,6 +369,7 @@ public class ly.count.android.sdk.CountlyStore implements ly.count.android.sdk.S
   public static synchronized java.lang.Boolean getConsentPushNoInit(android.content.Context);
   public static synchronized void cachePushData(java.lang.String, java.lang.String, android.content.Context);
   public static void storeMessagingProvider(int, android.content.Context);
+  public synchronized boolean heldRequestsContain(java.lang.String);
   public synchronized int getEventQueueSize();
   public synchronized int takeAutomaticCrashCount();
   public synchronized java.lang.String getCachedAdvertisingId();
@@ -387,6 +389,7 @@ public class ly.count.android.sdk.CountlyStore implements ly.count.android.sdk.S
   public synchronized void replaceRequestList(java.util.List<java.lang.String>);
   public synchronized void replaceRequests(java.lang.String[]);
   public synchronized void replaceRequests_reworked(java.lang.String[]);
+  public synchronized void rewriteHeldRequests(ly.count.android.sdk.StoredRequestsRewrite);
   public synchronized void setCachedAdvertisingId(java.lang.String);
   public synchronized void setRemoteConfigValues(java.lang.String);
   public synchronized void setStarRatingPreferences(java.lang.String);
@@ -552,6 +555,7 @@ public class ly.count.android.sdk.ModuleConsent extends ly.count.android.sdk.Mod
   public boolean anyConsentGiven();
   public boolean getConsent(java.lang.String);
   public boolean getConsentSilently(java.lang.String);
+  public boolean isConsentUndecided();
   public void checkAllConsentInternal();
   public void removeConsentAllInternal(ly.count.android.sdk.ModuleConsent$ConsentChangeSource);
   public void removeConsentInternal(java.lang.String[], ly.count.android.sdk.ModuleConsent$ConsentChangeSource);

@@ -177,6 +177,8 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
     private final boolean requestCompressionEnabled;
     private final boolean autoContentTriggersDisabled;
     boolean behaviorSettingsStoredAtInit = false;
+    //a settings request came while the user was undecided about the consent, and goes out with the decision
+    private boolean configRequestWaits = false;
     final AtomicReference<String> gzipAcceptingServerUrl = new AtomicReference<>(null);
     final AtomicBoolean requestCompressionBlocked = new AtomicBoolean(false);
 
@@ -868,7 +870,20 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
                 L.d("[ModuleConfiguration] fetchConfigFromServer, the instance was stopped or halted, nothing is requested");
                 return;
             }
+            if (consentProvider.isConsentUndecided()) {
+                L.d("[ModuleConfiguration] fetchConfigFromServer, the request waits until the user decides about the consent");
+                configRequestWaits = true;
+                return;
+            }
             sendConfigRequest(config);
+        }
+    }
+
+    /** Requests the config when a request waited for the decision about the consent, which the user has made now. */
+    void fetchConfigIfWaiting() {
+        if (configRequestWaits) {
+            configRequestWaits = false;
+            fetchConfigFromServer(_cly.config_);
         }
     }
 
@@ -1054,6 +1069,10 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
         ModuleConnectionTest connectionTest = sibling(_cly.moduleConnectionTest);
         if (connectionTest == null) {
             L.d("[ModuleConfiguration] notifyConnectionTestArmed, instance torn down before the response arrived, ignoring");
+            return;
+        }
+        if (consentProvider.isConsentUndecided()) {
+            L.d("[ModuleConfiguration] notifyConnectionTestArmed, the user has not decided about the consent, ignoring");
             return;
         }
         connectionTest.startBattery(fetchLatencyMs, armedFor, mergesAtRequest);

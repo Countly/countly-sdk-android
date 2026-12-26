@@ -35,6 +35,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -123,6 +124,11 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
     String esRequestQueueCache = null;//'null' is a special value that indicates that it hasn't read what is in persistent storage
     String esEventQueueCache = null;//'null' is a special value that indicates that it hasn't read what is in persistent storage
     String esHealthCheckCache = null;//'null' is a special value that indicates that it hasn't read what is in persistent storage
+
+    //what is recorded while holding, guarded by this store's monitor, see startHolding()
+    private final AtomicBoolean holding = new AtomicBoolean(false);
+    private final List<String> heldRequests = new ArrayList<>();
+    private String heldEventQueue = "";
 
     public PerformanceCounterCollector pcc;
 
@@ -296,6 +302,10 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
     }
 
     private @NonNull String storageReadEventQueue() {
+        if (holding.get()) {
+            return heldEventQueue;
+        }
+
         long tsStart = 0L;
         if (pcc != null) {
             tsStart = UtilsTime.getNanoTime();
@@ -323,6 +333,11 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
     }
 
     private void storageWriteEventQueue(@Nullable String eventQueue, boolean writeInSync) {
+        if (holding.get()) {
+            heldEventQueue = eventQueue;
+            return;
+        }
+
         long tsStart = 0L;
         if (pcc != null) {
             tsStart = UtilsTime.getNanoTime();
@@ -346,6 +361,65 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
         if (pcc != null) {
             pcc.TrackCounterTimeNs("CountlyStore_storageWriteEventQueue", UtilsTime.getNanoTime() - tsStart);
         }
+    }
+
+    /**
+     * Keeps new requests and events in memory from now on, apart from the stored ones, until {@link #stopHolding()}. The
+     * health check counters are not stored either.
+     */
+    synchronized void startHolding() {
+        holding.set(true);
+    }
+
+    /**
+     * Stores new requests and events again. The held ones go behind the stored ones with one write for each queue, and the
+     * oldest requests are dropped when the request queue can not take all of them.
+     */
+    synchronized void stopHolding() {
+        holding.set(false);
+        if (!heldRequests.isEmpty()) {
+            synchronized (requestQueueLock) {
+                List<String> requests = new ArrayList<>(Arrays.asList(getRequests()));
+                requests.addAll(heldRequests);
+                while (requests.size() > maxRequestQueueSize) {
+                    deleteOldestRequests(requests);
+                }
+                replaceRequestList(requests);
+            }
+        }
+        if (!heldEventQueue.isEmpty()) {
+            final String storedEventQueue = storageReadEventQueue();
+            storageWriteEventQueue(storedEventQueue.isEmpty() ? heldEventQueue : storedEventQueue + DELIMITER + heldEventQueue, false);
+        }
+        dropHeldData();
+    }
+
+    /** Deletes the held requests and events. Holding goes on when it is on. */
+    synchronized void dropHeldData() {
+        heldRequests.clear();
+        heldEventQueue = "";
+    }
+
+    @Override
+    public synchronized void rewriteHeldRequests(@NonNull StoredRequestsRewrite rewrite) {
+        if (heldRequests.isEmpty()) {
+            return;
+        }
+        List<String> rewritten = rewrite.rewrite(heldRequests.toArray(new String[0]));
+        if (rewritten != null) {
+            heldRequests.clear();
+            heldRequests.addAll(rewritten);
+        }
+    }
+
+    @Override
+    public synchronized boolean heldRequestsContain(@NonNull String text) {
+        for (String request : heldRequests) {
+            if (request.contains(text)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public synchronized void esWriteCacheToStorage(@Nullable ExplicitStorageCallback callback) {
@@ -559,7 +633,7 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
     }
 
     /**
-     * Adds a connection to the local store.
+     * Adds a connection to the local store, or to the held requests while holding.
      *
      * @param requestStr the connection to be added, ignored if null or empty
      */
@@ -584,7 +658,7 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
         //the read-modify-write below must be atomic against every other store over the same file,
         //not just against this store's own methods - see requestQueueLock
         synchronized (requestQueueLock) {
-            List<String> requests = new ArrayList<>(Arrays.asList(getRequests()));
+            List<String> requests = requestsToJoin();
 
             L.v("[CountlyStore] addRequest, s:[" + writeInSync + "] new q size:[" + (requests.size() + 1) + "] r:[" + requestStr + "]");
             if (requests.size() >= maxRequestQueueSize) {
@@ -595,11 +669,28 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
             }
 
             requests.add(requestStr);
-            storageWriteRequestQueue(Utils.joinCountlyStore(requests, DELIMITER), writeInSync);
+            storeUnlessHeld(requests, writeInSync);
         }
 
         if (pcc != null) {
             pcc.TrackCounterTimeNs("CountlyStore_addRequest", UtilsTime.getNanoTime() - tsStart);
+        }
+    }
+
+    /** @return the requests a new one goes behind: the held ones themselves while holding, else a copy of the stored ones */
+    private @NonNull List<String> requestsToJoin() {
+        return holding.get() ? heldRequests : new ArrayList<>(Arrays.asList(getRequests()));
+    }
+
+    /**
+     * Stores the requests of {@link #requestsToJoin()} with the new one behind them. The held ones stay in memory.
+     *
+     * @param requests the requests, oldest first
+     * @param writeInSync true to wait until they are written
+     */
+    private void storeUnlessHeld(@NonNull List<String> requests, boolean writeInSync) {
+        if (!holding.get()) {
+            storageWriteRequestQueue(Utils.joinCountlyStore(requests, DELIMITER), writeInSync);
         }
     }
 
@@ -798,7 +889,7 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
      * @param event event to be added to the local store, must not be null
      */
     // TODO:
-    void addEvent(final Event event) {
+    synchronized void addEvent(final Event event) {
         long tsStart = 0L;
         if (pcc != null) {
             tsStart = UtilsTime.getNanoTime();
@@ -1181,6 +1272,11 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
     }
 
     public void setHealthCheckCounterState(@NonNull String counterState) {
+        if (holding.get()) {
+            L.v("[CountlyStore] The health check state stays in memory for now");
+            return;
+        }
+
         if (explicitStorageModeEnabled) {
             L.v("[CountlyStore] Writing health check state to cache");
             //the cache write clears the dirty flag after its commit, a change in between would never be written

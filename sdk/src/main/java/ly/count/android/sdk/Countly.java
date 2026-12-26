@@ -1242,6 +1242,9 @@ public class Countly {
             sdkIsInitialised = true;
             //AFTER THIS POINT THE SDK IS COUNTED AS INITIALISED
 
+            //before activities can arrive, so that what they record does not join the events an earlier run stored
+            moduleConsent.holdUntilDecided();
+
             if (instanceTrackingForTests) {
                 // Test support only: remember this instance so the test runner can halt it (and stop
                 // its leaked session-update timer) after the test that created it finishes.
@@ -1779,7 +1782,7 @@ public class Countly {
         if (L.logEnabled()) {
             L.d("[Countly] onActivityStarted, " + activity.getClass().getSimpleName());
         }
-        onStartInternal(activity);
+        runActivityCallback(() -> onStartInternal(activity));
     }
 
     void dispatchActivityResumed(@NonNull Activity activity) {
@@ -1789,9 +1792,11 @@ public class Countly {
         if (L.logEnabled()) {
             L.d("[Countly] onActivityResumed, " + activity.getClass().getSimpleName());
         }
-        for (ModuleBase module : modules) {
-            module.callbackOnActivityResumed(activity);
-        }
+        runActivityCallback(() -> {
+            for (ModuleBase module : modules) {
+                module.callbackOnActivityResumed(activity);
+            }
+        });
     }
 
     void dispatchActivityStopped(@NonNull Activity activity) {
@@ -1801,9 +1806,31 @@ public class Countly {
         if (L.logEnabled()) {
             L.d("[Countly] onActivityStopped, " + activity.getClass().getSimpleName());
         }
-        onStopInternal();
-        for (ModuleBase module : modules) {
-            module.callbackOnActivityStopped(activity);
+        runActivityCallback(() -> {
+            onStopInternal();
+            for (ModuleBase module : modules) {
+                module.callbackOnActivityStopped(activity);
+            }
+        });
+    }
+
+    /**
+     * Runs what an activity callback does in the modules. In temporary consent mode it holds the instance lock, as the calls
+     * of the app do, so that a consent call or a device ID change on another thread comes before or after the whole callback.
+     *
+     * @param callback what the activity callback does
+     */
+    private void runActivityCallback(@NonNull Runnable callback) {
+        ModuleConsent consentModule = moduleConsent;
+        if (consentModule == null || !consentModule.tempConsentMode) {
+            callback.run();
+            return;
+        }
+        synchronized (this) {
+            //a teardown can have come first while this waited for the lock
+            if (!tearingDown && sdkIsInitialised) {
+                callback.run();
+            }
         }
     }
 

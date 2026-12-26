@@ -1268,6 +1268,7 @@ class ConnectionQueue implements RequestQueueProvider {
         final StorageProvider store = storageProvider;
         synchronized (shared) {
             synchronized (store) {
+                store.rewriteHeldRequests(rewrite);
                 String[] storedRequests = store.getRequests();
                 if (storedRequests == null) {
                     storedRequests = new String[0];
@@ -1303,7 +1304,7 @@ class ConnectionQueue implements RequestQueueProvider {
                 return true;
             }
         }
-        return false;
+        return storageProvider.heldRequestsContain(sdkLogsTag);
     }
 
     public boolean queueContainsTemporaryIdItems() {
@@ -1316,7 +1317,7 @@ class ConnectionQueue implements RequestQueueProvider {
             }
         }
 
-        return false;
+        return storageProvider.heldRequestsContain(temporaryIdTag);
     }
 
     /**
