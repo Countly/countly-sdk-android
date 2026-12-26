@@ -1,5 +1,6 @@
 ## XX.XX.XX
 * Added a new configuration option `setConnectionFactory(ConnectionFactory)` for sending the SDK's requests through connections the app creates, as the new "ly.count.android:sdk-hub" library does.
+* Added "enableANRReporting()" to the crash config for reporting when Android closed the app because it did not respond (ANR). It needs Android 11 or higher, and the report is sent as an unhandled crash at the next start.
 * Added the device ID type to every request, so users whose device ID the app provides are now counted as identified on the dashboard.
 * Added a new configuration option `enableTempConsentMode()` to record in memory until the user gives or removes the consent for all features.
 
