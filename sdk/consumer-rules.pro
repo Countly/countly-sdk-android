@@ -4,6 +4,7 @@
 # on devices that lack them. An app compiling against an older SDK (24 and up is supported) has none
 # of them in its android.jar, and R8 fails such a build with "Missing class" unless told the
 # references are expected. This tells it.
+-dontwarn android.app.ApplicationExitInfo
 -dontwarn android.app.usage.StorageStatsManager
 -dontwarn android.graphics.Insets
 -dontwarn android.view.DisplayCutout

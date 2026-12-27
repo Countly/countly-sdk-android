@@ -708,6 +708,19 @@ class DeviceInfo {
     }
 
     /**
+     * The crash metrics that still hold for a crash of an earlier run: the device and the totals, without the values that
+     * describe the moment, as those would be the ones of the new run.
+     *
+     * @return the metrics, the app version is the one of the new run
+     */
+    @NonNull
+    Map<String, Object> getCrashMetricsOfEarlierRun(@NonNull Context context, @Nullable Map<String, String> metricOverride, @NonNull ModuleLog L) {
+        Map<String, Object> metrics = getCrashMetrics(context, true, metricOverride, L);
+        metrics.remove("_native_cpp");
+        return metrics;
+    }
+
+    /**
      * Returns a JSON object containing the device crash report
      */
     @NonNull

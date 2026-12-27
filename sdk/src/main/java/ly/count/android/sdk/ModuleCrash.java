@@ -1,6 +1,7 @@
 package ly.count.android.sdk;
 
 import android.content.Context;
+import android.os.Build;
 import android.util.Base64;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -20,6 +21,11 @@ public class ModuleCrash extends ModuleBase {
     //native crash
     private static final String countlyFolderName = "Countly";
     private static final String countlyNativeCrashFolderName = "CrashDumps";
+
+    private static final int MAX_STACK_TRACE_LENGTH = 20_000;
+
+    //an app that freezes at every start must not fill the request queue
+    private static final int MAX_ANR_REPORTS_PER_START = 3;
 
     //crash filtering
     GlobalCrashFilterCallback globalCrashFilterCallback;
@@ -156,13 +162,112 @@ public class ModuleCrash extends ModuleBase {
         }
     }
 
+    /**
+     * Starts the report of the earlier runs Android ended because the app did not respond. Whether they may be reported is
+     * decided here, on the thread of init, so that a consent the app gives right after init does not depend on timing.
+     *
+     * @param config the config of this instance
+     */
+    private void startAnrReports(@NonNull CountlyConfig config) {
+        if (!_cly.storageNamespace_.isEmpty()) {
+            L.w("[ModuleCrash] startAnrReports, the records belong to the whole process, so only the default instance reports them");
+            return;
+        }
+
+        final AnrRecordProvider provider;
+        if (config.crashes.anrRecordProvider != null) {
+            provider = config.crashes.anrRecordProvider;
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            provider = new AndroidAnrRecords(_cly.context_, L);
+        } else {
+            L.i("[ModuleCrash] startAnrReports, Android keeps ANR records since version 11, nothing to report on this device");
+            return;
+        }
+
+        final Context context = _cly.context_;
+        final boolean mayReport = configProvider.getCrashReportingEnabled() && consentProvider.getConsent(Countly.CountlyFeatureNames.crashes);
+        Utils.runInBackground(() -> {
+            try {
+                reportAnrs(provider, context, mayReport);
+            } catch (RuntimeException e) {
+                L.w("[ModuleCrash] startAnrReports, could not report the ANR records of Android, [" + e + "]");
+            }
+        });
+    }
+
+    private void reportAnrs(@NonNull AnrRecordProvider provider, @NonNull Context context, boolean mayReport) {
+        if (crashHandlerDetached) {
+            return;
+        }
+
+        long handledUntilMs = storageProvider.getAnrHandledUntilMs();
+        String versionOfThisRun = deviceInfo.getAppVersionWithOverride(context, metricOverride);
+
+        long nowMs = System.currentTimeMillis();
+        if (handledUntilMs <= 0 || handledUntilMs > nowMs) {
+            //the first start with ANR reports, or the clock was set back
+            storageProvider.setAnrState(nowMs, versionOfThisRun);
+            return;
+        }
+
+        String versionOfLastRun = storageProvider.getAnrAppVersion();
+        for (AnrRecord record : provider.getRecordsAfter(handledUntilMs, MAX_ANR_REPORTS_PER_START)) {
+            if (crashHandlerDetached) {
+                return;
+            }
+            if (mayReport) {
+                reportAnr(record, record.beforeAppUpdate ? versionOfLastRun : versionOfThisRun, context);
+            }
+            handledUntilMs = Math.max(handledUntilMs, record.timestampMs);
+        }
+
+        if (!crashHandlerDetached) {
+            storageProvider.setAnrState(handledUntilMs, versionOfThisRun);
+        }
+    }
+
+    private void reportAnr(@NonNull AnrRecord record, @NonNull String appVersion, @NonNull Context context) {
+        AnrTrace trace = new AnrTrace(record);
+        String stackTrace = UtilsInternalLimits.applyInternalLimitsToStackTraces(withinMaxLength(trace.stackTrace(recordAllThreads, _cly.sdkInternalLimits_)),
+            _cly.sdkInternalLimits_.maxStackTraceLineLength, "[ModuleCrash] reportAnr", L);
+
+        Map<String, Object> metrics = deviceInfo.getCrashMetricsOfEarlierRun(context, metricOverride, L);
+        metrics.put("_app_version", appVersion);
+        metrics.put("_background", Boolean.toString(record.inBackground));
+        metrics.put("_type", "ANR");
+
+        CrashData crashData = new CrashData(stackTrace, prepareCrashSegmentation(null), trace.notes(), metrics, true);
+        if (!crashFilterCheck(crashData, false)) {
+            String crashDataString = deviceInfo.getCrashDataJSON(crashData, false).toString();
+            requestQueueProvider.sendCrashReport(crashDataString, !crashData.getFatal(), record.timestampMs);
+            healthTracker.recordUsage("crashes", "record:a");
+        }
+    }
+
     private CrashData prepareCrashData(@NonNull String error, final boolean handled, final boolean isNativeCrash, @Nullable Map<String, Object> customSegmentation) {
         assert error != null;
 
-        if (!isNativeCrash) {
-            error = error.substring(0, Math.min(20_000, error.length()));
-        }
+        String stackTrace = isNativeCrash ? error : withinMaxLength(error);
+        Map<String, Object> combinedSegmentationValues = prepareCrashSegmentation(customSegmentation);
 
+        //the crash gets a copy of its own, as the list is cleared for the next one
+        List<String> breadcrumbs = new ArrayList<>(breadcrumbHelper.getBreadcrumbs());
+        breadcrumbHelper.clearBreadcrumbs();
+
+        return new CrashData(stackTrace, combinedSegmentationValues, breadcrumbs, deviceInfo.getCrashMetrics(_cly.context_, isNativeCrash, metricOverride, L), !handled);
+    }
+
+    private static @NonNull String withinMaxLength(@NonNull String stackTrace) {
+        return stackTrace.substring(0, Math.min(MAX_STACK_TRACE_LENGTH, stackTrace.length()));
+    }
+
+    /**
+     * The global crash segmentation with the segmentation of one crash on top, within the internal limits.
+     *
+     * @param customSegmentation the segmentation of the crash, null when it has none
+     * @return the segmentation to send
+     */
+    private @NonNull Map<String, Object> prepareCrashSegmentation(@Nullable Map<String, Object> customSegmentation) {
         Map<String, Object> combinedSegmentationValues = new HashMap<>();
         if (customCrashSegments != null) {
             combinedSegmentationValues.putAll(customCrashSegments);
@@ -173,12 +278,7 @@ public class ModuleCrash extends ModuleBase {
         }
 
         UtilsInternalLimits.truncateSegmentationValues(combinedSegmentationValues, _cly.sdkInternalLimits_.maxSegmentationValues, "[ModuleCrash] prepareCrashData", L);
-
-        //the crash gets a copy of its own, as the list is cleared for the next one
-        List<String> breadcrumbs = new ArrayList<>(breadcrumbHelper.getBreadcrumbs());
-        breadcrumbHelper.clearBreadcrumbs();
-
-        return new CrashData(error, combinedSegmentationValues, breadcrumbs, deviceInfo.getCrashMetrics(_cly.context_, isNativeCrash, metricOverride, L), !handled);
+        return combinedSegmentationValues;
     }
 
     private String prepareStackTrace(Throwable e) {
@@ -453,6 +553,10 @@ public class ModuleCrash extends ModuleBase {
     void initFinished(@NonNull CountlyConfig config) {
         // resolved even while the server configuration disables crash reporting, as it can enable it later
         Utils.runInBackground(deviceInfo::prefetchDiskBackedMetrics);
+
+        if (config.crashes.reportAnrs) {
+            startAnrReports(config);
+        }
 
         //enable unhandled crash reporting
         if (!configProvider.getCrashReportingEnabled()) {

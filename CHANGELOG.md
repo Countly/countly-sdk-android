@@ -1,7 +1,10 @@
 ## XX.XX.XX
 * Added a new configuration option `setConnectionFactory(ConnectionFactory)` for sending the SDK's requests through connections the app creates, as the new "ly.count.android:sdk-hub" library does.
+* Added "enableANRReporting()" to the crash config for reporting when Android closed the app because it did not respond (ANR). It needs Android 11 or higher, and the report is sent as an unhandled crash at the next start.
 * Added the device ID type to every request, so users whose device ID the app provides are now counted as identified on the dashboard.
 * Added a new configuration option `enableTempConsentMode()` to record in memory until the user gives or removes the consent for all features.
+* Added a new configuration option `enableRageClickTracking()` that records 4 quick taps on one spot of the screen as a rage click. It is off by default and needs the `clicks` consent.
+  A view with `cly_frustration_ignore` in its tag is left out. Update the Countly server first, as an older server from 26.01 on lists a view named `[CLY]_action` for these taps.
 
 * Mitigated an issue where only the last call was sent when a user property modifier, such as "incrementBy", was called more than once for the same key.
 * Mitigated an issue where the duration of a view was wrong after SDK behavior settings turned view tracking off and on again.

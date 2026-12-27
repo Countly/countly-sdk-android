@@ -575,6 +575,15 @@ class ConnectionQueue implements RequestQueueProvider {
      * @throws IllegalStateException if context, app key, store, or server URL have not been set
      */
     public void sendCrashReport(@NonNull final String crashData, final boolean nonFatalCrash) {
+        sendCrashReport(crashData, nonFatalCrash, UtilsTime.getCurrentInstant());
+    }
+
+    @Override
+    public void sendCrashReport(@NonNull String crashData, boolean nonFatalCrash, long timestampMs) {
+        sendCrashReport(crashData, nonFatalCrash, UtilsTime.Instant.get(timestampMs));
+    }
+
+    private void sendCrashReport(@NonNull String crashData, boolean nonFatalCrash, @NonNull UtilsTime.Instant instant) {
         if (!checkInternalState()) {
             return;
         }
@@ -585,7 +594,7 @@ class ConnectionQueue implements RequestQueueProvider {
             return;
         }
 
-        final String data = prepareCommonRequestData()
+        final String data = prepareCommonRequestDataShort(instant) + localTimeParams(instant)
             + "&crash=" + UtilsNetworking.urlEncodeString(crashData);
 
         //in case of a fatal crash, write it in sync to shared preferences
