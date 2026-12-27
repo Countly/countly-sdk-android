@@ -12,11 +12,14 @@ public class ModuleLocation extends ModuleBase {
     String locationGpsCoordinates = null;
     String locationIpAddress = null;
     Location locationInterface = null;
+    //whether the server's settings allowed the location the last time, apart from the choice of the app
+    private boolean allowedByServer;
 
     ModuleLocation(Countly cly, CountlyConfig config) {
         super(cly, config);
         L.v("[ModuleLocation] Initialising");
 
+        allowedByServer = configProvider.getLocationTrackingEnabled();
         locationInterface = new Location();
     }
 
@@ -134,14 +137,17 @@ public class ModuleLocation extends ModuleBase {
 
     @Override
     void onSdkConfigurationChanged(@NonNull CountlyConfig config) {
-        if (!locationDisabled && !configProvider.getLocationTrackingEnabled()) {
-            if (consentProvider.getConsent(Countly.CountlyFeatureNames.location)) {
-                disableLocationInternal();
-            } else {
-                //the server has no location to erase, only the one that waits for its consent goes
-                locationDisabled = true;
-                resetLocationValues();
-            }
+        boolean wasAllowed = allowedByServer;
+        allowedByServer = configProvider.getLocationTrackingEnabled();
+        if (allowedByServer || !wasAllowed || locationDisabled) {
+            return;
+        }
+
+        if (consentProvider.getConsent(Countly.CountlyFeatureNames.location)) {
+            performLocationErasure();
+        } else {
+            //the server has no location to erase, only the one that waits for its consent goes
+            resetLocationValues();
         }
     }
 
