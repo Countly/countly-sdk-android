@@ -276,11 +276,11 @@ class ConnectionQueue implements RequestQueueProvider {
 
         //without an empty location, the server would look it up from the IP address
         boolean locationOff = locationDisabled || !configProvider.getLocationTrackingEnabled();
-        data += prepareLocationData(locationOff, locationCountryCode, locationCity, locationGpsCoordinates, locationIpAddress);
+        String locationData = prepareLocationData(locationOff, locationCountryCode, locationCity, locationGpsCoordinates, locationIpAddress);
 
         cly.isBeginSessionSent = true;
 
-        addRequestToQueue(data, false, null);
+        addRequestToQueue(data + locationData, false, null);
         tick();
     }
 
