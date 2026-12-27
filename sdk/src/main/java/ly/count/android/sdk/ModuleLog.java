@@ -284,18 +284,13 @@ public class ModuleLog {
 
     private void informListener(String msg, final Throwable t, final LogLevel level) {
         try {
-            if (msg == null) {
-                msg = "";
-            }
-            if (t != null) {
-                msg += Log.getStackTraceString(t);
-            }
+            final String line = (msg == null ? "" : msg) + (t == null ? "" : Log.getStackTraceString(t));
 
             if (logListener != null) {
-                logListener.LogHappened(msg, level);
+                logListener.LogHappened(line, level);
             }
 
-            captureLogLine(msg, level);
+            captureLogLine(line, level);
         } catch (Exception ex) {
             Log.e(tag, "[ModuleLog] Failed to inform listener [" + ex.toString() + "]");
         }

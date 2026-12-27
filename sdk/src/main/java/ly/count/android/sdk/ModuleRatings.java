@@ -74,14 +74,10 @@ public class ModuleRatings extends ModuleBase {
         }
 
         if (rating < 1) {
-            rating = 1;
-
             L.d("[ModuleRatings] recordManualRatingInternal, given rating too low, defaulting to 1");
         }
 
         if (rating > 5) {
-            rating = 5;
-
             L.d("[ModuleRatings] recordManualRatingInternal, given rating too high, defaulting to 5");
         }
 
@@ -91,7 +87,7 @@ public class ModuleRatings extends ModuleBase {
         Map<String, Object> segm = new HashMap<>();
         segm.put("platform", "android");
         segm.put("app_version", deviceInfo.mp.getAppVersion(_cly.context_));
-        segm.put("rating", "" + rating);
+        segm.put("rating", String.valueOf(Math.min(Math.max(rating, 1), 5)));
         segm.put("widget_id", widgetId);
         segm.put("contactMe", userCanBeContacted);
 
@@ -358,13 +354,13 @@ public class ModuleRatings extends ModuleBase {
         String srpString = sp.getStarRatingPreferences();
         StarRatingPreferences srp;
 
-        if (!srpString.equals("")) {
+        if (!"".equals(srpString)) {
             JSONObject srJSON;
             try {
                 srJSON = new JSONObject(srpString);
                 srp = StarRatingPreferences.fromJSON(srJSON, L);
             } catch (JSONException e) {
-                e.printStackTrace();
+                L.w("[ModuleRatings] loadStarRatingPreferences, the stored preferences could not be read, " + e);
                 srp = new StarRatingPreferences();
             }
         } else {
@@ -433,7 +429,7 @@ public class ModuleRatings extends ModuleBase {
                     Map<String, Object> segm = new HashMap<>();
                     segm.put("platform", "android");
                     segm.put("app_version", deviceInfo.mp.getAppVersion(context));
-                    segm.put("rating", "" + rating);
+                    segm.put("rating", String.valueOf(rating));
 
                     eventProvider.recordEventInternal(ModuleFeedback.RATING_EVENT_KEY, segm, 1, 0, 0, null, null);
                 }
@@ -739,6 +735,7 @@ public class ModuleRatings extends ModuleBase {
         @NonNull private final ModuleLog L;
 
         FeedbackDialogWebViewClient(Set<String> allowedSchemes, @NonNull ModuleLog L) {
+            super();
             this.allowedSchemes = allowedSchemes;
             this.L = L;
         }
@@ -747,10 +744,8 @@ public class ModuleRatings extends ModuleBase {
         public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
             String url = request.getUrl().toString();
 
-            if (listener != null) {
-                if (listener.onUrl(url, view)) {
-                    return true;
-                }
+            if (listener != null && listener.onUrl(url, view)) {
+                return true;
             }
 
             // Filter out outgoing calls

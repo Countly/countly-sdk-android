@@ -32,7 +32,7 @@ public class ModuleAttribution extends ModuleBase {
             return;
         }
 
-        if (!campaignType.equals("countly") && !campaignType.equals("_special_test")) {
+        if (!"countly".equals(campaignType) && !"_special_test".equals(campaignType)) {
             //stop execution if the type is not "countly"
             //this is a temporary exception
             L.w("[ModuleAttribution] recordDirectAttributionInternal, recording direct attribution with a type other than 'countly' is currently not supported. Execution will be aborted.");
@@ -40,11 +40,11 @@ public class ModuleAttribution extends ModuleBase {
             return;
         }
 
-        if (campaignType.equals("_special_test")) {
+        if ("_special_test".equals(campaignType)) {
             reportSpecialTestAttribution(campaignData);
         }
 
-        if (campaignType.equals("countly")) {
+        if ("countly".equals(campaignType)) {
             reportLegacyInstallAttribution(campaignData);
         }
     }
@@ -66,7 +66,7 @@ public class ModuleAttribution extends ModuleBase {
             return;
         }
 
-        String campaignId = null;
+        String campaignId;
         try {
             campaignId = jObj.getString("cid");
 

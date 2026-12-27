@@ -51,19 +51,23 @@
 ## 26.8.0
 * !! Major breaking change !! New versions of the SDK, `sdk-native` and the symbol upload plugin are published at `https://maven.countly.com` instead of Maven Central.
   Add the repository once, next to `google()` and `mavenCentral()` in `dependencyResolutionManagement` of `settings.gradle` (or in `allprojects` of the root `build.gradle` in older projects):
+
   ```groovy
   maven {
     url = 'https://maven.countly.com'
     content { includeGroupByRegex 'ly\\.count\\..*' }
   }
   ```
+
   or, in `settings.gradle.kts`:
+
   ```kotlin
   maven {
     url = uri("https://maven.countly.com")
     content { includeGroupByRegex("ly\\.count\\..*") }
   }
   ```
+
   Older versions stay on Maven Central. The files are signed with the same key (`FC8DB0DE234A273BA45E562FB8C83A079A5BBD0C`).
   If you use the symbol upload plugin, also add the repository to `pluginManagement { repositories { } }` in `settings.gradle`, or to `buildscript { repositories { } }` when the plugin is on the buildscript classpath.
 * ! Minor breaking change ! `sdk-native` and the symbol upload plugin now have their own version numbers and are released only when they change. Both are 26.8.0 in this release.
@@ -97,8 +101,10 @@
 * Mitigated an issue where "disableBackoffMechanism()" had no effect until SDK behavior settings arrived.
 * Mitigated a crash when a content or feedback widget was closed from a background thread, for example by a device ID change without merge or by removing consent.
 * Mitigated an issue where an auto-stopped view could stop being tracked when the app came back from the background.
-* Mitigated an issue where, with automatic view tracking, coming back to an activity that had not been stopped, for example when a translucent activity closed, did not record that activity's view again. The view of the activity that was left kept counting, and events recorded meanwhile were attributed to it.
-* Fixed an issue where a view ID stopped working after the app was backgrounded and foregrounded. The view was reopened under a new ID, so `stopViewWithID`, `pauseViewWithID`, `resumeViewWithID`, and `addSegmentationToViewWithID` no longer recognized the ID returned by `startView`, and the view stayed open.
+* Mitigated an issue where, with automatic view tracking, coming back to an activity that had not been stopped, for example when a translucent activity closed, did not record that activity's view again.
+  The view of the activity that was left kept counting, and events recorded meanwhile were attributed to it.
+* Fixed an issue where a view ID stopped working after the app was backgrounded and foregrounded.
+  The view was reopened under a new ID, so `stopViewWithID`, `pauseViewWithID`, `resumeViewWithID`, and `addSegmentationToViewWithID` no longer recognized the ID returned by `startView`, and the view stayed open.
 * Mitigated an issue where the app was treated as being in the background after moving from one activity to another. Crash reports were marked as happening in the background, and with visibility tracking, events were marked as recorded in the background.
 * Mitigated an issue where a setting removed from the SDK behavior settings in SDK Manager did not go back to the value set in `CountlyConfig`, or to the SDK default.
 * Mitigated an issue where old requests kept being dropped from a full request queue after the SDK behavior settings turned the request age limit off.
@@ -179,7 +185,8 @@
 * Fixed regressions where the SDK forced a newer build toolchain on integrators:
   * it could only be used from projects on Kotlin 2.4 or newer, as the AAR declared a dependency on the Kotlin standard library it does not use.
   * it was compiled to Java 11 bytecode instead of Java 8, which older Android Gradle Plugin versions cannot read.
-  * it could only be used from projects compiling against SDK 34 or higher. `compileSdk` 24 is enough now, and the minimum Android version is unchanged at 5.0 (API level 21). To get there the `androidx.lifecycle` dependency is now 2.3.1 and `androidx.annotation` 1.3.0, the newest versions that impose no compile floor and bring no Kotlin standard library with them.
+  * it could only be used from projects compiling against SDK 34 or higher. `compileSdk` 24 is enough now, and the minimum Android version is unchanged at 5.0 (API level 21).
+    To get there the `androidx.lifecycle` dependency is now 2.3.1 and `androidx.annotation` 1.3.0, the newest versions that impose no compile floor and bring no Kotlin standard library with them.
 * Mitigated issues where the SDK caused StrictMode violations:
   * `IncorrectContextUseViolation` when collecting display metrics on Android 11, or on newer versions when no Activity was in the foreground.
   * `IncorrectContextUseViolation` when showing content or a feedback widget on Android 11.
@@ -452,13 +459,13 @@
 * Fixed a bug where sending a local picture with checksum was not possible
   
 * Deprecated the following calls from "Apm" interface:
-    * "triggerBackground"
-    * "triggerForeground"
+  * "triggerBackground"
+  * "triggerForeground"
 * Deprecated following functions from "CountlyConfig":
-    * "setRecordAppStartTime(recordAppStartTime)" instead use "apm.enableAppStartTimeTracking()"
-    * "setAppStartTimestampOverride(appStartTimestampOverride)" instead use "apm.setAppStartTimestampOverride(appStartTimestampOverride)"
-    * "enableManualAppLoadedTrigger()" instead use "apm.enableManualAppLoadedTrigger()"
-    * "enableManualForegroundBackgroundTriggerAPM()" will be deleted in the future
+  * "setRecordAppStartTime(recordAppStartTime)" instead use "apm.enableAppStartTimeTracking()"
+  * "setAppStartTimestampOverride(appStartTimestampOverride)" instead use "apm.setAppStartTimestampOverride(appStartTimestampOverride)"
+  * "enableManualAppLoadedTrigger()" instead use "apm.enableManualAppLoadedTrigger()"
+  * "enableManualForegroundBackgroundTriggerAPM()" will be deleted in the future
 
 ## 23.12.0
 * Mitigated a rare issue related to handling request headers
@@ -537,7 +544,6 @@
 * Removed the deprecated function "Countly.requestQueueEraseAppKeysRequests()"
 * Removed the deprecated function "CountlyConfig.setRemoteConfigAutomaticDownload(enabled, callback)"
 * Removed the deprecated user profile interface accessed on "Countly.userData"
-
 
 ## 22.09.4
 * Added server side configuration functionality. This is an experimental feature.

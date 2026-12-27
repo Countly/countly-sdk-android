@@ -30,7 +30,7 @@ public class ModuleCrash extends ModuleBase {
     //crash filtering
     GlobalCrashFilterCallback globalCrashFilterCallback;
 
-    boolean recordAllThreads = false;
+    boolean recordAllThreads;
 
     //tracks whether the unhandled crash handler has already been installed, so we only wrap the global handler once
     volatile boolean unhandledCrashHandlerInstalled = false;
@@ -58,7 +58,7 @@ public class ModuleCrash extends ModuleBase {
     final Crashes crashesInterface;
 
     @Nullable
-    Map<String, String> metricOverride = null;
+    Map<String, String> metricOverride;
 
     BreadcrumbHelper breadcrumbHelper;
 

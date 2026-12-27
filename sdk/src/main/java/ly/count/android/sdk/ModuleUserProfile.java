@@ -70,12 +70,12 @@ public class ModuleUserProfile extends ModuleBase {
                     if (result != null && !result.equals("")) {
                         result = "&user_details=" + result;
                         if (picturePath != null) {
-                            result += "&" + PICTURE_PATH_KEY + "=" + java.net.URLEncoder.encode(picturePath, "UTF-8");
+                            result = result.concat("&" + PICTURE_PATH_KEY + "=" + java.net.URLEncoder.encode(picturePath, "UTF-8"));
                         }
                     } else {
                         result = "";
                         if (picturePath != null) {
-                            result += "&user_details&" + PICTURE_PATH_KEY + "=" + java.net.URLEncoder.encode(picturePath, "UTF-8");
+                            result = "&user_details&" + PICTURE_PATH_KEY + "=" + java.net.URLEncoder.encode(picturePath, "UTF-8");
                         }
                     }
                 } catch (UnsupportedEncodingException ignored) {
@@ -100,49 +100,49 @@ public class ModuleUserProfile extends ModuleBase {
 
         try {
             if (name != null) {
-                if (name.equals("")) {
+                if ("".equals(name)) {
                     json.put(NAME_KEY, JSONObject.NULL);
                 } else {
                     json.put(NAME_KEY, name);
                 }
             }
             if (username != null) {
-                if (username.equals("")) {
+                if ("".equals(username)) {
                     json.put(USERNAME_KEY, JSONObject.NULL);
                 } else {
                     json.put(USERNAME_KEY, username);
                 }
             }
             if (email != null) {
-                if (email.equals("")) {
+                if ("".equals(email)) {
                     json.put(EMAIL_KEY, JSONObject.NULL);
                 } else {
                     json.put(EMAIL_KEY, email);
                 }
             }
             if (org != null) {
-                if (org.equals("")) {
+                if ("".equals(org)) {
                     json.put(ORG_KEY, JSONObject.NULL);
                 } else {
                     json.put(ORG_KEY, org);
                 }
             }
             if (phone != null) {
-                if (phone.equals("")) {
+                if ("".equals(phone)) {
                     json.put(PHONE_KEY, JSONObject.NULL);
                 } else {
                     json.put(PHONE_KEY, phone);
                 }
             }
             if (picture != null) {
-                if (picture.equals("")) {
+                if ("".equals(picture)) {
                     json.put(PICTURE_KEY, JSONObject.NULL);
                 } else {
                     json.put(PICTURE_KEY, picture);
                 }
             }
             if (gender != null) {
-                if (gender.equals("")) {
+                if ("".equals(gender)) {
                     json.put(GENDER_KEY, JSONObject.NULL);
                 } else {
                     json.put(GENDER_KEY, gender);
@@ -268,7 +268,7 @@ public class ModuleUserProfile extends ModuleBase {
             customMods.put(truncatedKey, ob);
             onUserPropertiesChanged(customMods);
         } catch (JSONException e) {
-            e.printStackTrace();
+            L.e("[ModuleUserProfile] modifyCustomData, the change could not be stored, " + e);
         }
     }
 
@@ -400,7 +400,7 @@ public class ModuleUserProfile extends ModuleBase {
 
             // limit to the picture path is applied when request is being made in the ConnectionProcessor
             if (value instanceof String) {
-                if (key.equals(PICTURE_PATH_KEY) || key.equals(PICTURE_KEY)) {
+                if (PICTURE_PATH_KEY.equals(key) || PICTURE_KEY.equals(key)) {
                     value = UtilsInternalLimits.truncateValueSize(value.toString(), _cly.sdkInternalLimits_.maxValueSizePicture, _cly.L, "[ModuleUserProfile] setPropertiesInternal");
                 } else {
                     value = UtilsInternalLimits.truncateValueSize(value.toString(), _cly.sdkInternalLimits_.maxValueSize, _cly.L, "[ModuleUserProfile] setPropertiesInternal");

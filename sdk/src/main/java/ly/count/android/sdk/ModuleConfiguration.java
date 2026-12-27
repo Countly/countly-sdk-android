@@ -1054,7 +1054,7 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
         }
         if (value instanceof String) {
             String s = ((String) value).trim();
-            return !s.isEmpty() && !s.equals("0") && !s.equalsIgnoreCase("false");
+            return !s.isEmpty() && !"0".equals(s) && !"false".equalsIgnoreCase(s);
         }
         return true;
     }

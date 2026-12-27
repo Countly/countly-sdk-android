@@ -458,7 +458,10 @@ public class ModuleContent extends ModuleBase {
         int currentOrientation = resources.getConfiguration().orientation;
         boolean portrait = currentOrientation == Configuration.ORIENTATION_PORTRAIT;
 
-        int portraitWidth, portraitHeight, landscapeWidth, landscapeHeight;
+        int portraitWidth;
+        int portraitHeight;
+        int landscapeWidth;
+        int landscapeHeight;
 
         int totalWidthPx = displayMetrics.widthPixels;
         int totalHeightPx = displayMetrics.heightPixels;
@@ -495,7 +498,7 @@ public class ModuleContent extends ModuleBase {
 
         L.i("[ModuleContent] prepareContentFetchRequest, FINAL dimensions to send to server (dp) - Portrait: [" + portraitWidth + "x" + portraitHeight + "], Landscape: [" + landscapeWidth + "x" + landscapeHeight + "]");
 
-        String language = Locale.getDefault().getLanguage().toLowerCase();
+        String language = Locale.getDefault().getLanguage().toLowerCase(Locale.ROOT);
         String deviceType = deviceInfo.mp.getDeviceType(_cly.context_);
 
         return requestQueueProvider.prepareFetchContents(portraitWidth, portraitHeight, landscapeWidth, landscapeHeight, categories, language, deviceType, contentId);

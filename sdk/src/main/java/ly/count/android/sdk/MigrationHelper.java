@@ -209,11 +209,8 @@ class MigrationHelper {
         }
 
         //update the device ID type
-        //noinspection StatementWithEmptyBody
-        if (deviceIDType.equals(DeviceIdType.OPEN_UDID.toString())) {
-            //current device ID is OPEN_UDID
-            //nothing should change
-        } else if (deviceIDType.equals(legacyDeviceIDTypeValue_AdvertisingID)) {
+        //nothing should change when the current device ID is OPEN_UDID
+        if (legacyDeviceIDTypeValue_AdvertisingID.equals(deviceIDType)) {
             //current device ID is ADVERTISING_ID
             //it's type should be changed to OPEN_UDID.
             storage.setDeviceIDType(DeviceIdType.OPEN_UDID.toString());
@@ -221,11 +218,9 @@ class MigrationHelper {
         }
 
         //generate a deviceID in case the current type is OPEN_UDID (either migrated or originally as such) and there is no ID
-        if (deviceIDType.equals(DeviceIdType.OPEN_UDID.toString())) {
-            if (deviceID == null || deviceID.isEmpty()) {
-                //in case there is no valid ID, generate it
-                storage.setDeviceID(UUID.randomUUID().toString());
-            }
+        if (deviceIDType.equals(DeviceIdType.OPEN_UDID.toString()) && (deviceID == null || deviceID.isEmpty())) {
+            //in case there is no valid ID, generate it
+            storage.setDeviceID(UUID.randomUUID().toString());
         }
     }
 
@@ -391,11 +386,9 @@ class MigrationHelper {
                     // because latest merge request id is not saved to the storage yet, so we should use the latest device id as the old device id,
                     // and also we should update the current device id to the merge request id
                     deviceId = searchForDeviceIdInRequests(requests, a - 1);
-                    if (deviceId.deviceId != null) {
-                        if (deviceId.withMerge) {
-                            oldDeviceId = overrideCache; // make current device id the old device id
-                            currentPointDeviceID = deviceId.deviceId;
-                        }
+                    if (deviceId.deviceId != null && deviceId.withMerge) {
+                        oldDeviceId = overrideCache; // make current device id the old device id
+                        currentPointDeviceID = deviceId.deviceId;
                     }
                 }
                 params.put(param_key_device_id, currentPointDeviceID);

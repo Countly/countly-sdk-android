@@ -40,7 +40,7 @@ find ./libs -name 'libc++_shared.so' -exec "$llvmStrip" --strip-all {} \;
 
 for D in ./libs/*; do
    if [ -d "${D}" ] && [[ "${D}" =~ $libsPattern ]]; then
-       cp -r $D "../../libs"
+       cp -r "$D" "../../libs"
        echo "${D} copied"   # your processing here
    fi
 done

@@ -268,22 +268,18 @@ class ConnectionQueue implements RequestQueueProvider {
             return;
         }
 
-        String data = prepareCommonRequestData();
-
-        //add session data if consent given
-        data += "&begin_session=1"
+        String locationData = "";
+        String data = prepareCommonRequestData()
+            + "&begin_session=1"
             + "&metrics=" + preparedMetrics;//can be only sent with begin session
 
         if (configProvider.getLocationTrackingEnabled()) {
-            String locationData = prepareLocationData(locationDisabled, locationCountryCode, locationCity, locationGpsCoordinates, locationIpAddress);
-            if (!locationData.isEmpty()) {
-                data += locationData;
-            }
+            locationData = prepareLocationData(locationDisabled, locationCountryCode, locationCity, locationGpsCoordinates, locationIpAddress);
         }
 
         cly.isBeginSessionSent = true;
 
-        addRequestToQueue(data, false, null);
+        addRequestToQueue(data + locationData, false, null);
         tick();
     }
 
@@ -440,12 +436,7 @@ class ConnectionQueue implements RequestQueueProvider {
         }
         L.d("[Connection Queue] endSession");
 
-        String data = prepareCommonRequestData();
-
-        data += "&end_session=1";
-        if (duration > 0) {
-            data += "&session_duration=" + duration;
-        }
+        String data = prepareCommonRequestData() + "&end_session=1" + (duration > 0 ? "&session_duration=" + duration : "");
 
         addRequestToQueue(data, false, null);
         tick();
@@ -549,14 +540,8 @@ class ConnectionQueue implements RequestQueueProvider {
             return;
         }
 
-        String res = "";
-
-        if (!campaignID.isEmpty()) {
-            res += "&campaign_id=" + UtilsNetworking.urlEncodeString(campaignID);
-        }
-        if (userID != null && !userID.isEmpty()) {
-            res += "&campaign_user=" + UtilsNetworking.urlEncodeString(userID);
-        }
+        String res = (campaignID.isEmpty() ? "" : "&campaign_id=" + UtilsNetworking.urlEncodeString(campaignID))
+            + (userID == null || userID.isEmpty() ? "" : "&campaign_user=" + UtilsNetworking.urlEncodeString(userID));
 
         if (res.length() == 0) {
             L.w("[Connection Queue] sendDirectAttributionLegacy, attribution not sent, both campaign ID and user ID are either null or empty");
@@ -655,7 +640,7 @@ class ConnectionQueue implements RequestQueueProvider {
 
         for (Map.Entry<String, String> entry : requestData.entrySet()) {
             if (data.length() > 0) {
-                data.append("&");
+                data.append('&');
             }
             data.append(String.format("%s=%s",
                 UtilsNetworking.urlEncodeString(entry.getKey()),
@@ -891,56 +876,56 @@ class ConnectionQueue implements RequestQueueProvider {
     }
 
     private String prepareLocationData(boolean locationDisabled, String locationCountryCode, String locationCity, String locationGpsCoordinates, String locationIpAddress) {
-        String data = "";
+        StringBuilder data = new StringBuilder(128);
 
         if (locationDisabled || !consentProvider.getConsent(Countly.CountlyFeatureNames.location)) {
             //if location is disabled or consent not given, send empty location info
             //this way it is cleared server side and geoip is not used
             //do this only if allowed
-            data += "&location=";
+            data.append("&location=");
         } else {
             //if we get here, location consent was given
             //location should be sent, add all the fields we have
 
             if (locationGpsCoordinates != null && !locationGpsCoordinates.isEmpty()) {
-                data += "&location=" + UtilsNetworking.urlEncodeString(locationGpsCoordinates);
+                data.append("&location=").append(UtilsNetworking.urlEncodeString(locationGpsCoordinates));
             }
 
             if (locationCity != null && !locationCity.isEmpty()) {
-                data += "&city=" + UtilsNetworking.urlEncodeString(locationCity);
+                data.append("&city=").append(UtilsNetworking.urlEncodeString(locationCity));
             }
 
             if (locationCountryCode != null && !locationCountryCode.isEmpty()) {
-                data += "&country_code=" + UtilsNetworking.urlEncodeString(locationCountryCode);
+                data.append("&country_code=").append(UtilsNetworking.urlEncodeString(locationCountryCode));
             }
 
             if (locationIpAddress != null && !locationIpAddress.isEmpty()) {
-                data += "&ip=" + UtilsNetworking.urlEncodeString(locationIpAddress);
+                data.append("&ip=").append(UtilsNetworking.urlEncodeString(locationIpAddress));
             }
         }
-        return data;
+        return data.toString();
     }
 
     public String prepareRemoteConfigRequest(@Nullable String keysInclude, @Nullable String keysExclude, @NonNull String preparedMetrics, boolean autoEnroll) {
-        String data = prepareCommonRequestData() + "&method=rc";
+        StringBuilder data = new StringBuilder(prepareCommonRequestData()).append("&method=rc");
         if (consentProvider.getConsent(Countly.CountlyFeatureNames.sessions)) {
             //add session data if consent given
-            data += "&metrics=" + preparedMetrics;
+            data.append("&metrics=").append(preparedMetrics);
         }
 
         //add key filters
         if (keysInclude != null) {
-            data += "&keys=" + UtilsNetworking.urlEncodeString(keysInclude);
+            data.append("&keys=").append(UtilsNetworking.urlEncodeString(keysInclude));
         } else if (keysExclude != null) {
-            data += "&omit_keys=" + UtilsNetworking.urlEncodeString(keysExclude);
+            data.append("&omit_keys=").append(UtilsNetworking.urlEncodeString(keysExclude));
         }
 
         // if auto enroll was enabled add oi=1 to the request
         if (autoEnroll) {
-            data += "&oi=1";
+            data.append("&oi=1");
         }
 
-        return data;
+        return data.toString();
     }
 
     /**
