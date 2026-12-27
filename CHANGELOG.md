@@ -1,4 +1,7 @@
 ## XX.XX.XX
+* ! Minor breaking change ! Views the app started now end when the device ID changes without merge, instead of running on for the next user. Start the views the next user needs.
+* ! Minor breaking change ! User properties set without the required "users" consent are now ignored instead of kept until the consent is given.
+
 * Added a new configuration option `setConnectionFactory(ConnectionFactory)` for sending the SDK's requests through connections the app creates, as the new "ly.count.android:sdk-hub" library does.
 * Added "enableANRReporting()" to the crash config for reporting when Android closed the app because it did not respond (ANR). It needs Android 11 or higher, and the report is sent as an unhandled crash at the next start.
 * Added the device ID type to every request, so users whose device ID the app provides are now counted as identified on the dashboard.
@@ -30,6 +33,11 @@
 * Mitigated an issue where foreground and background times were missing or wrong when activities started before initialization, or when the app reported them itself.
 * Mitigated an issue where the server could not read a trace with a quote or a backslash in its name or in a custom metric key.
 * Mitigated an issue where crash breadcrumbs stayed after the "crashes" consent was removed.
+* Mitigated an issue where a crash report could carry the breadcrumbs of the previous user after a device ID change without merge.
+* Mitigated an issue where a view started without the "views" consent recorded an end once the consent was given.
+* Mitigated an issue where automatic view tracking did not record the activity on the screen after a device ID change without merge, or once the "views" consent was given.
+* Mitigated an issue where a device ID change without merge removed the location of the previous user from the server when consent was required.
+* Mitigated an issue where an event with a count below 1 stopped a debug build of the app.
 * Mitigated an issue where the breadcrumbs of a crash report were sent again with every later one.
 * Mitigated an issue where crash reports did not show the manufacturer of the device.
 * Mitigated an issue where "NaN" or infinity in an event, a handled exception or a user property could crash the app or lose data.

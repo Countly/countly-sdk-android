@@ -277,6 +277,12 @@ public class ModuleViews extends ModuleBase implements ViewIdProvider {
             L.d("[ModuleViews] Recording view with name: [" + viewName + "], previous view ID:[" + currentViewID + "] custom view segment count:[" + segmCount + "], first:[" + firstView + "], autoStop:[" + viewShouldBeAutomaticallyStopped + "]");
         }
 
+        if (!consentProvider.getConsent(Countly.CountlyFeatureNames.views)) {
+            L.d("[ModuleViews] startViewInternal, no consent given for views, the view will not be started, view name:[" + viewName + "]");
+            //an ID all the same, as a Kotlin app can keep it in a variable that is never null
+            return safeViewIDGenerator.GenerateValue();
+        }
+
         //stop views that should be automatically stopped
         //no segmentation should be used in this case
         autoCloseRequiredViews(false, null);
@@ -773,6 +779,19 @@ public class ModuleViews extends ModuleBase implements ViewIdProvider {
     void callbackOnActivityResumed(Activity activity) {
         if (activity != null && configProvider.getAutomaticViewTrackingEnabled() && (automaticViewActivity == null || automaticViewActivity.get() != activity)) {
             startAutomaticView(activity, "[onResume]");
+        }
+    }
+
+    /**
+     * Starts the automatic view of the activity on the screen, which does not start again itself when another user comes or
+     * the "views" consent is given
+     *
+     * @param source what makes the view start, for the log
+     */
+    void startViewOfShownActivity(@NonNull String source) {
+        Activity activity = automaticViewActivity == null ? null : automaticViewActivity.get();
+        if (activity != null && _cly.getActivityCount() > 0 && configProvider.getAutomaticViewTrackingEnabled()) {
+            startAutomaticView(activity, source);
         }
     }
 

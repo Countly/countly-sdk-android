@@ -70,6 +70,28 @@
           },
           "sum": 0,
           "timestamp": "<masked>"
+        },
+        {
+          "count": 1,
+          "cvid": "<masked>",
+          "dow": "<masked>",
+          "hour": "<masked>",
+          "id": "<masked>",
+          "key": "negative",
+          "peid": "<masked>",
+          "sum": -1.5,
+          "timestamp": "<masked>"
+        },
+        {
+          "count": 1,
+          "cvid": "<masked>",
+          "dow": "<masked>",
+          "hour": "<masked>",
+          "id": "<masked>",
+          "key": "zero",
+          "peid": "<masked>",
+          "sum": 0,
+          "timestamp": "<masked>"
         }
       ],
       "hour": "<masked>",

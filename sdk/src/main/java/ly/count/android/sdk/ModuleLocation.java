@@ -157,8 +157,13 @@ public class ModuleLocation extends ModuleBase {
             //sessions that get their consent at the same time carry the location
             boolean sessionsStartToo = consentChangeDelta.contains(Countly.CountlyFeatureNames.sessions) && configProvider.getSessionTrackingEnabled();
             if (!newConsent) {
-                //if consent is about to be removed
-                performLocationErasure();
+                if (changeSource == ModuleConsent.ConsentChangeSource.DeviceIDChangedNotMerged) {
+                    //the previous user keeps the location the server has
+                    resetLocationValues();
+                } else {
+                    //if consent is about to be removed
+                    performLocationErasure();
+                }
             } else if (!sessionsStartToo && needsOwnRequest()) {
                 sendCurrentLocationIfValid();
             }

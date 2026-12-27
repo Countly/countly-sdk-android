@@ -203,6 +203,7 @@ final class RequestScenarios {
         String[] features = { "users", "events", "views", "crashes" };
         countly.crashes().addCrashBreadcrumb("before the consent");
         countly.userProfile().setProperty("early", 1);
+        countly.views().startView("Early");
         countly.events().startEvent("early");
         settle(countly);
         countly.consent().giveConsent(new String[] { "sessions" });
@@ -227,6 +228,11 @@ final class RequestScenarios {
         countly.events().endEvent("timed");
         countly.userProfile().save();
         countly.crashes().recordHandledException(new Exception("after all"));
+        countly.consent().removeConsent(new String[] { "sessions" });
+        countly.consent().giveConsent(new String[] { "sessions" });
+        countly.sessions().beginSession();
+        // the end of a session has no duration when less than a second passed
+        Thread.sleep(1100);
         countly.sessions().endSession();
     });
 
@@ -235,6 +241,8 @@ final class RequestScenarios {
         countly.events().recordEvent("a_long_key_of_an_event", segmentation("a_long_name_of_a_value", "a text of 20 letters and more"));
         countly.events().recordEvent("many", segmentation("s1", 1, "s2", 2, "s3", 3, "s4", 4, "s5", 5, "s6", 6, "s7", 7));
         countly.events().recordEvent("partly", segmentation("good", "yes", "nothing", null, "broken", Double.NaN));
+        countly.events().recordEvent("negative", null, -2, -1.5, -3);
+        countly.events().recordEvent("zero", 0);
         countly.events().recordEvent("");
     }) {
         @Override CountlyConfig config() {

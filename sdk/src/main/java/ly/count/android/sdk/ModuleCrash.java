@@ -623,6 +623,15 @@ public class ModuleCrash extends ModuleBase {
         }
     }
 
+    /** Drops the breadcrumbs of the previous user, so that no crash of the next one has them. */
+    @Override
+    void deviceIdChanged(boolean withoutMerge) {
+        if (withoutMerge) {
+            L.d("[ModuleCrash] deviceIdChanged, the device ID changed without merge, dropping the breadcrumbs");
+            breadcrumbHelper.clearBreadcrumbs();
+        }
+    }
+
     @Override
     void halt() {
         //stop recording first, so a crash racing this teardown can not touch the dying queues. This runs

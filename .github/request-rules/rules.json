@@ -130,6 +130,9 @@
       {"id": "old-timed-event", "guide": "Events > Implementation Details",
        "says": "a timed event that runs when another user comes is cleared",
        "never_event": {"key": "timed"}},
+      {"id": "old-view-stays-ended", "guide": "View Tracking > Device ID Change",
+       "says": "a view that the app started for the old user does not start again for the new one",
+       "never_event": {"key": "[CLY]_view", "segmentation": {"name": "Home"}}, "in": {"device_id": "parity-device-002"}},
       {"id": "new-event", "guide": "Device ID Management > Changing Device ID",
        "says": "an event after the change belongs to the new user",
        "event": {"key": "of_new_user"}, "in": {"device_id": "parity-device-002"}, "count": 1},
@@ -218,7 +221,13 @@
        "never_event": {"key": "[CLY]_view", "segmentation": {"name": "After"}}},
       {"id": "breadcrumbs-at-removal", "guide": "User Consent > General Information",
        "says": "a crash has no breadcrumbs from before the consent was removed",
-       "request": {"crash": {"_error": {"$any": true}, "_logs": {"$one_of": [{"$absent": true}, {"$lacks": "consent"}]}}}, "count": 1}
+       "request": {"crash": {"_error": {"$any": true}, "_logs": {"$one_of": [{"$absent": true}, {"$lacks": "consent"}]}}}, "count": 1},
+      {"id": "session-at-removal", "guide": "Sessions > Consent",
+       "says": "a session that runs when its consent is removed ends",
+       "request": {"end_session": {"$one_of": ["1", 1]}}, "count": 2},
+      {"id": "session-after-removal", "guide": "Sessions > Consent",
+       "says": "another session can begin once the consent is given again",
+       "request": {"begin_session": {"$one_of": ["1", 1]}}, "count": 2}
     ],
     "limits": [
       {"id": "characters", "guide": "SDK Storage and Requests > Making Requests",

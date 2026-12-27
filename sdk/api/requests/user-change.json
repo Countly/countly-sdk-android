@@ -87,6 +87,38 @@
     "params": {
       "app_key": "parity-app-key",
       "av": "<masked>",
+      "device_id": "parity-device-001",
+      "dow": "<masked>",
+      "events": [
+        {
+          "count": 1,
+          "dow": "<masked>",
+          "dur": "<masked>",
+          "hour": "<masked>",
+          "id": "<masked>",
+          "key": "[CLY]_view",
+          "pvid": "<masked>",
+          "segmentation": {
+            "name": "Home",
+            "segment": "Android"
+          },
+          "sum": 0,
+          "timestamp": "<masked>"
+        }
+      ],
+      "hour": "<masked>",
+      "sdk_name": "java-native-android",
+      "sdk_version": "<masked>",
+      "t": "0",
+      "timestamp": "<masked>",
+      "tz": "<masked>"
+    }
+  },
+  {
+    "path": "/i",
+    "params": {
+      "app_key": "parity-app-key",
+      "av": "<masked>",
       "device_id": "parity-device-002",
       "dow": "<masked>",
       "events": [
@@ -145,7 +177,6 @@
         "_disk_total": "<masked>",
         "_error": "<masked>",
         "_has_hinge": "Z",
-        "_logs": "step of the old user\n",
         "_manufacture": "<masked>",
         "_muted": "<masked>",
         "_nonfatal": "true",

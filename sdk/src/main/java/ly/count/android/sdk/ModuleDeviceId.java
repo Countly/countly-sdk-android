@@ -188,6 +188,7 @@ public class ModuleDeviceId extends ModuleBase implements OpenUDIDProvider, Devi
         //Every sibling module is read once into a local - reading a field twice could return null after the
         //check - and each step is skipped on its own. The device ID change itself still goes through, because
         //that is what the developer asked for; only the follow-up work a missing module owned is dropped.
+        ModuleViews viewsModule = sibling(_cly.moduleViews);
         ModuleRequestQueue requestQueueModule = sibling(_cly.moduleRequestQueue);
         ModuleUserProfile userProfileModule = sibling(_cly.moduleUserProfile);
         ModuleRemoteConfig remoteConfigModule = sibling(_cly.moduleRemoteConfig);
@@ -195,6 +196,13 @@ public class ModuleDeviceId extends ModuleBase implements OpenUDIDProvider, Devi
         ModuleConsent consentModule = sibling(_cly.moduleConsent);
         ModuleRatings ratingsModule = sibling(_cly.moduleRatings);
         ModuleConfiguration configurationModule = sibling(_cly.moduleConfiguration);
+
+        //the running views are the ones of the previous user, and their ends are flushed with the other events
+        if (viewsModule != null) {
+            viewsModule.stopAllViewsInternal(null);
+        } else {
+            L.w("[ModuleDeviceId] changeDeviceIdWithoutMerge, the views module is gone, not stopping the running views");
+        }
 
         //force flush events so that they are associated correctly
         if (requestQueueModule != null) {
@@ -250,6 +258,11 @@ public class ModuleDeviceId extends ModuleBase implements OpenUDIDProvider, Devi
             L.w("[ModuleDeviceId] changeDeviceIdWithoutMerge, the ratings module is gone, not clearing the star rating session count");
         }
         _cly.notifyDeviceIdChange(true);
+
+        //after the session of the new user began, as this is its first view
+        if (viewsModule != null) {
+            viewsModule.startViewOfShownActivity("[deviceIdChanged]");
+        }
     }
 
     /**
