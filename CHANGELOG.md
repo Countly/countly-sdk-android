@@ -17,6 +17,9 @@
 * Mitigated an issue where timed events could be recorded without the "events" consent, or for the next user after a device ID change without merge.
 * Mitigated an issue where the location of the config was not used when the "location" consent was given after initialization.
 * Mitigated an issue where disabling the location before its consent was given had no effect once the consent was given.
+* Mitigated an issue where the IP address given with the location had no effect.
+* Mitigated an issue where users still got a location from their IP address after SDK behavior settings turned location tracking off.
+* Mitigated an issue where the location stayed off after SDK behavior settings turned location tracking on again.
 * Mitigated an issue where remote config values or content requested for one user could reach the next one when the device ID changed before the server answered.
 * Mitigated an issue where requests recorded in temporary device ID mode created a separate user when the device ID given later had characters such as "+" or "&".
 * Mitigated an issue where a request could be sent twice when the app keys in the queue were changed, temporary device ID mode ended, or the SDK was started again after "stop()".

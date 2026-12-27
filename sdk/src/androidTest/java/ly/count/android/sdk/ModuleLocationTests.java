@@ -204,7 +204,69 @@ public class ModuleLocationTests {
 
         ModuleConfigurationTests.answerSettings(countly, new ServerConfigBuilder());
         countly.consent().giveConsent(new String[] { LOCATION });
-        checkSent("begin without", "location erased");
+        checkSent("begin erased", "location erased");
+    }
+
+    /**
+     * The server turns the location off and on again
+     * - turned off, the location is erased, and the next session has an empty one, so that the server does not look it up
+     * - turned on, the next session leaves it to the server again, and the app can set a new one
+     */
+    @Test
+    public void serverTurnsTheLocationOffAndOnAgain() throws JSONException {
+        start(TestUtils.createBaseConfig().setLocation("DE", "Berlin", "52.5,13.4", null), false);
+        openTheApp();
+        checkSent("begin Berlin");
+
+        ModuleConfigurationTests.answerSettings(countly, new ServerConfigBuilder().locationTracking(false));
+        countly.location().setLocation("TR", "Izmir", "38.4,27.1", null);
+        openTheAppAgain();
+        checkSent("begin Berlin", "location erased", "begin erased");
+
+        ModuleConfigurationTests.answerSettings(countly, new ServerConfigBuilder());
+        openTheAppAgain();
+        checkSent("begin Berlin", "location erased", "begin erased", "begin without");
+
+        countly.location().setLocation("TR", "Izmir", "38.4,27.1", null);
+        checkSent("begin Berlin", "location erased", "begin erased", "begin without", "location Izmir");
+    }
+
+    /**
+     * The app turns the location off while the server has turned it off too
+     * - the choice of the app still counts when the server allows the location again
+     */
+    @Test
+    public void disableLocation_whileTheServerHasItOff() throws JSONException {
+        start(TestUtils.createBaseConfig(), false);
+        ModuleConfigurationTests.answerSettings(countly, new ServerConfigBuilder().locationTracking(false));
+        countly.location().disableLocation();
+        ModuleConfigurationTests.answerSettings(countly, new ServerConfigBuilder());
+
+        openTheApp();
+        checkSent("location erased", "location erased", "begin erased");
+    }
+
+    /**
+     * The server uses the IP address that the app gives only when a session begins, and reads it as "ip_address"
+     * - the begin of a session has it, a request for the location alone does not
+     * - an IP address alone waits for the next session
+     */
+    @Test
+    public void ipAddress_goesWithTheBeginOfASession() throws JSONException {
+        start(TestUtils.createBaseConfig().setLocation("DE", "Berlin", null, "first"), false);
+        openTheApp();
+        countly.location().setLocation("TR", "Izmir", null, "second");
+        countly.location().setLocation(null, null, null, "third");
+        openTheAppAgain();
+
+        List<String> sent = new ArrayList<>();
+        for (Map<String, String> request : TestUtils.getCurrentRQ(countly)) {
+            if (request.containsKey("begin_session") || request.containsKey("city") || request.containsKey("ip_address")) {
+                sent.add(request.get("city") + " " + request.get("ip_address"));
+            }
+            Assert.assertFalse(request.containsKey("ip"));
+        }
+        Assert.assertEquals(Arrays.asList("Berlin first", "Izmir null", "null third"), sent);
     }
 
     /**
@@ -256,6 +318,12 @@ public class ModuleLocationTests {
     private void openTheApp() {
         lifecycle.bringToForeground();
         countly.dispatchActivityStarted(mock(Activity.class));
+    }
+
+    /** Ends the session, and begins the next one */
+    private void openTheAppAgain() {
+        countly.dispatchActivityStopped(mock(Activity.class));
+        openTheApp();
     }
 
     /**

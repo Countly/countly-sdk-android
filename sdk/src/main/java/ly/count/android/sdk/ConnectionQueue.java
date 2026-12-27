@@ -268,14 +268,13 @@ class ConnectionQueue implements RequestQueueProvider {
             return;
         }
 
-        String locationData = "";
         String data = prepareCommonRequestData()
             + "&begin_session=1"
             + "&metrics=" + preparedMetrics;//can be only sent with begin session
 
-        if (configProvider.getLocationTrackingEnabled()) {
-            locationData = prepareLocationData(locationDisabled, locationCountryCode, locationCity, locationGpsCoordinates, locationIpAddress);
-        }
+        //without an empty location, the server would look it up from the IP address
+        boolean locationOff = locationDisabled || !configProvider.getLocationTrackingEnabled();
+        String locationData = prepareLocationData(locationOff, locationCountryCode, locationCity, locationGpsCoordinates, locationIpAddress);
 
         cly.isBeginSessionSent = true;
 
@@ -451,11 +450,14 @@ class ConnectionQueue implements RequestQueueProvider {
         }
         L.d("[Connection Queue] sendLocation");
 
-        String data = prepareCommonRequestData();
+        //the server uses the IP address only when a session begins
+        String locationData = prepareLocationData(locationDisabled, locationCountryCode, locationCity, locationGpsCoordinates, null);
+        if (locationData.isEmpty()) {
+            L.d("[Connection Queue] sendLocation, nothing to send now, the next session has the IP address");
+            return;
+        }
 
-        data += prepareLocationData(locationDisabled, locationCountryCode, locationCity, locationGpsCoordinates, locationIpAddress);
-
-        addRequestToQueue(data, false, null);
+        addRequestToQueue(prepareCommonRequestData() + locationData, false, null);
 
         tick();
     }
@@ -900,7 +902,7 @@ class ConnectionQueue implements RequestQueueProvider {
             }
 
             if (locationIpAddress != null && !locationIpAddress.isEmpty()) {
-                data.append("&ip=").append(UtilsNetworking.urlEncodeString(locationIpAddress));
+                data.append("&ip_address=").append(UtilsNetworking.urlEncodeString(locationIpAddress));
             }
         }
         return data.toString();
