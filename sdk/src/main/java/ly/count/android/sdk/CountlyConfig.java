@@ -857,7 +857,7 @@ public class CountlyConfig {
     }
 
     /**
-     * Disable location tracking
+     * Disable location tracking. It stays disabled when the consent for the location is given later.
      *
      * @return Returns the same config object for convenient linking
      */
@@ -867,7 +867,7 @@ public class CountlyConfig {
     }
 
     /**
-     * Set location parameters.
+     * Set location parameters. When consent is required, they are used as soon as the "location" consent is given.
      * This will be ignored if set together with `setDisableLocation`
      *
      * @param country_code ISO Country code for the user's country
