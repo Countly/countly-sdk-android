@@ -74,6 +74,36 @@ public class scRQ_RequestScenarioTests {
         assertRequests(RequestScenarios.DEVICE_ID);
     }
 
+    @Test
+    public void userChange() throws Exception {
+        assertRequests(RequestScenarios.USER_CHANGE);
+    }
+
+    @Test
+    public void userProperties() throws Exception {
+        assertRequests(RequestScenarios.USER_PROPERTIES);
+    }
+
+    @Test
+    public void secondSession() throws Exception {
+        assertRequests(RequestScenarios.SECOND_SESSION);
+    }
+
+    @Test
+    public void twoCrashes() throws Exception {
+        assertRequests(RequestScenarios.TWO_CRASHES);
+    }
+
+    @Test
+    public void consentRemoved() throws Exception {
+        assertRequests(RequestScenarios.CONSENT_REMOVED);
+    }
+
+    @Test
+    public void limits() throws Exception {
+        assertRequests(RequestScenarios.LIMITS);
+    }
+
     /**
      * Runs a scenario on a new SDK instance and compares the requests it queued with the record of the scenario.
      *

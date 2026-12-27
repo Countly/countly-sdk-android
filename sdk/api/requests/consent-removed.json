@@ -1,0 +1,417 @@
+[
+  {
+    "path": "/i",
+    "params": {
+      "app_key": "parity-app-key",
+      "av": "<masked>",
+      "consent": {
+        "apm": false,
+        "attribution": false,
+        "clicks": false,
+        "content": false,
+        "crashes": false,
+        "events": false,
+        "feedback": false,
+        "location": false,
+        "metrics": false,
+        "push": false,
+        "remote-config": false,
+        "scrolls": false,
+        "sessions": false,
+        "star-rating": false,
+        "users": false,
+        "views": false
+      },
+      "device_id": "parity-device-001",
+      "dow": "<masked>",
+      "hour": "<masked>",
+      "sdk_name": "java-native-android",
+      "sdk_version": "<masked>",
+      "t": "0",
+      "timestamp": "<masked>",
+      "tz": "<masked>"
+    }
+  },
+  {
+    "path": "/i",
+    "params": {
+      "app_key": "parity-app-key",
+      "av": "<masked>",
+      "device_id": "parity-device-001",
+      "dow": "<masked>",
+      "hour": "<masked>",
+      "location": "",
+      "sdk_name": "java-native-android",
+      "sdk_version": "<masked>",
+      "t": "0",
+      "timestamp": "<masked>",
+      "tz": "<masked>"
+    }
+  },
+  {
+    "path": "/i",
+    "params": {
+      "app_key": "parity-app-key",
+      "av": "<masked>",
+      "consent": {
+        "apm": false,
+        "attribution": false,
+        "clicks": false,
+        "content": false,
+        "crashes": false,
+        "events": false,
+        "feedback": false,
+        "location": false,
+        "metrics": false,
+        "push": false,
+        "remote-config": false,
+        "scrolls": false,
+        "sessions": true,
+        "star-rating": false,
+        "users": false,
+        "views": false
+      },
+      "device_id": "parity-device-001",
+      "dow": "<masked>",
+      "hour": "<masked>",
+      "sdk_name": "java-native-android",
+      "sdk_version": "<masked>",
+      "t": "0",
+      "timestamp": "<masked>",
+      "tz": "<masked>"
+    }
+  },
+  {
+    "path": "/i",
+    "params": {
+      "app_key": "parity-app-key",
+      "av": "<masked>",
+      "consent": {
+        "apm": false,
+        "attribution": false,
+        "clicks": false,
+        "content": false,
+        "crashes": true,
+        "events": true,
+        "feedback": false,
+        "location": false,
+        "metrics": false,
+        "push": false,
+        "remote-config": false,
+        "scrolls": false,
+        "sessions": true,
+        "star-rating": false,
+        "users": true,
+        "views": true
+      },
+      "device_id": "parity-device-001",
+      "dow": "<masked>",
+      "hour": "<masked>",
+      "sdk_name": "java-native-android",
+      "sdk_version": "<masked>",
+      "t": "0",
+      "timestamp": "<masked>",
+      "tz": "<masked>"
+    }
+  },
+  {
+    "path": "/i",
+    "params": {
+      "app_key": "parity-app-key",
+      "av": "<masked>",
+      "device_id": "parity-device-001",
+      "dow": "<masked>",
+      "hour": "<masked>",
+      "sdk_name": "java-native-android",
+      "sdk_version": "<masked>",
+      "t": "0",
+      "timestamp": "<masked>",
+      "tz": "<masked>",
+      "user_details": {
+        "custom": {
+          "early": 1
+        }
+      }
+    }
+  },
+  {
+    "path": "/i",
+    "params": {
+      "app_key": "parity-app-key",
+      "av": "<masked>",
+      "begin_session": "1",
+      "device_id": "parity-device-001",
+      "dow": "<masked>",
+      "hour": "<masked>",
+      "location": "",
+      "metrics": {
+        "_app_version": "<masked>",
+        "_carrier": "<masked>",
+        "_density": "<masked>",
+        "_device": "<masked>",
+        "_device_type": "<masked>",
+        "_has_hinge": "<masked>",
+        "_locale": "<masked>",
+        "_manufacturer": "<masked>",
+        "_os": "<masked>",
+        "_os_version": "<masked>",
+        "_resolution": "<masked>",
+        "_store": "<masked>"
+      },
+      "sdk_name": "java-native-android",
+      "sdk_version": "<masked>",
+      "t": "0",
+      "timestamp": "<masked>",
+      "tz": "<masked>"
+    }
+  },
+  {
+    "path": "/i",
+    "params": {
+      "app_key": "parity-app-key",
+      "av": "<masked>",
+      "device_id": "parity-device-001",
+      "dow": "<masked>",
+      "events": [
+        {
+          "count": 1,
+          "dow": "<masked>",
+          "hour": "<masked>",
+          "id": "<masked>",
+          "key": "[CLY]_view",
+          "pvid": "<masked>",
+          "segmentation": {
+            "name": "Home",
+            "segment": "Android",
+            "start": "1",
+            "visit": "1"
+          },
+          "sum": 0,
+          "timestamp": "<masked>"
+        }
+      ],
+      "hour": "<masked>",
+      "sdk_name": "java-native-android",
+      "sdk_version": "<masked>",
+      "t": "0",
+      "timestamp": "<masked>",
+      "tz": "<masked>"
+    }
+  },
+  {
+    "path": "/i",
+    "params": {
+      "app_key": "parity-app-key",
+      "av": "<masked>",
+      "consent": {
+        "apm": false,
+        "attribution": false,
+        "clicks": false,
+        "content": false,
+        "crashes": true,
+        "events": true,
+        "feedback": false,
+        "location": false,
+        "metrics": false,
+        "push": false,
+        "remote-config": false,
+        "scrolls": false,
+        "sessions": true,
+        "star-rating": false,
+        "users": false,
+        "views": true
+      },
+      "device_id": "parity-device-001",
+      "dow": "<masked>",
+      "hour": "<masked>",
+      "sdk_name": "java-native-android",
+      "sdk_version": "<masked>",
+      "t": "0",
+      "timestamp": "<masked>",
+      "tz": "<masked>"
+    }
+  },
+  {
+    "path": "/i",
+    "params": {
+      "app_key": "parity-app-key",
+      "av": "<masked>",
+      "consent": {
+        "apm": false,
+        "attribution": false,
+        "clicks": false,
+        "content": false,
+        "crashes": false,
+        "events": false,
+        "feedback": false,
+        "location": false,
+        "metrics": false,
+        "push": false,
+        "remote-config": false,
+        "scrolls": false,
+        "sessions": true,
+        "star-rating": false,
+        "users": false,
+        "views": false
+      },
+      "device_id": "parity-device-001",
+      "dow": "<masked>",
+      "hour": "<masked>",
+      "sdk_name": "java-native-android",
+      "sdk_version": "<masked>",
+      "t": "0",
+      "timestamp": "<masked>",
+      "tz": "<masked>"
+    }
+  },
+  {
+    "path": "/i",
+    "params": {
+      "app_key": "parity-app-key",
+      "av": "<masked>",
+      "device_id": "parity-device-001",
+      "dow": "<masked>",
+      "events": [
+        {
+          "count": 1,
+          "dow": "<masked>",
+          "dur": "<masked>",
+          "hour": "<masked>",
+          "id": "<masked>",
+          "key": "[CLY]_view",
+          "pvid": "<masked>",
+          "segmentation": {
+            "name": "Home",
+            "segment": "Android"
+          },
+          "sum": 0,
+          "timestamp": "<masked>"
+        }
+      ],
+      "hour": "<masked>",
+      "sdk_name": "java-native-android",
+      "sdk_version": "<masked>",
+      "t": "0",
+      "timestamp": "<masked>",
+      "tz": "<masked>"
+    }
+  },
+  {
+    "path": "/i",
+    "params": {
+      "app_key": "parity-app-key",
+      "av": "<masked>",
+      "consent": {
+        "apm": false,
+        "attribution": false,
+        "clicks": false,
+        "content": false,
+        "crashes": true,
+        "events": true,
+        "feedback": false,
+        "location": false,
+        "metrics": false,
+        "push": false,
+        "remote-config": false,
+        "scrolls": false,
+        "sessions": true,
+        "star-rating": false,
+        "users": true,
+        "views": true
+      },
+      "device_id": "parity-device-001",
+      "dow": "<masked>",
+      "hour": "<masked>",
+      "sdk_name": "java-native-android",
+      "sdk_version": "<masked>",
+      "t": "0",
+      "timestamp": "<masked>",
+      "tz": "<masked>"
+    }
+  },
+  {
+    "path": "/i",
+    "params": {
+      "app_key": "parity-app-key",
+      "av": "<masked>",
+      "crash": {
+        "_app_version": "1.0",
+        "_background": "<masked>",
+        "_bat": "<masked>",
+        "_cpu": "<masked>",
+        "_device": "<masked>",
+        "_disk_current": "<masked>",
+        "_disk_total": "<masked>",
+        "_error": "<masked>",
+        "_has_hinge": "Z",
+        "_manufacture": "<masked>",
+        "_muted": "<masked>",
+        "_nonfatal": "true",
+        "_ob": 0,
+        "_online": "<masked>",
+        "_opengl": "<masked>",
+        "_orientation": "<masked>",
+        "_os": "<masked>",
+        "_os_version": "<masked>",
+        "_ram_current": "<masked>",
+        "_ram_total": "<masked>",
+        "_resolution": "<masked>",
+        "_root": "<masked>",
+        "_run": "<masked>"
+      },
+      "device_id": "parity-device-001",
+      "dow": "<masked>",
+      "hour": "<masked>",
+      "sdk_name": "java-native-android",
+      "sdk_version": "<masked>",
+      "t": "0",
+      "timestamp": "<masked>",
+      "tz": "<masked>"
+    }
+  },
+  {
+    "path": "/i",
+    "params": {
+      "app_key": "parity-app-key",
+      "av": "<masked>",
+      "device_id": "parity-device-001",
+      "dow": "<masked>",
+      "events": [
+        {
+          "count": 1,
+          "cvid": "<masked>",
+          "dow": "<masked>",
+          "hour": "<masked>",
+          "id": "<masked>",
+          "key": "after_all",
+          "peid": "<masked>",
+          "sum": 0,
+          "timestamp": "<masked>"
+        }
+      ],
+      "hour": "<masked>",
+      "sdk_name": "java-native-android",
+      "sdk_version": "<masked>",
+      "t": "0",
+      "timestamp": "<masked>",
+      "tz": "<masked>"
+    }
+  },
+  {
+    "path": "/i",
+    "params": {
+      "app_key": "parity-app-key",
+      "av": "<masked>",
+      "device_id": "parity-device-001",
+      "dow": "<masked>",
+      "end_session": "1",
+      "hour": "<masked>",
+      "sdk_name": "java-native-android",
+      "sdk_version": "<masked>",
+      "session_duration": "<masked>",
+      "t": "0",
+      "timestamp": "<masked>",
+      "tz": "<masked>"
+    }
+  }
+]

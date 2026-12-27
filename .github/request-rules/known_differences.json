@@ -1,3 +1,4 @@
 [
-  {"scenario": "parity", "rule": "session-end", "reason": "The seconds are left out when none passed since the last session request. The consent scenario shows them."}
+  {"scenario": "parity", "rule": "session-end", "reason": "The seconds are left out when none passed since the last session request. The consent scenario shows them."},
+  {"scenario": "all", "rule": "crash-names", "names": ["crash._has_hinge"], "reason": "The server ignores this name in a crash."}
 ]
