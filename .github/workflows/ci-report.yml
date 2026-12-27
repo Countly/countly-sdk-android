@@ -15,6 +15,7 @@ on:  # zizmor: ignore[dangerous-triggers] the job reads the pull request's artif
       - "Performance"
       - "Public API changelog"
       - "Public API changes"
+      - "Request rules"
       - "Release tools"
       - "Static analysis"
       - "The Countly Android SDK Unit Test"
