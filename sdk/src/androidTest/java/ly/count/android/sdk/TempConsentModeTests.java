@@ -1379,7 +1379,7 @@ public class TempConsentModeTests {
         List<String> probes = new CopyOnWriteArrayList<>();
         server.answersSettings.set(false);
         start(config().setRequiresConsent(false));
-        countly.moduleConnectionTest.transport = (url, timeoutMs, processor) -> {
+        countly.moduleConnectionTest.transport = (url, formBody, timeoutMs, processor) -> {
             probes.add(url);
             ModuleConnectionTest.ProbeOutcome outcome = new ModuleConnectionTest.ProbeOutcome();
             outcome.status = HttpURLConnection.HTTP_OK;
