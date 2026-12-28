@@ -233,6 +233,24 @@ public class SessionReplayCoreTests {
         }
     }
 
+    /** A recording names the app version every request does: the one the app gave in place of the installed one */
+    @Test
+    public void recordingInfo_hasTheAppVersionOfEveryRequest() throws JSONException {
+        for (String given : new String[] { null, "9.9" }) {
+            RecordingHooks hooks = new RecordingHooks();
+            Countly countly = new Countly();
+            try {
+                countly.init(new CountlyConfig(context, "appkey", "http://test.count.ly").setDeviceId("1234").setLoggingEnabled(true).setSessionReplayHooks(hooks)
+                    .setMetricOverride(given != null ? Collections.singletonMap("_app_version", given) : null));
+                String version = hooks.hosts.get(0).recordingInfo().getString("app_version");
+                Assert.assertEquals(given != null, "9.9".equals(version));
+                Assert.assertTrue(version, countly.connectionQueue_.prepareCommonRequestData().contains("&av=" + version + "&"));
+            } finally {
+                countly.halt();
+            }
+        }
+    }
+
     /** Has the host send a file for another user than the one of now, and says whether it did, whatever the answer was */
     private static boolean sendsAFile(@NonNull SessionReplayHost host) {
         return host.sendFile("/recording", new DeviceIdentity("user-before", DeviceIdType.OPEN_UDID), Collections.singletonMap("rid", "r1"),

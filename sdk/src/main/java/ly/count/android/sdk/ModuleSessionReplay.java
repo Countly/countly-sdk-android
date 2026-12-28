@@ -29,12 +29,14 @@ final class ModuleSessionReplay extends ModuleBase {
 
     @Nullable private final SessionReplayHooks hooks;
     @Nullable private final Context context;
+    @Nullable private final Map<String, String> metricOverride;
     private final AtomicBoolean clearStoredDataOnHalt = new AtomicBoolean();
 
     ModuleSessionReplay(@NonNull Countly cly, @NonNull CountlyConfig config) {
         super(cly, config);
         hooks = config.sessionReplayHooks;
         context = config.context != null ? config.context : cly.context_;
+        metricOverride = config.metricOverride;
         L.v("[ModuleSessionReplay] Initialising, library registered: [" + (hooks != null) + "]");
     }
 
@@ -266,7 +268,7 @@ final class ModuleSessionReplay extends ModuleBase {
                 sdk.put("version", _cly.COUNTLY_SDK_VERSION_STRING);
                 info.put("sdk", sdk);
 
-                String appVersion = deviceInfo.mp.getAppVersion(hostContext);
+                String appVersion = deviceInfo.getAppVersionWithOverride(hostContext, metricOverride);
                 if (appVersion != null && !appVersion.isEmpty()) {
                     info.put("app_version", appVersion);
                 }
