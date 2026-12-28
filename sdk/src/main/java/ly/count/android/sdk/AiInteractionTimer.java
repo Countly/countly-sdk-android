@@ -13,13 +13,15 @@ import ly.count.android.sdk.ai.AiUsage;
  * timed events. A timer ends once; its methods can be called from any thread.
  * <p>
  * A call that is still open when the SDK is stopped or the device ID changes without merge is recorded then, as
- * {@link AiStatus#INCOMPLETE}. A timer that the app drops without ending it records nothing.
+ * {@link AiStatus#INCOMPLETE}. A timer that the app drops without ending it records nothing, and neither does one that ran
+ * without the consent for events, even if only for a part of its time.
  */
 public class AiInteractionTimer {
     private final @NonNull ModuleAi module;
     private final @Nullable String model;
     private final @Nullable String provider;
     private final @NonNull String runId;
+    private final int period;
     private final long startedAt;
     private Long firstTokenAt;
     private boolean ended;
@@ -36,6 +38,7 @@ public class AiInteractionTimer {
         this.model = model;
         this.provider = provider;
         this.runId = module.runIdForNewCall("startInteraction");
+        this.period = module.currentPeriod();
         this.startedAt = UtilsTime.monotonicTimeMs();
     }
 
@@ -123,6 +126,6 @@ public class AiInteractionTimer {
         }
         ended = true;
         long now = UtilsTime.monotonicTimeMs();
-        return new ModuleAi.TimerValues(model, provider, runId, (double) (now - startedAt), firstTokenAt == null ? null : (double) (firstTokenAt - startedAt));
+        return new ModuleAi.TimerValues(model, provider, runId, period, (double) (now - startedAt), firstTokenAt == null ? null : (double) (firstTokenAt - startedAt));
     }
 }

@@ -1976,6 +1976,22 @@ public class TempConsentModeTests {
         countly.apm().endTrace("shop_trace", null);
     }
 
+    /** The AI call that is open when the user says no stays out of a later yes as well. */
+    @Test
+    public void removeAll_dropsTheOpenAiCall_forALaterYesToo() throws InterruptedException {
+        start(config());
+        AiInteractionTimer open = recordAiCalls();
+        settle();
+
+        removeAll();
+        giveAll();
+        Assert.assertNull(open.end(null, AiStatus.SUCCESS));
+        sendRecorded();
+
+        checkNoWord("stored", stored().toString(), "_llm_", "gpt-4o");
+        checkNoWord("sent", server.queued.toString(), "_llm_", "gpt-4o");
+    }
+
     /**
      * Records a model call and its rating, and starts another call.
      *

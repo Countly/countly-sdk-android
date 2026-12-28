@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.WeakHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import ly.count.android.sdk.ai.AiFeedback;
 import ly.count.android.sdk.ai.AiInteraction;
 import ly.count.android.sdk.ai.AiModelPrice;
@@ -47,6 +48,7 @@ public class ModuleAi extends ModuleBase {
     static final String RUN = "run";
     private static final String TAG = "[ModuleAi] ";
     private static final int MAX_ARGUMENTS = 100;
+    private static final int NO_CONSENT = -1;
     // the last millisecond of the year 9999, a later time names no date
     private static final long LAST_DATE_MS = 253_402_300_799_999L;
     private static final String[] HOST_TYPES = { "vendor_direct", "azure_openai", "gateway", "local_infra", UtilsAi.UNKNOWN };
@@ -63,6 +65,8 @@ public class ModuleAi extends ModuleBase {
     final @Nullable AiPromptCallback promptCallback;
     // weak, so a timer that the app drops goes away
     private final Set<AiInteractionTimer> openTimers = Collections.newSetFromMap(new WeakHashMap<AiInteractionTimer, Boolean>());
+    // grows when a call that started before can not be recorded any more
+    private final AtomicInteger period = new AtomicInteger();
 
     ModuleAi(@NonNull Countly cly, @NonNull CountlyConfig config) {
         super(cly, config);
@@ -86,6 +90,18 @@ public class ModuleAi extends ModuleBase {
         }
 
         aiInterface = new Ai();
+    }
+
+    /**
+     * Drops the open calls once the consent for events is removed, like the running timed events, so that none of them is
+     * recorded after the consent is given again.
+     */
+    @Override
+    void onConsentChanged(@NonNull final List<String> consentChangeDelta, final boolean newConsent, @NonNull final ModuleConsent.ConsentChangeSource changeSource) {
+        if (!newConsent && consentChangeDelta.contains(Countly.CountlyFeatureNames.events)) {
+            L.d(TAG + "onConsentChanged, the consent for events was removed, the open calls are dropped");
+            period.incrementAndGet();
+        }
     }
 
     /**
@@ -136,6 +152,7 @@ public class ModuleAi extends ModuleBase {
         final @Nullable String model;
         final @Nullable String provider;
         final @NonNull String runId;
+        final int period;
         final @NonNull Double latencyMs;
         final @Nullable Double timeToFirstTokenMs;
 
@@ -143,13 +160,15 @@ public class ModuleAi extends ModuleBase {
          * @param model the model the timer was started with
          * @param provider the provider the timer was started with
          * @param runId the run that was open when the timer was started
+         * @param period the period the timer was started in, from {@link #currentPeriod()}
          * @param latencyMs the measured latency
          * @param timeToFirstTokenMs the measured time to first token, or null when no first token was marked
          */
-        TimerValues(@Nullable String model, @Nullable String provider, @NonNull String runId, @NonNull Double latencyMs, @Nullable Double timeToFirstTokenMs) {
+        TimerValues(@Nullable String model, @Nullable String provider, @NonNull String runId, int period, @NonNull Double latencyMs, @Nullable Double timeToFirstTokenMs) {
             this.model = model;
             this.provider = provider;
             this.runId = runId;
+            this.period = period;
             this.latencyMs = latencyMs;
             this.timeToFirstTokenMs = timeToFirstTokenMs;
         }
@@ -171,9 +190,15 @@ public class ModuleAi extends ModuleBase {
         if (!mayRecord(method)) {
             return null;
         }
+        int startedIn = timer != null ? timer.period : currentPeriod();
         String runId = rawText(interaction.getRunId());
         if (runId == null) {
             runId = timer != null ? timer.runId : runIdForNewCall(method);
+        }
+        // asked after the run ID provider, which is code of the app and can change the consent or the user
+        if (startedIn != currentPeriod()) {
+            L.d(TAG + method + ", the consent for events was not given for the whole call or the user has changed, nothing is recorded");
+            return null;
         }
         Call call = new Call(method, instant(interaction.getEndedAt(), method), runId, text(interaction.getThreadId(), method));
         List<AiToolCall> tools = validTools(interaction.getTools(), method);
@@ -300,6 +325,18 @@ public class ModuleAi extends ModuleBase {
             return false;
         }
         return true;
+    }
+
+    /**
+     * The period a call that starts now belongs to. The call is recorded only when it ends in the same one: a new period begins
+     * when the consent for events is removed, when the SDK changes to another user and when it stops.
+     *
+     * @return the period, or {@link #NO_CONSENT} while the consent for events is not given
+     */
+    int currentPeriod() {
+        // read before the consent, so that a removal on another thread is seen in one of the two
+        int current = period.get();
+        return consentProvider.getConsent(Countly.CountlyFeatureNames.events) ? current : NO_CONSENT;
     }
 
     /**
@@ -881,6 +918,7 @@ public class ModuleAi extends ModuleBase {
             timerEnded(timer);
             timer.recordAsIncomplete();
         }
+        period.incrementAndGet();
     }
 
     /**

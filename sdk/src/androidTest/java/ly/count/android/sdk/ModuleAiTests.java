@@ -1340,6 +1340,110 @@ public class ModuleAiTests {
     }
 
     /**
+     * An open call is not recorded once the consent for events was removed, also when it is given again before the call ends:
+     * neither at its end nor as incomplete when the user changes. That is no mistake of the app, so it gives no warning.
+     */
+    @Test
+    public void aRemovedEventsConsent_dropsTheOpenCalls() throws JSONException {
+        String[] events = { Countly.CountlyFeatureNames.events };
+        init(TestUtils.createBaseConfig().setRequiresConsent(true).setConsentEnabled(events));
+        AiInteractionTimer ended = countly.ai().startInteraction("ended", null);
+        AiInteractionTimer failed = countly.ai().startInteraction("failed", null);
+        AiInteractionTimer open = countly.ai().startInteraction("open", null);
+        int w700 = code("w700");
+
+        countly.consent().removeConsent(events);
+        countly.consent().giveConsent(events);
+
+        Assert.assertNull(ended.end(new AiUsage().setInput(1).setOutput(1), AiStatus.SUCCESS));
+        Assert.assertNull(failed.fail("late"));
+        Assert.assertEquals(w700, code("w700"));
+        Assert.assertNotNull(countly.ai().startInteraction("next", null).end(null, AiStatus.SUCCESS));
+        countly.deviceId().changeWithoutMerge("user-2");
+        Assert.assertNull(open.end(null, AiStatus.SUCCESS));
+        Assert.assertEquals(Collections.singletonList("next"), values(byKey(aiEvents(), INTERACTION), "model"));
+    }
+
+    /**
+     * What the user allows begins with the yes: a call that starts before it is not recorded, like a timed event.
+     */
+    @Test
+    public void aCallThatStartsWithoutTheEventsConsent_isNotRecorded() throws JSONException {
+        init(TestUtils.createBaseConfig().setRequiresConsent(true).setConsentEnabled(new String[] { Countly.CountlyFeatureNames.views }));
+        AiInteractionTimer before = countly.ai().startInteraction("before", null);
+        countly.consent().giveConsent(new String[] { Countly.CountlyFeatureNames.events });
+        AiInteractionTimer after = countly.ai().startInteraction("after", null);
+
+        Assert.assertNull(before.end(null, AiStatus.SUCCESS));
+        Assert.assertNotNull(after.end(null, AiStatus.SUCCESS));
+        Assert.assertEquals(Collections.singletonList("after"), values(byKey(aiEvents(), INTERACTION), "model"));
+    }
+
+    /**
+     * The consent of another feature, a yes that was given already and a new ID of the same user keep a call open. A change of
+     * the user takes the consent away, but only after the open call was recorded for the user who allowed it.
+     */
+    @Test
+    public void otherConsentChanges_keepACallOpen() throws JSONException {
+        String[] events = { Countly.CountlyFeatureNames.events };
+        String[] views = { Countly.CountlyFeatureNames.views };
+        init(TestUtils.createBaseConfig().setDeviceId("user-1").setRequiresConsent(true).setConsentEnabled(new String[] { events[0], views[0] }));
+        AiInteractionTimer ended = countly.ai().startInteraction("ended", null);
+        AiInteractionTimer open = countly.ai().startInteraction("open", null);
+
+        countly.consent().removeConsent(views);
+        countly.consent().giveConsent(events);
+        countly.deviceId().changeWithMerge("user-1b");
+
+        Assert.assertNotNull(ended.end(null, AiStatus.SUCCESS));
+        countly.deviceId().changeWithoutMerge("user-2");
+        Assert.assertNull(open.end(null, AiStatus.SUCCESS));
+        List<JSONObject> rows = byKey(aiEvents(), INTERACTION);
+        Assert.assertEquals(Arrays.asList("ended", "open"), values(rows, "model"));
+        Assert.assertEquals(Arrays.asList("success", "incomplete"), values(rows, "status"));
+    }
+
+    /**
+     * The run ID provider is code of the app and runs inside the call: when it takes the consent away, the call is not
+     * recorded, also when it gives it again. A timer starts after the provider, so what that changes does not matter there.
+     */
+    @Test
+    public void aRunIdProviderThatRemovesTheConsent_endsTheCallThatAsksIt() throws JSONException {
+        String[] events = { Countly.CountlyFeatureNames.events };
+        AtomicInteger asked = new AtomicInteger();
+        initWithLevel(0, config -> config.setRequiresConsent(true).setConsentEnabled(events).ai.setRunIdProvider(() -> {
+            if (asked.incrementAndGet() < 3) {
+                countly.consent().removeConsent(events);
+                countly.consent().giveConsent(events);
+            }
+            return "turn-1";
+        }));
+
+        Assert.assertNull(countly.ai().recordInteraction(new AiInteraction().setModel("removed")));
+        Assert.assertNotNull(countly.ai().startInteraction("timer", null).end(null, AiStatus.SUCCESS));
+        Assert.assertNotNull(countly.ai().recordInteraction(new AiInteraction().setModel("direct")));
+
+        Assert.assertEquals(3, asked.get());
+        Assert.assertEquals(Arrays.asList("timer", "direct"), values(byKey(aiEvents(), INTERACTION), "model"));
+    }
+
+    /**
+     * A call that is being recorded when the run ID provider changes the user is not recorded for the next one.
+     */
+    @Test
+    public void aRunIdProviderThatChangesTheUser_endsTheCallThatAsksIt() throws JSONException {
+        initWithLevel(0, config -> config.setDeviceId("user-1").ai.setRunIdProvider(() -> {
+            countly.deviceId().changeWithoutMerge("user-2");
+            return "turn-1";
+        }));
+
+        Assert.assertNull(countly.ai().recordInteraction(new AiInteraction().setModel("user-1")));
+        Assert.assertNotNull(countly.ai().recordInteraction(new AiInteraction().setModel("user-2")));
+
+        Assert.assertEquals(Collections.singletonList("user-2"), values(byKey(aiEvents(), INTERACTION), "model"));
+    }
+
+    /**
      * The SDK keeps no timer alive, and forgets one that ended.
      */
     @Test
