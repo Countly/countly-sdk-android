@@ -101,6 +101,14 @@ class NativeUploadOrderTest {
   }
 
   @Test
+  void leavesAnUploadWithoutAFolderAlone() {
+    Project project = projectOfAgp([])
+    upload(project).nativeLibs = project.provider { null }
+
+    assertEquals([] as Set, tasksBefore(upload(project)))
+  }
+
+  @Test
   void readsAFolderOutsideTheBuildFolder() {
     Project project = projectOfAgp([])
     project.extensions.getByName('countly').nativeObjectFilesDir = '../../prebuilt/BUILD_TYPE'

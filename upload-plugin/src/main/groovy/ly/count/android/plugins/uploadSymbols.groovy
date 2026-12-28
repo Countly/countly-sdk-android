@@ -176,7 +176,7 @@ class UploadSymbolsPlugin implements Plugin<Project> {
    */
   private static Collection<String> nativeLibsTasks(Project project, UploadNativeSymbolsTask upload) {
     // A folder that comes from the task that builds it has its order, and may not be readable before that task ran.
-    if (project.files(upload.nativeLibs).buildDependencies.getDependencies(upload)) {
+    if (upload.inputs.files.buildDependencies.getDependencies(upload)) {
       return []
     }
     Path intermediates = project.layout.buildDirectory.dir('intermediates').get().asFile.toPath()
