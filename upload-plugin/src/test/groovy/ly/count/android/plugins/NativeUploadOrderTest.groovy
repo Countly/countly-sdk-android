@@ -1,8 +1,12 @@
 package ly.count.android.plugins
 
+import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
 import org.gradle.api.Project
 import org.gradle.api.Task
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.TaskProvider
 import org.gradle.testfixtures.ProjectBuilder
 import org.gradle.testkit.runner.BuildResult
 import org.gradle.testkit.runner.GradleRunner
@@ -76,6 +80,27 @@ class NativeUploadOrderTest {
   }
 
   @Test
+  void comesAfterTheTasksThatWriteTheFolderSetOnTheTask() {
+    Project project = projectOfAgp(['mergeFreeReleaseNativeLibs'])
+    upload(project).nativeLibs = project.layout.buildDirectory.dir('intermediates/merged_native_libs/freeRelease')
+
+    assertEquals(['mergeFreeReleaseNativeLibs'] as Set, tasksBefore(upload(project)))
+    assertEquals([] as Set, tasksStartedBy(upload(project)))
+  }
+
+  @Test
+  void leavesTheOrderToATaskThatHandsItsFolderOver() {
+    Project project = projectOfAgp([])
+    TaskProvider<UnpackLibraries> unpack = project.tasks.register('unpackLibraries', UnpackLibraries) {
+      unpacked = project.layout.buildDirectory.dir('intermediates/merged_native_libs/release')
+    }
+    upload(project).nativeLibs = unpack.flatMap { it.unpacked }.map { it.dir('lib') }
+
+    assertEquals([] as Set, tasksBefore(upload(project)))
+    assertEquals(['unpackLibraries'] as Set, tasksStartedBy(upload(project)))
+  }
+
+  @Test
   void readsAFolderOutsideTheBuildFolder() {
     Project project = projectOfAgp([])
     project.extensions.getByName('countly').nativeObjectFilesDir = '../../prebuilt/BUILD_TYPE'
@@ -139,5 +164,11 @@ class NativeUploadOrderTest {
           doLast { new File(merged.get().asFile, 'libproof.so').text = 'library' }
         }
         """.stripIndent()
+  }
+
+  /** A task of an integrator's own that provides the libraries. */
+  static abstract class UnpackLibraries extends DefaultTask {
+    @OutputDirectory
+    abstract DirectoryProperty getUnpacked()
   }
 }

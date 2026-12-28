@@ -156,26 +156,31 @@ class UploadSymbolsPlugin implements Plugin<Project> {
       String defaultVersionName = project.android.defaultConfig.versionName
       task.versionName.convention(variantVersionName != null ? variantVersionName.orElse(defaultVersionName) : defaultVersionName)
 
-      if (ext.nativeObjectFilesDir == null && mergedLibs != null) {
+      if (ext.nativeObjectFilesDir != null) {
+        task.nativeLibs.convention(project.layout.buildDirectory.dir(BreakpadSymbols.substituteBuildType(ext.nativeObjectFilesDir, buildType)))
+      } else if (mergedLibs != null) {
         task.nativeLibs.convention(mergedLibs)
       } else {
-        String directory = ext.nativeObjectFilesDir != null ? ext.nativeObjectFilesDir : 'intermediates/merged_native_libs/BUILD_TYPE'
-        Provider<Directory> libs = project.layout.buildDirectory.dir(BreakpadSymbols.substituteBuildType(directory, buildType))
-        task.nativeLibs.convention(libs)
-        // An order and not a dependency, so that the upload on its own still builds nothing.
-        task.mustRunAfter { nativeLibsTasks(project, libs.get().asFile.toPath()) }
+        task.nativeLibs.convention(project.layout.buildDirectory.dir("intermediates/merged_native_libs/${buildType}"))
       }
+      // An order and not a dependency, so that the upload builds nothing in a folder it was only pointed at.
+      task.mustRunAfter { nativeLibsTasks(project, task) }
     }
   }
 
   /**
-   * The names of the Android Gradle plugin's tasks that write this folder. The path of the folder alone
-   * tells them: Gradle configures a task before it shows its outputs, and a task that the run has no use
-   * for may fail at that.
+   * The names of the Android Gradle plugin's tasks that write the folder this upload reads. The path of the
+   * folder alone tells them: Gradle configures a task before it shows its outputs, and a task that the run
+   * has no use for may fail at that.
    */
-  private static Collection<String> nativeLibsTasks(Project project, Path folder) {
+  private static Collection<String> nativeLibsTasks(Project project, UploadNativeSymbolsTask upload) {
+    // A folder that comes from the task that builds it has its order, and may not be readable before that task ran.
+    if (project.files(upload.nativeLibs).buildDependencies.getDependencies(upload)) {
+      return []
+    }
     Path intermediates = project.layout.buildDirectory.dir('intermediates').get().asFile.toPath()
-    if (!folder.startsWith(intermediates)) {
+    Path folder = upload.nativeLibs.orNull?.asFile?.toPath()
+    if (!folder?.startsWith(intermediates)) {
       return []
     }
     List<String> names = intermediates.relativize(folder)*.toString()
