@@ -380,6 +380,9 @@ public class AiInteraction {
     /**
      * Sets other values the model reported, sent together as one JSON object. A value that is not a string, number,
      * boolean, map or list is left out.
+     * <p>
+     * They are sent at every observability level, so leave out what your users write. The SDK internal limits of a segmentation
+     * apply, nested values included: long names and texts are cut, and a list with more values than fit is left out.
      *
      * @param providerMetadata names and values
      * @return this object, for chaining calls

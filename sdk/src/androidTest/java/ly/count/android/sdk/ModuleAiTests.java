@@ -958,12 +958,84 @@ public class ModuleAiTests {
         metadata.put("later", true);
         filters.add("added later");
 
-        String expected = "{\"usage\":{\"parts\":[\"a\"],\"none\":null},\"json\":{\"list\":[\"a\"]},\"array\":[{\"list\":[\"a\"]}]}";
+        String expected = "{\"array\":[{\"list\":[\"a\"]}],\"json\":{\"list\":[\"a\"]},\"usage\":{\"none\":null,\"parts\":[\"a\"]}}";
         Assert.assertEquals(INTERACTION, queued.key);
         Assert.assertEquals(expected, String.valueOf(queued.segmentation.get("provider_metadata")));
         List<JSONObject> events = aiEvents();
         Assert.assertEquals(expected, byKey(events, INTERACTION).get(0).getJSONObject("provider_metadata").toString());
         Assert.assertEquals("[\"open\"]", byKey(events, PARAM).get(0).getString("param_value"));
+    }
+
+    /**
+     * Provider metadata has the limits of a segmentation at every depth: names and texts are cut to them.
+     */
+    @Test
+    public void theNamesAndTextsOfTheProviderMetadata_areCut() throws JSONException {
+        initWithLevel(0, config -> {
+            config.sdkInternalLimits.setMaxKeyLength(4).setMaxValueSize(6);
+            config.ai.setEnvironment("test");
+        });
+        Map<String, Object> metadata = TestUtils.map(
+            "short", "whole",
+            "text", "longer than six",
+            "list", Arrays.asList("first text", 7, TestUtils.map("nested", "second text")),
+            "map", TestUtils.map("inner", TestUtils.map("deepest", "third text")));
+
+        Assert.assertNotNull(countly.ai().recordInteraction(new AiInteraction().setModel("gpt-4o").setProviderMetadata(metadata)));
+
+        Assert.assertEquals("{\"list\":[\"first \",7,{\"nest\":\"second\"}],\"map\":{\"inne\":{\"deep\":\"third \"}},\"shor\":\"whole\",\"text\":\"longer\"}",
+            sentMetadata().toString());
+        Assert.assertEquals(4, code("w201"));
+        Assert.assertEquals(4, code("w202"));
+    }
+
+    /**
+     * Provider metadata holds no more values than a segmentation, nested ones included. A list that is too long is left out whole
+     * and takes no place from the values beside it.
+     */
+    @Test
+    public void aListThatIsTooLongForTheProviderMetadata_isLeftOut() throws JSONException {
+        initWithLevel(0, null);
+        Map<String, Object> metadata = TestUtils.map(
+            "openai", TestUtils.map("logprobs", Collections.nCopies(100_000, 0.5), "service_tier", "default"),
+            "region", "eu");
+
+        Assert.assertNotNull(countly.ai().recordInteraction(new AiInteraction().setProvider("OpenAI.Local").setProviderMetadata(metadata)));
+
+        assertSegmentation(TestUtils.map("openai", TestUtils.map("service_tier", "default"), "region", "eu", "provider_id", "OpenAI.Local"), sentMetadata());
+        Assert.assertEquals(1, code("w203"));
+    }
+
+    /**
+     * Each value of the provider metadata takes one of the places a segmentation has, a list or a map one more than its content.
+     * The places go to the entries in the order of their names, and one warning tells that some are left out.
+     */
+    @Test
+    public void thePlacesOfTheProviderMetadata_goByTheOrderOfTheNames() throws JSONException {
+        Map<String, Object> given = new LinkedHashMap<>();
+        given.put("d", null);
+        given.put("c", TestUtils.map("x", 1, "y", 2));
+        given.put("b", Arrays.asList(1, Collections.singletonList(2)));
+        given.put("a", 1);
+        Map<Integer, String> expected = new LinkedHashMap<>();
+        expected.put(1, "{\"a\":1}");
+        expected.put(4, "{\"a\":1,\"c\":{\"x\":1,\"y\":2}}");
+        expected.put(5, "{\"a\":1,\"b\":[1,[2]]}");
+        expected.put(6, "{\"a\":1,\"b\":[1,[2]],\"c\":{}}");
+        expected.put(7, "{\"a\":1,\"b\":[1,[2]],\"c\":{\"x\":1}}");
+        expected.put(8, "{\"a\":1,\"b\":[1,[2]],\"c\":{\"x\":1,\"y\":2}}");
+        expected.put(9, "{\"a\":1,\"b\":[1,[2]],\"c\":{\"x\":1,\"y\":2},\"d\":null}");
+
+        for (Map.Entry<Integer, String> places : expected.entrySet()) {
+            initWithLevel(0, config -> config.sdkInternalLimits.setMaxSegmentationValues(places.getKey()));
+
+            Assert.assertNotNull(countly.ai().recordInteraction(new AiInteraction().setModel("gpt-4o").setProviderMetadata(given)));
+
+            Assert.assertEquals(places.getValue(), sentMetadata().toString());
+            Assert.assertEquals(places.getKey() < 9 ? 1 : 0, code("w203"));
+            countly.halt();
+            TestUtils.getCountlyStore().clear();
+        }
     }
 
     /**
@@ -1690,6 +1762,15 @@ public class ModuleAiTests {
             Integer count = counter.logCodes.get(code);
             return count == null ? 0 : count;
         }
+    }
+
+    /**
+     * The provider metadata of the one call that was recorded, as it is sent.
+     */
+    private JSONObject sentMetadata() throws JSONException {
+        List<JSONObject> rows = byKey(aiEvents(), INTERACTION);
+        Assert.assertEquals(1, rows.size());
+        return rows.get(0).getJSONObject("provider_metadata");
     }
 
     /**

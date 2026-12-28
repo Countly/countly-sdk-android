@@ -28,6 +28,7 @@ import ly.count.android.sdk.ai.AiToolCall;
 import ly.count.android.sdk.ai.AiToolRun;
 import ly.count.android.sdk.ai.AiToolType;
 import ly.count.android.sdk.ai.AiUsage;
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -711,7 +712,8 @@ public class ModuleAi extends ModuleBase {
     }
 
     /**
-     * @return a copy of the provider metadata values that JSON can hold, nothing when the app's map throws while it is read
+     * @return a copy of the provider metadata values that JSON can hold, within the limits of a segmentation, nothing when the
+     * app's map throws while it is read
      */
     private @NonNull JSONObject metadata(@Nullable Map<String, ?> metadata, @NonNull String method) {
         JSONObject kept = new JSONObject();
@@ -727,11 +729,75 @@ public class ModuleAi extends ModuleBase {
                 }
                 putJson(kept, entry.getKey(), value);
             }
-            return kept;
         } catch (RuntimeException e) {
             warn(method, "providerMetadata can not be read and is left out, [" + e + "]", "w206");
             return new JSONObject();
         }
+        int most = _cly.sdkInternalLimits_.maxSegmentationValues;
+        // the count holds the object itself
+        int given = UtilsAi.countOfValues(kept) - 1;
+        if (given > most) {
+            warn(method, "providerMetadata has [" + given + "] values, more than the limit of [" + most + "], the rest is left out", "w203");
+        }
+        return entriesThatFit(kept, new AtomicInteger(most), method);
+    }
+
+    /**
+     * Copies the entries of a JSON object that fit into the places left, with names and texts cut to the limits of a
+     * segmentation. The entries are read in the order of their names. Every value takes one place, nested ones included. A nested
+     * object keeps the entries that fit, any other value fits as a whole or is left out, because a part of a list can say something
+     * else.
+     *
+     * @param entries values from {@link UtilsAi#jsonValue(Object)}
+     * @param places how many values fit, lowered by the ones that are kept
+     * @param method the public method, for the log
+     * @return the entries that fit
+     */
+    private @NonNull JSONObject entriesThatFit(@NonNull JSONObject entries, @NonNull AtomicInteger places, @NonNull String method) {
+        List<String> names = new ArrayList<>();
+        for (Iterator<String> given = entries.keys(); given.hasNext(); ) {
+            names.add(given.next());
+        }
+        Collections.sort(names);
+        JSONObject kept = new JSONObject();
+        for (String name : names) {
+            Object value = entries.opt(name);
+            boolean isObject = value instanceof JSONObject;
+            int needed = isObject ? 1 : UtilsAi.countOfValues(value);
+            if (needed > places.get()) {
+                continue;
+            }
+            places.addAndGet(-needed);
+            putJson(kept, cutName(name, method), isObject ? entriesThatFit((JSONObject) value, places, method) : cutTexts(value, method));
+        }
+        return kept;
+    }
+
+    /**
+     * @param value a value from {@link UtilsAi#jsonValue(Object)}
+     * @param method the public method, for the log
+     * @return the value with its names and texts, nested ones included, cut to the limits of a segmentation
+     */
+    private @NonNull Object cutTexts(@NonNull Object value, @NonNull String method) {
+        if (value instanceof String) {
+            return cut((String) value, method);
+        }
+        if (value instanceof JSONArray) {
+            JSONArray items = new JSONArray();
+            for (int i = 0; i < ((JSONArray) value).length(); i++) {
+                items.put(cutTexts(((JSONArray) value).opt(i), method));
+            }
+            return items;
+        }
+        if (value instanceof JSONObject) {
+            JSONObject fields = new JSONObject();
+            for (Iterator<String> names = ((JSONObject) value).keys(); names.hasNext(); ) {
+                String name = names.next();
+                putJson(fields, cutName(name, method), cutTexts(((JSONObject) value).opt(name), method));
+            }
+            return fields;
+        }
+        return value;
     }
 
     /**
@@ -793,6 +859,13 @@ public class ModuleAi extends ModuleBase {
      */
     private @NonNull String cut(@NonNull String value, @NonNull String method) {
         return UtilsInternalLimits.truncateValueSize(value, _cly.sdkInternalLimits_.maxValueSize, L, "[Ai] " + method);
+    }
+
+    /**
+     * @return the name of a value cut to the internal key limit
+     */
+    private @NonNull String cutName(@NonNull String name, @NonNull String method) {
+        return UtilsInternalLimits.truncateKeyLength(name, _cly.sdkInternalLimits_.maxKeyLength, L, "[Ai] " + method);
     }
 
     /**

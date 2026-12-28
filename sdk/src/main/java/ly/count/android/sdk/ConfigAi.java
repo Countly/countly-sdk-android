@@ -30,7 +30,8 @@ public class ConfigAi {
 
     /**
      * Sets what leaves the app: 0 (default) the model calls only, 1 adds one event for each tool call, 2 adds the tool
-     * argument values, the error texts of tools, and the text previews of prompts and answers.
+     * argument values, the error texts of tools, and the text previews of prompts and answers. The error text of a model call,
+     * the names of the tools it asked for, its provider metadata and the comment of a rating are sent at every level.
      *
      * @param level 0, 1 or 2
      * @return this object, for chaining calls

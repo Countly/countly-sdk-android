@@ -414,6 +414,24 @@ final class UtilsAi {
     }
 
     /**
+     * @param value a value from {@link #jsonValue(Object)}
+     * @return how many values it is made of, itself and nested ones included, so 1 for a value that holds no others
+     */
+    static int countOfValues(@Nullable Object value) {
+        int count = 1;
+        if (value instanceof JSONArray) {
+            for (int i = 0; i < ((JSONArray) value).length(); i++) {
+                count += countOfValues(((JSONArray) value).opt(i));
+            }
+        } else if (value instanceof JSONObject) {
+            for (Iterator<String> names = ((JSONObject) value).keys(); names.hasNext(); ) {
+                count += countOfValues(((JSONObject) value).opt(names.next()));
+            }
+        }
+        return count;
+    }
+
+    /**
      * @param value a value of the app
      * @return true for a finite number of at most 100 digits
      */
