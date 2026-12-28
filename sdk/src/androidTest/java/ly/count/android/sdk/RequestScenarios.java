@@ -98,11 +98,11 @@ final class RequestScenarios {
     });
 
     static final Scenario VIEWS = new Scenario("views", false, countly -> {
+        // the end of a view has a duration when a second begins between, however soon it ends
+        TestUtils.alignToSecondBoundary();
         countly.sessions().beginSession();
         Map<String, Object> segmentation = new HashMap<>();
         segmentation.put("source", "scenario");
-        // the end of a view has a duration when a second begins between, however soon it ends
-        TestUtils.alignToSecondBoundary();
         countly.views().startView("Home", segmentation);
         countly.views().stopViewWithName("Home");
         countly.views().startView("Settings");
@@ -192,8 +192,6 @@ final class RequestScenarios {
 
     static final Scenario SECOND_SESSION = new Scenario("second-session", false, countly -> {
         countly.sessions().beginSession();
-        // the end of a view has a duration when a second begins between, however soon it ends
-        TestUtils.alignToSecondBoundary();
         countly.views().startView("First");
         countly.sessions().endSession();
         countly.sessions().beginSession();
