@@ -183,25 +183,21 @@ public class SessionReplayUploaderTests {
         Assert.assertEquals(1, TestFiles.chunkCount(queue));
     }
 
-    /** A chunk kept from an earlier run waits for this run's session-replay consent */
+    /** A chunk was recorded with the consent, so it is sent also when the next run does not have it */
     @Test
-    public void keptChunk_waitsForThisRunsConsent() throws Exception {
+    public void keptChunk_isSentWithoutTheConsentOfThisRun() throws Exception {
         leaveAChunkFromAnEarlierRun();
         host.consent = false;
 
-        SessionReplayUploader uploader = new SessionReplayUploader(queue, host, SessionReplayUploader.newExecutor(), 100);
+        SessionReplayUploader uploader = new SessionReplayUploader(queue, host, SessionReplayUploader.newExecutor(), 0);
         try {
-            Assert.assertFalse("nothing is sent without the consent", host.sent.await(1, TimeUnit.SECONDS));
-            Assert.assertEquals(0, host.attemptCount());
-
-            host.consent = true;
-            Assert.assertTrue("the chunk is sent once the consent is given", host.sent.await(5, TimeUnit.SECONDS));
+            Assert.assertTrue("the chunk is sent", host.sent.await(5, TimeUnit.SECONDS));
         } finally {
             uploader.stop(true);
         }
     }
 
-    /** A chunk kept from an earlier run is not sent at once, so the consent request of this run reaches the server first */
+    /** A chunk kept from an earlier run is not sent at once, so the settings of this run can still drop it */
     @Test
     public void keptChunk_isNotSentAtOnce() throws Exception {
         leaveAChunkFromAnEarlierRun();

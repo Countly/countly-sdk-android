@@ -241,25 +241,20 @@ final class SessionReplayController {
         });
     }
 
+    /**
+     * Starts recording when the consent is given. When it is withdrawn nothing more is recorded: the recordings in
+     * progress are closed, and what was recorded until then is still sent.
+     *
+     * @param given true when the consent was given
+     */
     void onConsentChanged(final boolean given) {
         runOnMain(new Runnable() {
             @Override public void run() {
-                if (given) {
-                    applyCaptureState();
-                    return;
+                if (!given) {
+                    closeOpenRecordings();
+                    stopCapture();
                 }
-                // nothing recorded before the consent was withdrawn is sent: neither what is kept in memory nor the chunks
-                // that wait to be sent, also the ones still being packed, which reach the uploader first
-                stopCapture();
-                try {
-                    packExecutor.execute(new Runnable() {
-                        @Override public void run() {
-                            uploader.removeAll();
-                        }
-                    });
-                } catch (RuntimeException ignored) {
-                    // recording was shut down
-                }
+                applyCaptureState();
             }
         });
     }
@@ -387,6 +382,7 @@ final class SessionReplayController {
         String deviceId = deviceIdToRecord();
         if (deviceId == null) {
             stopCapture();
+            followPrivacy(host.appKey());
             return;
         }
 

@@ -57,7 +57,7 @@ final class SessionReplayUploader {
     // the device IDs merged into another one in this run, for chunks recorded before the merge that come after it
     private final Map<String, String> mergedInto = new HashMap<>();
     private final long notReadyDelayMs;
-    // nothing is sent before this time, so that the consent of this run reaches the server before a chunk does
+    // nothing is sent before this time, so that the settings of this run can still drop a chunk that shows more than they allow
     private final long notBeforeMs;
     private boolean isSending;
     private int generation;
@@ -263,25 +263,6 @@ final class SessionReplayUploader {
     @Nullable private String currentIdOf(@Nullable String deviceId) {
         String merged = mergedInto.get(deviceId);
         return merged != null ? merged : deviceId;
-    }
-
-    /**
-     * Drops every chunk that waits to be sent, also from disk, and cancels the one that is being sent. The uploader goes
-     * on with chunks that come later.
-     */
-    void removeAll() {
-        cancelSending();
-        execute(new Runnable() {
-            @Override public void run() {
-                generation++;
-                isSending = false;
-                mergedInto.clear();
-                putOffUntilMs.clear();
-                while (!jobs.isEmpty()) {
-                    forgetJob(0);
-                }
-            }
-        });
     }
 
     /**
@@ -614,9 +595,9 @@ final class SessionReplayUploader {
         return true;
     }
 
-    /** Whether the SDK can send a chunk of the given user now: it knows the server, networking is on and the consent is given */
+    /** Whether the SDK can send a chunk of the given user now: it knows the server and may send to it */
     private boolean isReadyToSend(@Nullable String deviceId) {
-        return !isEmpty(host.serverUrl()) && !isEmpty(host.appKey()) && !isEmpty(deviceId) && host.isNetworkingAllowed() && host.isConsentGiven();
+        return !isEmpty(host.serverUrl()) && !isEmpty(host.appKey()) && !isEmpty(deviceId) && host.isNetworkingAllowed();
     }
 
     /** What the server answered to a chunk: its status, 0 when there was no answer, and its JSON */

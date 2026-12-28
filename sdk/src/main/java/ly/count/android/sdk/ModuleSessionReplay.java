@@ -179,10 +179,6 @@ final class ModuleSessionReplay extends ModuleBase {
             return isLive() && consentProvider.getConsent(Countly.CountlyFeatureNames.sessionReplay) && configProvider.getTrackingEnabled() && deviceId() != null;
         }
 
-        @Override public boolean isConsentGiven() {
-            return isLive() && consentProvider.getConsent(Countly.CountlyFeatureNames.sessionReplay);
-        }
-
         @Override @Nullable public JSONObject behaviorSettings() {
             ModuleConfiguration configurationModule = _cly.moduleConfiguration;
             return configurationModule != null ? configurationModule.sessionReplaySettings.get() : null;
@@ -205,7 +201,7 @@ final class ModuleSessionReplay extends ModuleBase {
         }
 
         @Override public void recordEvent(@NonNull String key, @NonNull Map<String, Object> segmentation, long timestampMs) {
-            if (!isConsentGiven()) {
+            if (!isLive() || !consentProvider.getConsent(Countly.CountlyFeatureNames.sessionReplay)) {
                 return;
             }
             // the taps a study records are clicks, which have a consent of their own
@@ -278,7 +274,7 @@ final class ModuleSessionReplay extends ModuleBase {
         }
 
         @Override public boolean isNetworkingAllowed() {
-            return configProvider.getNetworkingEnabled() && !deviceIdProvider.isTemporaryIdEnabled();
+            return isLive() && configProvider.getNetworkingEnabled() && !deviceIdProvider.isTemporaryIdEnabled();
         }
 
         @Override public int socketTag() {

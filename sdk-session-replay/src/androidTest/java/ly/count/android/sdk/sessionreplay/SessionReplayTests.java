@@ -837,7 +837,7 @@ public class SessionReplayTests {
     }
 
     @Test
-    public void uploader_removeAllCancelsTheChunkBeingSentAndDeletesTheWaitingOnes() throws Exception {
+    public void uploader_stoppedWithRemovalCancelsTheChunkBeingSentAndDeletesTheWaitingOnes() throws Exception {
         FakeHost host = new FakeHost();
         host.hold = new CountDownLatch(1);
         SessionReplayUploader uploader = new SessionReplayUploader(new File(directory, "queue"), host, SessionReplayUploader.newExecutor(), 0);
@@ -845,24 +845,13 @@ public class SessionReplayTests {
         uploader.addChunk(new byte[] { 2 }, "device-1", "rec1", "stream1", 1, true, 20L, 30L, "{}");
         Assert.assertTrue(host.started.await(5, TimeUnit.SECONDS));
 
-        // the first chunk is on its way when the consent is withdrawn
-        uploader.removeAll();
+        uploader.stop(true);
         awaitIdle(uploader);
         Assert.assertTrue(host.cancelled);
         Assert.assertEquals(0, srjobCount(directory));
         synchronized (host.sentUrls) {
             Assert.assertEquals(0, host.sentUrls.size());
         }
-
-        // chunks that come later are sent
-        host.hold = null;
-        host.cancelled = false;
-        uploader.addChunk(new byte[] { 3 }, "device-1", "rec2", "stream1", 0, true, 30L, 40L, "{}");
-        Assert.assertTrue(host.sent.await(5, TimeUnit.SECONDS));
-        synchronized (host.sentUrls) {
-            Assert.assertTrue(host.sentUrls.get(0), host.sentUrls.get(0).contains("rid=rec2"));
-        }
-        uploader.stop(true);
     }
 
     @Test
@@ -980,6 +969,57 @@ public class SessionReplayTests {
     /** When another user goes on, the open recording ends and is sent as the user before, and nothing of it is kept for the next one */
     @Test
     public void anotherUser_endsTheOpenRecordingOfTheUserBefore() throws Exception {
+        endsTheOpenRecordingAndSendsIt((host, controller) -> {
+            host.deviceId = "user-after";
+            controller.onDeviceIdChanged(true);
+        }, true);
+    }
+
+    /** Without the consent nothing more is recorded, and what was recorded with it is still sent */
+    @Test
+    public void removedConsent_endsTheOpenRecordingAndStillSendsIt() throws Exception {
+        endsTheOpenRecordingAndSendsIt((host, controller) -> {
+            host.consent = false;
+            controller.onConsentChanged(false);
+        }, false);
+    }
+
+    /** A waiting chunk in which less is hidden than the settings ask for now is dropped, also in a run without the consent */
+    @Test
+    public void waitingChunkThatHidesLess_isDroppedWithoutTheConsentToo() throws Exception {
+        final FakeHost host = new FakeHost();
+        host.consent = false;
+        host.networking = false;
+        host.settings = new JSONObject().put("rec", true).put("rec_mask", "strict");
+        JSONObject owner = new JSONObject().put("app_key", host.appKey).put("privacy", SessionReplaySettings.resolve(new JSONObject().put("rec_mask", "inputs"), false, 0).privacy());
+        SessionReplayUploader earlier = new SessionReplayUploader(new File(host.directory, "queue"), host, SessionReplayUploader.newExecutor(), 0);
+        earlier.addChunk(new byte[] { 1 }, "device-1", "rec1", "stream1", 0, true, 10L, 20L, "{}", owner);
+        earlier.stop(false);
+        awaitIdle(earlier);
+        Assert.assertEquals(1, srjobCount(host.directory));
+
+        final SessionReplayController controller = new SessionReplayController(context, host, new FakeScreens(), host.directory, false);
+        try {
+            controller.ensureCapture();
+            ReplayHarness.waitUntil("the chunk is dropped", () -> srjobCount(host.directory) == 0);
+        } finally {
+            shutdownOnMain(controller, true);
+            TestFiles.deleteRecursively(host.directory);
+        }
+    }
+
+    /** What ends the recordings in progress */
+    private interface Ending {
+        void of(@NonNull FakeHost host, @NonNull SessionReplayController controller);
+    }
+
+    /**
+     * Records a user, ends the recording in progress and waits until it is sent whole, as this user.
+     *
+     * @param ending what ends the recording
+     * @param goesOn whether the screen is still read then
+     */
+    private void endsTheOpenRecordingAndSendsIt(@NonNull Ending ending, boolean goesOn) throws Exception {
         final ReplayHarness harness = new ReplayHarness();
         final FakeHost host = new FakeHost();
         host.deviceId = "user-before";
@@ -993,15 +1033,14 @@ public class SessionReplayTests {
             String recording = harness.onMain(() -> started.sendRecording("test"));
             Assert.assertNotNull(recording);
 
-            host.deviceId = "user-after";
             harness.onMain(() -> {
-                started.onDeviceIdChanged(true);
+                ending.of(host, started);
                 return null;
             });
             SessionReplayKeptChunks kept = (SessionReplayKeptChunks) getField(started, "keptChunks");
             Assert.assertEquals("the recording is closed", 0, (int) harness.onMain(kept::openCount));
-            Assert.assertEquals("nothing is kept of the user before", 0, (int) harness.onMain(kept::keptCount));
-            Assert.assertTrue("the next user is recorded", harness.onMain(started::isCapturing));
+            Assert.assertEquals("nothing else is kept of the user", 0, (int) harness.onMain(kept::keptCount));
+            Assert.assertEquals(goesOn, harness.onMain(started::isCapturing));
 
             long deadline = System.currentTimeMillis() + SessionReplayUploader.RETRY_NOT_READY_SECONDS * 1000 + 10_000;
             while (!hasSentTheFinalChunk(host)) {

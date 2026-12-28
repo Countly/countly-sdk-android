@@ -135,10 +135,6 @@ class FakeHost implements SessionReplayHost {
         return recordingAllowed && consent;
     }
 
-    @Override public boolean isConsentGiven() {
-        return consent;
-    }
-
     @Nullable @Override public JSONObject behaviorSettings() {
         return settings;
     }
