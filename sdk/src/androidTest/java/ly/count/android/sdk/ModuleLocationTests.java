@@ -166,6 +166,20 @@ public class ModuleLocationTests {
     }
 
     /**
+     * The device ID changes without merge after the location was sent
+     * - the server keeps the location of the previous user, and the next user does not get it
+     */
+    @Test
+    public void configLocation_previousUserKeepsIt() throws JSONException {
+        start(configWithLocation(), true);
+
+        countly.consent().giveConsent(new String[] { SESSIONS, LOCATION });
+        countly.deviceId().changeWithoutMerge("bob");
+        countly.consent().giveConsent(new String[] { SESSIONS, LOCATION });
+        checkSent("location erased", "begin Berlin", "begin without");
+    }
+
+    /**
      * The server lifts the consent requirement, which acts like giving every consent
      * - the session that begins carries the location
      */

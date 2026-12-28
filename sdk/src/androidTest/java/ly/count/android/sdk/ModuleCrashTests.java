@@ -187,6 +187,21 @@ public class ModuleCrashTests {
     }
 
     /**
+     * A device ID change without merge drops the breadcrumbs of the previous user, also when no consent is required. One
+     * with merge keeps them, as the user stays the same
+     */
+    @Test
+    public void breadcrumbs_droppedWithTheUser() {
+        Countly countly = new Countly().init(TestUtils.createBaseConfig());
+        countly.crashes().addCrashBreadcrumb("before the login");
+        countly.deviceId().changeWithMerge("alice");
+        Assert.assertEquals(Collections.singletonList("before the login"), countly.moduleCrash.breadcrumbHelper.getBreadcrumbs());
+
+        countly.deviceId().changeWithoutMerge("bob");
+        Assert.assertEquals(Collections.emptyList(), countly.moduleCrash.breadcrumbHelper.getBreadcrumbs());
+    }
+
+    /**
      * A crash takes its breadcrumbs with it, so the next report carries only the ones added since then
      * - a crash the filter drops takes them too
      * - the crash data the filter received keeps its own breadcrumbs

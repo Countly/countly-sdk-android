@@ -2013,7 +2013,7 @@ public class TempConsentModeTests {
         goToBackground();
         List<String> outcome = server.sent();
         for (Map<String, String> request : server.queued) {
-            outcome.add(new TreeSet<>(request.keySet()).toString());
+            outcome.add(namesIn(request).toString());
         }
         outcome.addAll(server.asked());
         for (Map<String, String> request : server.direct) {
@@ -2023,7 +2023,14 @@ public class TempConsentModeTests {
         return outcome;
     }
 
-    /** The requests of a device ID change without merge, with a running view and trace and an unsaved profile change. */
+    /** The parameter names of a request, for a comparison of two runs: only a session of a second or more has a duration. */
+    private static Set<String> namesIn(@NonNull Map<String, String> request) {
+        Set<String> names = new TreeSet<>(request.keySet());
+        names.remove("session_duration");
+        return names;
+    }
+
+    /** The requests of a device ID change without merge, with two running views, a trace and an unsaved profile change. */
     private List<String> outcomeOfAUserChange() throws InterruptedException {
         comeToForeground(null);
         server.forget();
@@ -2037,8 +2044,10 @@ public class TempConsentModeTests {
         sendRecorded();
         goToBackground();
         List<String> outcome = server.sent();
+        //both views end at the change, and the order of their ends differs from run to run
+        Collections.replaceAll(outcome, "events[-Basket, -Shop]", "events[-Shop, -Basket]");
         for (Map<String, String> request : server.queued) {
-            outcome.add(request.get("device_id") + new TreeSet<>(request.keySet()));
+            outcome.add(request.get("device_id") + namesIn(request));
         }
         outcome.addAll(server.asked());
         outcome.addAll(stored().keySet());

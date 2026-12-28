@@ -565,6 +565,22 @@ public class TestUtils {
     }
 
     /**
+     * The queued requests that have a parameter, without empty places for the others.
+     *
+     * @param parameter the name of the parameter
+     * @return the requests in the order of the queue
+     */
+    static @NonNull List<Map<String, String>> queuedRequestsWith(@NonNull String parameter) {
+        List<Map<String, String>> found = new ArrayList<>();
+        for (Map<String, String> request : getCurrentRQ()) {
+            if (request.containsKey(parameter)) {
+                found.add(request);
+            }
+        }
+        return found;
+    }
+
+    /**
      * Get the request queue of a specific instance, read from that instance's namespaced storage.
      *
      * @return array of request params

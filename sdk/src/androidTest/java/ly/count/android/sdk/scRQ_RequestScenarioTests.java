@@ -78,6 +78,36 @@ public class scRQ_RequestScenarioTests {
     }
 
     @Test
+    public void userChange() throws Exception {
+        assertRequests(RequestScenarios.USER_CHANGE);
+    }
+
+    @Test
+    public void userProperties() throws Exception {
+        assertRequests(RequestScenarios.USER_PROPERTIES);
+    }
+
+    @Test
+    public void secondSession() throws Exception {
+        assertRequests(RequestScenarios.SECOND_SESSION);
+    }
+
+    @Test
+    public void twoCrashes() throws Exception {
+        assertRequests(RequestScenarios.TWO_CRASHES);
+    }
+
+    @Test
+    public void consentRemoved() throws Exception {
+        assertRequests(RequestScenarios.CONSENT_REMOVED);
+    }
+
+    @Test
+    public void limits() throws Exception {
+        assertRequests(RequestScenarios.LIMITS);
+    }
+
+    @Test
     public void ai() throws Exception {
         assertRequests(RequestScenarios.AI);
     }
@@ -175,11 +205,11 @@ public class scRQ_RequestScenarioTests {
             JSONArray result = new JSONArray();
             for (int i = 0; i < events.length(); i++) {
                 JSONObject event = events.getJSONObject(i);
-                JSONObject maskedEvent = masked(event, MASKED_EVENT_FIELDS);
+                List<String> fields = new ArrayList<>(MASKED_EVENT_FIELDS);
                 if ("[CLY]_view".equals(event.optString("key"))) {
-                    // whole seconds of a monotonic clock: a view stopped right after its start gets a dur when a second begins between
-                    maskedEvent.remove("dur");
+                    fields.add("dur");
                 }
+                JSONObject maskedEvent = masked(event, fields);
                 if (event.optString("key").startsWith("[CLY]_llm_") && event.has("segmentation")) {
                     maskedEvent.put("segmentation", maskedAiSegmentation(event.getJSONObject("segmentation")));
                 }

@@ -1,0 +1,105 @@
+[
+  {
+    "path": "/i",
+    "params": {
+      "app_key": "parity-app-key",
+      "av": "<masked>",
+      "device_id": "parity-device-001",
+      "dow": "<masked>",
+      "events": [
+        {
+          "count": 1,
+          "cvid": "<masked>",
+          "dow": "<masked>",
+          "hour": "<masked>",
+          "id": "<masked>",
+          "key": "special",
+          "peid": "<masked>",
+          "segmentation": {
+            "emoji": "😀",
+            "lines": "a\nb",
+            "quotes": "a'\"b\\c",
+            "signs": "a&b=c+d%20e",
+            "time": "2026-01-02T03:04Z"
+          },
+          "sum": 0,
+          "timestamp": "<masked>"
+        },
+        {
+          "count": 1,
+          "cvid": "<masked>",
+          "dow": "<masked>",
+          "hour": "<masked>",
+          "id": "<masked>",
+          "key": "a_long_key",
+          "peid": "<masked>",
+          "segmentation": {
+            "a_long_nam": "a text of 20 letters"
+          },
+          "sum": 0,
+          "timestamp": "<masked>"
+        },
+        {
+          "count": 1,
+          "cvid": "<masked>",
+          "dow": "<masked>",
+          "hour": "<masked>",
+          "id": "<masked>",
+          "key": "many",
+          "peid": "<masked>",
+          "segmentation": {
+            "s3": 3,
+            "s4": 4,
+            "s5": 5,
+            "s6": 6,
+            "s7": 7
+          },
+          "sum": 0,
+          "timestamp": "<masked>"
+        },
+        {
+          "count": 1,
+          "cvid": "<masked>",
+          "dow": "<masked>",
+          "hour": "<masked>",
+          "id": "<masked>",
+          "key": "partly",
+          "peid": "<masked>",
+          "segmentation": {
+            "good": "yes"
+          },
+          "sum": 0,
+          "timestamp": "<masked>"
+        },
+        {
+          "count": 1,
+          "cvid": "<masked>",
+          "dow": "<masked>",
+          "hour": "<masked>",
+          "id": "<masked>",
+          "key": "negative",
+          "peid": "<masked>",
+          "sum": -1.5,
+          "timestamp": "<masked>"
+        },
+        {
+          "count": 1,
+          "cvid": "<masked>",
+          "dow": "<masked>",
+          "hour": "<masked>",
+          "id": "<masked>",
+          "key": "zero",
+          "peid": "<masked>",
+          "sum": 0,
+          "timestamp": "<masked>"
+        }
+      ],
+      "hour": "<masked>",
+      "sdk_name": "java-native-android",
+      "sdk_version": "<masked>",
+      "t": "0",
+      "timestamp": "<masked>",
+      "tz": "<masked>"
+    }
+  }
+]

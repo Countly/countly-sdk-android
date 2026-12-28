@@ -200,7 +200,7 @@ public class ModuleUserProfile extends ModuleBase {
      * @param mod String with modification command
      */
     void modifyCustomData(String key, Object value, String mod) {
-        if (ignoredAfterStop("[ModuleUserProfile] modifyCustomData")) {
+        if (ignoredAfterStop("[ModuleUserProfile] modifyCustomData") || ignoredWithoutConsent("modifyCustomData")) {
             return;
         }
         try {
@@ -251,13 +251,23 @@ public class ModuleUserProfile extends ModuleBase {
     }
 
     /**
-     * Saves the pending changes before a change of the same key that can not be combined with them. Without the "users"
-     * consent a save discards every pending change, so then the new change only replaces the pending one of its own key
+     * Whether a user property call has no effect, as the app requires consent and did not get the one for "users".
+     *
+     * @param caller the call, for the log
+     * @return true when the call has to be ignored
+     */
+    private boolean ignoredWithoutConsent(@NonNull String caller) {
+        if (consentProvider.getConsent(Countly.CountlyFeatureNames.users)) {
+            return false;
+        }
+        L.d("[ModuleUserProfile] " + caller + ", no consent given for users, the call is ignored");
+        return true;
+    }
+
+    /**
+     * Saves the pending changes before a change of the same key that can not be combined with them.
      */
     private void saveBeforeDifferentChange() {
-        if (!consentProvider.getConsent(Countly.CountlyFeatureNames.users)) {
-            return;
-        }
         L.d("[ModuleUserProfile] saveBeforeDifferentChange, a pending change can not be combined with the new one, saving the pending changes first");
         saveInternal();
     }
@@ -351,7 +361,7 @@ public class ModuleUserProfile extends ModuleBase {
      */
     void setPropertiesInternal(@NonNull Map<String, Object> data) {
         //a change sends the queued events first, through the request queue of the next run
-        if (ignoredAfterStop("[ModuleUserProfile] setPropertiesInternal")) {
+        if (ignoredAfterStop("[ModuleUserProfile] setPropertiesInternal") || ignoredWithoutConsent("setPropertiesInternal")) {
             return;
         }
         if (data.isEmpty()) {
@@ -596,6 +606,14 @@ public class ModuleUserProfile extends ModuleBase {
         customMods = null;
         byear = 0;
         isSynced = true;
+    }
+
+    /** Drops the changes that were not saved, before the "users" consent is removed. */
+    @Override
+    void consentWillChange(@NonNull List<String> consentThatWillChange, final boolean isConsentGiven) {
+        if (!isConsentGiven && consentThatWillChange.contains(Countly.CountlyFeatureNames.users)) {
+            clearInternal();
+        }
     }
 
     @Override

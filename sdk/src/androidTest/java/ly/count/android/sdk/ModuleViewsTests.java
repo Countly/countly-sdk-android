@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -2138,8 +2139,83 @@ public class ModuleViewsTests {
 
         countly.consent().giveConsent(new String[] { Countly.CountlyFeatureNames.views });
 
+        //the activity on the screen gets a view of its own
         ModuleConsentTests.validateAllConsentRequest(TestUtils.commonDeviceId, 8);
-        Assert.assertEquals(9, TestUtils.getCurrentRQ().length);
+        validateView(activity2.getClass().getName(), 0.0, 9, 10, false, true, TestUtils.map(), "_CLY_", "_CLY_", null);
+    }
+
+    /**
+     * "startView" and "startAutoStoppedView" without the "views" consent
+     * Validate that no view is started: the calls give an ID, but a later consent, its removal or a stop records nothing
+     */
+    @Test
+    public void startView_withoutConsent() {
+        CountlyConfig countlyConfig = TestUtils.createBaseConfig();
+        countlyConfig.setRequiresConsent(true);
+        countlyConfig.setEventQueueSizeToSend(1);
+        Countly countly = new Countly().init(countlyConfig);
+
+        String viewId = countly.views().startView("early");
+        Assert.assertNotNull(viewId);
+        Assert.assertNotNull(countly.views().startAutoStoppedView("early_auto"));
+        countly.consent().giveConsent(new String[] { Countly.CountlyFeatureNames.views });
+        countly.views().stopViewWithID(viewId);
+        countly.consent().removeConsent(new String[] { Countly.CountlyFeatureNames.views });
+        Assert.assertEquals(0, TestUtils.queuedRequestsWith("events").size());
+    }
+
+    /**
+     * Manual views and a device ID change without merge
+     * Validate that a running view ends for the old user and does not start again for the new one
+     *
+     * @throws JSONException if the JSON is not valid
+     */
+    @Test
+    public void startView_deviceIdChangeWithoutMerge() throws JSONException {
+        CountlyConfig countlyConfig = TestUtils.createBaseConfig();
+        countlyConfig.setEventQueueSizeToSend(1);
+        Countly countly = new Countly().init(countlyConfig);
+
+        String viewId = countly.views().startView("test");
+        countly.deviceId().changeWithoutMerge("new_user");
+        countly.views().stopViewWithID(viewId);
+
+        validateView("test", 0.0, 0, 2, false, true, TestUtils.map(), "_CLY_", "_CLY_", null);
+        validateView("test", 0.0, 1, 2, false, false, TestUtils.map(), "_CLY_", "_CLY_", null);
+    }
+
+    /**
+     * Automatic view tracking and a device ID change without merge
+     * Validate that the view of the activity on the screen ends for the old user, and starts again as the first view of
+     * the session of the new one
+     *
+     * @throws JSONException if the JSON is not valid
+     */
+    @Test
+    public void autoViewTracking_deviceIdChangeWithoutMerge() throws JSONException {
+        CountlyConfig countlyConfig = TestUtils.createBaseConfig(TestUtils.getContext());
+        countlyConfig.enableAutomaticViewTracking();
+        countlyConfig.setTrackOrientationChanges(false);
+        countlyConfig.setEventQueueSizeToSend(1);
+        AtomicBoolean inForeground = new AtomicBoolean(false);
+        countlyConfig.lifecycleObserver = inForeground::get;
+        Countly countly = new Countly().init(countlyConfig);
+        Activity activity = Mockito.mock(Activity.class);
+        String viewName = activity.getClass().getName();
+        inForeground.set(true);
+        countly.onStart(activity);
+
+        countly.deviceId().changeWithoutMerge("new_user");
+        validateView(viewName, 0.0, 1, 6, true, true, TestUtils.map(), "_CLY_", "_CLY_", null);
+        validateView(viewName, 0.0, 2, 6, false, false, TestUtils.map(), "_CLY_", "_CLY_", null);
+        ModuleSessionsTests.validateSessionBeginRequest(4, "new_user");
+        ModuleEventsTests.validateEventInRQ("new_user", ModuleViews.VIEW_EVENT_KEY, TestUtils.map("name", viewName, "segment", "Android", "start", "1", "visit", "1"), 1, 0.0, 0.0, "_CLY_", "_CLY_", "_CLY_", "_CLY_", 5, 6, 0, 1);
+
+        inForeground.set(false);
+        countly.onStop();
+        countly.deviceId().changeWithoutMerge("third_user");
+        List<Map<String, String>> eventRequests = TestUtils.queuedRequestsWith("events");
+        Assert.assertEquals("no view starts in the background", "new_user", eventRequests.get(eventRequests.size() - 1).get("device_id"));
     }
 
     /**

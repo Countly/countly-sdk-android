@@ -233,27 +233,28 @@ public class ModuleUserProfileTests {
     }
 
     /**
-     * Without the "users" consent a different change replaces the pending one of its key only, as a save would discard
-     * every other pending change
+     * Changes made without the "users" consent are ignored, and the ones that are not saved when it is removed are dropped,
+     * also when the views end with it. Giving the consent sends none of them
      */
     @Test
-    public void differentChange_withoutConsent_keepsTheOthers() throws JSONException {
+    public void changes_withoutConsent_areNotSentLater() throws JSONException {
+        String[] usersAndViews = { Countly.CountlyFeatureNames.users, Countly.CountlyFeatureNames.views };
         Countly mCountly = new Countly().init(TestUtils.createBaseConfig().setRequiresConsent(true));
-
         mCountly.userProfile().setProperty("name", "Jane");
-        mCountly.userProfile().setProperty("plan", "pro");
         mCountly.userProfile().increment("k");
-        mCountly.userProfile().multiply("k", 3);
-        mCountly.userProfile().saveMax("m", 5);
-        mCountly.userProfile().setProperty("m", 1);
-        mCountly.consent().giveConsent(new String[] { Countly.CountlyFeatureNames.users });
-        int requestsBefore = TestUtils.getCurrentRQ().length;
-        mCountly.userProfile().save();
 
-        validateUserProfileRequest(requestsBefore, requestsBefore + 1, TestUtils.map("name", "Jane"), TestUtils.map(
-            "plan", "pro",
-            "k", json("{\"$mul\":3}"),
-            "m", 1));
+        mCountly.consent().giveConsent(usersAndViews);
+        mCountly.views().startView("Home");
+        mCountly.userProfile().setProperty("plan", "pro");
+        mCountly.consent().removeConsent(usersAndViews);
+        mCountly.consent().giveConsent(usersAndViews);
+        mCountly.userProfile().save();
+        Assert.assertEquals(0, TestUtils.queuedRequestsWith("user_details").size());
+
+        mCountly.userProfile().setProperty("m", 1);
+        mCountly.userProfile().save();
+        Assert.assertEquals(1, TestUtils.queuedRequestsWith("user_details").size());
+        Assert.assertEquals("{\"custom\":{\"m\":1}}", TestUtils.queuedRequestsWith("user_details").get(0).get("user_details"));
     }
 
     /**
