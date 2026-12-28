@@ -884,6 +884,27 @@ public class CountlyStoreTests {
     }
 
     /**
+     * The texts that are stored together with another value, the device ID with its type and the app version with the time of the
+     * last ANR report, keep nothing from being saved either.
+     */
+    @Test
+    public void halfACharacter_nextToAnotherValueKeepsNothingFromBeingSaved() {
+        CountlyStore own = new CountlyStore(TestUtils.getContext(), new ModuleLog());
+        own.setDeviceIDAndType("user\uD83D", "DEVELOPER_SUPPLIED");
+        own.setAnrState(5L, "1.0\uD83D");
+        assertTrue(TestUtils.getContext().getSharedPreferences(countlyStoreName, Context.MODE_PRIVATE).edit().putString("probe", "1").commit());
+
+        assertEquals("user\uFFFD", own.getDeviceID());
+        assertEquals("DEVELOPER_SUPPLIED", own.getDeviceIDType());
+        assertEquals("1.0\uFFFD", own.getAnrAppVersion());
+        assertEquals(5L, own.getAnrHandledUntilMs());
+
+        own.setDeviceIDAndType(null, null);
+        assertNull(own.getDeviceID());
+        assertNull(own.getDeviceIDType());
+    }
+
+    /**
      * When holding stops, the held requests go behind the stored ones. If they do not fit together the oldest go, at once and
      * with a free place for the next request, as whenever the queue is full.
      */

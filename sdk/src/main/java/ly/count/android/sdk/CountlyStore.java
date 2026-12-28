@@ -480,14 +480,26 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
     }
 
     /**
-     * Stores a text. Half of a character is replaced before: older Android versions can not write it, and then nothing of the
-     * file is saved.
+     * Stores a text, see {@link #putText}.
      *
      * @param key the name of the preference
      * @param text the text, null to remove the preference
      */
     private void storageWriteText(@NonNull String key, @Nullable String text) {
-        preferences_.edit().putString(key, text == null ? null : Utils.wholeCharacters(text)).apply();
+        putText(preferences_.edit(), key, text).apply();
+    }
+
+    /**
+     * Puts a text into a write. Half of a character is replaced before: older Android versions can not write it, and then nothing
+     * of the file is saved.
+     *
+     * @param editor the write
+     * @param key the name of the preference
+     * @param text the text, null to remove the preference
+     * @return the write
+     */
+    private static @NonNull SharedPreferences.Editor putText(@NonNull SharedPreferences.Editor editor, @NonNull String key, @Nullable String text) {
+        return editor.putString(key, text == null ? null : Utils.wholeCharacters(text));
     }
 
     @Override
@@ -1194,7 +1206,7 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
     @Override
     public void setDeviceIDAndType(@Nullable String id, @Nullable String type) {
         //putting null removes the value
-        preferences_.edit().putString(PREFERENCE_KEY_ID_ID, id).putString(PREFERENCE_KEY_ID_TYPE, type).apply();
+        putText(preferences_.edit(), PREFERENCE_KEY_ID_ID, id).putString(PREFERENCE_KEY_ID_TYPE, type).apply();
     }
 
     public int getDataSchemaVersion() {
@@ -1335,7 +1347,7 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
 
     @Override
     public void setAnrState(long handledUntilMs, @NonNull String appVersion) {
-        preferences_.edit().putLong(PREFERENCE_ANR_HANDLED_UNTIL, handledUntilMs).putString(PREFERENCE_ANR_APP_VERSION, appVersion).apply();
+        putText(preferences_.edit(), PREFERENCE_ANR_APP_VERSION, appVersion).putLong(PREFERENCE_ANR_HANDLED_UNTIL, handledUntilMs).apply();
     }
 
     @Override
