@@ -317,10 +317,10 @@ public final class CountlySessionReplay {
             }
         }
 
-        @Override public void onDeviceIdChanged() {
+        @Override public void onDeviceIdChanged(boolean withoutMerge) {
             SessionReplayController current = controller.get();
             if (current != null) {
-                current.ensureCapture();
+                current.onDeviceIdChanged(withoutMerge);
             }
         }
 

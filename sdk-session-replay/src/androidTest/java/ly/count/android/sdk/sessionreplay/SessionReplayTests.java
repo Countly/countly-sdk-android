@@ -943,10 +943,10 @@ public class SessionReplayTests {
             Thread.sleep(600);
             Assert.assertNotNull(harness.onMain(() -> started.sendRecording("test")));
 
-            // the core tells the library about a new device ID while the recording still goes on
+            // the user goes on with another device ID while the recording still goes on
             host.deviceId = "device-after";
             harness.onMain(() -> {
-                started.ensureCapture();
+                started.onDeviceIdChanged(false);
                 return null;
             });
             long deadline = System.currentTimeMillis() + SessionReplayUploader.RETRY_NOT_READY_SECONDS * 1000 + 10_000;
@@ -968,6 +968,51 @@ public class SessionReplayTests {
                 Assert.assertEquals(deviceBySequence.toString(), "device-before", deviceBySequence.get(sequence));
             }
             Assert.assertEquals(deviceBySequence.toString(), "device-after", deviceBySequence.get(last));
+        } finally {
+            if (controller != null) {
+                controller.shutdown(true);
+            }
+            harness.finish();
+            TestFiles.deleteRecursively(host.directory);
+        }
+    }
+
+    /** When another user goes on, the open recording ends and is sent as the user before, and nothing of it is kept for the next one */
+    @Test
+    public void anotherUser_endsTheOpenRecordingOfTheUserBefore() throws Exception {
+        final ReplayHarness harness = new ReplayHarness();
+        final FakeHost host = new FakeHost();
+        host.deviceId = "user-before";
+        host.settings = new JSONObject().put("rec", true).put("rec_sr", 1).put("rec_a", 60);
+        SessionReplayController controller = null;
+        try {
+            final SessionReplayController started = harness.start(host);
+            controller = started;
+            ReplayHarness.waitUntil("capture", () -> harness.onMain(started::isCapturing));
+            Thread.sleep(600);
+            String recording = harness.onMain(() -> started.sendRecording("test"));
+            Assert.assertNotNull(recording);
+
+            host.deviceId = "user-after";
+            harness.onMain(() -> {
+                started.onDeviceIdChanged(true);
+                return null;
+            });
+            SessionReplayKeptChunks kept = (SessionReplayKeptChunks) getField(started, "keptChunks");
+            Assert.assertEquals("the recording is closed", 0, (int) harness.onMain(kept::openCount));
+            Assert.assertEquals("nothing is kept of the user before", 0, (int) harness.onMain(kept::keptCount));
+            Assert.assertTrue("the next user is recorded", harness.onMain(started::isCapturing));
+
+            long deadline = System.currentTimeMillis() + SessionReplayUploader.RETRY_NOT_READY_SECONDS * 1000 + 10_000;
+            while (!hasSentTheFinalChunk(host)) {
+                Assert.assertTrue("the final chunk is not sent", System.currentTimeMillis() < deadline);
+                Thread.sleep(100);
+            }
+            synchronized (host.sentUrls) {
+                for (String url : host.sentUrls) {
+                    Assert.assertTrue(url, url.contains("device_id=user-before&rid=" + recording + "&"));
+                }
+            }
         } finally {
             if (controller != null) {
                 controller.shutdown(true);

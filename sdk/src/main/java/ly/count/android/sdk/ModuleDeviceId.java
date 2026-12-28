@@ -152,6 +152,12 @@ public class ModuleDeviceId extends ModuleBase implements OpenUDIDProvider, Devi
         } else {
             L.w("[ModuleDeviceId] exitTemporaryIdMode, the health check module is gone, not sending a health check");
         }
+
+        //the other modules are not told of the end of the temporary ID mode, and no request merges the users
+        ModuleSessionReplay sessionReplayModule = sibling(_cly.moduleSessionReplay);
+        if (sessionReplayModule != null) {
+            sessionReplayModule.deviceIdChanged(true);
+        }
     }
 
     /**

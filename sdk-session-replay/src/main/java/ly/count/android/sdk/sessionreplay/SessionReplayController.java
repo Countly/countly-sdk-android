@@ -281,7 +281,25 @@ final class SessionReplayController {
         });
     }
 
-    /** Looks again at whether the screen should be recorded: after new settings, a device ID change or the SDK start */
+    /**
+     * Goes on under a new device ID. When it is the one of another user, what is open belongs to the user before: it ends
+     * and is sent.
+     *
+     * @param withoutMerge true when another user goes on
+     */
+    void onDeviceIdChanged(final boolean withoutMerge) {
+        runOnMain(new Runnable() {
+            @Override public void run() {
+                if (withoutMerge) {
+                    closeOpenRecordings();
+                    stopCapture();
+                }
+                applyCaptureState();
+            }
+        });
+    }
+
+    /** Looks again at whether the screen should be recorded: after new settings or the SDK start */
     void ensureCapture() {
         runOnMain(new Runnable() {
             @Override public void run() {

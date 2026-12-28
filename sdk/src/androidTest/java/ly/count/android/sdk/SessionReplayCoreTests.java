@@ -97,6 +97,7 @@ public class SessionReplayCoreTests {
     private static final class RecordingHooks implements SessionReplayHooks {
         final List<SessionReplayHost> hosts = new ArrayList<>();
         final List<String> merges = new ArrayList<>();
+        final List<Boolean> changesWithoutMerge = new ArrayList<>();
 
         @Override public void onStart(@NonNull SessionReplayHost host) {
             hosts.add(host);
@@ -117,7 +118,8 @@ public class SessionReplayCoreTests {
         @Override public void onSettingsChanged() {
         }
 
-        @Override public void onDeviceIdChanged() {
+        @Override public void onDeviceIdChanged(boolean withoutMerge) {
+            changesWithoutMerge.add(withoutMerge);
         }
 
         @Override public void onDeviceIdMerged(@NonNull String oldDeviceId, @NonNull String newDeviceId) {
@@ -316,6 +318,33 @@ public class SessionReplayCoreTests {
 
             countly.deviceId().changeWithoutMerge("9012");
             Assert.assertEquals(Arrays.asList("1234>5678"), hooks.merges);
+        } finally {
+            countly.halt();
+        }
+    }
+
+    /** The library hears of every change of the device ID and whether another user goes on, also at both ends of the offline mode */
+    @Test
+    public void deviceIdChange_saysWhetherAnotherUserGoesOn() {
+        RecordingHooks hooks = new RecordingHooks();
+        Countly countly = new Countly();
+        try {
+            countly.init(new CountlyConfig(context, "appkey", "http://test.count.ly").setDeviceId("1234").setLoggingEnabled(true).setSessionReplayHooks(hooks));
+            Assert.assertEquals(Collections.emptyList(), hooks.changesWithoutMerge);
+
+            countly.deviceId().changeWithMerge("5678");
+            Assert.assertEquals(Collections.singletonList(false), hooks.changesWithoutMerge);
+
+            countly.deviceId().changeWithoutMerge("9012");
+            Assert.assertEquals(Arrays.asList(false, true), hooks.changesWithoutMerge);
+
+            countly.deviceId().enableTemporaryIdMode();
+            Assert.assertEquals(Arrays.asList(false, true, true), hooks.changesWithoutMerge);
+            Assert.assertNull("nothing is recorded in the offline mode", hooks.hosts.get(0).deviceId());
+
+            countly.deviceId().setID("3456");
+            Assert.assertEquals(Arrays.asList(false, true, true, true), hooks.changesWithoutMerge);
+            Assert.assertEquals("3456", hooks.hosts.get(0).deviceId());
         } finally {
             countly.halt();
         }

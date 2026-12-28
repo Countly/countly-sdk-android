@@ -51,12 +51,16 @@ public interface SessionReplayHooks {
     /** The SDK behavior settings in use changed, also when a setting went back to its default */
     void onSettingsChanged();
 
-    /** The device ID changed */
-    void onDeviceIdChanged();
+    /**
+     * The device ID changed, also when the offline (temporary ID) mode ends.
+     *
+     * @param withoutMerge true when another user goes on, false when it is the same one with another device ID
+     */
+    void onDeviceIdChanged(boolean withoutMerge);
 
     /**
      * The user goes on with another device ID, and the server merges the one they had into it. Called before
-     * {@link #onDeviceIdChanged()}.
+     * {@link #onDeviceIdChanged(boolean)}.
      *
      * @param oldDeviceId the device ID before the merge
      * @param newDeviceId the device ID now

@@ -103,7 +103,7 @@ final class ModuleSessionReplay extends ModuleBase {
     @Override
     void deviceIdChanged(boolean withoutMerge) {
         if (hooks != null) {
-            hooks.onDeviceIdChanged();
+            hooks.onDeviceIdChanged(withoutMerge);
         }
     }
 
