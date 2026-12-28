@@ -314,19 +314,25 @@ public class SessionReplayUploaderTests {
         }
     }
 
-    /** Keeps how many seconds each piece of work was to wait, and does it at once */
+    /** Keeps how many seconds each piece of work was to wait, and does it at once unless it is told to wait */
     private static final class ImpatientExecutor extends ScheduledThreadPoolExecutor {
         final List<Long> waits = new CopyOnWriteArrayList<>();
+        private final boolean isPatient;
 
         ImpatientExecutor() {
+            this(false);
+        }
+
+        ImpatientExecutor(boolean isPatient) {
             super(1);
+            this.isPatient = isPatient;
         }
 
         @NonNull @Override public ScheduledFuture<?> schedule(@NonNull Runnable work, long delay, @NonNull TimeUnit unit) {
             if (delay > 0) {
                 waits.add(Math.round(unit.toMillis(delay) / 1000.0));
             }
-            return super.schedule(work, 0, unit);
+            return super.schedule(work, isPatient ? delay : 0, unit);
         }
     }
 
@@ -391,6 +397,18 @@ public class SessionReplayUploaderTests {
         stopAfter(2, uploader, executor);
         Assert.assertEquals(Arrays.asList("r1", "r2"), sentValues("rid"));
         Assert.assertEquals(60L, (long) executor.waits.get(0));
+    }
+
+    /** A recording that is put off again waits twice as long as the last time, until a chunk of it arrives */
+    @Test
+    public void putOffAgain_waitsTwiceAsLong() throws Exception {
+        ServerAnswer later = new ServerAnswer(409, "{\"result\":\"User not known yet\",\"retry_after\":1}");
+        ImpatientExecutor executor = new ImpatientExecutor(true);
+        SessionReplayUploader uploader = uploaderOf(executor, Arrays.asList(later, FakeHost.TAKEN, later, FakeHost.TAKEN, later), "r1", "r2", "r1");
+        ReplayHarness.waitUntil("the second wait is over", () -> host.sentCount() >= 4);
+        stopAfter(6, uploader, executor);
+        Assert.assertEquals(Arrays.asList("r1", "r2", "r1", "r1", "r1", "r1"), sentValues("rid"));
+        Assert.assertEquals("the second of three waits is the longest one", 2L, (long) Collections.max(executor.waits));
     }
 
     /** A refused recording goes with every chunk of it, also those that come later, and the others are sent at once */

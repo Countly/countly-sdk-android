@@ -229,13 +229,17 @@ public class SessionReplayTests {
         }
     }
 
-    /** A recording waits as long as the server asks for, at most an hour, and a minute when it does not say */
+    /** A recording waits as long as the server asks for, a minute when it does not say, twice as long as the last time, and at most an hour */
     @Test
-    public void putOffSeconds_isWhatTheServerAskedFor() throws Exception {
-        Assert.assertEquals(120, SessionReplayUploader.putOffSeconds(new JSONObject("{\"result\":\"text\",\"retry_after\":120}")));
-        Assert.assertEquals(3600, SessionReplayUploader.putOffSeconds(new JSONObject("{\"retry_after\":999999}")));
+    public void putOffSeconds_isWhatTheServerAskedForOrTwiceTheLastOne() throws Exception {
+        JSONObject twoMinutes = new JSONObject("{\"result\":\"text\",\"retry_after\":120}");
+        Assert.assertEquals(120, SessionReplayUploader.putOffSeconds(twoMinutes, 0));
+        Assert.assertEquals(120, SessionReplayUploader.putOffSeconds(twoMinutes, 50));
+        Assert.assertEquals(240, SessionReplayUploader.putOffSeconds(twoMinutes, 120));
+        Assert.assertEquals(3600, SessionReplayUploader.putOffSeconds(twoMinutes, 1920));
+        Assert.assertEquals(3600, SessionReplayUploader.putOffSeconds(new JSONObject("{\"retry_after\":999999}"), 0));
         for (JSONObject reply : new JSONObject[] { null, new JSONObject(), new JSONObject("{\"retry_after\":0}"), new JSONObject("{\"retry_after\":\"soon\"}") }) {
-            Assert.assertEquals(60, SessionReplayUploader.putOffSeconds(reply));
+            Assert.assertEquals(60, SessionReplayUploader.putOffSeconds(reply, 0));
         }
     }
 

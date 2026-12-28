@@ -29,7 +29,8 @@ import org.json.JSONObject;
 /**
  * Has the SDK send recording chunks to the server one by one, in the order they were made. A chunk waits in a file until
  * it is sent, so chunks that were not sent before the app closed are sent by the next start. A recording the server puts
- * off waits on its own, while the others go on. While the server does not answer nothing is sent, for longer each time.
+ * off waits on its own, for longer each time, while the others go on. While the server does not answer nothing is sent,
+ * also for longer each time.
  */
 final class SessionReplayUploader {
     static final String ENDPOINT_CHUNK = "/i/session-replays/chunk";
@@ -48,6 +49,8 @@ final class SessionReplayUploader {
     private final List<Job> jobs = new ArrayList<>();
     // until when each recording the server put off waits, by its ID
     private final Map<String, Long> putOffUntilMs = new HashMap<>();
+    // how many seconds the last wait of each of them was, until a chunk of it arrives
+    private final Map<String, Long> lastPutOffSeconds = new HashMap<>();
     // the recordings the server refused in this run, for chunks of them that come later
     private final Set<String> refused = new HashSet<>();
     // how long the last wait for the server was, 0 since it answered
@@ -165,11 +168,13 @@ final class SessionReplayUploader {
      * How long a recording waits that the server put off.
      *
      * @param reply the JSON object the server answered with, or null when there is none
-     * @return the time the server asked for, in seconds
+     * @param lastSeconds how long its last wait was, 0 when this is the first one
+     * @return the time the server asked for, or twice the last one when that is longer, in seconds
      */
-    static long putOffSeconds(@Nullable JSONObject reply) {
+    static long putOffSeconds(@Nullable JSONObject reply, long lastSeconds) {
         double retryAfter = reply != null ? reply.optDouble("retry_after", 0) : 0;
-        return retryAfter > 0 ? Math.max(1, Math.min(RETRY_MAX_SECONDS, Math.round(retryAfter))) : RETRY_PUT_OFF_SECONDS;
+        long asked = retryAfter > 0 ? Math.max(1, Math.round(retryAfter)) : RETRY_PUT_OFF_SECONDS;
+        return Math.min(RETRY_MAX_SECONDS, Math.max(asked, 2 * lastSeconds));
     }
 
     /**
@@ -474,6 +479,7 @@ final class SessionReplayUploader {
             }
         }
         putOffUntilMs.remove(recordingId);
+        lastPutOffSeconds.remove(recordingId);
     }
 
     /** Drops the chunks that waited for too long */
@@ -590,7 +596,7 @@ final class SessionReplayUploader {
 
     /**
      * Acts on the answer to a chunk: forgets the chunk that arrived, puts off its recording or drops it, or waits for the
-     * server, twice as long as the last time until it answers.
+     * server. Each wait is at least twice as long as the one before it.
      *
      * @return true when the next chunk can be sent now
      */
@@ -604,9 +610,12 @@ final class SessionReplayUploader {
             case DELIVERED:
                 host.log().d("[SessionReplayUploader] recording chunk sent, sequence: [" + job.sequence + "], bytes: [" + chunkBytes + "]");
                 forgetJob(jobs.indexOf(job));
+                lastPutOffSeconds.remove(job.recordingId);
                 return true;
             case PUT_OFF:
-                long delay = putOffSeconds(reply);
+                Long lastDelay = lastPutOffSeconds.get(job.recordingId);
+                long delay = putOffSeconds(reply, lastDelay != null ? lastDelay : 0);
+                lastPutOffSeconds.put(job.recordingId, delay);
                 host.log().d("[SessionReplayUploader] the server puts the recording off, sequence: [" + job.sequence + "], statusCode: [" + answer.status + "], retryInSeconds: [" + delay + "]");
                 putOffUntilMs.put(job.recordingId, System.currentTimeMillis() + delay * 1000);
                 return true;
