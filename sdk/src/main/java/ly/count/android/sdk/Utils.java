@@ -234,18 +234,6 @@ public class Utils {
     }
 
     /**
-     * @param value a value in a JSON object or a JSON array
-     * @return true for NaN and the infinities, which JSON can not hold
-     */
-    private static boolean isNotFinite(@Nullable Object value) {
-        if (!(value instanceof Double || value instanceof Float)) {
-            return false;
-        }
-        double number = ((Number) value).doubleValue();
-        return Double.isNaN(number) || Double.isInfinite(number);
-    }
-
-    /**
      * @param json a JSON object, a JSON array or a value in one
      * @return a copy without the numbers that are not finite
      */
@@ -255,7 +243,7 @@ public class Utils {
             for (Iterator<String> names = ((JSONObject) json).keys(); names.hasNext(); ) {
                 String name = names.next();
                 Object value = ((JSONObject) json).opt(name);
-                if (name != null && value != null && !isNotFinite(value)) {
+                if (name != null && value != null && !UtilsInternalLimits.isNonFiniteNumber(value)) {
                     kept.put(name, finiteCopy(value));
                 }
             }
@@ -265,7 +253,7 @@ public class Utils {
             List<Object> kept = new ArrayList<>();
             for (int i = 0; i < ((JSONArray) json).length(); i++) {
                 Object item = ((JSONArray) json).isNull(i) ? JSONObject.NULL : ((JSONArray) json).opt(i);
-                if (!isNotFinite(item)) {
+                if (!UtilsInternalLimits.isNonFiniteNumber(item)) {
                     kept.add(finiteCopy(item));
                 }
             }
