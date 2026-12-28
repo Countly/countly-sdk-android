@@ -1,7 +1,8 @@
 ## XX.XX.XX
 * First release, together with the Android SDK XX.XX.XX, added as the [README](README.md) shows.
 * Added Session Replay (Experimental!), which records the screens of the app as boxes, colors and text, never as pictures, together with the touches.
-* Added `maskView`, `blockView` and `enableTextMasking()` to hide the text of a view, a whole view, or every text in recordings.
+* Every text is hidden in recordings until the SDK behavior settings of the server show it.
+* Added `maskView` and `blockView` to hide the text of a view, or a whole view, in recordings.
 * Added `showView` to record the texts of a view where every text is masked.
 * Typed text is recorded as one placeholder per character, and a password, a PIN or a one-time code always as the same number of them.
 * Touches that start on a masked or blocked view, or in a window that sets "FLAG_SECURE", are not recorded.

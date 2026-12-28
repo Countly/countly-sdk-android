@@ -46,7 +46,7 @@ public class SessionReplayClickTests {
 
     /** Settings that keep the screen for a trigger, whose recording goes on for two seconds after it */
     @NonNull private static JSONObject triggerSettings() throws Exception {
-        return new JSONObject().put("rec", true).put("rec_sr", 1).put("rec_a", 2);
+        return new JSONObject().put("rec", true).put("rec_sr", 1).put("rec_mask", "none").put("rec_a", 2);
     }
 
     /** Settings with a study that collects interactions, and nothing kept for a trigger */
@@ -306,9 +306,9 @@ public class SessionReplayClickTests {
     }
 
     /** The words the recorder finds on a view of the screen, which it reads under the settings */
-    @Nullable private String wordsOn(@NonNull View view, @NonNull JSONObject settings, boolean isMaskedByDeveloper) throws Exception {
+    @Nullable private String wordsOn(@NonNull View view, @NonNull JSONObject settings) throws Exception {
         SessionReplayRecorder recorder = new SessionReplayRecorder();
-        recorder.followTextSettings(SessionReplaySettings.resolve(settings, isMaskedByDeveloper, 0));
+        recorder.followTextSettings(SessionReplaySettings.resolve(settings, 0));
         return harness.onMain(() -> {
             recorder.captureFrame(Collections.singletonList(harness.activity.getWindow().getDecorView()), true, 1000L);
             return recorder.wordsOn(view);
@@ -320,12 +320,27 @@ public class SessionReplayClickTests {
     public void theWords_areWhatTheRecordingShows() throws Exception {
         LinearLayout card = card();
         harness.show(card);
-        Assert.assertEquals("Order shipped jane@example.com ****** *****", wordsOn(card, new JSONObject().put("rec_mask", "inputs"), false));
-        Assert.assertEquals("Order shipped [email] ****** *****", wordsOn(card, new JSONObject().put("rec_mask", "sensitive"), false));
-        Assert.assertEquals("Orde* ******* [email] ****** *****", wordsOn(card, new JSONObject().put("rec_mask", "partial"), false));
-        Assert.assertNull("only placeholders", wordsOn(card, new JSONObject().put("rec_mask", "strict"), false));
-        Assert.assertNull("only placeholders", wordsOn(card, new JSONObject().put("rec_mask", "inputs"), true));
-        Assert.assertNull("typed", wordsOn(card.getChildAt(4), new JSONObject(), false));
+        Assert.assertEquals("Order shipped jane@example.com ****** *****", wordsOn(card, new JSONObject().put("rec_mask", "inputs")));
+        Assert.assertEquals("Order shipped [email] ****** *****", wordsOn(card, new JSONObject().put("rec_mask", "sensitive")));
+        Assert.assertEquals("Orde* ******* [email] ****** *****", wordsOn(card, new JSONObject().put("rec_mask", "partial")));
+        Assert.assertNull("only placeholders", wordsOn(card, new JSONObject().put("rec_mask", "strict")));
+        Assert.assertNull("typed", wordsOn(card.getChildAt(4), new JSONObject().put("rec_mask", "none")));
+    }
+
+    /** Without a masking level from the server a tap is recorded without words, but not on a view the app shows */
+    @Test
+    public void withoutAMaskingLevel_aTapHasWordsOnlyOnAShownView() throws Exception {
+        JSONObject settings = onlyAStudy();
+        settings.remove("rec_mask");
+        start(settings);
+        Button button = tap("Pay now");
+        harness.onMain(() -> {
+            CountlySessionReplay.sharedInstance().showView(button);
+            return null;
+        });
+        Thread.sleep(2 * SessionReplayController.CAPTURE_INTERVAL_MS);
+        harness.tap(button);
+        Assert.assertEquals(Arrays.asList(null, "Pay now"), clicks());
     }
 
     /** The words come from the scene read last, also when the view shows other ones by now */
@@ -352,12 +367,12 @@ public class SessionReplayClickTests {
         }
         TextView label = harness.onMain(() -> text(long63 + "\uD83D\uDE00 and more"));
         harness.show(label);
-        Assert.assertEquals(long63.toString(), wordsOn(label, new JSONObject(), false));
+        Assert.assertEquals(long63.toString(), wordsOn(label, new JSONObject().put("rec_mask", "none")));
         harness.onMain(() -> {
             label.setText(long63 + "bcd");
             return null;
         });
-        Assert.assertEquals(long63 + "b", wordsOn(label, new JSONObject(), false));
+        Assert.assertEquals(long63 + "b", wordsOn(label, new JSONObject().put("rec_mask", "none")));
     }
 
     /** A background or a list that is tapped has not the words of what is in it */
@@ -369,8 +384,8 @@ public class SessionReplayClickTests {
             card.setClickable(false);
             return null;
         });
-        Assert.assertNull(wordsOn(card, new JSONObject(), false));
-        Assert.assertEquals("Order shipped", wordsOn(card.getChildAt(0), new JSONObject(), false));
+        Assert.assertNull(wordsOn(card, new JSONObject().put("rec_mask", "none")));
+        Assert.assertEquals("Order shipped", wordsOn(card.getChildAt(0), new JSONObject().put("rec_mask", "none")));
     }
 
     @SuppressWarnings("unchecked") @NonNull private <T> T field(@NonNull String name) throws Exception {

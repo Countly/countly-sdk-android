@@ -23,7 +23,8 @@ final class SessionReplaySettings {
     boolean crashNonfatal = true;
     @NonNull JSONArray events = new JSONArray();
     @NonNull JSONArray views = new JSONArray();
-    boolean maskAllText;
+    /** Every text is hidden until the settings of the server show it, or a part of it */
+    boolean maskAllText = true;
     /** Only the start of every text shows, or its end */
     boolean maskTextPart;
     /** Where a part of a text shows, for the app or on a screen, it is the end */
@@ -32,9 +33,9 @@ final class SessionReplaySettings {
     @NonNull List<SessionReplayHiddenScreens.Rule> hiddenScreens = Collections.emptyList();
     @Nullable JSONObject study;
 
-    /** Whether a masking level masks every text: "strict" does, and so does one this version does not know, as it may ask for that */
+    /** Whether a masking level masks every text: "strict" does, and so do a missing one and one this version does not know */
     private static boolean masksAllText(@Nullable Object level) {
-        return level instanceof String && !"inputs".equals(level) && !"none".equals(level) && !"sensitive".equals(level) && !"partial".equals(level);
+        return !"inputs".equals(level) && !"none".equals(level) && !"sensitive".equals(level) && !"partial".equals(level);
     }
 
     /** What is hidden of the texts of every screen, one of the values of {@link SessionReplayHiddenScreens} */
@@ -86,9 +87,8 @@ final class SessionReplaySettings {
     }
 
     /** The settings that apply now: the defaults, with what the behavior settings give in their place */
-    @NonNull static SessionReplaySettings resolve(@Nullable JSONObject behaviorSettings, boolean maskAllText, long now) {
+    @NonNull static SessionReplaySettings resolve(@Nullable JSONObject behaviorSettings, long now) {
         SessionReplaySettings settings = new SessionReplaySettings();
-        settings.maskAllText = maskAllText;
         if (behaviorSettings == null) {
             return settings;
         }
@@ -115,9 +115,7 @@ final class SessionReplaySettings {
         settings.maskSensitiveText = "sensitive".equals(level);
         settings.maskTextPart = "partial".equals(level);
         settings.showsEnd = "end".equals(behaviorSettings.opt("rec_part"));
-        if (masksAllText(level)) {
-            settings.maskAllText = true;
-        }
+        settings.maskAllText = masksAllText(level);
         settings.hiddenScreens = SessionReplayHiddenScreens.rulesOf(behaviorSettings.optJSONArray("rec_scr"));
 
         JSONObject study = behaviorSettings.optJSONObject("rec_st");

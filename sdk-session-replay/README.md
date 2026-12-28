@@ -44,8 +44,7 @@ CountlyConfig config = new CountlyConfig(application, COUNTLY_APP_KEY, COUNTLY_S
     .setRequiresConsent(true)
     .setConsentEnabled(new String[] { Countly.CountlyFeatureNames.sessionReplay /* and the others the app asks for */ });
 
-// optional: every text becomes placeholders
-CountlySessionReplay.sharedInstance().enable(config, new SessionReplayConfig().enableTextMasking());
+CountlySessionReplay.sharedInstance().enable(config);
 
 Countly.sharedInstance().init(config);
 ```
@@ -53,10 +52,13 @@ Countly.sharedInstance().init(config);
 What is recorded and when is decided by the SDK behavior settings on the server: the share of devices that record, the
 seconds kept before and after a trigger, the triggers, the daily limit and the masking level.
 
+Every text is hidden until the masking level shows it: it becomes one `*` per character, and only its place and its
+length are recorded.
+
 The settings can also name screens to hide more of: all their texts, or the whole screen, which is then recorded as one
 empty box without touches. A screen goes by the name of its view, or of its activity when views are not tracked, so name the views that show something private.
 
-They can also ask to hide sensitive texts, for the whole app or for a screen: an email, a card number, an IBAN or a phone
+They can also ask to hide only sensitive texts, for the whole app or for a screen: an email, a card number, an IBAN or a phone
 number is then recorded only as what it is, such as `[email]`. Names, addresses, balances and other personal data are not
 found, so hide the views or name the screens that show them.
 
@@ -71,7 +73,7 @@ replay.maskView(cardNumberView);   // its text becomes placeholders
 replay.blockView(avatarView);      // the view and everything in it becomes an empty box
 ```
 
-Where every text is masked, by `enableTextMasking()` or by the settings, show the parts that say nothing private:
+Where every text is hidden, show the parts that say nothing private:
 
 ```java
 replay.showView(priceListView);    // its texts, and those of the views in it, are recorded
@@ -82,7 +84,7 @@ number, an IBAN or a phone number is recorded only as what it is. `unshowView()`
 for a list row that is used again for other content, set or take it back each time the row is filled.
 
 A touch that starts on a masked or a blocked view is not recorded. Where a finger goes on a keypad can
-tell what is entered, so mask or block a keypad of your own as a whole, also when text masking is on. What is masked keeps
+tell what is entered, so mask or block a keypad of your own as a whole, also where every text is hidden. What is masked keeps
 the look it was first recorded with, so a key does not tell that it is pressed; its texts and its place still change.
 
 Send the last seconds as a recording when your own code decides, for example after a failed payment:
@@ -107,8 +109,8 @@ screen is one box. It needs Compose UI 1.0.0 or newer and raises no app's Compos
 - What is typed into a text field is never read: a field is recorded with one `*` per character, a password, a PIN
   or a one-time code with a fixed number of `*`. A one-time code field is known by its autofill hint, such as
   `smsOTPCode`, on Android 8.0 and later.
-- Text of labels and buttons is recorded unless text masking is on, the server asks for strict masking or the view is
-  masked with `maskView()`.
+- Text of labels and buttons is recorded as placeholders, unless the SDK behavior settings or `showView()` show it, and
+  always when the view is masked with `maskView()`.
 - Content drawn by something other than views is recorded as a box of its size: web views, maps, video, camera
   previews, `SurfaceView` and `TextureView`, Flutter screens, pictures and icons, and Jetpack Compose screens unless
   `sdk-session-replay-compose` is added.

@@ -26,7 +26,8 @@ import ly.count.android.sdk.internal.SessionReplayHost;
  * trigger set in the SDK behavior settings fires.
  * <p>
  * Enable it on the config of the SDK instance before that instance is initialised. It records once the SDK behavior
- * settings of the server turn it on. When consent is required, recording needs the "session-replay" consent.
+ * settings of the server turn it on, and hides every text until they show it. When consent is required, recording needs
+ * the "session-replay" consent.
  */
 public final class CountlySessionReplay {
     private static final Object INSTANCES_LOCK = new Object();
@@ -34,7 +35,6 @@ public final class CountlySessionReplay {
     private static CountlySessionReplay defaultInstance;
 
     private final Hooks hooks = new Hooks();
-    private final AtomicReference<SessionReplayConfig> config = new AtomicReference<>(new SessionReplayConfig());
 
     /** Holds only static methods */
     private CountlySessionReplay() {
@@ -75,30 +75,18 @@ public final class CountlySessionReplay {
     }
 
     /**
-     * Enables Session Replay for the SDK instance the config starts, with the default settings.
+     * Enables Session Replay for the SDK instance the config starts. Call it before the instance is initialised; the
+     * screens are recorded once the instance started and the server turned recording on.
      *
      * @param countlyConfig the config the SDK instance is initialised with
      * @apiNote This is an EXPERIMENTAL feature, and it can have breaking changes
      */
     public void enable(@Nullable CountlyConfig countlyConfig) {
-        enable(countlyConfig, new SessionReplayConfig());
-    }
-
-    /**
-     * Enables Session Replay for the SDK instance the config starts. Call it before the instance is initialised; the
-     * screens are recorded once the instance started and the server turned recording on.
-     *
-     * @param countlyConfig the config the SDK instance is initialised with
-     * @param replayConfig how Session Replay records; null for the defaults
-     * @apiNote This is an EXPERIMENTAL feature, and it can have breaking changes
-     */
-    public void enable(@Nullable CountlyConfig countlyConfig, @Nullable SessionReplayConfig replayConfig) {
-        log().i("[SessionReplay] Calling 'enable', textMasking: [" + (replayConfig != null && replayConfig.textMaskingEnabled) + "]");
+        log().i("[SessionReplay] Calling 'enable'");
         if (countlyConfig == null) {
             log().w("[SessionReplay] enable, omitting the call, the config is null");
             return;
         }
-        config.set(replayConfig != null ? replayConfig : new SessionReplayConfig());
         countlyConfig.setSessionReplayHooks(hooks);
     }
 
@@ -267,7 +255,7 @@ public final class CountlySessionReplay {
 
         @Override public void onStart(@NonNull SessionReplayHost startedHost) {
             host.set(startedHost);
-            SessionReplayController started = new SessionReplayController(startedHost.context(), startedHost, this, startedHost.storageDirectory(), config.get().textMaskingEnabled);
+            SessionReplayController started = new SessionReplayController(startedHost.context(), startedHost, this, startedHost.storageDirectory());
             controller.set(started);
             // an SDK started after the screen was opened hears of its activity before this library starts
             Activity activity = resumedActivity != null ? resumedActivity.get() : null;

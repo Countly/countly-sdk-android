@@ -28,13 +28,14 @@ final class ReplayHarness {
     }
 
     /**
-     * Settings with recording on for everyone and a study that collects interactions, as the server would send them.
+     * Settings with recording on for everyone, no text hidden and a study that collects interactions, as the server would
+     * send them.
      *
      * @return the settings
      */
     static JSONObject studySettings() throws Exception {
         JSONObject study = new JSONObject().put("id", "study1").put("until", System.currentTimeMillis() + 3_600_000L).put("ia", true);
-        return new JSONObject().put("rec", true).put("rec_sr", 1).put("rec_st", study);
+        return new JSONObject().put("rec", true).put("rec_sr", 1).put("rec_mask", "none").put("rec_st", study);
     }
 
     /** Whether no window can be read, as while one is opened */
@@ -73,7 +74,7 @@ final class ReplayHarness {
      * @return the controller
      */
     SessionReplayController start(@NonNull final FakeHost host) throws Exception {
-        final SessionReplayController controller = new SessionReplayController(activity, host, new Screens(), host.directory, false);
+        final SessionReplayController controller = new SessionReplayController(activity, host, new Screens(), host.directory);
         activity.controller = controller;
         onMain(() -> {
             controller.onActivityResumed();

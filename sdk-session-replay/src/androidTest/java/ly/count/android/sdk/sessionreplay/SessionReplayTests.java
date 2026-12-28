@@ -110,8 +110,8 @@ public class SessionReplayTests {
     /** Without settings, or with those of a server that says nothing of recording, recording is off */
     @Test
     public void resolve_usesDefaultsWithoutSettings() {
-        Assert.assertFalse(SessionReplaySettings.resolve(new JSONObject(), false, 0).enabled);
-        SessionReplaySettings settings = SessionReplaySettings.resolve(null, false, 0);
+        Assert.assertFalse(SessionReplaySettings.resolve(new JSONObject(), 0).enabled);
+        SessionReplaySettings settings = SessionReplaySettings.resolve(null, 0);
         Assert.assertFalse(settings.enabled);
         Assert.assertEquals(1.0, settings.sampleRate, 0);
         Assert.assertEquals(40, settings.window);
@@ -121,7 +121,7 @@ public class SessionReplayTests {
         Assert.assertEquals(10, settings.maxPerDay);
         Assert.assertTrue(settings.crashFatal);
         Assert.assertTrue(settings.crashNonfatal);
-        Assert.assertFalse(settings.maskAllText);
+        Assert.assertTrue(settings.maskAllText);
         Assert.assertNull(settings.study);
     }
 
@@ -129,7 +129,7 @@ public class SessionReplayTests {
     public void resolve_readsTheKeysOfTheServer() throws Exception {
         JSONObject server = new JSONObject("{\"rec\":false,\"rec_sr\":0.25,\"rec_w\":20,\"rec_a\":5,\"rec_md\":100,\"rec_mb\":1000,\"rec_pd\":3,\"rec_tcf\":false,\"rec_tcn\":0,"
             + "\"rec_te\":[\"purchase\"],\"rec_tv\":[\"Checkout\"],\"rec_mask\":\"strict\"}");
-        SessionReplaySettings settings = SessionReplaySettings.resolve(server, false, 0);
+        SessionReplaySettings settings = SessionReplaySettings.resolve(server, 0);
         Assert.assertFalse(settings.enabled);
         Assert.assertEquals(0.25, settings.sampleRate, 0);
         Assert.assertEquals(20, settings.window);
@@ -147,25 +147,19 @@ public class SessionReplayTests {
     @Test
     public void resolve_ignoresValuesOfTheWrongType() throws Exception {
         JSONObject server = new JSONObject("{\"rec_w\":\"many\",\"rec_te\":\"purchase\",\"rec_mask\":5,\"rec_st\":\"yes\"}");
-        SessionReplaySettings settings = SessionReplaySettings.resolve(server, false, 0);
+        SessionReplaySettings settings = SessionReplaySettings.resolve(server, 0);
         Assert.assertEquals(40, settings.window);
         Assert.assertEquals(0, settings.events.length());
-        Assert.assertFalse(settings.maskAllText);
-        Assert.assertNull(settings.study);
-    }
-
-    @Test
-    public void resolve_keepsTheDevelopersMaskingWhateverTheServerSays() throws Exception {
-        SessionReplaySettings settings = SessionReplaySettings.resolve(new JSONObject("{\"rec_mask\":\"standard\"}"), true, 0);
         Assert.assertTrue(settings.maskAllText);
+        Assert.assertNull(settings.study);
     }
 
     @Test
     public void resolve_keepsAStudyOnlyWhileItLasts() throws Exception {
         JSONObject server = new JSONObject("{\"rec_st\":{\"id\":\"s1\",\"until\":2000,\"md\":60,\"idle\":60}}");
-        Assert.assertNotNull(SessionReplaySettings.resolve(server, false, 1000).study);
-        Assert.assertNull(SessionReplaySettings.resolve(server, false, 2000).study);
-        Assert.assertNull(SessionReplaySettings.resolve(new JSONObject("{\"rec_st\":{\"until\":2000}}"), false, 1000).study);
+        Assert.assertNotNull(SessionReplaySettings.resolve(server, 1000).study);
+        Assert.assertNull(SessionReplaySettings.resolve(server, 2000).study);
+        Assert.assertNull(SessionReplaySettings.resolve(new JSONObject("{\"rec_st\":{\"until\":2000}}"), 1000).study);
     }
 
     // Matching
@@ -665,18 +659,19 @@ public class SessionReplayTests {
         Assert.assertFalse(SessionReplayMarks.isSecretField(fields[2]));
     }
 
-    /** A masking level this version does not know masks every text, and a missing one changes nothing */
+    /** A masking level that is missing or that this version does not know masks every text, and only the four that show some do not */
     @Test
     public void unknownMaskingLevel_masksEveryText() throws Exception {
-        for (String level : new String[] { "strict", "a level to come" }) {
-            Assert.assertTrue(level, SessionReplaySettings.resolve(new JSONObject().put("rec_mask", level), false, 1000L).maskAllText);
+        for (Object level : new Object[] { "strict", "a level to come", "", "None", 5, true, JSONObject.NULL }) {
+            Assert.assertEquals(level.toString(), SessionReplayHiddenScreens.TEXT, SessionReplaySettings.resolve(new JSONObject().put("rec_mask", level), 1000L).hidesEverywhere());
         }
+        Assert.assertEquals("settings without one", SessionReplayHiddenScreens.TEXT, SessionReplaySettings.resolve(new JSONObject(), 1000L).hidesEverywhere());
+        Assert.assertEquals("no settings", SessionReplayHiddenScreens.TEXT, SessionReplaySettings.resolve(null, 1000L).hidesEverywhere());
         for (String level : new String[] { "inputs", "none" }) {
-            Assert.assertFalse(level, SessionReplaySettings.resolve(new JSONObject().put("rec_mask", level), false, 1000L).maskAllText);
+            Assert.assertEquals(level, SessionReplayHiddenScreens.NOTHING, SessionReplaySettings.resolve(new JSONObject().put("rec_mask", level), 1000L).hidesEverywhere());
         }
-        Assert.assertFalse(SessionReplaySettings.resolve(new JSONObject(), false, 1000L).maskAllText);
-        Assert.assertFalse(SessionReplaySettings.resolve(new JSONObject().put("rec_mask", JSONObject.NULL), false, 1000L).maskAllText);
-        Assert.assertTrue(SessionReplaySettings.resolve(new JSONObject().put("rec_mask", "inputs"), true, 1000L).maskAllText);
+        Assert.assertEquals(SessionReplayHiddenScreens.SENSITIVE, SessionReplaySettings.resolve(new JSONObject().put("rec_mask", "sensitive"), 1000L).hidesEverywhere());
+        Assert.assertEquals(SessionReplayHiddenScreens.PART, SessionReplaySettings.resolve(new JSONObject().put("rec_mask", "partial"), 1000L).hidesEverywhere());
     }
 
     /** A field that says it takes a one-time code or a password is a secret, whatever its input type */
@@ -865,7 +860,7 @@ public class SessionReplayTests {
 
     @Test
     public void sendRecording_offTheMainThreadHandsOverTheIdAtOnceAndRecordsUnderIt() throws Exception {
-        final SessionReplayController controller = new SessionReplayController(context, new FakeHost(), new FakeScreens(), directory, false);
+        final SessionReplayController controller = new SessionReplayController(context, new FakeHost(), new FakeScreens(), directory);
         try {
             Assert.assertNull(controller.sendRecording("reason"));
 
@@ -1022,14 +1017,14 @@ public class SessionReplayTests {
         host.consent = false;
         host.networking = false;
         host.settings = new JSONObject().put("rec", true).put("rec_mask", "strict");
-        JSONObject owner = new JSONObject().put("app_key", host.appKey).put("privacy", SessionReplaySettings.resolve(new JSONObject().put("rec_mask", "inputs"), false, 0).privacy());
+        JSONObject owner = new JSONObject().put("app_key", host.appKey).put("privacy", SessionReplaySettings.resolve(new JSONObject().put("rec_mask", "inputs"), 0).privacy());
         SessionReplayUploader earlier = new SessionReplayUploader(new File(host.directory, "queue"), host, SessionReplayUploader.newExecutor(), 0);
         earlier.addChunk(new byte[] { 1 }, "device-1", "rec1", "stream1", 0, true, 10L, 20L, "{}", owner);
         earlier.stop(false);
         awaitIdle(earlier);
         Assert.assertEquals(1, srjobCount(host.directory));
 
-        final SessionReplayController controller = new SessionReplayController(context, host, new FakeScreens(), host.directory, false);
+        final SessionReplayController controller = new SessionReplayController(context, host, new FakeScreens(), host.directory);
         try {
             controller.ensureCapture();
             ReplayHarness.waitUntil("the chunk is dropped", () -> srjobCount(host.directory) == 0);
@@ -1202,7 +1197,7 @@ public class SessionReplayTests {
     public void strictMaskingFromTheServer_dropsTheFramesReadBefore() throws Exception {
         final ReplayHarness harness = new ReplayHarness();
         final FakeHost host = new FakeHost();
-        host.settings = new JSONObject().put("rec", true).put("rec_sr", 1).put("rec_a", 60);
+        host.settings = new JSONObject().put("rec", true).put("rec_sr", 1).put("rec_a", 60).put("rec_mask", "none");
         SessionReplayController controller = null;
         try {
             harness.show(harness.onMain(() -> {
@@ -1397,7 +1392,7 @@ public class SessionReplayTests {
      * are there, and its pack thread has read what the last start stored.
      */
     @NonNull private SessionReplayController capturingController(long maxPerDay) throws Exception {
-        SessionReplayController controller = new SessionReplayController(context, new FakeHost(), new FakeScreens(), directory, false);
+        SessionReplayController controller = new SessionReplayController(context, new FakeHost(), new FakeScreens(), directory);
         ((java.util.concurrent.atomic.AtomicBoolean) getField(controller, "capturing")).set(true);
         ((java.util.concurrent.atomic.AtomicBoolean) getField(controller, "bufferWanted")).set(true);
         setField(((java.util.concurrent.atomic.AtomicReference<?>) getField(controller, "currentSettings")).get(), "maxPerDay", maxPerDay);

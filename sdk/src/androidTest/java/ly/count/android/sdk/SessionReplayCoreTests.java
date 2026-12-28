@@ -60,6 +60,20 @@ public class SessionReplayCoreTests {
         }
     }
 
+    /** What the server set in an earlier run is there when the library starts, as it hides every text without a masking level */
+    @Test
+    public void serverSettings_ofAnEarlierRunAreThereAtTheStart() {
+        TestUtils.getCountlyStore().setServerConfig("{\"v\":1,\"t\":1,\"c\":{\"rec_mask\":\"none\"}}");
+        RecordingHooks hooks = new RecordingHooks();
+        Countly countly = new Countly();
+        try {
+            countly.init(new CountlyConfig(context, "appkey", "http://test.count.ly").setDeviceId("1234").setLoggingEnabled(true).setSessionReplayHooks(hooks));
+            Assert.assertEquals(Collections.singletonList("{\"rec_mask\":\"none\"}"), hooks.settingsAtStart);
+        } finally {
+            countly.halt();
+        }
+    }
+
     /** The screens to hide more of reach the library, and a value that is no list does not */
     @Test
     public void serverSettings_theHiddenScreensAreKept() throws Exception {
@@ -147,6 +161,7 @@ public class SessionReplayCoreTests {
     /** Hooks that keep what the SDK tells them, and ask for taps and rage clicks when a test says so */
     static final class RecordingHooks implements SessionReplayHooks {
         final List<SessionReplayHost> hosts = new ArrayList<>();
+        final List<String> settingsAtStart = new ArrayList<>();
         final List<String> merges = new ArrayList<>();
         final List<Boolean> changesWithoutMerge = new ArrayList<>();
         final List<Boolean> consents = new ArrayList<>();
@@ -161,6 +176,7 @@ public class SessionReplayCoreTests {
 
         @Override public void onStart(@NonNull SessionReplayHost host) {
             hosts.add(host);
+            settingsAtStart.add(String.valueOf(host.behaviorSettings()));
         }
 
         @Override public void onActivityResumed(@NonNull Activity activity) {

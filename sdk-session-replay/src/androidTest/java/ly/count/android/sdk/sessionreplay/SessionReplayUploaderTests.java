@@ -84,7 +84,7 @@ public class SessionReplayUploaderTests {
     }
 
     @NonNull private static SessionReplaySettings settings(@NonNull String behaviorSettings) throws Exception {
-        return SessionReplaySettings.resolve(new JSONObject(behaviorSettings), false, 0);
+        return SessionReplaySettings.resolve(new JSONObject(behaviorSettings), 0);
     }
 
     /** Adds a chunk recorded for an app under settings */

@@ -209,6 +209,26 @@ public class SessionReplayHiddenScreenTests {
         Assert.assertTrue(recorded.contains("***** *****"));
     }
 
+    /** While the settings name no masking level every text is hidden, but not that of a view the app shows */
+    @Test
+    public void withoutAMaskingLevel_everyTextIsHidden_butWhatTheAppShows() throws Exception {
+        host.settings = ReplayHarness.studySettings();
+        host.settings.remove("rec_mask");
+        Button button = show("Order 12500");
+        controller = harness.start(host);
+        Thread.sleep(600);
+        String recorded = recorded();
+        Assert.assertFalse(recorded, recorded.contains("12500"));
+        Assert.assertTrue(recorded, recorded.contains("***** *****"));
+
+        harness.onMain(() -> {
+            CountlySessionReplay.sharedInstance().showView(button);
+            return null;
+        });
+        Thread.sleep(600);
+        Assert.assertTrue(recorded().contains("Order 12500"));
+    }
+
     /** Rules that arrive while recording drop what was read without them */
     @Test
     public void rulesThatArriveLater_dropWhatWasReadBefore() throws Exception {
