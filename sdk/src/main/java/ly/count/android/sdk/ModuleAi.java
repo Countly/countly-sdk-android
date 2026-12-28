@@ -288,9 +288,7 @@ public class ModuleAi extends ModuleBase {
      * @return true while this module belongs to a running SDK, the events consent is given and the server allows tracking
      */
     boolean mayRecord(@NonNull String method) {
-        if (!isLive()) {
-            L.w("[Ai] " + method + ", the SDK is not initialized, the call is ignored");
-            L.trackLogCode("w101");
+        if (ignoredAfterStop("[Ai] " + method)) {
             return false;
         }
         if (!consentProvider.getConsent(Countly.CountlyFeatureNames.events)) {
@@ -302,13 +300,6 @@ public class ModuleAi extends ModuleBase {
             return false;
         }
         return true;
-    }
-
-    /**
-     * @return true while this module is the AI module of an initialized SDK
-     */
-    boolean isLive() {
-        return _cly.isInitialized() && _cly.moduleAi == this;
     }
 
     /**
