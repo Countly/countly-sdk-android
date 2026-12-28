@@ -12,7 +12,8 @@ same without it.
 - Android 5.0 (API level 21) or newer. Before Android 10 only the window of the activity is read, so dialogs are not
   recorded there.
 - The Countly Android SDK `ly.count.android:sdk`, which comes in as a dependency.
-- The `session_replay` consent. Recording starts only after it is given, also when consents are not required.
+- A Countly server whose SDK behavior settings turn recording on. Until then nothing is recorded.
+- The `session-replay` consent, when the app requires consent.
 
 ## Installation
 
@@ -80,7 +81,7 @@ What a user types, what is masked or blocked, and the screens the settings name 
 number, an IBAN or a phone number is recorded only as what it is. `unshowView()` takes it back. The mark stays on the view:
 for a list row that is used again for other content, set or take it back each time the row is filled.
 
-A touch that starts on a masked or a blocked view is not recorded, nor is the tap. Where a finger goes on a keypad can
+A touch that starts on a masked or a blocked view is not recorded. Where a finger goes on a keypad can
 tell what is entered, so mask or block a keypad of your own as a whole, also when text masking is on. What is masked keeps
 the look it was first recorded with, so a key does not tell that it is pressed; its texts and its place still change.
 
@@ -112,5 +113,4 @@ screen is one box. It needs Compose UI 1.0.0 or newer and raises no app's Compos
   previews, `SurfaceView` and `TextureView`, Flutter screens, pictures and icons, and Jetpack Compose screens unless
   `sdk-session-replay-compose` is added.
 - A window that sets `FLAG_SECURE` is recorded as one empty box, without the touches in it.
-- Touches outside of what is hidden, and taps as `[CLY]_action` events while a Behaviour study that collects interactions records. These taps also
-  need the `clicks` consent; without it the recording goes on without them.
+- Touches outside of what is hidden, and the rage clicks the SDK finds there, which need the `clicks` consent.
