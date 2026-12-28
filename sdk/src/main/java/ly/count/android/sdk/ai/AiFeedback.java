@@ -12,7 +12,7 @@ import androidx.annotation.Nullable;
  * <p>
  * Only a thumbs up and a thumbs down count in the satisfaction that the server's AI analytics shows, not a label of its own.
  */
-public class AiFeedback {
+public final class AiFeedback {
     private final String promptId;
     private final String rating;
     private String runId;

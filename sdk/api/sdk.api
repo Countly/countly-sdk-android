@@ -1014,7 +1014,7 @@ public interface ly.count.android.sdk.WebViewPageLoadedListener {
   public abstract void onPageLoaded(boolean);
 }
 
-public class ly.count.android.sdk.ai.AiFeedback {
+public final class ly.count.android.sdk.ai.AiFeedback {
   public java.lang.Double getScore();
   public java.lang.String getAgentName();
   public java.lang.String getCategory();
@@ -1042,7 +1042,7 @@ public class ly.count.android.sdk.ai.AiFeedback {
   public ly.count.android.sdk.ai.AiFeedback(java.lang.String, ly.count.android.sdk.ai.AiRating);
 }
 
-public class ly.count.android.sdk.ai.AiInteraction {
+public final class ly.count.android.sdk.ai.AiInteraction {
   public java.lang.Double getLatencyMs();
   public java.lang.Double getRunLatencyMs();
   public java.lang.Double getTimeToFirstTokenMs();
@@ -1127,7 +1127,7 @@ public interface ly.count.android.sdk.ai.AiPromptCallback {
   public abstract void onPrompt(ly.count.android.sdk.ai.AiPromptInfo);
 }
 
-public class ly.count.android.sdk.ai.AiPromptInfo {
+public final class ly.count.android.sdk.ai.AiPromptInfo {
   public int getGenerationIndex();
   public java.lang.String getEventId();
   public java.lang.String getModel();
@@ -1194,7 +1194,7 @@ public class ly.count.android.sdk.ai.AiToolCall {
   public ly.count.android.sdk.ai.AiToolType getType();
 }
 
-public class ly.count.android.sdk.ai.AiToolRun {
+public final class ly.count.android.sdk.ai.AiToolRun {
   public java.lang.Long getEndedAt();
   public java.lang.String getAgentName();
   public java.lang.String getRunId();

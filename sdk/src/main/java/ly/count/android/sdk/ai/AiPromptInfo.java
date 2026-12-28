@@ -7,7 +7,7 @@ import androidx.annotation.Nullable;
  * The IDs of a recorded model call. Keep them with the answer to rate it later with
  * {@link ly.count.android.sdk.ModuleAi.Ai#recordFeedback(AiPromptInfo, AiRating)}.
  */
-public class AiPromptInfo {
+public final class AiPromptInfo {
     private final @NonNull String runId;
     private final @NonNull String eventId;
     private final int generationIndex;

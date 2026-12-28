@@ -9,7 +9,7 @@ import java.util.Map;
  * One generation: one call to a model. Every value is optional; a value left unset is not sent, and the SDK fills in what it
  * can work out (the provider from the model name, the cost from the token counts).
  */
-public class AiInteraction {
+public final class AiInteraction {
     private String model;
     private String modelRequested;
     private String provider;
