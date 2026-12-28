@@ -238,7 +238,7 @@ public class ModuleCrash extends ModuleBase {
 
         CrashData crashData = new CrashData(stackTrace, prepareCrashSegmentation(null), trace.notes(), metrics, true);
         if (!crashFilterCheck(crashData, false)) {
-            String crashDataString = deviceInfo.getCrashDataJSON(crashData, false).toString();
+            String crashDataString = Utils.jsonText(deviceInfo.getCrashDataJSON(crashData, false), L);
             requestQueueProvider.sendCrashReport(crashDataString, !crashData.getFatal(), record.timestampMs);
             healthTracker.recordUsage("crashes", "record:a");
         }
