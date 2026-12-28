@@ -15,8 +15,14 @@ import org.junit.rules.TemporaryFolder
 import static org.junit.Assert.assertEquals
 import static org.junit.Assert.assertTrue
 
-/** Verifies that the native upload comes after the tasks that write the folder it reads, and starts none of them itself. */
+/** Verifies that the native upload comes after the tasks that write the folder it reads, and neither starts nor configures any other. */
 class NativeUploadOrderTest {
+  /** The tasks with which the Android Gradle plugin builds the native code of a module, of any version, tool and variant. */
+  private static final List<String> NATIVE_BUILDS = [
+      'configureCMakeRelWithDebInfo[arm64-v8a]', 'buildCMakeRelWithDebInfo[arm64-v8a]', 'configureCMakeDebug[x86]-2', 'buildCMakeDebug[x86]-2',
+      'configureNdkBuildRelease[arm64-v8a]', 'buildNdkBuildRelease[arm64-v8a]', 'configureNinjaRelease[arm64-v8a]-2', 'buildNinjaRelease[arm64-v8a]-2',
+      'externalNativeBuildRelease', 'externalNativeBuildFreeRelease', 'externalNativeBuildDebug', 'externalNativeBuildDebugAndroidTest']
+
   @Rule
   public TemporaryFolder temp = new TemporaryFolder()
   @Rule
@@ -39,65 +45,52 @@ class NativeUploadOrderTest {
   }
 
   @Test
-  void comesAfterTheMergeOfItsVariantByDefault() {
-    Project project = projectWithPlugin()
-    Task merge = taskWriting(project, 'mergeReleaseNativeLibs', 'intermediates/merged_native_libs/release/out')
-    taskWriting(project, 'mergeDebugNativeLibs', 'intermediates/merged_native_libs/debug/out')
-    taskWriting(project, 'stripReleaseDebugSymbols', 'intermediates/stripped_native_libs/release/out')
+  void comesAfterTheAgpTasksThatWriteItsFolder() {
+    [
+        [null, ['mergeReleaseNativeLibs']],
+        ['intermediates/merged_native_libs/BUILD_TYPE', ['mergeReleaseNativeLibs']],
+        ['intermediates/merged_native_libs/debug', ['mergeDebugNativeLibs']],
+        ['outputs/../intermediates/merged_native_libs/release', ['mergeReleaseNativeLibs']],
+        ['intermediates/merged_native_libs/freeRelease/mergeFreeReleaseNativeLibs/out', ['mergeFreeReleaseNativeLibs']],
+        ['intermediates/merged_native_libs', ['mergeReleaseNativeLibs', 'mergeFreeReleaseNativeLibs', 'mergeDebugNativeLibs', 'mergeDebugAndroidTestNativeLibs']],
+        ['intermediates/merged_jni_libs/release', ['mergeReleaseJniLibFolders']],
+        ['intermediates/stripped_native_libs/debug', ['stripDebugDebugSymbols']],
+        ['intermediates/library_jni/release', ['copyReleaseJniLibsProjectOnly']],
+        ['intermediates/library_and_local_jars_jni/release', ['copyReleaseJniLibsProjectAndLocalJars']],
+        ['intermediates/prefab_package/release', ['prefabReleasePackage']],
+        ['intermediates/cmake/release/obj', ['externalNativeBuildRelease']],
+        ['intermediates/ndkBuild/release/obj/local', ['externalNativeBuildRelease']],
+        ['intermediates/ninja/release/obj', ['externalNativeBuildRelease']],
+        ['intermediates/cxx/RelWithDebInfo/2g68un3x/obj', NATIVE_BUILDS],
+        ['intermediates/cxx', NATIVE_BUILDS],
+        ['intermediates/javac/release', []],
+        ['intermediates', []],
+        ['../../prebuilt/BUILD_TYPE', []],
+    ].each { String folder, List<String> writers ->
+      Project project = projectOfAgp(writers)
+      project.extensions.getByName('countly').nativeObjectFilesDir = folder
 
-    assertOnlyOrderedAfter([merge], project)
-  }
-
-  @Test
-  void comesAfterEveryAgpTaskThatWritesTheFolderOfTheOption() {
-    Project project = projectWithPlugin()
-    project.extensions.getByName('countly').nativeObjectFilesDir = 'intermediates/cxx/RelWithDebInfo'
-    List<Task> writers = [
-        taskWriting(project, 'buildCMakeRelWithDebInfo[arm64-v8a]', 'intermediates/cxx/RelWithDebInfo/2g68un3x/obj/arm64-v8a'),
-        taskWriting(project, 'configureCMakeRelWithDebInfo[arm64-v8a]', 'intermediates/cxx/RelWithDebInfo/2g68un3x/logs/arm64-v8a'),
-        taskWriting(project, 'externalNativeBuildRelease', 'intermediates/cxx'),
-    ]
-    taskWriting(project, 'buildCMakeDebug[arm64-v8a]', 'intermediates/cxx/Debug/4k1x6s3a/obj/arm64-v8a')
-    taskWriting(project, 'mergeReleaseNativeLibs', 'intermediates/merged_native_libs/release/out')
-
-    assertOnlyOrderedAfter(writers, project)
-  }
-
-  @Test
-  void knowsEveryAgpTaskThatWritesLibraries() {
-    Project project = projectWithPlugin()
-    project.extensions.getByName('countly').nativeObjectFilesDir = 'intermediates'
-    List<Task> writers = ['configureCMakeRelWithDebInfo[arm64-v8a]', 'buildCMakeRelWithDebInfo[arm64-v8a]', 'configureNdkBuildRelease[x86]',
-        'buildNdkBuildRelease[x86]', 'externalNativeBuildRelease', 'mergeReleaseJniLibFolders', 'mergeFreeReleaseNativeLibs',
-        'stripReleaseDebugSymbols'].collect { taskWriting(project, it, "intermediates/${it}") }
-    taskWriting(project, 'compileReleaseJavaWithJavac', 'intermediates/javac')
-
-    assertOnlyOrderedAfter(writers, project)
+      assertEquals(folder, writers as Set, tasksBefore(upload(project)))
+      assertEquals(folder, [] as Set, tasksStartedBy(upload(project)))
+    }
   }
 
   @Test
   void readsAFolderOutsideTheBuildFolder() {
-    Project project = projectWithPlugin()
+    Project project = projectOfAgp([])
     project.extensions.getByName('countly').nativeObjectFilesDir = '../../prebuilt/BUILD_TYPE'
-    taskWriting(project, 'mergeReleaseNativeLibs', 'intermediates/merged_native_libs/release/out')
 
-    assertOnlyOrderedAfter([], project)
-    assertEquals(new File(temp.root.canonicalFile, 'prebuilt/release'), upload(project).nativeLibs.get().asFile.canonicalFile)
+    assertEquals(new File(project.projectDir.parentFile.canonicalFile, 'prebuilt/release'), upload(project).nativeLibs.get().asFile.canonicalFile)
   }
 
-  @Test
-  void leavesTasksAloneThatTheRunHasNoUseFor() {
-    Project project = projectWithPlugin()
-    project.tasks.register('publishToStore') { throw new GradleException('configured without need') }
-
-    assertOnlyOrderedAfter([], project)
+  /** The names of the tasks that come before this one when they are part of the run. */
+  private static Set<String> tasksBefore(Task task) {
+    task.mustRunAfter.getDependencies(task)*.name as Set
   }
 
-  /** Asserts which tasks the native upload waits for when they are part of the run, and that it makes none part of it. */
-  private static void assertOnlyOrderedAfter(List<Task> expected, Project project) {
-    Task upload = upload(project)
-    assertEquals(expected as Set, upload.mustRunAfter.getDependencies(upload))
-    assertEquals([] as Set, upload.taskDependencies.getDependencies(upload))
+  /** The names of the tasks that this one makes part of the run. */
+  private static Set<String> tasksStartedBy(Task task) {
+    task.taskDependencies.getDependencies(task)*.name as Set
   }
 
   /** The native upload task of the project. */
@@ -105,16 +98,22 @@ class NativeUploadOrderTest {
     project.tasks.getByName('uploadNativeSymbols') as UploadNativeSymbolsTask
   }
 
-  /** Adds a task with this name that says it writes this folder below the build folder. */
-  private static Task taskWriting(Project project, String name, String folder) {
-    project.tasks.create(name) { outputs.dir(project.layout.buildDirectory.dir(folder)) }
-  }
-
-  /** A project below the test's folder with the plugin applied and the one value the plugin reads from the android block. */
-  private Project projectWithPlugin() {
-    Project project = ProjectBuilder.builder().withProjectDir(temp.newFolder('app')).build()
+  /** A project with the plugin and the native tasks of the Android Gradle plugin, of which all but these fail when something configures them. */
+  private Project projectOfAgp(List<String> usable) {
+    Project project = ProjectBuilder.builder().withProjectDir(temp.newFolder()).build()
     project.extensions.add('android', [defaultConfig: [versionName: '1.0']])
     project.pluginManager.apply(UploadSymbolsPlugin)
+    List<String> names = NATIVE_BUILDS + ['Release', 'FreeRelease', 'Debug', 'DebugAndroidTest'].collectMany {
+      ["merge${it}NativeLibs", "merge${it}JniLibFolders", "strip${it}DebugSymbols", "copy${it}JniLibsProjectOnly", "copy${it}JniLibsProjectAndLocalJars",
+       "prefab${it}Package", "externalNativeBuildClean${it}", "compile${it}JavaWithJavac"]*.toString()
+    }
+    names.each { String name ->
+      project.tasks.register(name) {
+        if (!usable.contains(name)) {
+          throw new GradleException("${name} was configured without need")
+        }
+      }
+    }
     project
   }
 

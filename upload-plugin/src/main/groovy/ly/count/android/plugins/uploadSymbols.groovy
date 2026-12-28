@@ -3,7 +3,6 @@ package ly.count.android.plugins
 import org.gradle.api.GradleException
 import org.gradle.api.Plugin
 import org.gradle.api.Project
-import org.gradle.api.Task
 import org.gradle.api.file.Directory
 import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.TaskProvider
@@ -36,9 +35,23 @@ class UploadSymbolsPluginExtension {
 }
 
 class UploadSymbolsPlugin implements Plugin<Project> {
-  /** The tasks with which the Android Gradle plugin builds, collects, merges and strips .so files. */
-  private static final Pattern NATIVE_LIBS_TASK =
-      ~/(configure|build)(CMake|NdkBuild).+|externalNativeBuild.+|merge.+(JniLibFolders|NativeLibs)|strip.+DebugSymbols/
+  /**
+   * The folders below intermediates that get .so files, and the tasks of the Android Gradle plugin that
+   * write them. %s stands for the variant, the name of the next folder. Below cxx that folder is a native
+   * build type, which tells neither the task nor the variant, so every native build of the module counts.
+   */
+  private static final Map<String, String> NATIVE_LIBS_TASKS = [
+      cmake                     : 'externalNativeBuild%s',
+      cxx                       : '(configure|build)(CMake|NdkBuild|Ninja).+|externalNativeBuild(?!Clean).+',
+      library_and_local_jars_jni: 'copy%sJniLibsProjectAndLocalJars',
+      library_jni               : 'copy%sJniLibsProjectOnly',
+      merged_jni_libs           : 'merge%sJniLibFolders',
+      merged_native_libs        : 'merge%sNativeLibs',
+      ndkBuild                  : 'externalNativeBuild%s',
+      ninja                     : 'externalNativeBuild%s',
+      prefab_package            : 'prefab%sPackage',
+      stripped_native_libs      : 'strip%sDebugSymbols',
+  ]
 
   void apply(Project project) {
     def ext = project.extensions.create('countly', UploadSymbolsPluginExtension)
@@ -150,22 +163,25 @@ class UploadSymbolsPlugin implements Plugin<Project> {
         Provider<Directory> libs = project.layout.buildDirectory.dir(BreakpadSymbols.substituteBuildType(directory, buildType))
         task.nativeLibs.convention(libs)
         // An order and not a dependency, so that the upload on its own still builds nothing.
-        task.mustRunAfter { nativeLibsTasksWriting(project, libs.get().asFile.toPath()) }
+        task.mustRunAfter { nativeLibsTasks(project, libs.get().asFile.toPath()) }
       }
     }
   }
 
   /**
-   * The tasks of the Android Gradle plugin that write into this directory, or write a directory around
-   * it. Only tasks with a matching name are looked at, since reading a task's outputs configures it, and
-   * a run must not configure, or fail on, tasks that it has no use for.
+   * The names of the Android Gradle plugin's tasks that write this folder. The path of the folder alone
+   * tells them: Gradle configures a task before it shows its outputs, and a task that the run has no use
+   * for may fail at that.
    */
-  private static List<Task> nativeLibsTasksWriting(Project project, Path directory) {
-    project.tasks.names.findAll { it ==~ NATIVE_LIBS_TASK }
-        .collect { project.tasks.getByName(it) }
-        .findAll { task ->
-          task.outputs.files.any { it.toPath().startsWith(directory) || directory.startsWith(it.toPath()) }
-        }
+  private static Collection<String> nativeLibsTasks(Project project, Path folder) {
+    Path intermediates = project.layout.buildDirectory.dir('intermediates').get().asFile.toPath()
+    if (!folder.startsWith(intermediates)) {
+      return []
+    }
+    List<String> names = intermediates.relativize(folder)*.toString()
+    String variant = names.size() > 1 ? Pattern.quote(names[1].capitalize()) : '.+'
+    Pattern tasks = ~String.format(NATIVE_LIBS_TASKS.getOrDefault(names[0], ''), variant)
+    project.tasks.names.findAll { it ==~ tasks }
   }
 
   /** SingleArtifact.MERGED_NATIVE_LIBS, or null when this AGP is too old to have it. */
