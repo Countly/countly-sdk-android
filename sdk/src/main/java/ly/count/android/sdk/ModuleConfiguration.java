@@ -192,6 +192,7 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
     int currentServerConfigUpdateInterval = serverConfigUpdateIntervalDefault;
     long lastServerConfigFetchTimestamp = -1;
     private final boolean serverConfigRequestsDisabled;
+    private final boolean hasSessionReplay;
 
     // REQUEST COMPRESSION
     private final boolean requestCompressionEnabled;
@@ -216,6 +217,7 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
         serverConfigUpdateTimer = new CountlyTimer();
         serverConfigUpdateInterval = currentServerConfigUpdateInterval;
         serverConfigRequestsDisabled = config.sdkBehaviorSettingsRequestsDisabled;
+        hasSessionReplay = config.sessionReplayHooks != null;
         requestCompressionEnabled = config.requestCompressionEnabled;
         autoContentTriggersDisabled = config.content.autoContentTriggersDisabled;
 
@@ -398,7 +400,7 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
 
         currentVContentTriggers.set(autoContentTriggersDisabled || latestRetrievedConfigurationFull == null ? null : ContentTriggers.parse(latestRetrievedConfigurationFull.opt(keyRContentTriggers), L));
 
-        boolean sessionReplaySettingsChanged = clyConfig.sessionReplayHooks != null && updateSessionReplaySettings();
+        boolean sessionReplaySettingsChanged = hasSessionReplay && updateSessionReplaySettings();
 
         if (latestRetrievedConfiguration == null) {
             if (sessionReplaySettingsChanged) {
@@ -765,6 +767,12 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
         while (keys.hasNext()) {
             String key = keys.next();
             Object value = newInner.opt(key);
+
+            if (!hasSessionReplay && (keyRRecording.equals(key) || key.startsWith(RECORDING_KEY_PREFIX))) {
+                L.d("[ModuleConfiguration] removeUnsupportedKeys, Session Replay is not part of the app, removing key: [" + key + "]");
+                keys.remove();
+                continue;
+            }
 
             boolean isValid = false;
 

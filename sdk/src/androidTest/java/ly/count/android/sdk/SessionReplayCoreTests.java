@@ -43,7 +43,7 @@ public class SessionReplayCoreTests {
     public void serverSettings_numbersOutOfTheirRangeAreDropped() throws Exception {
         Countly countly = new Countly();
         try {
-            countly.init(new CountlyConfig(context, "appkey", "http://test.count.ly").setDeviceId("1234").setLoggingEnabled(true));
+            countly.init(new CountlyConfig(context, "appkey", "http://test.count.ly").setDeviceId("1234").setLoggingEnabled(true).setSessionReplayHooks(new RecordingHooks()));
             JSONObject settings = new JSONObject("{\"rec_sr\":1.5,\"rec_w\":1000000,\"rec_a\":601,\"rec_md\":9,\"rec_mb\":99999,\"rec_pd\":0}");
             JSONObject atTheEdges = new JSONObject("{\"rec_sr\":0,\"rec_w\":5,\"rec_a\":0,\"rec_md\":3600,\"rec_mb\":50000000,\"rec_pd\":1000}");
 
@@ -64,7 +64,7 @@ public class SessionReplayCoreTests {
     public void serverSettings_theHiddenScreensAreKept() throws Exception {
         Countly countly = new Countly();
         try {
-            countly.init(new CountlyConfig(context, "appkey", "http://test.count.ly").setDeviceId("1234").setLoggingEnabled(true));
+            countly.init(new CountlyConfig(context, "appkey", "http://test.count.ly").setDeviceId("1234").setLoggingEnabled(true).setSessionReplayHooks(new RecordingHooks()));
             JSONObject list = new JSONObject().put("v", 1).put("t", 1).put("c", new JSONObject("{\"rec_scr\":[{\"v\":\"Pin\",\"m\":\"all\"}]}"));
             Assert.assertTrue(countly.moduleConfiguration.validateServerConfig(list));
             Assert.assertEquals("Pin", list.getJSONObject("c").getJSONArray("rec_scr").getJSONObject(0).getString("v"));
@@ -78,8 +78,8 @@ public class SessionReplayCoreTests {
     }
 
     /**
-     * Recording settings are handed to the library. In an app without it they are no change that other modules act on, and
-     * the next user does not ask for settings of their own
+     * Recording settings are handed to the library. In an app without it they are not kept, a wrong one is not reported, they
+     * are no change that other modules act on, and the next user does not ask for settings of their own
      */
     @Test
     public void serverSettings_doNothingWithoutTheLibrary() throws Exception {
@@ -91,7 +91,7 @@ public class SessionReplayCoreTests {
             config.immediateRequestGenerator = Mockito.mock(ImmediateRequestGenerator.class);
             Mockito.when(config.immediateRequestGenerator.CreateImmediateRequestMaker()).thenAnswer(call -> {
                 requests.incrementAndGet();
-                return ModuleConfigurationTests.createIRGForSpecificResponse("{\"v\":2,\"t\":1,\"c\":{\"rec\":true,\"rec_st\":{\"id\":\"study\"}}}").CreateImmediateRequestMaker();
+                return ModuleConfigurationTests.createIRGForSpecificResponse("{\"v\":2,\"t\":1,\"c\":{\"rec\":true,\"rec_sr\":7,\"rec_st\":{\"id\":\"study\"}}}").CreateImmediateRequestMaker();
             });
             config.testModuleListener = new ModuleBase(countly, config) {
                 @Override void onSdkConfigurationChanged(@NonNull CountlyConfig changed) {
@@ -106,6 +106,8 @@ public class SessionReplayCoreTests {
                 countly.moduleConfiguration.fetchConfigFromServer(countly.config_);
                 Assert.assertEquals(hooks != null, countly.moduleConfiguration.sessionReplaySettings.get() != null);
                 Assert.assertEquals(hooks != null ? 1 : 0, changes.get());
+                Assert.assertEquals(hooks != null, countly.countlyStore.getServerConfig().contains("\"rec\""));
+                Assert.assertEquals(hooks != null, countly.moduleHealthCheck.hCounter.logCodes.containsKey("w121"));
 
                 int before = requests.get();
                 countly.deviceId().changeWithoutMerge("next user");
