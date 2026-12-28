@@ -286,7 +286,7 @@ final class ModuleSessionReplay extends ModuleBase {
         }
 
         @Override @NonNull public HttpURLConnection openConnection(@NonNull URL url) throws IOException {
-            return requestQueueProvider.createConnectionProcessor().openConnection(url);
+            return requestQueueProvider.createConnectionProcessor().urlConnectionForRecording(url);
         }
 
         @Override @NonNull public String signedQuery(@NonNull String query) {

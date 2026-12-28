@@ -1,6 +1,5 @@
 package ly.count.android.plugins
 
-import okhttp3.*
 import org.gradle.api.GradleException
 import org.gradle.api.Plugin
 import org.gradle.api.Project
@@ -21,6 +20,11 @@ class UploadSymbolsPluginExtension {
   String nativeObjectFilesDir = null
   String noteJava = "sdk-plugin automatic upload of mapping.txt"
   String noteNative = "sdk-plugin automatic upload of breakpad symbols"
+  /**
+   * Seconds to wait for the server to take more of the file, or to answer once the file is on its way,
+   * before the upload fails the build. The whole upload may take longer than that. At least 1.
+   */
+  int uploadTimeout = SymbolUploadClient.DEFAULT_TIMEOUT_SECONDS
 }
 
 class UploadSymbolsPlugin implements Plugin<Project> {
@@ -32,10 +36,11 @@ class UploadSymbolsPlugin implements Plugin<Project> {
 
       // Resolve project/extension values at configuration time to avoid
       // capturing non-serializable Project reference in task actions
-      def buildVersion = project.android.defaultConfig.versionName
+      def buildVersion = project.android.defaultConfig.versionName?.toString()
       def appKey = ext.app_key
       def serverUrl = ext.server
       def noteJava = ext.noteJava
+      def uploadTimeout = ext.uploadTimeout
       def mappingFilePath = "${project.buildDir}/${ext.mappingFile}"
 
       if (!appKey || !serverUrl) {
@@ -46,41 +51,28 @@ class UploadSymbolsPlugin implements Plugin<Project> {
       }
 
       doLast {
-        String url = serverUrl
-        String path = "i/crash_symbols/upload_symbol"
-        // Ensure there is exactly one "/" between the base URL and the path
-        url = url.endsWith("/") ? url + path : url + "/" + path
+        SymbolUploadClient.requireTimeout('uploadJavaSymbols', uploadTimeout)
+        String url = SymbolUploadClient.endpointUrl(serverUrl)
         logger.debug("uploadJavaSymbols, Version name:[ {} ], Upload symbol url:[ {} ], Mapping file path:[ {} ]", buildVersion, url, mappingFilePath)
         File file = new File(mappingFilePath)
         if (!file.exists()) {
           throw new GradleException("uploadJavaSymbols: mapping file not found at ${mappingFilePath}")
         }
-        RequestBody formBody = new MultipartBody.Builder()
-            .setType(MultipartBody.FORM)
-            .addFormDataPart("symbols", file.getName(),
-                RequestBody.create(MediaType.parse("text/plain"), file))
-            .addFormDataPart("platform", "android")
-            .addFormDataPart("app_key", appKey)
-            .addFormDataPart("build", buildVersion)
-            .addFormDataPart("note", noteJava)
-            .build()
-        Request request = new Request.Builder().url(url).post(formBody).build()
-
-        if (request.body() != null) {
-          logger.debug("uploadJavaSymbols, Generated request: {}", request.body().toString())
-        } else {
-          logger.error("uploadJavaSymbols, Request body is null which should not be the case")
-        }
-
-        OkHttpClient client = new OkHttpClient()
-        Response response = client.newCall(request).execute()
+        Map<String, String> fields = [
+            platform: "android",
+            app_key : appKey,
+            build   : buildVersion ?: "",
+            note    : noteJava,
+        ]
+        SymbolUploadClient.Result response
         try {
-          if (!response.isSuccessful()) {
-            String responseBody = response.body() != null ? response.body().string() : "no response body"
-            throw new GradleException("uploadJavaSymbols: uploading ${file.name} to ${url} failed with HTTP ${response.code()}: ${responseBody}")
-          }
-        } finally {
-          response.close()
+          response = SymbolUploadClient.upload(url, file, "text/plain", fields, uploadTimeout)
+        } catch (IOException e) {
+          throw new GradleException("uploadJavaSymbols: uploading ${file.name} to ${url} failed: ${e.message}", e)
+        }
+        if (!response.successful) {
+          String responseBody = response.body.empty ? "no response body" : response.body
+          throw new GradleException("uploadJavaSymbols: uploading ${file.name} to ${url} failed with HTTP ${response.statusCode}: ${responseBody}")
         }
         logger.debug("File upload successful")
       }
@@ -132,6 +124,7 @@ class UploadSymbolsPlugin implements Plugin<Project> {
       task.server.convention(ext.server)
       task.appKey.convention(ext.app_key)
       task.note.convention(ext.noteNative)
+      task.uploadTimeout.convention(ext.uploadTimeout)
       task.dumpSymsPath.convention(ext.dumpSymsPath)
       task.workDir.set(project.layout.buildDirectory.dir("intermediates/countly/${variantName}"))
 

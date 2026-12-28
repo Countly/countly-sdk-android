@@ -3,7 +3,9 @@ package ly.count.android.sdk;
 import android.app.Activity;
 import android.content.res.Configuration;
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 abstract class ModuleBase {
     final Countly _cly;
@@ -22,6 +24,9 @@ abstract class ModuleBase {
     DeviceInfo deviceInfo;
 
     PerformanceCounterCollector pcc;
+
+    //set by the teardown of the instance that created this module, a later init creates new modules
+    final AtomicBoolean instanceStopped = new AtomicBoolean(false);
 
     ModuleBase(@NonNull Countly cly, @NonNull CountlyConfig config) {
         _cly = cly;
@@ -46,6 +51,34 @@ abstract class ModuleBase {
     }
 
     /**
+     * Reads a sibling module of this module's instance. After that instance was stopped or halted the field holds
+     * nothing or a module of the next run, so a module reached through a kept interface gets null and skips the step,
+     * as every caller already does for a sibling that is gone.
+     *
+     * @param sibling the field of the instance, read once by the caller
+     * @return the sibling, or null for a module of a stopped instance
+     */
+    @Nullable <T extends ModuleBase> T sibling(@Nullable T sibling) {
+        return instanceStopped.get() ? null : sibling;
+    }
+
+    /**
+     * Checks for a call that reaches this module through an interface the app kept from before its instance was
+     * stopped or halted. Such a call would act on torn down state, or on the storage and modules of the next run.
+     *
+     * @param call the module tag and the call, for the log
+     * @return true when the call has to be ignored
+     */
+    boolean ignoredAfterStop(@NonNull String call) {
+        if (!instanceStopped.get()) {
+            return false;
+        }
+        L.w(call + ", the instance was stopped or halted since this interface was obtained, the call is ignored. Get the interface from the instance again.");
+        L.trackLogCode("w101");
+        return true;
+    }
+
+    /**
      * Called manually by a countly call from the developer
      *
      * @param newConfig
@@ -54,7 +87,7 @@ abstract class ModuleBase {
      * Every lifecycle hook in this class is delivered by iterating Countly's `modules` list, in the order init adds
      * the modules. The list is copy on write, so a teardown on another thread can not break an iteration in
      * progress, and the dispatch gate together with the quiesce in teardown keeps events away from a dying instance.
-     * A module that reaches a sibling through _cly must still read it into a local and check it for null.
+     * A module reads a sibling once with sibling(_cly.moduleX) into a local and checks it for null.
      */
     void onConfigurationChanged(Configuration newConfig) {
     }

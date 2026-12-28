@@ -85,7 +85,6 @@ public final class CertificateTrustManager implements X509TrustManager {
         }
 
         byte[] serverPublicKey = chain[0].getPublicKey().getEncoded();
-        byte[] serverCertificate = chain[0].getEncoded();
 
         for (byte[] key : keys) {
             if (Arrays.equals(key, serverPublicKey)) {
@@ -93,6 +92,7 @@ public final class CertificateTrustManager implements X509TrustManager {
             }
         }
 
+        byte[] serverCertificate = chain[0].getEncoded();
         for (byte[] key : certificates) {
             if (Arrays.equals(key, serverCertificate)) {
                 return;

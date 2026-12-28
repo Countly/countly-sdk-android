@@ -1,13 +1,17 @@
 package ly.count.android.sdk;
 
+import android.app.Activity;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import java.util.Map;
+import org.json.JSONException;
 import org.junit.After;
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.mockito.Mockito;
+
+import static org.mockito.Mockito.mock;
 
 @RunWith(AndroidJUnit4.class)
 public class ModuleSessionsTests {
@@ -244,4 +248,125 @@ public class ModuleSessionsTests {
 
     //TODO add tests that make sure that init time consent is handled correctly
     //todo react to receiving consent and removing consent
+
+    /**
+     * A session that runs when the server turns session tracking off still ends normally, and a new one begins once
+     * tracking is back on
+     * - nothing is sent for the time in between, and it counts no warnings in the health check
+     */
+    @Test
+    public void serverTurnsSessionTrackingOffWhileASessionRuns() throws JSONException {
+        Countly countly = ModuleConfigurationTests.initWithEmptySettings(TestUtils.createBaseConfig());
+        Activity activity = mock(Activity.class);
+        countly.dispatchActivityStarted(activity);
+        ModuleConfigurationTests.answerSettings(countly, new ServerConfigBuilder().sessionTracking(false));
+        countly.dispatchActivityStopped(activity);
+        Assert.assertFalse(countly.moduleSessions.sessionIsRunning());
+
+        long warnings = countly.moduleHealthCheck.hCounter.countLogWarning;
+        countly.dispatchActivityStarted(activity);
+        countly.dispatchActivityStopped(activity);
+        Assert.assertEquals(warnings, countly.moduleHealthCheck.hCounter.countLogWarning);
+        validateSessionRequests("begin", "end");
+
+        ModuleConfigurationTests.answerSettings(countly, new ServerConfigBuilder());
+        countly.dispatchActivityStarted(activity);
+        countly.dispatchActivityStopped(activity);
+        validateSessionRequests("begin", "end", "begin", "end");
+    }
+
+    /**
+     * The server turns automatic session tracking off while a session the SDK began runs
+     * - it ends at once, and the next one follows the app's calls only, also when the app leaves the foreground
+     */
+    @Test
+    public void serverTurnsAutomaticSessionTrackingOffWhileASessionRuns() throws JSONException {
+        Countly countly = ModuleConfigurationTests.initWithEmptySettings(TestUtils.createBaseConfig());
+        Activity activity = mock(Activity.class);
+        countly.dispatchActivityStarted(activity);
+        ModuleConfigurationTests.answerSettings(countly, new ServerConfigBuilder().automaticSessionTracking(false));
+        validateSessionRequests("begin", "end");
+
+        countly.sessions().beginSession();
+        countly.dispatchActivityStopped(activity);
+        countly.dispatchActivityStarted(activity);
+        validateSessionRequests("begin", "end", "begin");
+
+        countly.sessions().endSession();
+        validateSessionRequests("begin", "end", "begin", "end");
+    }
+
+    /**
+     * The server turns automatic session tracking on while an app with manual session control is in the foreground
+     * - a session begins at once and ends when the app leaves the foreground
+     */
+    @Test
+    public void serverTurnsAutomaticSessionTrackingOnInTheForeground() throws JSONException {
+        CountlyConfig config = TestUtils.createBaseConfig().enableManualSessionControl();
+        TestLifecycleObserver lifecycle = new TestLifecycleObserver();
+        config.lifecycleObserver = lifecycle;
+        Countly countly = ModuleConfigurationTests.initWithEmptySettings(config);
+        lifecycle.bringToForeground();
+        Activity activity = mock(Activity.class);
+        countly.dispatchActivityStarted(activity);
+        validateSessionRequests();
+
+        ModuleConfigurationTests.answerSettings(countly, new ServerConfigBuilder().automaticSessionTracking(true));
+        validateSessionRequests("begin");
+
+        countly.dispatchActivityStopped(activity);
+        validateSessionRequests("begin", "end");
+    }
+
+    /**
+     * The server turns automatic session tracking on and off again while a session the app began runs
+     * - the session goes on, as only the app's calls control it
+     */
+    @Test
+    public void serverTurnsAutomaticSessionTrackingOnAndOffWhileAManualSessionRuns() throws JSONException {
+        Countly countly = ModuleConfigurationTests.initWithEmptySettings(TestUtils.createBaseConfig().enableManualSessionControl());
+        countly.sessions().beginSession();
+        ModuleConfigurationTests.answerSettings(countly, new ServerConfigBuilder().automaticSessionTracking(true));
+        ModuleConfigurationTests.answerSettings(countly, new ServerConfigBuilder());
+        validateSessionRequests("begin");
+
+        countly.sessions().endSession();
+        validateSessionRequests("begin", "end");
+    }
+
+    /**
+     * A session the app began itself follows the app's calls only: it ends with "endSession", also while session tracking
+     * is off, and not when the app leaves the foreground
+     */
+    @Test
+    public void serverTurnsSessionTrackingOffWhileAManualSessionRuns() throws JSONException {
+        Countly countly = ModuleConfigurationTests.initWithEmptySettings(TestUtils.createBaseConfig().enableManualSessionControl());
+        Activity activity = mock(Activity.class);
+        countly.dispatchActivityStarted(activity);
+        countly.sessions().beginSession();
+        ModuleConfigurationTests.answerSettings(countly, new ServerConfigBuilder().sessionTracking(false));
+        countly.dispatchActivityStopped(activity);
+        Assert.assertTrue(countly.moduleSessions.sessionIsRunning());
+
+        countly.sessions().endSession();
+        countly.sessions().beginSession();
+        Assert.assertFalse(countly.moduleSessions.sessionIsRunning());
+        validateSessionRequests("begin", "end");
+    }
+
+    /**
+     * Checks that the request queue holds exactly the given session requests, in their order
+     *
+     * @param expected "begin" or "end" for each request
+     */
+    private static void validateSessionRequests(String... expected) {
+        TestUtils.assertRQSize(expected.length);
+        for (int i = 0; i < expected.length; i++) {
+            if ("begin".equals(expected[i])) {
+                validateSessionBeginRequest(i, TestUtils.commonDeviceId);
+            } else {
+                validateSessionEndRequest(i, null, TestUtils.commonDeviceId);
+            }
+        }
+    }
 }

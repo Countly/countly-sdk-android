@@ -1,0 +1,3 @@
+[
+  {"scenario": "parity", "rule": "session-end", "reason": "The seconds are left out when none passed since the last session request. The consent scenario shows them."}
+]

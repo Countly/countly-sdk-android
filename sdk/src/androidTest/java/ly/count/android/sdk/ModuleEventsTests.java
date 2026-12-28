@@ -373,6 +373,58 @@ public class ModuleEventsTests {
         Assert.assertEquals(1, captD, 0.1d);
     }
 
+    /**
+     * Removing the "events" consent drops the running timed events
+     * - giving the consent again does not bring them back
+     * - removing another consent keeps them
+     */
+    @Test
+    public void timedEvents_droppedWithTheEventsConsent() {
+        Countly countly = new Countly().init(TestUtils.createConsentCountlyConfig(true, new String[] { Countly.CountlyFeatureNames.events, Countly.CountlyFeatureNames.views }, null));
+        Assert.assertTrue(countly.events().startEvent(eventKey));
+
+        countly.consent().removeConsent(new String[] { Countly.CountlyFeatureNames.views });
+        Assert.assertEquals(1, countly.moduleEvents.timedEvents.size());
+
+        countly.consent().removeConsent(new String[] { Countly.CountlyFeatureNames.events });
+        countly.consent().giveConsent(new String[] { Countly.CountlyFeatureNames.events });
+        Assert.assertFalse(countly.events().endEvent(eventKey));
+    }
+
+    /**
+     * "startEvent" starts nothing without the "events" consent
+     * - giving the consent before "endEvent" records no event for the time without it
+     * - the same key can be started and recorded once the consent is given
+     */
+    @Test
+    public void timedEvents_notStartedWithoutTheEventsConsent() {
+        Countly countly = new Countly().init(TestUtils.createConsentCountlyConfig(true, new String[] { Countly.CountlyFeatureNames.views }, null));
+        Assert.assertFalse(countly.events().startEvent(eventKey));
+        Assert.assertEquals(0, countly.moduleEvents.timedEvents.size());
+
+        countly.consent().giveConsent(new String[] { Countly.CountlyFeatureNames.events });
+        Assert.assertFalse(countly.events().endEvent(eventKey));
+        Assert.assertEquals(0, countly.countlyStore.getEventQueueSize());
+
+        Assert.assertTrue(countly.events().startEvent(eventKey));
+        Assert.assertTrue(countly.events().endEvent(eventKey));
+        Assert.assertEquals(1, countly.countlyStore.getEventQueueSize());
+    }
+
+    /**
+     * A device ID change without merge drops the running timed events of the previous user, also while no consent is
+     * required. A change with merge keeps them, as the user stays the same.
+     */
+    @Test
+    public void timedEvents_droppedForANewUser() {
+        Assert.assertTrue(mCountly.events().startEvent(eventKey));
+        mCountly.deviceId().changeWithMerge("alice");
+        Assert.assertEquals(1, mCountly.moduleEvents.timedEvents.size());
+
+        mCountly.deviceId().changeWithoutMerge("bob");
+        Assert.assertFalse(mCountly.events().endEvent(eventKey));
+    }
+
     @Test
     public void recordEventInternalProcessedTest() {
         EventQueueProvider eqp = TestUtils.setEventQueueProviderToMock(mCountly, mock(EventQueueProvider.class));
@@ -1487,4 +1539,150 @@ public class ModuleEventsTests {
         }
     }
      */
+
+    /**
+     * An event whose segmentation holds NaN or infinity is recorded without those values
+     * - the call does not throw, whether the event queue is empty or not
+     * - the rest of the segmentation, the sum and the duration are kept
+     */
+    @Test
+    public void recordEvent_nonFiniteNumbersInSegmentation() throws JSONException {
+        CountlyConfig countlyConfig = TestUtils.createBaseConfig();
+        countlyConfig.setEventQueueSizeToSend(2);
+        Countly countly = new Countly().init(countlyConfig);
+
+        for (int queued = 0; queued < 2; queued++) {
+            Map<String, Object> segmentation = TestUtils.map("item", "shoe", "price", queued == 0 ? "free" : Double.NaN, "prices", Arrays.asList(1.5d, Double.NaN), "sizes", new double[] { Double.POSITIVE_INFINITY, 42.5d });
+            countly.events().recordEvent("cart", segmentation, 1, 9.99d, 3.0d);
+        }
+
+        Assert.assertEquals(1, TestUtils.getCurrentRQ().length);
+        JSONArray events = new JSONArray(TestUtils.getCurrentRQ()[0].get("events"));
+        Assert.assertEquals(2, events.length());
+        for (int i = 0; i < events.length(); i++) {
+            JSONObject event = events.getJSONObject(i);
+            Assert.assertEquals("cart", event.getString("key"));
+            Assert.assertEquals(9.99d, event.getDouble("sum"), 0.0001d);
+            Assert.assertEquals(3.0d, event.getDouble("dur"), 0.0001d);
+            JSONObject segmentation = event.getJSONObject("segmentation");
+            Assert.assertEquals(i == 0 ? 4 : 3, segmentation.length());
+            Assert.assertEquals("shoe", segmentation.getString("item"));
+            Assert.assertEquals("[1.5]", segmentation.getString("prices"));
+            Assert.assertEquals("[42.5]", segmentation.getString("sizes"));
+        }
+    }
+
+    /**
+     * Calls through feature interfaces the app kept from before a stop or a halt are ignored
+     * - they neither throw nor record, so the next run, which requires consent and has none, sends nothing of them
+     */
+    @Test
+    public void callsThroughInterfacesOfAStoppedInstance_areIgnored() {
+        for (boolean halt : new boolean[] { false, true }) {
+            for (boolean nextRunStarted : new boolean[] { false, true }) {
+                String scenario = (halt ? "halt" : "stop") + ", next run started: " + nextRunStarted;
+                TestUtils.getCountlyStore().clear();
+                Countly countly = new Countly().init(TestUtils.createBaseConfig().enableManualSessionControl().setEventQueueSizeToSend(1));
+                ModuleEvents.Events events = countly.events();
+                ModuleViews.Views views = countly.views();
+                ModuleCrash.Crashes crashes = countly.crashes();
+                ModuleSessions.Sessions sessions = countly.sessions();
+                ModuleUserProfile.UserProfile userProfile = countly.userProfile();
+                ModuleAPM.Apm apm = countly.apm();
+                ModuleLocation.Location location = countly.location();
+                ModuleAttribution.Attribution attribution = countly.attribution();
+                ModuleFeedback.Feedback feedback = countly.feedback();
+                ModuleContent.Content contents = countly.contents();
+                if (halt) {
+                    countly.halt();
+                } else {
+                    countly.stop();
+                }
+                if (nextRunStarted) {
+                    countly.init(TestUtils.createBaseConfig().setRequiresConsent(true).disableHealthCheck());
+                }
+                int requestsBefore = TestUtils.getCurrentRQ().length;
+
+                events.recordEvent("late");
+                events.startEvent("late timed");
+                events.endEvent("late timed");
+                views.setGlobalViewSegmentation(TestUtils.map("late", "late"));
+                views.updateGlobalViewSegmentation(TestUtils.map("late", "late"));
+                views.startView("late view");
+                views.startAutoStoppedView("late auto stopped view");
+                views.stopAllViews(null);
+                crashes.recordHandledException(new Exception("late"));
+                sessions.beginSession();
+                userProfile.setProperty("late", "late");
+                userProfile.save();
+                apm.recordNetworkTrace("late", 200, 1, 1, 1, 2);
+                apm.startTrace("late");
+                apm.endTrace("late", null);
+                apm.cancelTrace("late");
+                apm.cancelAllTraces();
+                apm.startNetworkRequest("late", "1");
+                apm.endNetworkRequest("late", "1", 200, 1, 1);
+                location.setLocation("TR", "Istanbul", "41,29", null);
+                attribution.recordDirectAttribution("_special_test", "late");
+                contents.refreshContentZone();
+                contents.exitContentZone();
+                contents.previewContent("late");
+                String[] feedbackError = { null };
+                feedback.getAvailableFeedbackWidgets((widgets, error) -> feedbackError[0] = error);
+
+                Assert.assertNotNull(scenario, feedbackError[0]);
+                Assert.assertEquals(scenario, requestsBefore, TestUtils.getCurrentRQ().length);
+                Assert.assertEquals(scenario, 0, TestUtils.getCountlyStore().getEventQueueSize());
+                countly.halt();
+            }
+        }
+    }
+
+    /**
+     * A NaN or infinite sum or duration has no JSON form, so it is ignored with a warning and its default is used
+     * - the other values of the event are kept, the duration after a NaN sum too
+     * - each ignored value is counted as "w750"
+     */
+    @Test
+    public void recordEvent_nonFiniteSumAndDuration() throws JSONException {
+        Countly countly = new Countly().init(TestUtils.createBaseConfig().setEventQueueSizeToSend(3));
+        int w750Before = logCode(countly, "w750");
+
+        countly.events().recordEvent("nanSum", null, 1, Double.NaN, 5.0d);
+        countly.events().recordEvent("infiniteDur", null, 2, 3.5d, Double.POSITIVE_INFINITY);
+        countly.events().recordEvent("bothInvalid", null, 1, Double.NEGATIVE_INFINITY, Double.NaN);
+
+        Assert.assertEquals(1, TestUtils.getCurrentRQ().length);
+        JSONArray events = new JSONArray(TestUtils.getCurrentRQ()[0].get("events"));
+        Assert.assertEquals(3, events.length());
+
+        JSONObject nanSum = events.getJSONObject(0);
+        Assert.assertEquals("nanSum", nanSum.getString("key"));
+        Assert.assertEquals(0, nanSum.getDouble("sum"), 0);
+        Assert.assertEquals(5.0d, nanSum.getDouble("dur"), 0);
+
+        JSONObject infiniteDur = events.getJSONObject(1);
+        Assert.assertEquals("infiniteDur", infiniteDur.getString("key"));
+        Assert.assertEquals(2, infiniteDur.getInt("count"));
+        Assert.assertEquals(3.5d, infiniteDur.getDouble("sum"), 0);
+        Assert.assertFalse(infiniteDur.has("dur"));
+
+        JSONObject bothInvalid = events.getJSONObject(2);
+        Assert.assertEquals("bothInvalid", bothInvalid.getString("key"));
+        Assert.assertEquals(0, bothInvalid.getDouble("sum"), 0);
+        Assert.assertFalse(bothInvalid.has("dur"));
+
+        Assert.assertEquals(w750Before + 4, logCode(countly, "w750"));
+    }
+
+    /**
+     * @return how often the instance counted the log code
+     */
+    private static int logCode(Countly countly, String code) {
+        HealthCheckCounter counter = countly.moduleHealthCheck.hCounter;
+        synchronized (counter) {
+            Integer count = counter.logCodes.get(code);
+            return count == null ? 0 : count;
+        }
+    }
 }

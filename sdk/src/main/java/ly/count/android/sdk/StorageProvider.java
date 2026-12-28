@@ -21,6 +21,19 @@ interface StorageProvider {
 
     void replaceRequestList(final List<String> newConns);
 
+    /**
+     * Rewrites the requests that are held in memory apart from the stored ones, in one step against new requests.
+     *
+     * @param rewrite gives the requests to hold in place of the held ones, or null to leave them. Not called when none are held
+     */
+    void rewriteHeldRequests(@NonNull StoredRequestsRewrite rewrite);
+
+    /**
+     * @param text the text to look for
+     * @return true when a request that is held in memory apart from the stored ones has the text
+     */
+    boolean heldRequestsContain(@NonNull String text);
+
     void removeEvents(final List<Event> eventsToRemove);
 
     int getEventQueueSize();
@@ -36,6 +49,14 @@ interface StorageProvider {
     void setDeviceID(String id);
 
     void setDeviceIDType(String type);
+
+    /**
+     * Stores the device ID and its type in one write, so that a stored ID never has the type of the one before it.
+     *
+     * @param id the device ID, null to remove the stored one
+     * @param type the type of the device ID, null to remove the stored one
+     */
+    void setDeviceIDAndType(@Nullable String id, @Nullable String type);
 
     void setStarRatingPreferences(String preferences);//not integrated
 
@@ -91,4 +112,22 @@ interface StorageProvider {
      * @return the stored count of automatically detected crashes
      */
     int takeAutomaticCrashCount();
+
+    /**
+     * Stores up to when the ANR records of Android were handled and which app version runs now, in one write.
+     *
+     * @param handledUntilMs records up to this time are handled, in milliseconds since the epoch
+     * @param appVersion the version of the app in this run, the one a record of this run belongs to
+     */
+    void setAnrState(long handledUntilMs, @NonNull String appVersion);
+
+    /**
+     * @return up to when the ANR records were handled, in milliseconds since the epoch, 0 before the first start that reads them
+     */
+    long getAnrHandledUntilMs();
+
+    /**
+     * @return the version of the app in the last run that read the ANR records, "" when there was none
+     */
+    @NonNull String getAnrAppVersion();
 }

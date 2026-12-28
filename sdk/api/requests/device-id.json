@@ -24,6 +24,7 @@
       },
       "sdk_name": "java-native-android",
       "sdk_version": "<masked>",
+      "t": "0",
       "timestamp": "<masked>",
       "tz": "<masked>"
     }
@@ -39,6 +40,7 @@
       "old_device_id": "parity-device-001",
       "sdk_name": "java-native-android",
       "sdk_version": "<masked>",
+      "t": "0",
       "timestamp": "<masked>",
       "tz": "<masked>"
     }
@@ -66,6 +68,7 @@
       "hour": "<masked>",
       "sdk_name": "java-native-android",
       "sdk_version": "<masked>",
+      "t": "0",
       "timestamp": "<masked>",
       "tz": "<masked>"
     }
@@ -93,6 +96,7 @@
       "hour": "<masked>",
       "sdk_name": "java-native-android",
       "sdk_version": "<masked>",
+      "t": "0",
       "timestamp": "<masked>",
       "tz": "<masked>"
     }
@@ -109,6 +113,7 @@
       "sdk_name": "java-native-android",
       "sdk_version": "<masked>",
       "session_duration": "<masked>",
+      "t": "0",
       "timestamp": "<masked>",
       "tz": "<masked>"
     }

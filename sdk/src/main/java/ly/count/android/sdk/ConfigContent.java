@@ -15,12 +15,12 @@ public class ConfigContent {
     /**
      * Set the interval for the automatic content update calls
      *
-     * @param zoneTimerIntervalSeconds in seconds
+     * @param zoneTimerIntervalSeconds in seconds, at least 15; smaller values are ignored and the default of 30 stays
      * @return config content to chain calls
      * @apiNote This is an EXPERIMENTAL feature, and it can have breaking changes
      */
     public synchronized ConfigContent setZoneTimerInterval(int zoneTimerIntervalSeconds) {
-        if (zoneTimerIntervalSeconds > 15) {
+        if (zoneTimerIntervalSeconds >= 15) {
             this.zoneTimerInterval = zoneTimerIntervalSeconds;
         }
         return this;

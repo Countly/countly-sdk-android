@@ -135,7 +135,7 @@ class ModuleConnectionTest extends ModuleBase {
     }
 
     /**
-     * Counts the device ID changes with merge, see {@link #runBatteryAndReport(long, String)}.
+     * Counts the device ID changes with merge, see {@link #runBatteryAndReport(long, DeviceId.Snapshot)}.
      *
      * @param withoutMerge whether the device ID was changed without merge
      */
@@ -152,25 +152,24 @@ class ModuleConnectionTest extends ModuleBase {
     }
 
     /**
-     * Runs the battery on a background thread, once per delivery.
+     * Runs the battery on a background thread, once per delivery, and files the report under the current device ID.
      *
      * @param scLatencyMs latency of the fetch that armed the test, negative when unknown
-     * @param armedForDeviceId the device ID the server armed the test for, which the report is filed under; null
-     * files it under the current one
      */
-    void startBattery(final long scLatencyMs, @Nullable final String armedForDeviceId) {
-        startBattery(scLatencyMs, armedForDeviceId, mergeCount.get());
+    void startBattery(final long scLatencyMs) {
+        startBattery(scLatencyMs, null, mergeCount.get());
     }
 
     /**
      * Runs the battery in the background and queues its report, unless the device ID is changed with merge in the
-     * meantime, see {@link #runBatteryAndReport(long, String)}.
+     * meantime, see {@link #runBatteryAndReport(long, DeviceId.Snapshot)}.
      *
      * @param scLatencyMs how long the configuration fetch that armed the test took
-     * @param armedForDeviceId the device ID the test was armed for, which the report is filed under
+     * @param armedFor the device ID the test was armed for and its type, which the report is filed under; null files
+     * it under the current ones
      * @param mergesAtArming the merges counted when the arming fetch was made, so a merge since then drops the report
      */
-    void startBattery(final long scLatencyMs, @Nullable final String armedForDeviceId, final int mergesAtArming) {
+    void startBattery(final long scLatencyMs, @Nullable final DeviceId.Snapshot armedFor, final int mergesAtArming) {
         if (halted) {
             L.d("[ModuleConnectionTest] startBattery, module halted, ignoring");
             return;
@@ -198,7 +197,7 @@ class ModuleConnectionTest extends ModuleBase {
             @Override
             public void run() {
                 try {
-                    runBatteryAndReport(scLatencyMs, armedForDeviceId);
+                    runBatteryAndReport(scLatencyMs, armedFor);
                 } catch (Throwable t) {
                     L.e("[ModuleConnectionTest] Battery failed unexpectedly, " + t);
                 } finally {
@@ -214,9 +213,9 @@ class ModuleConnectionTest extends ModuleBase {
      * Runs the battery and queues its report.
      *
      * @param scLatencyMs how long the configuration fetch that armed the test took, a negative value leaves the 'sc' row out
-     * @param armedForDeviceId the device ID the test was armed for, which the report is filed under
+     * @param armedFor the device ID the test was armed for and its type, which the report is filed under
      */
-    void runBatteryAndReport(long scLatencyMs, @Nullable String armedForDeviceId) {
+    void runBatteryAndReport(long scLatencyMs, @Nullable DeviceId.Snapshot armedFor) {
         List<ResultRow> rows = runBattery(scLatencyMs);
 
         if (halted) {
@@ -232,7 +231,7 @@ class ModuleConnectionTest extends ModuleBase {
 
         String report = buildReport(rows);
         L.d("[ModuleConnectionTest] runBatteryAndReport, queueing report [" + report + "]");
-        if (!requestQueueProvider.sendConnectionTestResults(report, armedForDeviceId)) {
+        if (!requestQueueProvider.sendConnectionTestResults(report, armedFor)) {
             L.w("[ModuleConnectionTest] runBatteryAndReport, the request queue refused the report, it is dropped");
         }
     }

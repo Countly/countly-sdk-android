@@ -5,11 +5,11 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class ModuleConsent extends ModuleBase implements ConsentProvider {
     Consent consentInterface = null;
@@ -35,13 +35,33 @@ public class ModuleConsent extends ModuleBase implements ConsentProvider {
         Countly.CountlyFeatureNames.sessionReplay
     };
 
+    //these need answers of the server, so they wait until the user has decided, while the other features record
+    private static final List<String> waitingFeatureNames = Arrays.asList(
+        Countly.CountlyFeatureNames.remoteConfig,
+        Countly.CountlyFeatureNames.content,
+        Countly.CountlyFeatureNames.feedback,
+        Countly.CountlyFeatureNames.starRating,
+        Countly.CountlyFeatureNames.push
+    );
+
     public enum ConsentChangeSource {ChangeConsentCall, DeviceIDChangedNotMerged}
+
+    private enum Decision {NONE, GIVEN, REFUSED}
 
     //read from every logging thread by the log gathering, through getConsentSilently
     protected volatile boolean requiresConsent = false;
 
     final Map<String, Boolean> featureConsentValues = new HashMap<>();
     private final Map<String, String[]> groupedFeatures = new HashMap<>();
+
+    //until then init itself acts on the requirement, also when a new value arrives while the modules finish
+    private boolean actsOnRequirementChanges = false;
+
+    final boolean tempConsentMode;
+    //what the current user decided about the consent for all features, by the config or by a call
+    private Decision decision;
+    //read on every thread that records
+    private final AtomicBoolean undecided = new AtomicBoolean(false);
 
     ModuleConsent(@NonNull final Countly cly, @NonNull final CountlyConfig config) {
         super(cly, config);
@@ -59,15 +79,15 @@ public class ModuleConsent extends ModuleBase implements ConsentProvider {
             featureConsentValues.put(featureName, false);
         }
 
-        //Session Replay's consent is given in the init config also when consent is not required
-        if (!resolvedRequiresConsent && (config.enableAllConsents || (config.enabledFeatureNames != null && Arrays.asList(config.enabledFeatureNames).contains(Countly.CountlyFeatureNames.sessionReplay)))) {
-            featureConsentValues.put(Countly.CountlyFeatureNames.sessionReplay, true);
-        }
+        tempConsentMode = config.tempConsentModeEnabled;
+        decision = givesAllConsents(config) ? Decision.GIVEN : Decision.NONE;
+        //set here, as the modules built after this one ask for the consent in their constructors
+        undecided.set(tempConsentMode && resolvedRequiresConsent && decision == Decision.NONE);
 
         //react to given consent during init
         if (resolvedRequiresConsent) {
             requiresConsent = resolvedRequiresConsent;
-            if (config.enabledFeatureNames == null && !config.enableAllConsents) {
+            if (givesNoConsent(config)) {
                 L.i("[ModuleConsent] constructor, Consent has been required but no consent was given during init");
             } else {
 
@@ -90,22 +110,55 @@ public class ModuleConsent extends ModuleBase implements ConsentProvider {
         consentInterface = new Consent();
     }
 
+    /**
+     * @param featureNames names of features, in any order
+     * @return true when no feature is missing
+     */
+    private static boolean namesEveryFeature(@Nullable final String[] featureNames) {
+        return featureNames != null && Arrays.asList(featureNames).containsAll(Arrays.asList(validFeatureNames));
+    }
+
+    /**
+     * @param config the config of this instance
+     * @return true when the config gives the consent for all features
+     */
+    private static boolean givesAllConsents(@NonNull final CountlyConfig config) {
+        return config.enableAllConsents || namesEveryFeature(config.enabledFeatureNames);
+    }
+
+    /**
+     * Checks the consent of the config. A list that leaves a feature out is reported and ignored in temporary consent mode.
+     *
+     * @param config the config of this instance
+     * @return true when the config gives no consent
+     */
+    private boolean givesNoConsent(@NonNull final CountlyConfig config) {
+        if (decision == Decision.GIVEN) {
+            return false;
+        }
+        if (tempConsentMode && config.enabledFeatureNames != null) {
+            L.w("[ModuleConsent] constructor, with temporary consent mode consent is given for all features at once only, ignoring the features of the config: [" + Arrays.toString(config.enabledFeatureNames) + "]");
+            L.trackLogCode("w402");
+            return true;
+        }
+        return config.enabledFeatureNames == null;
+    }
+
     public boolean getConsent(@NonNull final String featureName) {
+        if (undecided.get()) {
+            return !waitingFeatureNames.contains(featureName);
+        }
         return getConsentInternal(featureName);
     }
 
     /** Reads the consent without logging, see {@link ConsentProvider#getConsentSilently(String)}. */
     @Override
     public boolean getConsentSilently(@NonNull final String featureName) {
-        if (Countly.CountlyFeatureNames.sessionReplay.equals(featureName)) {
-            // never implied: Session Replay records only after its own consent, also when consent is not required
-            return getConsentTrue(featureName);
-        }
         return !requiresConsent || getConsentTrue(featureName);
     }
 
     public boolean anyConsentGiven() {
-        if (!requiresConsent) {
+        if (!requiresConsent || undecided.get()) {
             //no consent required - all consent given
             return true;
         }
@@ -116,6 +169,11 @@ public class ModuleConsent extends ModuleBase implements ConsentProvider {
             }
         }
         return false;
+    }
+
+    @Override
+    public boolean isConsentUndecided() {
+        return undecided.get();
     }
 
     boolean getConsentInternal(@Nullable final String featureName) {
@@ -154,7 +212,7 @@ public class ModuleConsent extends ModuleBase implements ConsentProvider {
         //make sure push consent has been added to the feature map
         getConsent(Countly.CountlyFeatureNames.push);
 
-        StringBuilder sb = new StringBuilder();
+        StringBuilder sb = new StringBuilder(1024);
 
         for (String key : featureConsentValues.keySet()) {
             sb.append("Feature named [").append(key).append("], consent value: [").append(featureConsentValues.get(key)).append("]\n");
@@ -206,34 +264,33 @@ public class ModuleConsent extends ModuleBase implements ConsentProvider {
      */
     private @NonNull String formatConsentState(@NonNull final Map<String, Boolean> features) {
         StringBuilder preparedConsent = new StringBuilder();
-        preparedConsent.append("{");
+        preparedConsent.append('{');
 
         boolean commaAdded = false;
 
         for (Map.Entry<String, Boolean> entry : features.entrySet()) {
             if (commaAdded) {
-                preparedConsent.append(",");
+                preparedConsent.append(',');
             } else {
                 commaAdded = true;
             }
 
             preparedConsent.append('"');
             preparedConsent.append(entry.getKey());
-            preparedConsent.append('"');
-            preparedConsent.append(':');
+            preparedConsent.append("\":");
             preparedConsent.append(entry.getValue());
         }
 
-        preparedConsent.append("}");
+        preparedConsent.append('}');
 
         return preparedConsent.toString();
     }
 
     /**
-     * Sends the current consent state, as init does, while consent is required
+     * Sends the current consent state, as init does, while consent is required and the user has decided
      */
     void sendConsentStateInternal() {
-        if (!requiresConsent) {
+        if (!requiresConsent || undecided.get()) {
             return;
         }
 
@@ -244,9 +301,17 @@ public class ModuleConsent extends ModuleBase implements ConsentProvider {
 
     void setConsentInternal(@Nullable final String[] featureNames, final boolean isConsentGiven, final ConsentChangeSource changeSource) {
         L.d("[ModuleConsent] setConsentInternal, featureNames: [" + Arrays.toString(featureNames) + "] to value: [" + isConsentGiven + "], changeSource: [" + changeSource + "]");
+        if (ignoredOrSettled(featureNames, isConsentGiven, changeSource)) {
+            return;
+        }
         if (!requiresConsent) {
-            setSessionReplayConsentNotRequired(featureNames, isConsentGiven, changeSource);
-            L.i("[ModuleConsent] setConsentInternal, Consent is not required, ignoring the call for the other features");
+            if (changeSource == ConsentChangeSource.DeviceIDChangedNotMerged) {
+                //the server can require consent again, and the consents of the previous user must not count for the new one
+                for (String featureName : validFeatureNames) {
+                    featureConsentValues.put(featureName, false);
+                }
+            }
+            L.i("[ModuleConsent] setConsentInternal, Consent is not required, ignoring the call");
             return;
         }
 
@@ -294,7 +359,7 @@ public class ModuleConsent extends ModuleBase implements ConsentProvider {
             L.v("[ModuleConsent] setConsentInternal, Sending consent changes: [" + formattedConsentState + "]");
             requestQueueProvider.sendConsentChanges(formattedConsentState);
 
-            ModuleContent contentModule = _cly.moduleContent;
+            ModuleContent contentModule = sibling(_cly.moduleContent);
             if (contentModule != null) {
                 contentModule.onContentTrigger(ContentTriggers.Trigger.of(ContentTriggers.KEY_CONSENT));
             }
@@ -302,40 +367,181 @@ public class ModuleConsent extends ModuleBase implements ConsentProvider {
     }
 
     /**
-     * Gives or withdraws Session Replay's consent while consent is not required, as it is never implied, and tells the
-     * server its new value
+     * Checks a consent call for reasons to ignore it. In temporary consent mode, where consent is given and removed for all
+     * features at once only, that is a call that leaves a feature out. The first one that names them all is the decision.
      *
-     * @param featureNames the features the call names; nothing happens unless they name Session Replay
-     * @param isConsentGiven true to give the consent
-     * @param changeSource why the consent changes; a new device ID without a merge sends nothing
+     * @param featureNames the features of the call
+     * @param isConsentGiven true when their consent is given, false when it is removed
+     * @param changeSource what changes the consent
+     * @return true when nothing is left to do for the call
      */
-    private void setSessionReplayConsentNotRequired(@Nullable final String[] featureNames, final boolean isConsentGiven, final ConsentChangeSource changeSource) {
-        String sessionReplay = Countly.CountlyFeatureNames.sessionReplay;
-        if (featureNames == null || !Arrays.asList(featureNames).contains(sessionReplay) || getConsentTrue(sessionReplay) == isConsentGiven) {
+    private boolean ignoredOrSettled(@Nullable final String[] featureNames, final boolean isConsentGiven, @NonNull final ConsentChangeSource changeSource) {
+        //the change is announced to every module of the instance, which are those of the next run after a stop
+        if (ignoredAfterStop("[ModuleConsent] setConsentInternal")) {
+            return true;
+        }
+        if (!tempConsentMode || !requiresConsent || featureNames == null) {
+            return false;
+        }
+        if (!namesEveryFeature(featureNames)) {
+            L.w("[ModuleConsent] setConsentInternal, with temporary consent mode consent is given and removed for all features at once only, ignoring the call");
+            healthTracker.recordLogCode("w402");
+            return true;
+        }
+
+        return decide(isConsentGiven, changeSource);
+    }
+
+    /**
+     * Notes the decision of the user and acts on it. A change of the user comes as a refusal here, and the decision ends with
+     * the device ID.
+     *
+     * @param isConsentGiven true when the user gave the consent
+     * @param changeSource what changes the consent
+     * @return true when nothing is left to do, false when the call goes on like any other
+     */
+    private boolean decide(final boolean isConsentGiven, @NonNull final ConsentChangeSource changeSource) {
+        if (decision == Decision.REFUSED && (isConsentGiven || changeSource == ConsentChangeSource.DeviceIDChangedNotMerged)) {
+            //the features keep what is recorded without a consent, and would report it with this consent or for the next user
+            startHolding();
+            dropHeldData(changeSource);
+        }
+        decision = isConsentGiven ? Decision.GIVEN : Decision.REFUSED;
+        return undecided.get() && settle(isConsentGiven, changeSource);
+    }
+
+    /**
+     * Ends the undecided state with the decision of the user, or silently when another user comes.
+     *
+     * @param isConsentGiven true when the user gave the consent
+     * @param changeSource what changes the consent
+     * @return true when nothing is left to do, false when the consent state still has to be sent, as after any consent call
+     */
+    private boolean settle(final boolean isConsentGiven, @NonNull final ConsentChangeSource changeSource) {
+        if (isConsentGiven) {
+            for (String featureName : validFeatureNames) {
+                featureConsentValues.put(featureName, true);
+            }
+            storeHeldData();
+            return false;
+        }
+
+        dropHeldData(changeSource);
+        if (changeSource == ConsentChangeSource.ChangeConsentCall) {
+            sendRefusal();
+        }
+        return true;
+    }
+
+    /**
+     * Has everything that is recorded from now on held in memory, when temporary consent mode is on, consent is required and
+     * the user has not decided about it. What was recorded before goes into requests that are sent as usual.
+     */
+    void holdUntilDecided() {
+        if (!tempConsentMode || !requiresConsent || decision != Decision.NONE) {
             return;
         }
 
-        L.d("[ModuleConsent] setSessionReplayConsentNotRequired, consent is not required, setting the Session Replay consent to: [" + isConsentGiven + "]");
-        List<String> delta = Collections.singletonList(sessionReplay);
-        for (ModuleBase module : _cly.modules) {
-            module.consentWillChange(delta, isConsentGiven);
+        L.i("[ModuleConsent] holdUntilDecided, what is recorded stays in memory until the user decides about the consent");
+        packRecordedData();
+        startHolding();
+    }
+
+    /** Starts to hold what is recorded, and only then lets the features record without a consent. */
+    private void startHolding() {
+        _cly.countlyStore.startHolding();
+        undecided.set(true);
+    }
+
+    /** Stores what was recorded while the user was undecided, and starts what waited for the consent. */
+    private void storeHeldData() {
+        L.i("[ModuleConsent] storeHeldData, storing what was recorded while the user was undecided about the consent");
+        _cly.countlyStore.stopHolding();
+        undecided.set(false);
+        L.releaseConsentedLogLines();
+
+        announceToWaitingFeatures(true);
+        finishInit(_cly.moduleCrash, _cly.moduleEvents, _cly.moduleRatings, _cly.moduleContent);
+        sendWaitingRequests();
+    }
+
+    /**
+     * Deletes what was recorded without a decision or against it. The features react as to a removed consent, so that they
+     * forget the user, and what they queue for it is deleted too.
+     *
+     * @param changeSource what removed the consent
+     */
+    private void dropHeldData(@NonNull final ConsentChangeSource changeSource) {
+        L.i("[ModuleConsent] dropHeldData, deleting what was recorded without a consent");
+        _cly.countlyStore.dropHeldData();
+        ModuleUserProfile userProfileModule = sibling(_cly.moduleUserProfile);
+        if (userProfileModule != null) {
+            userProfileModule.clearInternal();
         }
-        featureConsentValues.put(sessionReplay, isConsentGiven);
+        final List<String> allFeatures = Arrays.asList(validFeatureNames);
         for (ModuleBase module : _cly.modules) {
-            module.onConsentChanged(delta, isConsentGiven, changeSource);
+            module.consentWillChange(allFeatures, false);
         }
-        if (isConsentGiven || !changeSource.equals(ConsentChangeSource.DeviceIDChangedNotMerged)) {
-            requestQueueProvider.sendConsentChanges(sessionReplayConsentState());
+        for (ModuleBase module : _cly.modules) {
+            module.onConsentChanged(allFeatures, false, changeSource);
+        }
+
+        undecided.set(false);
+        _cly.countlyStore.dropHeldData();
+        _cly.countlyStore.stopHolding();
+        L.dropLinesAwaitingConsent();
+        finishInit(_cly.moduleCrash, _cly.moduleEvents);
+    }
+
+    /** Packs the recorded events and the unsaved user profile changes into requests that are sent as usual. */
+    private void packRecordedData() {
+        ModuleRequestQueue requestQueueModule = sibling(_cly.moduleRequestQueue);
+        if (requestQueueModule != null) {
+            requestQueueModule.attemptToSendStoredRequestsInternal();
         }
     }
 
     /**
-     * Session Replay's consent alone, as it is sent while consent is not required
+     * Has modules repeat the end of their init, for the part that waited until the user decided about the consent.
      *
-     * @return the consent state in json format
+     * @param waitingModules the modules, null for one that is gone
      */
-    private @NonNull String sessionReplayConsentState() {
-        return "{\"" + Countly.CountlyFeatureNames.sessionReplay + "\":" + getConsentTrue(Countly.CountlyFeatureNames.sessionReplay) + "}";
+    private void finishInit(@NonNull final ModuleBase... waitingModules) {
+        for (ModuleBase module : waitingModules) {
+            if (sibling(module) != null) {
+                module.initFinished(_cly.config_);
+            }
+        }
+    }
+
+    /** Sends the settings request and the health check, when they waited until the user decided about the consent. */
+    private void sendWaitingRequests() {
+        ModuleConfiguration configurationModule = sibling(_cly.moduleConfiguration);
+        if (configurationModule != null) {
+            configurationModule.fetchConfigIfWaiting();
+        }
+        finishInit(_cly.moduleHealthCheck);
+    }
+
+    /** Sends what a run without consent sends, once the user has refused it. */
+    private void sendRefusal() {
+        sendWaitingRequests();
+        sendConsentStateInternal();
+        ModuleLocation locationModule = sibling(_cly.moduleLocation);
+        if (locationModule != null) {
+            locationModule.performLocationErasure();
+        }
+    }
+
+    /**
+     * Tells every module that the consent of the features that wait for the decision changed.
+     *
+     * @param isConsentGiven true when they start, false when they stop
+     */
+    private void announceToWaitingFeatures(final boolean isConsentGiven) {
+        for (ModuleBase module : _cly.modules) {
+            module.onConsentChanged(waitingFeatureNames, isConsentGiven, ConsentChangeSource.ChangeConsentCall);
+        }
     }
 
     /**
@@ -349,16 +555,31 @@ public class ModuleConsent extends ModuleBase implements ConsentProvider {
     }
 
     /**
-     * Remove consent for all features
+     * Remove consent for all features. A change of the user also ends their decision in temporary consent mode.
      */
     public void removeConsentAllInternal(final ConsentChangeSource changeSource) {
         L.d("[ModuleConsent] removeConsentAllInternal, changeSource: [" + changeSource + "]");
         removeConsentInternal(validFeatureNames, changeSource);
+
+        if (tempConsentMode && changeSource == ConsentChangeSource.DeviceIDChangedNotMerged) {
+            //the last words of the features belong to the previous user, whose device ID is still set
+            packRecordedData();
+            decision = Decision.NONE;
+        }
+    }
+
+    /** Holds what the next user does, from the moment on that their device ID is set. */
+    @Override
+    void deviceIdChanged(final boolean withoutMerge) {
+        if (withoutMerge) {
+            holdUntilDecided();
+        }
     }
 
     @Override
     void initFinished(@NonNull final CountlyConfig config) {
         L.d("[ModuleConsent] initFinished, requiresConsent: [" + requiresConsent + "]");
+        actsOnRequirementChanges = true;
         if (requiresConsent) {
             //do appropriate action regarding the current consent state
 
@@ -366,23 +587,19 @@ public class ModuleConsent extends ModuleBase implements ConsentProvider {
             doPushConsentSpecialAction(getConsentTrue(Countly.CountlyFeatureNames.push));
 
             //send 'after init' consent state
-            String formattedConsentState = formatConsentState(featureConsentValues);
-            L.d("[ModuleConsent] initFinished, Sending consent changes after init: [" + formattedConsentState + "]");
-            requestQueueProvider.sendConsentChanges(formattedConsentState);
+            if (!undecided.get()) {
+                String formattedConsentState = formatConsentState(featureConsentValues);
+                L.d("[ModuleConsent] initFinished, Sending consent changes after init: [" + formattedConsentState + "]");
+                requestQueueProvider.sendConsentChanges(formattedConsentState);
+            }
 
             if (L.logEnabled()) {
                 checkAllConsentInternal();
             }
-        } else {
-            if (!config.disableStoringDefaultPushConsent) {
-                //if consent is not required, we need to make sure that the push consent is set to true
-                //so that the "getConsentPushNoInit" returns true
-                doPushConsentSpecialAction(true);
-            }
-            if (getConsentTrue(Countly.CountlyFeatureNames.sessionReplay)) {
-                L.d("[ModuleConsent] initFinished, consent is not required, sending the Session Replay consent given in the init config");
-                requestQueueProvider.sendConsentChanges(sessionReplayConsentState());
-            }
+        } else if (!config.disableStoringDefaultPushConsent) {
+            //if consent is not required, we need to make sure that the push consent is set to true
+            //so that the "getConsentPushNoInit" returns true
+            doPushConsentSpecialAction(true);
         }
     }
 
@@ -390,11 +607,70 @@ public class ModuleConsent extends ModuleBase implements ConsentProvider {
     void onSdkConfigurationChanged(@NonNull CountlyConfig config) {
         //Reached on the main thread from the server-config response, so a teardown can have nulled
         //moduleConfiguration in between; keep the current value rather than crashing on a dying instance.
-        ModuleConfiguration configurationModule = _cly.moduleConfiguration;
+        ModuleConfiguration configurationModule = sibling(_cly.moduleConfiguration);
         if (configurationModule != null) {
-            requiresConsent = configurationModule.currentVRequiresConsent;
+            applyConsentRequirement(configurationModule.currentVRequiresConsent);
         } else {
             L.w("[ModuleConsent] onSdkConfigurationChanged, the configuration module is gone, keeping the current requiresConsent value");
+        }
+    }
+
+    /**
+     * Applies a consent requirement the server changed. While the SDK runs, turning it on acts like removing the consent
+     * of every feature that has none, and lifting it acts like giving it. The consents the app gave stay as they are.
+     *
+     * @param nowRequired true when consent is required from now on
+     */
+    private void applyConsentRequirement(final boolean nowRequired) {
+        if (nowRequired == requiresConsent || !actsOnRequirementChanges) {
+            requiresConsent = nowRequired;
+            return;
+        }
+        if (tempConsentMode && decision == Decision.NONE) {
+            applyRequirementWithoutDecision(nowRequired);
+            return;
+        }
+
+        L.i("[ModuleConsent] applyConsentRequirement, the server changed the consent requirement to: [" + nowRequired + "]");
+        List<String> changedFeatures = new ArrayList<>();
+        for (String featureName : validFeatureNames) {
+            if (!getConsentTrue(featureName)) {
+                changedFeatures.add(featureName);
+            }
+        }
+
+        for (ModuleBase module : _cly.modules) {
+            module.consentWillChange(changedFeatures, !nowRequired);
+        }
+
+        requiresConsent = nowRequired;
+
+        for (ModuleBase module : _cly.modules) {
+            module.onConsentChanged(changedFeatures, !nowRequired, ConsentChangeSource.ChangeConsentCall);
+        }
+
+        sendConsentStateInternal();
+    }
+
+    /**
+     * Applies a consent requirement the server changed in temporary consent mode, for a user who has not decided. Turning it
+     * on makes the user undecided: the features that record go on, and the others stop until the decision. Lifting it is
+     * like a consent, but without a consent state to send.
+     *
+     * @param nowRequired true when consent is required from now on
+     */
+    private void applyRequirementWithoutDecision(final boolean nowRequired) {
+        L.i("[ModuleConsent] applyRequirementWithoutDecision, the server changed the consent requirement to: [" + nowRequired + "]");
+        if (nowRequired) {
+            //as long as it needs no consent
+            packRecordedData();
+            requiresConsent = true;
+            holdUntilDecided();
+            announceToWaitingFeatures(false);
+        } else {
+            requiresConsent = false;
+            storeHeldData();
+            requestQueueProvider.tick();
         }
     }
 

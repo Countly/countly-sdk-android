@@ -49,9 +49,9 @@ public class UtilsMessaging {
     }
 
     public Object _reflectiveCall(@NonNull String className, @Nullable Object instance, @NonNull String methodName, @NonNull ModuleLog L, Object... args) {
+        final String calledClass = className == null && instance != null ? instance.getClass().getName() : className;
         try {
             L.d("cls " + className + ", inst " + instance);
-            className = className == null && instance != null ? instance.getClass().getName() : className;
             Class<?> cls = instance == null ? Class.forName(className) : instance.getClass();
             Class<?>[] types = null;
 
@@ -64,17 +64,8 @@ public class UtilsMessaging {
             }
             Method method = cls.getDeclaredMethod(methodName, types);
             return method.invoke(instance, args);
-        } catch (ClassNotFoundException t) {
-            L.w("Cannot call " + methodName + " of " + className, t);
-            return false;
-        } catch (NoSuchMethodException t) {
-            L.w("Cannot call " + methodName + " of " + className, t);
-            return false;
-        } catch (IllegalAccessException t) {
-            L.w("Cannot call " + methodName + " of " + className, t);
-            return false;
-        } catch (InvocationTargetException t) {
-            L.w("Cannot call " + methodName + " of " + className, t);
+        } catch (ClassNotFoundException | NoSuchMethodException | IllegalAccessException | InvocationTargetException t) {
+            L.w("Cannot call " + methodName + " of " + calledClass, t);
             return false;
         }
     }
@@ -93,13 +84,13 @@ public class UtilsMessaging {
     }
 
     public Object _reflectiveCallStrict(String className, Object instance, String methodName, ModuleLog L, Object... arguments) {
+        final String calledClass = className == null && instance != null ? instance.getClass().getName() : className;
         try {
             Log.d(Countly.TAG, "cls " + className + ", inst " + instance);
             if (arguments != null && arguments.length % 2 != 0) {
                 L.w("wrong arguments passed to reflectiveCallStrict");
                 return null;
             }
-            className = className == null && instance != null ? instance.getClass().getName() : className;
             Class<?> cls = instance == null ? Class.forName(className) : instance.getClass();
             Class<?>[] types = arguments != null && arguments.length > 0 ? new Class[arguments.length / 2] : null;
             Object[] args = new Object[arguments != null ? arguments.length / 2 : 0];
@@ -112,17 +103,8 @@ public class UtilsMessaging {
             }
             Method method = cls.getDeclaredMethod(methodName, types);
             return method.invoke(instance, args);
-        } catch (ClassNotFoundException t) {
-            L.w("Cannot call " + methodName + " of " + className, t);
-            return false;
-        } catch (NoSuchMethodException t) {
-            L.w("Cannot call " + methodName + " of " + className, t);
-            return false;
-        } catch (IllegalAccessException t) {
-            L.w("Cannot call " + methodName + " of " + className, t);
-            return false;
-        } catch (InvocationTargetException t) {
-            L.w("Cannot call " + methodName + " of " + className, t);
+        } catch (ClassNotFoundException | NoSuchMethodException | IllegalAccessException | InvocationTargetException t) {
+            L.w("Cannot call " + methodName + " of " + calledClass, t);
             return false;
         }
     }

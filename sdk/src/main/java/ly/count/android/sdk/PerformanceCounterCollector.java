@@ -9,7 +9,7 @@ import java.util.List;
 import java.util.Map;
 
 public class PerformanceCounterCollector {
-    HashMap<String, Double> perfCounter = new HashMap<String, Double>();
+    Map<String, Double> perfCounter = new HashMap<>();
 
     public void Clear() {
         perfCounter.clear();

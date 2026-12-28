@@ -159,6 +159,65 @@ public class ModuleCrashTests {
         validateCrash(extractStackTrace(throwable), "Breadcrumb_1\nBreadcrumb_2\nBreadcrumb_3\n", true, false, new HashMap<>(), 0, new HashMap<>(), new ArrayList<>());
     }
 
+    /**
+     * Removing the "crashes" consent drops the breadcrumbs, also when a device ID change without merge removes it
+     * - a crash recorded once the consent is given again carries only the breadcrumbs added since then
+     * - removing another consent keeps them
+     */
+    @Test
+    public void breadcrumbs_droppedWithTheCrashesConsent() throws JSONException {
+        String[] crashes = { Countly.CountlyFeatureNames.crashes };
+        Countly countly = new Countly().init(TestUtils.createConsentCountlyConfig(true, new String[] { Countly.CountlyFeatureNames.crashes, Countly.CountlyFeatureNames.events }, null));
+        countly.crashes().addCrashBreadcrumb("before the removal");
+        countly.consent().removeConsent(new String[] { Countly.CountlyFeatureNames.events });
+        Assert.assertEquals(Collections.singletonList("before the removal"), countly.moduleCrash.breadcrumbHelper.getBreadcrumbs());
+
+        countly.consent().removeConsent(crashes);
+        countly.consent().giveConsent(crashes);
+        countly.crashes().addCrashBreadcrumb("of the previous user");
+        Assert.assertEquals(Collections.singletonList("of the previous user"), countly.moduleCrash.breadcrumbHelper.getBreadcrumbs());
+
+        countly.deviceId().changeWithoutMerge("bob");
+        countly.consent().giveConsent(crashes);
+        countly.crashes().addCrashBreadcrumb("of the new user");
+        countly.crashes().recordHandledException(new Throwable("Some message"));
+
+        Map<String, String>[] RQ = TestUtils.getCurrentRQ();
+        Assert.assertEquals("of the new user\n", new JSONObject(RQ[RQ.length - 1].get("crash")).getString("_logs"));
+    }
+
+    /**
+     * A crash takes its breadcrumbs with it, so the next report carries only the ones added since then
+     * - a crash the filter drops takes them too
+     * - the crash data the filter received keeps its own breadcrumbs
+     */
+    @Test
+    public void breadcrumbs_sentWithOneCrashOnly() throws JSONException {
+        List<CrashData> filtered = new ArrayList<>();
+        CountlyConfig config = TestUtils.createBaseConfig();
+        config.crashes.setGlobalCrashFilterCallback(crash -> {
+            filtered.add(crash);
+            return crash.getStackTrace().contains("dropped");
+        });
+        Countly countly = new Countly().init(config);
+
+        countly.crashes().addCrashBreadcrumb("before the first");
+        countly.crashes().recordHandledException(new Throwable("first"));
+        countly.crashes().addCrashBreadcrumb("before the dropped");
+        countly.crashes().recordHandledException(new Throwable("dropped"));
+        countly.crashes().addCrashBreadcrumb("before the last");
+        countly.crashes().recordUnhandledException(new Throwable("last"));
+
+        Map<String, String>[] RQ = TestUtils.getCurrentRQ();
+        Assert.assertEquals(2, RQ.length);
+        Assert.assertEquals("before the first\n", new JSONObject(RQ[0].get("crash")).getString("_logs"));
+        Assert.assertEquals("before the last\n", new JSONObject(RQ[1].get("crash")).getString("_logs"));
+
+        Assert.assertEquals(Collections.singletonList("before the first"), filtered.get(0).getBreadcrumbs());
+        Assert.assertEquals(Collections.singletonList("before the dropped"), filtered.get(1).getBreadcrumbs());
+        Assert.assertEquals(Collections.singletonList("before the last"), filtered.get(2).getBreadcrumbs());
+    }
+
     @Test
     public void addCrashBreadcrumbNullEmpty() throws JSONException {
         CountlyConfig config = TestUtils.createBaseConfig();
@@ -369,7 +428,10 @@ public class ModuleCrashTests {
         cConfig.metricProviderOverride = mmp;
         cConfig.crashes.setGlobalCrashFilterCallback(crash -> {
             try {
-                validateCrashMetrics(new JSONObject(crash.getCrashMetrics()), false, new HashMap<>(), new ArrayList<>());
+                //the crash filter knows the manufacturer under another name than the request
+                Map<String, Object> metrics = new HashMap<>(crash.getCrashMetrics());
+                metrics.put("_manufacture", metrics.remove("_manufacturer"));
+                validateCrashMetrics(new JSONObject(metrics), false, new HashMap<>(), new ArrayList<>());
             } catch (JSONException e) {
                 Assert.fail(e.getMessage());
             }
@@ -458,7 +520,50 @@ public class ModuleCrashTests {
         countly.crashes().recordHandledException(exception, TestUtils.map("sphinx_no", 324));
 
         validateCrash("", "", true, false, TestUtils.map(), 31, new ConcurrentHashMap<>(),
-            Arrays.asList("_device", "_os", "_os_version", "_resolution", "_app_version", "_manufacturer", "_cpu", "_opengl", "_root", "_has_hinge", "_ram_total", "_disk_total", "_ram_current", "_disk_current", "_run", "_background", "_muted", "_orientation", "_online", "_bat"));
+            Arrays.asList("_device", "_os", "_os_version", "_resolution", "_app_version", "_manufacture", "_cpu", "_opengl", "_root", "_has_hinge", "_ram_total", "_disk_total", "_ram_current", "_disk_current", "_run", "_background", "_muted", "_orientation", "_online", "_bat"));
+    }
+
+    /**
+     * "_manufacture" is the only name the server reads in a crash
+     * Validate that the crash filter still reads and changes the manufacturer as "_manufacturer"
+     * and that the request carries the changed value as "_manufacture"
+     */
+    @Test
+    public void crashFilter_changesManufacturer() throws JSONException {
+        CountlyConfig cConfig = TestUtils.createBaseConfig();
+        cConfig.metricProviderOverride = mmp;
+        List<Object> seen = new ArrayList<>();
+        cConfig.crashes.setGlobalCrashFilterCallback(crash -> {
+            seen.add(crash.getCrashMetrics().put("_manufacturer", "changed"));
+            return false;
+        });
+
+        new Countly().init(cConfig).crashes().recordHandledException(new Exception("Some message"));
+
+        Assert.assertEquals(Collections.singletonList("D"), seen);
+        JSONObject crash = new JSONObject(TestUtils.getCurrentRQ()[0].get("crash"));
+        Assert.assertEquals("changed", crash.getString("_manufacture"));
+        Assert.assertFalse(crash.has("_manufacturer"));
+    }
+
+    /**
+     * An app can name the manufacturer for the server itself
+     * Validate that a "_manufacture" the crash filter adds is sent as it is
+     */
+    @Test
+    public void crashFilter_ownManufactureIsKept() throws JSONException {
+        CountlyConfig cConfig = TestUtils.createBaseConfig();
+        cConfig.metricProviderOverride = mmp;
+        cConfig.crashes.setGlobalCrashFilterCallback(crash -> {
+            crash.getCrashMetrics().put("_manufacture", "own");
+            return false;
+        });
+
+        new Countly().init(cConfig).crashes().recordHandledException(new Exception("Some message"));
+
+        JSONObject crash = new JSONObject(TestUtils.getCurrentRQ()[0].get("crash"));
+        Assert.assertEquals("own", crash.getString("_manufacture"));
+        Assert.assertFalse(crash.has("_manufacturer"));
     }
 
     /**
@@ -795,7 +900,7 @@ public class ModuleCrashTests {
         assertMetricIfNotExcluded(metricsToExclude, "_os_version", "B", crash);
         assertMetricIfNotExcluded(metricsToExclude, "_resolution", "E", crash);
         assertMetricIfNotExcluded(metricsToExclude, "_app_version", Countly.DEFAULT_APP_VERSION, crash);
-        assertMetricIfNotExcluded(metricsToExclude, "_manufacturer", "D", crash);
+        assertMetricIfNotExcluded(metricsToExclude, "_manufacture", "D", crash);
         assertMetricIfNotExcluded(metricsToExclude, "_cpu", "N", crash);
         assertMetricIfNotExcluded(metricsToExclude, "_opengl", "O", crash);
         assertMetricIfNotExcluded(metricsToExclude, "_root", "T", crash);
@@ -1456,6 +1561,27 @@ public class ModuleCrashTests {
         countly.crashes().recordHandledException(exception, segmentation);
 
         validateCrash(extractStackTrace(exception), "", false, false, TestUtils.map(), 0, new HashMap<>(), new ArrayList<>());
+    }
+
+    /**
+     * NaN and infinity are removed from the crash segmentation, the one of the config and the one of the call, so the
+     * crash is recorded with the rest of it and the call does not throw
+     */
+    @Test
+    public void recordHandledException_nonFiniteNumbersInSegmentation() throws JSONException {
+        CountlyConfig countlyConfig = TestUtils.createBaseConfig();
+        countlyConfig.metricProviderOverride = mmp;
+        countlyConfig.crashes.setCustomCrashSegmentation(TestUtils.map("loads", new double[] { 0.5d, Double.NaN }));
+        Countly countly = new Countly().init(countlyConfig);
+
+        countly.crashes().recordHandledException(new Exception("Some message"), TestUtils.map("price", Double.NaN, "prices", Arrays.asList(1.5d, Double.POSITIVE_INFINITY), "item", "shoe"));
+
+        TestUtils.assertRQSize(1);
+        JSONObject custom = new JSONObject(TestUtils.getCurrentRQ()[0].get("crash")).getJSONObject("_custom");
+        Assert.assertEquals(3, custom.length());
+        Assert.assertEquals("[0.5]", custom.getString("loads"));
+        Assert.assertEquals("[1.5]", custom.getString("prices"));
+        Assert.assertEquals("shoe", custom.getString("item"));
     }
 
     /**

@@ -4,11 +4,8 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.DialogInterface;
-import android.content.res.Configuration;
-import android.content.res.Resources;
 import android.os.Handler;
 import android.os.Looper;
-import android.util.DisplayMetrics;
 import android.webkit.WebSettings;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -42,7 +39,7 @@ public class ModuleFeedback extends ModuleBase {
     final String cachedAppVersion;
     ImmediateRequestGenerator iRGenerator;
 
-    Feedback feedbackInterface = null;
+    Feedback feedbackInterface;
     //Weak, like CountlyActivityHolder: the clearing path (onActivityDestroyed) only runs when the
     //instance was initialised with an Application class - an instance without one (seeded through
     //onInitialActivitySeeded) would otherwise pin the seeding Activity for as long as this instance
@@ -131,6 +128,11 @@ public class ModuleFeedback extends ModuleBase {
             return;
         }
 
+        if (ignoredAfterStop("[ModuleFeedback] getAvailableFeedbackWidgets")) {
+            devCallback.onFinished(null, "The instance was stopped or halted since");
+            return;
+        }
+
         if (!consentProvider.getConsent(Countly.CountlyFeatureNames.feedback)) {
             devCallback.onFinished(null, "Consent is not granted");
             return;
@@ -189,7 +191,7 @@ public class ModuleFeedback extends ModuleBase {
                         String valType = jObj.optString("type", "");
                         String valName = jObj.optString("name", "");
                         String widgetVersion = jObj.isNull("wv") ? null : jObj.optString("wv", null);
-                        List<String> valTagsArr = new ArrayList<String>();
+                        List<String> valTagsArr = new ArrayList<>();
 
                         JSONArray jTagArr = jObj.optJSONArray("tg");
                         if (jTagArr == null) {
@@ -211,11 +213,11 @@ public class ModuleFeedback extends ModuleBase {
                         }
 
                         FeedbackWidgetType plannedType;
-                        if (valType.equals("survey")) {
+                        if ("survey".equals(valType)) {
                             plannedType = FeedbackWidgetType.survey;
-                        } else if (valType.equals("nps")) {
+                        } else if ("nps".equals(valType)) {
                             plannedType = FeedbackWidgetType.nps;
-                        } else if (valType.equals("rating")) {
+                        } else if ("rating".equals(valType)) {
                             plannedType = FeedbackWidgetType.rating;
                         } else {
                             L.e("[ModuleFeedback] parseFeedbackList, retrieved unknown widget type, dropping");
@@ -287,7 +289,7 @@ public class ModuleFeedback extends ModuleBase {
             return;
         }
 
-        StringBuilder widgetListUrl = new StringBuilder();
+        StringBuilder widgetListUrl = new StringBuilder(256);
 
         switch (widgetInfo.type) {
             case survey:
@@ -432,7 +434,7 @@ public class ModuleFeedback extends ModuleBase {
         }
 
         // Do not show feedback widget if content overlay is currently showing
-        ModuleContent contentModule = _cly.moduleContent;
+        ModuleContent contentModule = sibling(_cly.moduleContent);
         if (contentModule != null && contentModule.contentOverlay != null) {
             L.w("[ModuleFeedback] showFeedbackWidget_newActivity, content overlay is currently showing, skipping feedback widget");
             if (devCallback != null) {
@@ -440,64 +442,6 @@ public class ModuleFeedback extends ModuleBase {
             }
             return;
         }
-
-        DisplayMetrics displayMetrics = deviceInfo.mp.getDisplayMetrics(context);
-        Resources resources = context.getResources();
-        int currentOrientation = resources.getConfiguration().orientation;
-        boolean portrait = currentOrientation == Configuration.ORIENTATION_PORTRAIT;
-
-        int portraitWidth, portraitHeight, landscapeWidth, landscapeHeight;
-        int portraitTopOffset = 0;
-        int landscapeTopOffset = 0;
-        int portraitLeftOffset = 0;
-        int landscapeLeftOffset = 0;
-
-        int totalWidthPx = displayMetrics.widthPixels;
-        int totalHeightPx = displayMetrics.heightPixels;
-        L.d("[ModuleFeedback] showFeedbackWidget_newActivity, total screen dimensions (px): [" + totalWidthPx + "x" + totalHeightPx + "], density: [" + displayMetrics.density + "]");
-
-        WebViewDisplayOption displayOption = _cly.config_.webViewDisplayOption;
-        L.d("[ModuleFeedback] showFeedbackWidget_newActivity, display option: [" + displayOption + "]");
-
-        if (displayOption == WebViewDisplayOption.SAFE_AREA) {
-            L.d("[ModuleFeedback] showFeedbackWidget_newActivity, calculating safe area dimensions...");
-            SafeAreaDimensions safeArea = SafeAreaCalculator.calculateSafeAreaDimensions(activity, L);
-
-            portraitWidth = safeArea.portraitWidth;
-            portraitHeight = safeArea.portraitHeight;
-            landscapeWidth = safeArea.landscapeWidth;
-            landscapeHeight = safeArea.landscapeHeight;
-            portraitTopOffset = safeArea.portraitTopOffset;
-            landscapeTopOffset = safeArea.landscapeTopOffset;
-            portraitLeftOffset = safeArea.portraitLeftOffset;
-            landscapeLeftOffset = safeArea.landscapeLeftOffset;
-
-            L.d("[ModuleFeedback] showFeedbackWidget_newActivity, safe area dimensions (px) - Portrait: [" + portraitWidth + "x" + portraitHeight + "], topOffset: [" + portraitTopOffset + "], leftOffset: [" + portraitLeftOffset + "]");
-            L.d("[ModuleFeedback] showFeedbackWidget_newActivity, safe area dimensions (px) - Landscape: [" + landscapeWidth + "x" + landscapeHeight + "], topOffset: [" + landscapeTopOffset + "], leftOffset: [" + landscapeLeftOffset + "]");
-        } else {
-            int width = displayMetrics.widthPixels;
-            int height = displayMetrics.heightPixels;
-
-            portraitWidth = portrait ? width : height;
-            portraitHeight = portrait ? height : width;
-            landscapeWidth = portrait ? height : width;
-            landscapeHeight = portrait ? width : height;
-
-            L.d("[ModuleFeedback] showFeedbackWidget_newActivity, using immersive mode (full screen) dimensions (px) - Portrait: [" + portraitWidth + "x" + portraitHeight + "], Landscape: [" + landscapeWidth + "x" + landscapeHeight + "]");
-        }
-
-        L.i("[ModuleFeedback] showFeedbackWidget_newActivity, FINAL dimensions for widget (px) - Portrait: [" + portraitWidth + "x" + portraitHeight + "], Landscape: [" + landscapeWidth + "x" + landscapeHeight + "]");
-
-        TransparentActivityConfig pConfig = new TransparentActivityConfig(0, 0, portraitWidth, portraitHeight);
-        TransparentActivityConfig lConfig = new TransparentActivityConfig(0, 0, landscapeWidth, landscapeHeight);
-        pConfig.url = url;
-        lConfig.url = url;
-        pConfig.useSafeArea = (displayOption == WebViewDisplayOption.SAFE_AREA);
-        lConfig.useSafeArea = (displayOption == WebViewDisplayOption.SAFE_AREA);
-        pConfig.topOffset = portraitTopOffset;
-        lConfig.topOffset = landscapeTopOffset;
-        pConfig.leftOffset = portraitLeftOffset;
-        lConfig.leftOffset = landscapeLeftOffset;
 
         ContentCallback feedbackCallback = null;
         if (devCallback != null) {
@@ -520,6 +464,13 @@ public class ModuleFeedback extends ModuleBase {
             }
             return;
         }
+
+        int currentOrientation = context.getResources().getConfiguration().orientation;
+        WebViewDisplayOption displayOption = _cly.config_.webViewDisplayOption;
+        L.d("[ModuleFeedback] showFeedbackWidget_newActivity, display option: [" + displayOption + "]");
+        boolean useSafeArea = displayOption == WebViewDisplayOption.SAFE_AREA;
+        TransparentActivityConfig pConfig = widgetConfig(url, useSafeArea);
+        TransparentActivityConfig lConfig = widgetConfig(url, useSafeArea);
 
         // Clean up any existing feedback overlay
         if (feedbackOverlay != null) {
@@ -546,13 +497,30 @@ public class ModuleFeedback extends ModuleBase {
         feedbackOverlay.attachToActivity(hostActivity);
     }
 
+    /**
+     * The overlay config of a feedback widget. A widget fills the screen, or its safe area, so its size is
+     * left to the overlay, which takes it from the screen each time it lays the widget out: the widget then
+     * follows a turn, and a foldable folding or unfolding, without a size of its own going stale.
+     *
+     * @param url the widget's page
+     * @param useSafeArea whether the widget stays inside the safe area
+     * @return the config, for either orientation
+     */
+    @NonNull
+    static TransparentActivityConfig widgetConfig(@NonNull String url, boolean useSafeArea) {
+        TransparentActivityConfig config = new TransparentActivityConfig(0, 0, 0, 0);
+        config.url = url;
+        config.useSafeArea = useSafeArea;
+        return config;
+    }
+
     void reportFeedbackWidgetCancelButton(@NonNull CountlyFeedbackWidget widgetInfo) {
         L.d("[reportFeedbackWidgetCancelButton] Cancel button event");
         if (consentProvider.getConsent(Countly.CountlyFeatureNames.feedback)) {
             final Map<String, Object> segm = new HashMap<>();
             segm.put("platform", "android");
             segm.put("app_version", cachedAppVersion);
-            segm.put("widget_id", "" + widgetInfo.widgetId);
+            segm.put("widget_id", String.valueOf(widgetInfo.widgetId));
             segm.put("closed", "1");
             final String key;
 
@@ -600,7 +568,6 @@ public class ModuleFeedback extends ModuleBase {
             return;
         }
 
-        StringBuilder requestData = new StringBuilder();
         String widgetDataEndpoint = "";
 
         switch (widgetInfo.type) {
@@ -617,24 +584,13 @@ public class ModuleFeedback extends ModuleBase {
                 break;
         }
 
-        requestData.append("widget_id=");
-        requestData.append(UtilsNetworking.urlEncodeString(widgetInfo.widgetId));
-        requestData.append("&shown=1");
-        requestData.append("&sdk_version=");
-        requestData.append(_cly.COUNTLY_SDK_VERSION_STRING);
-        requestData.append("&sdk_name=");
-        requestData.append(_cly.COUNTLY_SDK_NAME);
-        requestData.append("&platform=android");
-        requestData.append("&app_version=");
-        requestData.append(cachedAppVersion);
-
         ConnectionProcessor cp = requestQueueProvider.createConnectionProcessor();
         final boolean networkingIsEnabled = cp.configProvider_.getNetworkingEnabled();
-        String requestDataStr = requestData.toString();
+        String requestData = requestQueueProvider.prepareFeedbackWidgetDataRequest(widgetInfo.widgetId, cachedAppVersion);
 
-        L.d("[ModuleFeedback] Using following request params for retrieving widget data:[" + requestDataStr + "]");
+        L.d("[ModuleFeedback] Using following request params for retrieving widget data:[" + requestData + "]");
 
-        iRGenerator.CreateImmediateRequestMaker().doWork(requestDataStr, widgetDataEndpoint, cp, false, networkingIsEnabled, new ImmediateRequestMaker.InternalImmediateRequestCallback() {
+        iRGenerator.CreateImmediateRequestMaker().doWork(requestData, widgetDataEndpoint, cp, false, networkingIsEnabled, new ImmediateRequestMaker.InternalImmediateRequestCallback() {
             @Override public void callback(JSONObject checkResponse) {
                 if (checkResponse == null) {
                     L.d("[ModuleFeedback] Not possible to retrieve widget data. Probably due to lack of connection to the server");
@@ -731,8 +687,6 @@ public class ModuleFeedback extends ModuleBase {
                 if (!widgetResult.containsKey("comment")) {
                     L.w("Provided NPS widget result does not have a 'comment' field");
                 }
-            } else if (widgetInfo.type == FeedbackWidgetType.survey) {
-                //in case a survey widget was completed
             } else if (widgetInfo.type == FeedbackWidgetType.rating) {
                 //in case a rating widget was completed
                 if (!widgetResult.containsKey("rating")) {
@@ -779,10 +733,8 @@ public class ModuleFeedback extends ModuleBase {
                 if (!"survey".equals(typeInData)) {
                     L.w("[ModuleFeedback] type in widget info [" + typeInData + "] does not match the type in widget data [survey]");
                 }
-            } else if (widgetInfo.type == FeedbackWidgetType.rating) {
-                if (!"rating".equals(typeInData)) {
-                    L.w("[ModuleFeedback] type in widget info [" + typeInData + "] does not match the type in widget data [rating]");
-                }
+            } else if (widgetInfo.type == FeedbackWidgetType.rating && !"rating".equals(typeInData)) {
+                L.w("[ModuleFeedback] type in widget info [" + typeInData + "] does not match the type in widget data [rating]");
             }
         }
 
@@ -902,11 +854,9 @@ public class ModuleFeedback extends ModuleBase {
     @Override
     void onConsentChanged(@NonNull final List<String> consentChangeDelta, final boolean newConsent, @NonNull final ModuleConsent.ConsentChangeSource changeSource) {
         L.d("[ModuleFeedback] onConsentChanged, consentChangeDelta: [" + consentChangeDelta + "], newConsent: [" + newConsent + "], changeSource: [" + changeSource + "]");
-        if (consentChangeDelta.contains(Countly.CountlyFeatureNames.feedback) && !newConsent) {
-            if (feedbackOverlay != null) {
-                feedbackOverlay.destroy();
-                feedbackOverlay = null;
-            }
+        if (consentChangeDelta.contains(Countly.CountlyFeatureNames.feedback) && !newConsent && feedbackOverlay != null) {
+            feedbackOverlay.destroy();
+            feedbackOverlay = null;
         }
     }
 

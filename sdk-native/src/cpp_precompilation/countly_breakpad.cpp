@@ -106,7 +106,7 @@ JNIEXPORT jint JNICALL Java_ly_count_android_sdknative_CountlyNative_init(JNIEnv
     // assert (rs == JNI_OK);
 
     // init breakpad
-    const char* path = (char *)env->GetStringUTFChars(crash_dump_path, NULL);
+    const char* path = env->GetStringUTFChars(crash_dump_path, NULL);
     google_breakpad::MinidumpDescriptor descriptor(path);
     static google_breakpad::ExceptionHandler eh(descriptor, NULL, DumpCallback, NULL, true, -1);
     LOGD("breakpad initialized succeeded. dump files will be saved at %s", path);
