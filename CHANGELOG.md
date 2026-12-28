@@ -5,7 +5,7 @@
 * Added a new configuration option `enableTempConsentMode()` to record in memory until the user gives or removes the consent for all features.
 * Added a new configuration option `enableRageClickTracking()` that records 4 quick taps on one spot of the screen as a rage click. It is off by default and needs the `clicks` consent.
   A view with `cly_frustration_ignore` in its tag is left out. Update the Countly server first, as an older server from 26.01 on lists a view named `[CLY]_action` for these taps.
-* Added Session Replay as a separate library, `ly.count.android:sdk-session-replay`, with its own [CHANGELOG](sdk-session-replay/CHANGELOG.md), and `ly.count.android:sdk-session-replay-compose` for Jetpack Compose screens. The SDK carries none of their code; an app adds them to record its screens.
+* Added Session Replay as a library of its own, `ly.count.android:sdk-session-replay`, with its own [CHANGELOG](sdk-session-replay/CHANGELOG.md).
 * Added the "session-replay" consent for the Session Replay library.
 * Added the "rsid" parameter to the requests created while Session Replay records the screen.
 
