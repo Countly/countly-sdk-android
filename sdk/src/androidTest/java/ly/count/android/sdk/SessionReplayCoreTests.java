@@ -8,6 +8,8 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -220,6 +222,22 @@ public class SessionReplayCoreTests {
         Assert.assertEquals("app_key=a%26b&seq=0&checksum256=67771e5c8321be24931cc2be3b1ef8dae0818f522a7ea1c24bebfcf9ab6e6211", signedQuery("secret"));
         Assert.assertEquals("app_key=a%26b&seq=0", signedQuery(null));
         Assert.assertEquals("app_key=a%26b&seq=0", signedQuery(""));
+    }
+
+    /** A recording is sent as the SDK's own requests are: through the connection factory of the app and with its headers */
+    @Test
+    public void host_opensAConnectionAsTheAppAskedFor() throws Exception {
+        RecordingHooks hooks = new RecordingHooks();
+        HttpURLConnection connection = Mockito.mock(HttpURLConnection.class);
+        Countly countly = new Countly();
+        try {
+            countly.init(TestUtils.createBaseConfig().setSessionReplayHooks(hooks).addCustomNetworkRequestHeaders(Collections.singletonMap("X-App", "1"))
+                .setConnectionFactory(url -> "/recording".equals(url.getPath()) ? connection : (HttpURLConnection) url.openConnection()));
+            Assert.assertSame(connection, hooks.hosts.get(0).openConnection(new URL("http://test.count.ly/recording")));
+            Mockito.verify(connection).addRequestProperty("X-App", "1");
+        } finally {
+            countly.halt();
+        }
     }
 
     /** The host of a halted start no longer reaches the SDK, so it can not clear the stream the next start names */
