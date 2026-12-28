@@ -141,13 +141,8 @@ abstract class UploadNativeSymbolsTask extends DefaultTask {
    * build classpath (AGP before 8.3 has one there), every build with another classpath fails on it.
    */
   private static void pack(File work, File archive) {
-    Tar tar = new Tar()
-    tar.project = new Project()
-    tar.basedir = work
-    tar.includes = 'symbols/**'
-    tar.destFile = archive
-    tar.compression = new Tar.TarCompressionMethod(value: 'gzip')
-    tar.execute()
+    new Tar(project: new Project(), destFile: archive, basedir: work, includes: 'symbols/**',
+        compression: new Tar.TarCompressionMethod(value: 'gzip')).execute()
   }
 
   /**
