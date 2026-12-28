@@ -23,8 +23,8 @@ import ly.count.android.sdk.internal.SessionReplayHost;
  * never as pictures of the screen, together with touches, and sends a recording for a Behaviour study or when a
  * trigger set in the SDK behavior settings fires.
  * <p>
- * Enable it on the config of the SDK instance before that instance is initialised. Recording needs the
- * "session_replay" consent, also when consents are not required.
+ * Enable it on the config of the SDK instance before that instance is initialised. It records once the SDK behavior
+ * settings of the server turn it on. Recording needs the "session_replay" consent, also when consents are not required.
  */
 public final class CountlySessionReplay {
     private static final Object INSTANCES_LOCK = new Object();

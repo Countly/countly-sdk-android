@@ -10,9 +10,9 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-/** The settings recording follows: the defaults with what the server sent on top */
+/** The settings recording follows: the defaults with what the server sent on top. Recording is off until the server turns it on. */
 final class SessionReplaySettings {
-    boolean enabled = true;
+    boolean enabled;
     double sampleRate = 1;
     long window = 40;
     long after = 10;

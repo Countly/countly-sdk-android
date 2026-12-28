@@ -106,10 +106,12 @@ public class SessionReplayTests {
 
     // Settings of the server
 
+    /** Without settings, or with those of a server that says nothing of recording, recording is off */
     @Test
     public void resolve_usesDefaultsWithoutSettings() {
+        Assert.assertFalse(SessionReplaySettings.resolve(new JSONObject(), false, 0).enabled);
         SessionReplaySettings settings = SessionReplaySettings.resolve(null, false, 0);
-        Assert.assertTrue(settings.enabled);
+        Assert.assertFalse(settings.enabled);
         Assert.assertEquals(1.0, settings.sampleRate, 0);
         Assert.assertEquals(40, settings.window);
         Assert.assertEquals(10, settings.after);
