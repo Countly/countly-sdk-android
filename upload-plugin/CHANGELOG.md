@@ -1,5 +1,6 @@
 ## XX.XX.XX
 * Mitigated an issue where the native symbol upload could fail on Gradle 8 and later when the same run also built the native libraries.
+* Mitigated an issue where the native symbol upload failed with a `ClassCastException` on Android Gradle plugin versions before 8.3 after the build classpath changed, until the Gradle daemon was restarted.
 
 ## 26.8.1
 * Added "uploadTimeout" to the `countly` block: the seconds an upload may go without progress before it fails the build, 300 by default.
