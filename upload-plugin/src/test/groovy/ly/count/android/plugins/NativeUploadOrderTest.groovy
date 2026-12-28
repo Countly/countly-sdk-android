@@ -1,6 +1,5 @@
 package ly.count.android.plugins
 
-import com.sun.net.httpserver.HttpServer
 import org.gradle.api.GradleException
 import org.gradle.api.Project
 import org.gradle.api.Task
@@ -13,8 +12,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
-import java.util.concurrent.CopyOnWriteArrayList
-
 import static org.junit.Assert.assertEquals
 import static org.junit.Assert.assertTrue
 
@@ -22,33 +19,23 @@ import static org.junit.Assert.assertTrue
 class NativeUploadOrderTest {
   @Rule
   public TemporaryFolder temp = new TemporaryFolder()
+  @Rule
+  public UploadRecorder server = new UploadRecorder()
 
   @Test
   void uploadsLibrariesThatTheSameRunMerges() {
     Assume.assumeTrue('dump_syms is a shell script here', File.separator == '/')
-    List<String> uploads = new CopyOnWriteArrayList<>()
-    HttpServer server = HttpServer.create(new InetSocketAddress('127.0.0.1', 0), 0)
-    server.createContext('/') { exchange ->
-      uploads << exchange.requestBody.getText('ISO-8859-1')
-      exchange.sendResponseHeaders(200, -1)
-      exchange.close()
-    }
-    server.start()
-    try {
-      writeBuildThatMergesALibrary(server.address.port)
+    writeBuildThatMergesALibrary()
 
-      ['stored', 'reused'].each {
-        BuildResult result = GradleRunner.create().withProjectDir(temp.root).withPluginClasspath()
-            .withArguments('mergeReleaseNativeLibs', 'uploadNativeSymbols', '--configuration-cache').build()
+    ['stored', 'reused'].each {
+      BuildResult result = GradleRunner.create().withProjectDir(temp.root).withPluginClasspath()
+          .withArguments('mergeReleaseNativeLibs', 'uploadNativeSymbols', '--configuration-cache').build()
 
-        assertEquals([':mergeReleaseNativeLibs', ':uploadNativeSymbols'], result.taskPaths(TaskOutcome.SUCCESS))
-        assertTrue(result.output, result.output.contains("Configuration cache entry ${it}"))
-      }
-      assertEquals(2, uploads.size())
-      uploads.each { assertTrue(it, it.contains('name="platform"\r\n\r\nandroid_native\r\n')) }
-    } finally {
-      server.stop(0)
+      assertEquals([':mergeReleaseNativeLibs', ':uploadNativeSymbols'], result.taskPaths(TaskOutcome.SUCCESS))
+      assertTrue(result.output, result.output.contains("Configuration cache entry ${it}"))
     }
+    assertEquals(2, server.bodies.size())
+    server.bodies.each { assertTrue(it, it.contains('name="platform"\r\n\r\nandroid_native\r\n')) }
   }
 
   @Test
@@ -131,8 +118,8 @@ class NativeUploadOrderTest {
     project
   }
 
-  /** Writes a build whose merge task creates a library where AGP does, and that uploads to this port of the machine. */
-  private void writeBuildThatMergesALibrary(int port) {
+  /** Writes a build whose merge task creates a library where AGP does, and that uploads to the recording server. */
+  private void writeBuildThatMergesALibrary() {
     temp.newFile('settings.gradle')
     temp.newFile('dump_syms').with {
       text = '#!/bin/sh\necho "MODULE Linux arm64 A139F3051119770088C62C06AD1B2B800 libproof.so"\n'
@@ -142,7 +129,7 @@ class NativeUploadOrderTest {
         plugins { id 'ly.count.android.plugins.upload-symbols' }
         extensions.add('android', [defaultConfig: [versionName: '1.0']])
         countly {
-          server 'http://127.0.0.1:${port}'
+          server '${server.url}'
           app_key 'key'
           dumpSymsPath projectDir.path
         }
