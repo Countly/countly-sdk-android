@@ -144,7 +144,6 @@ public class ModuleEvents extends ModuleBase implements EventProvider {
         }
 
         //assert key != null;
-        assert count >= 1;
         assert _cly.isInitialized();
 
         long pccTsStartRecordEventInternal = 0L;

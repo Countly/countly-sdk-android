@@ -363,6 +363,23 @@ public class ModuleConsent extends ModuleBase implements ConsentProvider {
                 contentModule.onContentTrigger(ContentTriggers.Trigger.of(ContentTriggers.KEY_CONSENT));
             }
         }
+
+        if (isConsentGiven) {
+            startShownViewWith(consentThatWillChange);
+        }
+    }
+
+    /**
+     * Starts the automatic view of the activity on the screen when the "views" consent is given. Called once every module
+     * reacted, so that a session that begins with the consent comes first.
+     *
+     * @param givenFeatures the features that got their consent
+     */
+    private void startShownViewWith(@NonNull final List<String> givenFeatures) {
+        ModuleViews viewsModule = sibling(_cly.moduleViews);
+        if (viewsModule != null && givenFeatures.contains(Countly.CountlyFeatureNames.views)) {
+            viewsModule.startViewOfShownActivity("[onConsentGiven]");
+        }
     }
 
     /**
@@ -649,6 +666,9 @@ public class ModuleConsent extends ModuleBase implements ConsentProvider {
         }
 
         sendConsentStateInternal();
+        if (!nowRequired) {
+            startShownViewWith(changedFeatures);
+        }
     }
 
     /**
