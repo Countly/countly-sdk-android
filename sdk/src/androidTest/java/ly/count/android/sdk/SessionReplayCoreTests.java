@@ -86,11 +86,14 @@ public class SessionReplayCoreTests {
         }
     }
 
-    /** "session_replay" is a consent feature of its own */
+    /** "session-replay" is a consent feature of its own, which the log lines about it need too */
     @Test
     public void consent_sessionReplayIsAFeatureOfItsOwn() {
-        Assert.assertEquals("session_replay", Countly.CountlyFeatureNames.sessionReplay);
+        Assert.assertEquals("session-replay", Countly.CountlyFeatureNames.sessionReplay);
         Assert.assertTrue(Arrays.asList(ModuleConsent.validFeatureNames).contains(Countly.CountlyFeatureNames.sessionReplay));
+        for (String name : new String[] { "ModuleSessionReplay", "SessionReplay", "SessionReplayController", "SessionReplayUploader" }) {
+            Assert.assertArrayEquals(name, new String[] { "session-replay" }, ModuleLog.logLineConsentFeatures("[" + name + "] a line"));
+        }
     }
 
     /** Hooks that keep the hosts each start hands them */
@@ -98,6 +101,7 @@ public class SessionReplayCoreTests {
         final List<SessionReplayHost> hosts = new ArrayList<>();
         final List<String> merges = new ArrayList<>();
         final List<Boolean> changesWithoutMerge = new ArrayList<>();
+        final List<Boolean> consents = new ArrayList<>();
 
         @Override public void onStart(@NonNull SessionReplayHost host) {
             hosts.add(host);
@@ -113,6 +117,7 @@ public class SessionReplayCoreTests {
         }
 
         @Override public void onConsentChanged(boolean given) {
+            consents.add(given);
         }
 
         @Override public void onSettingsChanged() {
@@ -235,71 +240,84 @@ public class SessionReplayCoreTests {
         return found;
     }
 
-    /** Session Replay is never implied: without required consent the other features are, it is not */
+    /** Session Replay is implied like every other feature while consent is not required, also for the next user */
     @Test
-    public void consentNotRequired_sessionReplayIsNotImplied() {
+    public void consentNotRequired_sessionReplayIsImplied() {
         RecordingHooks hooks = new RecordingHooks();
         Countly countly = new Countly();
         try {
             countly.init(new CountlyConfig(context, "appkey", "http://test.count.ly").setDeviceId("1234").setLoggingEnabled(true).setSessionReplayHooks(hooks));
-            Assert.assertTrue("another feature is implied", countly.consent().getConsent(Countly.CountlyFeatureNames.events));
-            Assert.assertFalse(countly.consent().getConsent(Countly.CountlyFeatureNames.sessionReplay));
-            Assert.assertFalse(hooks.hosts.get(0).isConsentGiven());
-            Assert.assertFalse(hooks.hosts.get(0).isRecordingAllowed());
-        } finally {
-            countly.halt();
-        }
-    }
-
-    /** Without required consent, Session Replay's consent is given and withdrawn on its own, and the server is told */
-    @Test
-    public void consentNotRequired_sessionReplayIsGivenAndWithdrawnAndSent() {
-        RecordingHooks hooks = new RecordingHooks();
-        Countly countly = new Countly();
-        try {
-            countly.init(new CountlyConfig(context, "appkey", "http://test.count.ly").setDeviceId("1234").setLoggingEnabled(true).setSessionReplayHooks(hooks));
-            Assert.assertEquals(0, consentRequests(countly).size());
-
-            countly.consent().giveConsent(new String[] { Countly.CountlyFeatureNames.sessionReplay });
             Assert.assertTrue(countly.consent().getConsent(Countly.CountlyFeatureNames.sessionReplay));
-            Assert.assertTrue(hooks.hosts.get(0).isConsentGiven());
-            Assert.assertEquals(Arrays.asList("{\"session_replay\":true}"), consentRequests(countly));
-
-            countly.consent().removeConsent(new String[] { Countly.CountlyFeatureNames.sessionReplay });
-            Assert.assertFalse(countly.consent().getConsent(Countly.CountlyFeatureNames.sessionReplay));
-            Assert.assertEquals(Arrays.asList("{\"session_replay\":true}", "{\"session_replay\":false}"), consentRequests(countly));
-        } finally {
-            countly.halt();
-        }
-    }
-
-    /** Without required consent, Session Replay's consent given in the init config is given at init and sent */
-    @Test
-    public void consentNotRequired_sessionReplayGivenAtInitIsSent() {
-        RecordingHooks hooks = new RecordingHooks();
-        Countly countly = new Countly();
-        try {
-            countly.init(new CountlyConfig(context, "appkey", "http://test.count.ly").setDeviceId("1234").setLoggingEnabled(true).setSessionReplayHooks(hooks)
-                .setConsentEnabled(new String[] { Countly.CountlyFeatureNames.sessionReplay }));
-            Assert.assertTrue(countly.consent().getConsent(Countly.CountlyFeatureNames.sessionReplay));
-            Assert.assertEquals(Arrays.asList("{\"session_replay\":true}"), consentRequests(countly));
-        } finally {
-            countly.halt();
-        }
-    }
-
-    /** A new device ID without a merge drops Session Replay's consent also when consent is not required */
-    @Test
-    public void consentNotRequired_newDeviceIdWithoutMergeDropsSessionReplay() {
-        RecordingHooks hooks = new RecordingHooks();
-        Countly countly = new Countly();
-        try {
-            countly.init(new CountlyConfig(context, "appkey", "http://test.count.ly").setDeviceId("1234").setLoggingEnabled(true).setSessionReplayHooks(hooks)
-                .setConsentEnabled(new String[] { Countly.CountlyFeatureNames.sessionReplay }));
-            Assert.assertTrue(countly.consent().getConsent(Countly.CountlyFeatureNames.sessionReplay));
+            Assert.assertTrue(hooks.hosts.get(0).isRecordingAllowed());
 
             countly.deviceId().changeWithoutMerge("5678");
-            Assert.assertFalse(countly.consent().getConsent(Countly.CountlyFeatureNames.sessionReplay));
+            Assert.assertTrue(countly.consent().getConsent(Countly.CountlyFeatureNames.sessionReplay));
+            Assert.assertTrue(hooks.hosts.get(0).isRecordingAllowed());
+        } finally {
+            countly.halt();
+        }
+    }
+
+    /** While consent is not required, giving or removing it sends nothing, with and without the library */
+    @Test
+    public void consentNotRequired_noConsentRequestIsSent() {
+        for (RecordingHooks hooks : new RecordingHooks[] { null, new RecordingHooks() }) {
+            Countly countly = new Countly();
+            try {
+                countly.init(new CountlyConfig(context, "appkey", "http://test.count.ly").setDeviceId("1234").setLoggingEnabled(true).setSessionReplayHooks(hooks).giveAllConsents());
+                countly.consent().giveConsentAll();
+                countly.consent().giveConsent(new String[] { Countly.CountlyFeatureNames.sessionReplay });
+                countly.consent().removeConsent(new String[] { Countly.CountlyFeatureNames.sessionReplay });
+                countly.consent().removeConsentAll();
+                Assert.assertEquals(Collections.emptyList(), consentRequests(countly));
+                Assert.assertTrue(countly.consent().getConsent(Countly.CountlyFeatureNames.sessionReplay));
+            } finally {
+                countly.halt();
+            }
+        }
+    }
+
+    /** While consent is required, Session Replay is given and removed with all consents, or on its own as one part of the consent state */
+    @Test
+    public void consentRequired_sessionReplayIsGivenAndRemovedLikeTheOthers() throws JSONException {
+        RecordingHooks hooks = new RecordingHooks();
+        Countly countly = new Countly();
+        try {
+            countly.init(new CountlyConfig(context, "appkey", "http://test.count.ly").setDeviceId("1234").setLoggingEnabled(true).setSessionReplayHooks(hooks).setRequiresConsent(true));
+            Assert.assertFalse(hooks.hosts.get(0).isRecordingAllowed());
+
+            countly.consent().giveConsentAll();
+            Assert.assertTrue(hooks.hosts.get(0).isRecordingAllowed());
+            countly.consent().removeConsent(new String[] { Countly.CountlyFeatureNames.sessionReplay });
+            Assert.assertFalse(hooks.hosts.get(0).isRecordingAllowed());
+            Assert.assertEquals(Arrays.asList(true, false), hooks.consents);
+
+            List<Boolean> sent = new ArrayList<>();
+            for (String request : consentRequests(countly)) {
+                JSONObject state = new JSONObject(request);
+                Assert.assertEquals("every feature is in the state", ModuleConsent.validFeatureNames.length, state.length());
+                sent.add(state.getBoolean("session-replay"));
+            }
+            Assert.assertEquals(Arrays.asList(false, true, false), sent);
+        } finally {
+            countly.halt();
+        }
+    }
+
+    /** Nothing is recorded or sent before the user decided in temporary consent mode */
+    @Test
+    public void undecidedConsent_sessionReplayWaitsForTheDecision() {
+        RecordingHooks hooks = new RecordingHooks();
+        Countly countly = new Countly();
+        try {
+            countly.init(new CountlyConfig(context, "appkey", "http://test.count.ly").setDeviceId("1234").setLoggingEnabled(true).setSessionReplayHooks(hooks)
+                .setRequiresConsent(true).enableTempConsentMode());
+            Assert.assertTrue("another feature records in memory", countly.moduleConsent.getConsent(Countly.CountlyFeatureNames.events));
+            Assert.assertFalse(hooks.hosts.get(0).isRecordingAllowed());
+
+            countly.consent().giveConsentAll();
+            Assert.assertTrue(hooks.hosts.get(0).isRecordingAllowed());
+            Assert.assertTrue(hooks.consents.contains(true));
         } finally {
             countly.halt();
         }
@@ -385,7 +403,7 @@ public class SessionReplayCoreTests {
         return segmentation;
     }
 
-    /** The taps of a study are clicks, so they need the clicks consent besides the session_replay consent */
+    /** The taps of a study are clicks, so they need the clicks consent besides the session-replay consent */
     @Test
     public void studyTaps_needTheClicksConsentToo() throws JSONException {
         RecordingHooks hooks = new RecordingHooks();
@@ -411,14 +429,14 @@ public class SessionReplayCoreTests {
         }
     }
 
-    /** Without required consent the clicks consent is given with the others, so the session_replay consent sends a study's taps */
+    /** Without required consent a study's taps are sent */
     @Test
-    public void consentNotRequired_studyTapsGoWithTheSessionReplayConsent() throws JSONException {
+    public void consentNotRequired_studyTapsAreSent() throws JSONException {
         RecordingHooks hooks = new RecordingHooks();
         Countly countly = new Countly();
         try {
             countly.init(new CountlyConfig(context, "appkey", "http://test.count.ly").setDeviceId("1234").setLoggingEnabled(true).setSessionReplayHooks(hooks)
-                .setConsentEnabled(new String[] { Countly.CountlyFeatureNames.sessionReplay }).setEventQueueSizeToSend(1));
+                .setEventQueueSizeToSend(1));
             hooks.hosts.get(0).recordEvent("[CLY]_action", studyTap(), System.currentTimeMillis());
             Assert.assertEquals(Collections.singletonList("[CLY]_action"), eventKeysInRequests(countly));
         } finally {

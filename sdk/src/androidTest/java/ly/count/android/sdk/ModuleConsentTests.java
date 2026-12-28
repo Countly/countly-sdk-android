@@ -257,7 +257,7 @@ public class ModuleConsentTests {
     protected static void validateConsentRequest(String deviceId, int idx, boolean[] consents) {
         Map<String, Object> consentsMap =
             TestUtils.map("sessions", consents[0], "crashes", consents[1], "users", consents[2], "push", consents[3], "feedback", consents[4], "scrolls", consents[5], "remote-config", consents[6], "attribution", consents[7], "clicks", consents[8], "location", consents[9], "star-rating",
-                consents[10], "events", consents[11], "views", consents[12], "apm", consents[13], "content", consents[14], "metrics", consents[15], "session_replay", consents[16]);
+                consents[10], "events", consents[11], "views", consents[12], "apm", consents[13], "content", consents[14], "metrics", consents[15], "session-replay", consents[16]);
         TestUtils.validateRequest(deviceId, TestUtils.map("consent", consentsMap), idx);
     }
 
@@ -345,7 +345,7 @@ public class ModuleConsentTests {
         Assert.assertFalse(countly.consent().getConsent(Countly.CountlyFeatureNames.events));
         Assert.assertTrue(countly.moduleSessions.sessionIsRunning());
         TestUtils.assertRQSize(requestsBefore + 1);
-        validateConsentRequest(TestUtils.commonDeviceId, requestsBefore, new boolean[] { true, false, false, false, false, false, false, false, false, true, false, false, false, false, false, false });
+        validateConsentRequest(TestUtils.commonDeviceId, requestsBefore, new boolean[] { true, false, false, false, false, false, false, false, false, true, false, false, false, false, false, false, false });
     }
 
     /**

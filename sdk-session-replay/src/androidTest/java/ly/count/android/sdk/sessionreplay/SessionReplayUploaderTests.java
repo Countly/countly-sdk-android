@@ -183,7 +183,7 @@ public class SessionReplayUploaderTests {
         Assert.assertEquals(1, TestFiles.chunkCount(queue));
     }
 
-    /** A chunk kept from an earlier run waits for this run's session_replay consent */
+    /** A chunk kept from an earlier run waits for this run's session-replay consent */
     @Test
     public void keptChunk_waitsForThisRunsConsent() throws Exception {
         leaveAChunkFromAnEarlierRun();

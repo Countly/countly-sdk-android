@@ -42,7 +42,7 @@ public interface SessionReplayHooks {
     void onActivityDestroyed(@NonNull Activity activity);
 
     /**
-     * The "session_replay" consent was given or withdrawn.
+     * The "session-replay" consent was given or withdrawn.
      *
      * @param given true when it was given
      */

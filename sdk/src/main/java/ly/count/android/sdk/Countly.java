@@ -357,7 +357,7 @@ public class Countly {
         public static final String remoteConfig = "remote-config";
         public static final String content = "content";
         public static final String metrics = "metrics";
-        public static final String sessionReplay = "session_replay";
+        public static final String sessionReplay = "session-replay";
         //public static final String accessoryDevices = "accessory-devices";
     }
 

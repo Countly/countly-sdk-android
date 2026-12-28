@@ -24,7 +24,7 @@ import ly.count.android.sdk.internal.SessionReplayHost;
  * trigger set in the SDK behavior settings fires.
  * <p>
  * Enable it on the config of the SDK instance before that instance is initialised. It records once the SDK behavior
- * settings of the server turn it on. Recording needs the "session_replay" consent, also when consents are not required.
+ * settings of the server turn it on. When consent is required, recording needs the "session-replay" consent.
  */
 public final class CountlySessionReplay {
     private static final Object INSTANCES_LOCK = new Object();
@@ -84,7 +84,7 @@ public final class CountlySessionReplay {
 
     /**
      * Enables Session Replay for the SDK instance the config starts. Call it before the instance is initialised; the
-     * screens are recorded once the instance started and the "session_replay" consent is given.
+     * screens are recorded once the instance started and the server turned recording on.
      *
      * @param countlyConfig the config the SDK instance is initialised with
      * @param replayConfig how Session Replay records; null for the defaults
