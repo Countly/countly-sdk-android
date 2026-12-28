@@ -34,7 +34,7 @@ jobs:
       check_tasks: ${{ steps.plan.outputs.check_tasks }}
       publish_tasks: ${{ steps.plan.outputs.publish_tasks }}
       published_modules: ${{ steps.plan.outputs.published_modules }}
-      notes: ${{ steps.notes.outputs.notes }}
+      discord_notes: ${{ steps.notes.outputs.discord_notes }}
       slack_notes: ${{ steps.notes.outputs.slack_notes }}
     steps:
       - name: Only tags can be released
@@ -230,28 +230,60 @@ jobs:
     needs: [plan, verify]
     if: github.event_name == 'release' && !github.event.release.prerelease
     runs-on: ubuntu-24.04
-    permissions: {}
+    strategy:
+      # Each channel has its own job, so "Re-run failed jobs" repeats only the announcement that was refused.
+      fail-fast: false
+      matrix:
+        channel: [Slack, Discord]
+    permissions:
+      contents: read
+    env:
+      RELEASE_URL: ${{ github.server_url }}/${{ github.repository }}/releases/tag/${{ github.ref_name }}
     steps:
+      # Needed even when the changelog has the notes: it stops the announcement of a release that was deleted.
+      - name: Read the release
+        id: release
+        # Without a limit, an address that never answers holds the run for six hours.
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # Slack drops a longer text without an error, and the Discord action cuts its text at 4096.
+          LIMIT: ${{ matrix.channel == 'Slack' && 2300 || 3800 }}
+        run: |
+          delimiter="EOF_$(openssl rand -hex 16)"
+          {
+            echo "body<<$delimiter"
+            gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq 'if (.body | length) > (env.LIMIT | tonumber) then .body[0:(env.LIMIT | tonumber)] + "\n..." else .body end'
+            echo "$delimiter"
+          } >> "$GITHUB_OUTPUT"
       - name: Slack
+        if: matrix.channel == 'Slack'
+        # The action tries again for five minutes, so a limit of five would cut off its last try.
+        timeout-minutes: 10
         uses: slackapi/slack-github-action@0bc3581177d9a0f8d555e07689384b376528e8fa # v4.1.0
         with:
+          errors: true
           webhook: ${{ secrets.SLACK_RELEASE }}
           webhook-type: webhook-trigger
           payload: |
             {
               "repository": "${{ github.repository }}",
-              "tag_name": "${{ github.event.release.tag_name }}",
+              "tag_name": "${{ env.TAG }}",
               "actor": "${{ github.actor }}",
-              "body": ${{ toJSON(needs.plan.outputs.slack_notes || github.event.release.body) }},
-              "html_url": "${{ github.event.release.html_url }}"
+              "body": ${{ toJSON(needs.plan.outputs.slack_notes || steps.release.outputs.body) }},
+              "html_url": "${{ env.RELEASE_URL }}"
             }
       - name: Discord
+        if: matrix.channel == 'Discord'
+        timeout-minutes: 5
         uses: sarisia/actions-status-discord@74e2ad0c4e57ca8b9ba6aee75d5a7841497bbb87 # v1.16.1
         with:
           webhook: ${{ secrets.DISCORD_WEBHOOK_URL }}
           nodetail: true
-          title: New ${{ github.repository }} version ${{ github.event.release.tag_name }} published by ${{ github.actor }}
+          # By default the action hides a refused announcement behind a green run.
+          nofail: false
+          title: New ${{ github.repository }} version ${{ env.TAG }} published by ${{ github.actor }}
           description: |
-            Release URL: ${{ github.event.release.html_url }}
-            Click [here](${{ github.server_url }}/${{ github.repository }}/blob/${{ github.event.release.tag_name }}/${{ startsWith(github.event.release.tag_name, 'native-') && 'sdk-native/CHANGELOG.md' || startsWith(github.event.release.tag_name, 'plugin-') && 'upload-plugin/CHANGELOG.md' || 'CHANGELOG.md' }}) to view the change log.
-            `${{ needs.plan.outputs.notes || github.event.release.body }}`
+            ${{ needs.plan.outputs.discord_notes || steps.release.outputs.body }}
+
+            Release URL: ${{ env.RELEASE_URL }}
