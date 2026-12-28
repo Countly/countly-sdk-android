@@ -14,6 +14,7 @@ import java.net.URL;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
+import ly.count.android.sdk.internal.DeviceIdentity;
 import ly.count.android.sdk.internal.SessionReplayHooks;
 import ly.count.android.sdk.internal.SessionReplayHost;
 import org.json.JSONException;
@@ -140,11 +141,11 @@ final class ModuleSessionReplay extends ModuleBase {
      * Tells the library that the server merges the user's device ID into a new one.
      *
      * @param oldDeviceId the device ID before the merge
-     * @param newDeviceId the device ID now
+     * @param newDeviceId the device ID now, with its type
      */
-    void onDeviceIdMerged(@NonNull String oldDeviceId, @NonNull String newDeviceId) {
+    void onDeviceIdMerged(@NonNull String oldDeviceId, @NonNull DeviceId.Snapshot newDeviceId) {
         if (hooks != null) {
-            hooks.onDeviceIdMerged(oldDeviceId, newDeviceId);
+            hooks.onDeviceIdMerged(oldDeviceId, new DeviceIdentity(newDeviceId.id, newDeviceId.type));
         }
     }
 
@@ -290,12 +291,10 @@ final class ModuleSessionReplay extends ModuleBase {
             return baseInfoProvider.getAppKey();
         }
 
-        @Override @Nullable public String deviceId() {
-            if (deviceIdProvider.isTemporaryIdEnabled()) {
-                return null;
-            }
-            String deviceId = deviceIdProvider.getDeviceId();
-            return deviceId == null || deviceId.isEmpty() ? null : deviceId;
+        @Override @Nullable public DeviceIdentity deviceId() {
+            DeviceId.Snapshot current = deviceIdProvider.getDeviceIdInstance().snapshot();
+            boolean isOfAUser = Utils.isNotNullOrEmpty(current.id) && !DeviceId.temporaryCountlyDeviceId.equals(current.id);
+            return isOfAUser ? new DeviceIdentity(current.id, current.type) : null;
         }
 
         @Override public boolean isNetworkingAllowed() {

@@ -101,11 +101,11 @@ public interface SessionReplayHost {
     @Nullable String appKey();
 
     /**
-     * The device ID recordings belong to.
+     * The device ID recordings belong to, with its type.
      *
      * @return the device ID, or null while it is a temporary one
      */
-    @Nullable String deviceId();
+    @Nullable DeviceIdentity deviceId();
 
     /**
      * Whether the SDK may send to the server now.

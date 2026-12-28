@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
 import java.util.concurrent.Executor;
+import ly.count.android.sdk.internal.DeviceIdentity;
 import ly.count.android.sdk.internal.SessionReplayHost;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -63,7 +64,7 @@ final class SessionReplaySender {
         if (chunks.isEmpty() || meta == null) {
             return;
         }
-        final String deviceIdNow = host.deviceId();
+        final DeviceIdentity deviceIdNow = host.deviceId();
         final JSONObject ownerNow = owner;
         onPackThread(new Runnable() {
             @Override public void run() {
@@ -96,7 +97,7 @@ final class SessionReplaySender {
             return;
         }
         final long t0 = recording.t0;
-        final String deviceIdNow = host.deviceId();
+        final DeviceIdentity deviceIdNow = host.deviceId();
         final JSONObject ownerNow = owner;
         onPackThread(new Runnable() {
             @Override public void run() {
@@ -147,7 +148,7 @@ final class SessionReplaySender {
     }
 
     /** Packs a chunk into its envelope and hands it to the uploader. Pack thread only. */
-    private void write(@NonNull SessionReplayChunk chunk, @NonNull SessionReplayRecording recording, @NonNull JSONObject meta, long t0, @Nullable String deviceIdNow, @Nullable JSONObject ownerNow, int sequence, boolean isFinal) {
+    private void write(@NonNull SessionReplayChunk chunk, @NonNull SessionReplayRecording recording, @NonNull JSONObject meta, long t0, @Nullable DeviceIdentity deviceIdNow, @Nullable JSONObject ownerNow, int sequence, boolean isFinal) {
         byte[] packed = chunk.envelope(recording.id, recording.stream, sequence);
         String metaText;
         try {
@@ -160,7 +161,7 @@ final class SessionReplaySender {
             host.log().w("[SessionReplayController] a recording chunk could not be packed and is dropped, sequence: [" + sequence + "]");
             return;
         }
-        String recordedDeviceId = chunk.deviceId != null ? chunk.deviceId : deviceIdNow;
+        DeviceIdentity recordedDeviceId = chunk.deviceId != null ? chunk.deviceId : deviceIdNow;
         uploader.addChunk(packed, recordedDeviceId, recording.id, recording.stream, sequence, isFinal, chunk.t0, chunk.t1, metaText, ownerNow);
     }
 

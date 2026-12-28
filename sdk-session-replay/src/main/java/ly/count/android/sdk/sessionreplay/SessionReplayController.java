@@ -21,6 +21,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.AtomicBoolean;
+import ly.count.android.sdk.internal.DeviceIdentity;
 import ly.count.android.sdk.internal.SessionReplayHost;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -243,7 +244,7 @@ final class SessionReplayController {
     }
 
     /** Sends what was recorded under a device ID merged into another one under that one, also what is still being packed */
-    void onDeviceIdMerged(@NonNull final String oldDeviceId, @NonNull final String newDeviceId) {
+    void onDeviceIdMerged(@NonNull final String oldDeviceId, @NonNull final DeviceIdentity newDeviceId) {
         runOnMain(new Runnable() {
             @Override public void run() {
                 try {
@@ -349,10 +350,9 @@ final class SessionReplayController {
     }
 
     /** The device ID to record under, or null when nothing may be recorded now: no device ID, no consent, stopped or in the background */
-    @Nullable private String deviceIdToRecord() {
-        String deviceId = host.deviceId();
+    @Nullable private DeviceIdentity deviceIdToRecord() {
         boolean mayRecord = !isStopped && isForeground && host.isRecordingAllowed();
-        return mayRecord && deviceId != null && !deviceId.isEmpty() ? deviceId : null;
+        return mayRecord ? host.deviceId() : null;
     }
 
     /** Starts or stops recording the screen as the consent, the settings, the device ID and the app being shown allow */
@@ -363,7 +363,7 @@ final class SessionReplayController {
 
         currentSettings.set(SessionReplaySettings.resolve(host.behaviorSettings(), System.currentTimeMillis()));
 
-        String deviceId = deviceIdToRecord();
+        DeviceIdentity deviceId = deviceIdToRecord();
         if (deviceId == null) {
             stopCapture();
             followPrivacy(host.appKey());
@@ -379,7 +379,7 @@ final class SessionReplayController {
         capturedAppKey = appKey;
         followPrivacy(appKey);
 
-        bufferWanted.set(settings().enabled && SessionReplayRules.sampleUnit(deviceId) < settings().sampleRate);
+        bufferWanted.set(settings().enabled && SessionReplayRules.sampleUnit(deviceId.id) < settings().sampleRate);
         SessionReplayRecording recording = studyRecording;
         JSONObject current = settings().study;
         if (recording != null && (current == null || !current.optString("id").equals(recording.studyId))) {
@@ -410,12 +410,12 @@ final class SessionReplayController {
     }
 
     /** Starts reading the screen, or goes on with a new device ID and the masking the settings ask for */
-    private void followCapture(@NonNull String deviceId) {
+    private void followCapture(@NonNull DeviceIdentity deviceId) {
         if (!capturing.get()) {
             startCapture();
         }
         SessionReplayOpenChunk open = currentChunk;
-        if (open != null && !deviceId.equals(open.deviceId)) {
+        if (open != null && (open.deviceId == null || !deviceId.id.equals(open.deviceId.id))) {
             // a chunk shows one user: the one captured under the device ID before ends here
             seal();
         }

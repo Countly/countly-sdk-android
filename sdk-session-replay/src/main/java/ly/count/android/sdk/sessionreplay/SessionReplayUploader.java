@@ -25,6 +25,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import ly.count.android.sdk.DeviceIdType;
+import ly.count.android.sdk.internal.DeviceIdentity;
 import ly.count.android.sdk.internal.SessionReplayHost;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -55,7 +57,7 @@ final class SessionReplayUploader {
     // until when each recording the server put off waits, by its ID
     private final Map<String, Long> putOffUntilMs = new HashMap<>();
     // the device IDs merged into another one in this run, for chunks recorded before the merge that come after it
-    private final Map<String, String> mergedInto = new HashMap<>();
+    private final Map<String, DeviceIdentity> mergedInto = new HashMap<>();
     private final long notReadyDelayMs;
     // nothing is sent before this time, so that the settings of this run can still drop a chunk that shows more than they allow
     private final long notBeforeMs;
@@ -79,7 +81,8 @@ final class SessionReplayUploader {
         long chunkStart;
         long chunkEnd;
         String meta;
-        String deviceId;
+        // the device ID of the user who was recorded, null while it was a temporary one
+        DeviceIdentity deviceId;
         // the app it was recorded for and what was hidden in it, or null when that is not known
         JSONObject owner;
         long created;
@@ -153,16 +156,16 @@ final class SessionReplayUploader {
      * @param deviceId the device ID of the user who was recorded, null while it is temporary; the chunk is sent under it
      * @param meta the fields of the recording, the same for each of its chunks
      */
-    void addChunk(@NonNull byte[] chunk, @Nullable String deviceId, @NonNull String recordingId, @NonNull String stream, int sequence, boolean isFinal, long chunkStart, long chunkEnd, @NonNull String meta) {
+    void addChunk(@NonNull byte[] chunk, @Nullable DeviceIdentity deviceId, @NonNull String recordingId, @NonNull String stream, int sequence, boolean isFinal, long chunkStart, long chunkEnd, @NonNull String meta) {
         addChunk(chunk, deviceId, recordingId, stream, sequence, isFinal, chunkStart, chunkEnd, meta, null);
     }
 
     /**
-     * Queues one chunk, as {@link #addChunk(byte[], String, String, String, int, boolean, long, long, String)}.
+     * Queues one chunk, as {@link #addChunk(byte[], DeviceIdentity, String, String, int, boolean, long, long, String)}.
      *
      * @param owner the "app_key" it was recorded for, and what was hidden in it as "privacy"
      */
-    void addChunk(@NonNull final byte[] chunk, @Nullable String deviceId, @NonNull String recordingId, @NonNull String stream, int sequence, boolean isFinal, long chunkStart, long chunkEnd, @NonNull String meta, @Nullable JSONObject owner) {
+    void addChunk(@NonNull final byte[] chunk, @Nullable DeviceIdentity deviceId, @NonNull String recordingId, @NonNull String stream, int sequence, boolean isFinal, long chunkStart, long chunkEnd, @NonNull String meta, @Nullable JSONObject owner) {
         if (chunk.length == 0) {
             return;
         }
@@ -178,7 +181,7 @@ final class SessionReplayUploader {
         job.owner = owner;
         job.created = System.currentTimeMillis();
         // the chunk belongs to the user who was recorded, also when the device ID changes before it is sent
-        job.deviceId = deviceId != null && !deviceId.isEmpty() ? deviceId : null;
+        job.deviceId = deviceId;
 
         execute(new Runnable() {
             @Override public void run() {
@@ -212,19 +215,19 @@ final class SessionReplayUploader {
      * @param oldDeviceId the device ID before the merge
      * @param newDeviceId the device ID the user goes on with
      */
-    void mergeDeviceId(@NonNull final String oldDeviceId, @NonNull final String newDeviceId) {
+    void mergeDeviceId(@NonNull final String oldDeviceId, @NonNull final DeviceIdentity newDeviceId) {
         execute(new Runnable() {
             @Override public void run() {
-                for (Map.Entry<String, String> merged : mergedInto.entrySet()) {
-                    if (merged.getValue().equals(oldDeviceId)) {
+                for (Map.Entry<String, DeviceIdentity> merged : mergedInto.entrySet()) {
+                    if (merged.getValue().id.equals(oldDeviceId)) {
                         merged.setValue(newDeviceId);
                     }
                 }
                 mergedInto.put(oldDeviceId, newDeviceId);
-                mergedInto.remove(newDeviceId);
+                mergedInto.remove(newDeviceId.id);
 
                 for (Job job : jobs) {
-                    if (oldDeviceId.equals(job.deviceId)) {
+                    if (job.deviceId != null && job.deviceId.id.equals(oldDeviceId)) {
                         job.deviceId = newDeviceId;
                         rewriteHeader(job);
                     }
@@ -260,8 +263,8 @@ final class SessionReplayUploader {
     }
 
     /** The device ID the user of the given one goes on with after the merges of this run */
-    @Nullable private String currentIdOf(@Nullable String deviceId) {
-        String merged = mergedInto.get(deviceId);
+    @Nullable private DeviceIdentity currentIdOf(@Nullable DeviceIdentity deviceId) {
+        DeviceIdentity merged = deviceId != null ? mergedInto.get(deviceId.id) : null;
         return merged != null ? merged : deviceId;
     }
 
@@ -394,7 +397,8 @@ final class SessionReplayUploader {
         header.put("meta", job.meta);
         header.put("created", job.created);
         if (job.deviceId != null) {
-            header.put("device_id", job.deviceId);
+            header.put("device_id", job.deviceId.id);
+            header.put("device_id_type", job.deviceId.type.name());
         }
         if (job.owner != null) {
             header.put("owner", job.owner);
@@ -418,11 +422,11 @@ final class SessionReplayUploader {
             job.chunkEnd = header.optLong("ct1", 0);
             job.meta = header.getString("meta");
             job.created = header.getLong("created");
-            job.deviceId = header.has("device_id") ? header.getString("device_id") : null;
+            job.deviceId = header.has("device_id") ? new DeviceIdentity(header.getString("device_id"), DeviceIdType.valueOf(header.getString("device_id_type"))) : null;
             job.owner = header.optJSONObject("owner");
             job.file = file;
             return job;
-        } catch (JSONException e) {
+        } catch (JSONException | IllegalArgumentException e) {
             return null;
         }
     }
@@ -543,7 +547,7 @@ final class SessionReplayUploader {
             return;
         }
 
-        String deviceId = job.deviceId != null ? job.deviceId : host.deviceId();
+        DeviceIdentity deviceId = job.deviceId != null ? job.deviceId : host.deviceId();
         if (!isReadyToSend(deviceId)) {
             retryAfterMs(notReadyDelayMs);
             return;
@@ -557,7 +561,7 @@ final class SessionReplayUploader {
             return;
         }
 
-        if (onAnswer(job, chunk.length, send(job, chunk, deviceId))) {
+        if (onAnswer(job, chunk.length, send(job, chunk, deviceId.id))) {
             isSending = false;
             sendNext();
         }
@@ -596,8 +600,8 @@ final class SessionReplayUploader {
     }
 
     /** Whether the SDK can send a chunk of the given user now: it knows the server and may send to it */
-    private boolean isReadyToSend(@Nullable String deviceId) {
-        return !isEmpty(host.serverUrl()) && !isEmpty(host.appKey()) && !isEmpty(deviceId) && host.isNetworkingAllowed();
+    private boolean isReadyToSend(@Nullable DeviceIdentity deviceId) {
+        return !isEmpty(host.serverUrl()) && !isEmpty(host.appKey()) && deviceId != null && host.isNetworkingAllowed();
     }
 
     /** What the server answered to a chunk: its status, 0 when there was no answer, and its JSON */

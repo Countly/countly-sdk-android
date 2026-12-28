@@ -4,6 +4,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.List;
+import ly.count.android.sdk.internal.DeviceIdentity;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -11,7 +12,7 @@ import org.json.JSONObject;
 /** The chunk that is being filled: its frames and the tracks of its overlay. Main thread only. */
 final class SessionReplayOpenChunk {
     long t0;
-    @Nullable String deviceId;
+    @Nullable DeviceIdentity deviceId;
     JSONObject screen;
     List<List<Object>> frames = new ArrayList<>();
     JSONArray pointer = new JSONArray();
@@ -32,7 +33,7 @@ final class SessionReplayOpenChunk {
      * @param viewName the view the user is on
      * @return the chunk
      */
-    @NonNull static SessionReplayOpenChunk begin(long now, @Nullable String deviceId, @NonNull JSONObject screen, @NonNull String viewName) {
+    @NonNull static SessionReplayOpenChunk begin(long now, @Nullable DeviceIdentity deviceId, @NonNull JSONObject screen, @NonNull String viewName) {
         SessionReplayOpenChunk chunk = new SessionReplayOpenChunk();
         chunk.t0 = now;
         chunk.deviceId = deviceId;

@@ -19,7 +19,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import ly.count.android.sdk.DeviceIdType;
 import ly.count.android.sdk.ModuleLog;
+import ly.count.android.sdk.internal.DeviceIdentity;
 import ly.count.android.sdk.internal.SessionReplayHost;
 import org.json.JSONObject;
 
@@ -74,6 +76,16 @@ class FakeHost implements SessionReplayHost {
 
     FakeHost(@NonNull File directory) {
         this.directory = directory;
+    }
+
+    /**
+     * A device ID that an app gave.
+     *
+     * @param id the device ID
+     * @return it, with its type
+     */
+    @NonNull static DeviceIdentity given(@NonNull String id) {
+        return new DeviceIdentity(id, DeviceIdType.DEVELOPER_SUPPLIED);
     }
 
     /**
@@ -175,8 +187,8 @@ class FakeHost implements SessionReplayHost {
         return appKey;
     }
 
-    @Nullable @Override public String deviceId() {
-        return deviceId;
+    @Nullable @Override public DeviceIdentity deviceId() {
+        return deviceId != null ? given(deviceId) : null;
     }
 
     @Override public boolean isNetworkingAllowed() {

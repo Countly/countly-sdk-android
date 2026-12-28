@@ -10,6 +10,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.zip.GZIPOutputStream;
+import ly.count.android.sdk.internal.DeviceIdentity;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -21,7 +22,7 @@ import org.json.JSONObject;
 final class SessionReplayChunk {
     long t0;
     long t1;
-    @Nullable String deviceId;
+    @Nullable DeviceIdentity deviceId;
     JSONObject screen;
     JSONObject overlay;
     @Nullable List<List<Object>> frames;

@@ -315,7 +315,7 @@ public class ModuleDeviceId extends ModuleBase implements OpenUDIDProvider, Devi
             deviceIdInstance.changeToCustomId(deviceId);
             ModuleSessionReplay sessionReplayModule = sibling(_cly.moduleSessionReplay);
             if (sessionReplayModule != null && !deviceId.equals(ly.count.android.sdk.DeviceId.temporaryCountlyDeviceId)) {
-                sessionReplayModule.onDeviceIdMerged(oldDeviceId, deviceId);
+                sessionReplayModule.onDeviceIdMerged(oldDeviceId, deviceIdInstance.snapshot());
             }
             _cly.notifyDeviceIdChange(false);
         }

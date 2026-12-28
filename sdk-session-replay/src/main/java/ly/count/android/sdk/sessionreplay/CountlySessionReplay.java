@@ -17,6 +17,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import ly.count.android.sdk.Countly;
 import ly.count.android.sdk.CountlyConfig;
 import ly.count.android.sdk.ModuleLog;
+import ly.count.android.sdk.internal.DeviceIdentity;
 import ly.count.android.sdk.internal.SessionReplayHooks;
 import ly.count.android.sdk.internal.SessionReplayHost;
 
@@ -326,7 +327,7 @@ public final class CountlySessionReplay {
             }
         }
 
-        @Override public void onDeviceIdMerged(@NonNull String oldDeviceId, @NonNull String newDeviceId) {
+        @Override public void onDeviceIdMerged(@NonNull String oldDeviceId, @NonNull DeviceIdentity newDeviceId) {
             SessionReplayController current = controller.get();
             if (current != null) {
                 current.onDeviceIdMerged(oldDeviceId, newDeviceId);

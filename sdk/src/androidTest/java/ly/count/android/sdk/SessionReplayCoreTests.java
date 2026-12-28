@@ -18,6 +18,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
+import ly.count.android.sdk.internal.DeviceIdentity;
 import ly.count.android.sdk.internal.SessionReplayHooks;
 import ly.count.android.sdk.internal.SessionReplayHost;
 import org.json.JSONArray;
@@ -211,8 +212,8 @@ public class SessionReplayCoreTests {
             changesWithoutMerge.add(withoutMerge);
         }
 
-        @Override public void onDeviceIdMerged(@NonNull String oldDeviceId, @NonNull String newDeviceId) {
-            merges.add(oldDeviceId + ">" + newDeviceId);
+        @Override public void onDeviceIdMerged(@NonNull String oldDeviceId, @NonNull DeviceIdentity newDeviceId) {
+            merges.add(oldDeviceId + ">" + newDeviceId.id + " " + newDeviceId.type);
         }
 
         @Override public void onEventRecorded(@NonNull String key, @Nullable Map<String, Object> segmentation) {
@@ -436,10 +437,29 @@ public class SessionReplayCoreTests {
             countly.init(new CountlyConfig(context, "appkey", "http://test.count.ly").setDeviceId("1234").setLoggingEnabled(true).setSessionReplayHooks(hooks));
 
             countly.deviceId().changeWithMerge("5678");
-            Assert.assertEquals(Arrays.asList("1234>5678"), hooks.merges);
+            Assert.assertEquals(Arrays.asList("1234>5678 DEVELOPER_SUPPLIED"), hooks.merges);
 
             countly.deviceId().changeWithoutMerge("9012");
-            Assert.assertEquals(Arrays.asList("1234>5678"), hooks.merges);
+            Assert.assertEquals(Arrays.asList("1234>5678 DEVELOPER_SUPPLIED"), hooks.merges);
+        } finally {
+            countly.halt();
+        }
+    }
+
+    /** The library gets the type with a device ID: the SDK's own is of another type than the one it is merged into */
+    @Test
+    public void deviceId_comesWithItsType() {
+        TestUtils.getCountlyStore().clear();
+        RecordingHooks hooks = new RecordingHooks();
+        Countly countly = new Countly();
+        try {
+            countly.init(new CountlyConfig(context, "appkey", "http://test.count.ly").setLoggingEnabled(true).setSessionReplayHooks(hooks));
+            DeviceIdentity generated = hooks.hosts.get(0).deviceId();
+            Assert.assertEquals(countly.deviceId().getID() + " OPEN_UDID", generated.id + " " + generated.type);
+
+            countly.deviceId().changeWithMerge("5678");
+            Assert.assertEquals(Collections.singletonList(generated.id + ">5678 DEVELOPER_SUPPLIED"), hooks.merges);
+            Assert.assertEquals(DeviceIdType.DEVELOPER_SUPPLIED, hooks.hosts.get(0).deviceId().type);
         } finally {
             countly.halt();
         }
@@ -466,7 +486,7 @@ public class SessionReplayCoreTests {
 
             countly.deviceId().setID("3456");
             Assert.assertEquals(Arrays.asList(false, true, true, true), hooks.changesWithoutMerge);
-            Assert.assertEquals("3456", hooks.hosts.get(0).deviceId());
+            Assert.assertEquals("3456", hooks.hosts.get(0).deviceId().id);
         } finally {
             countly.halt();
         }

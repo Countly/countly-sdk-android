@@ -88,7 +88,7 @@ public interface SessionReplayHooks {
      * @param oldDeviceId the device ID before the merge
      * @param newDeviceId the device ID now
      */
-    void onDeviceIdMerged(@NonNull String oldDeviceId, @NonNull String newDeviceId);
+    void onDeviceIdMerged(@NonNull String oldDeviceId, @NonNull DeviceIdentity newDeviceId);
 
     /**
      * An event was recorded: one of the app, or a click event of the SDK, "[CLY]_action", such as a rage click.

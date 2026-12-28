@@ -718,7 +718,7 @@ public class SessionReplayTests {
         FakeHost host = new FakeHost();
         host.deviceId = "device-now";
         SessionReplayUploader uploader = new SessionReplayUploader(new File(directory, "queue"), host, SessionReplayUploader.newExecutor(), 0);
-        uploader.addChunk(new byte[] { 1, 2, 3 }, "device-recorded", "rec1", "stream1", 4, true, 10L, 20L, "{\"kind\":\"study\"}");
+        uploader.addChunk(new byte[] { 1, 2, 3 }, FakeHost.given("device-recorded"), "rec1", "stream1", 4, true, 10L, 20L, "{\"kind\":\"study\"}");
 
         Assert.assertTrue(host.sent.await(5, TimeUnit.SECONDS));
         synchronized (host.sentUrls) {
@@ -755,7 +755,7 @@ public class SessionReplayTests {
         FakeHost host = new FakeHost();
         host.networking = false;
         SessionReplayUploader uploader = new SessionReplayUploader(new File(directory, "queue"), host, SessionReplayUploader.newExecutor(), 200);
-        uploader.addChunk(new byte[] { 1 }, "device-1", "rec1", "stream1", 0, true, 10L, 20L, "{}");
+        uploader.addChunk(new byte[] { 1 }, FakeHost.given("device-1"), "rec1", "stream1", 0, true, 10L, 20L, "{}");
 
         Assert.assertFalse(host.sent.await(1, TimeUnit.SECONDS));
         Assert.assertEquals(1, srjobCount(directory));
@@ -772,7 +772,7 @@ public class SessionReplayTests {
         FakeHost offline = new FakeHost();
         offline.networking = false;
         SessionReplayUploader first = new SessionReplayUploader(new File(directory, "queue"), offline, SessionReplayUploader.newExecutor(), 0);
-        first.addChunk(new byte[] { 9, 9 }, "device-1", "rec1", "stream1", 0, true, 10L, 20L, "{}");
+        first.addChunk(new byte[] { 9, 9 }, FakeHost.given("device-1"), "rec1", "stream1", 0, true, 10L, 20L, "{}");
         awaitIdle(first);
         Assert.assertEquals(1, srjobCount(directory));
         // the app closes: the chunk stays on disk for the next start
@@ -796,8 +796,8 @@ public class SessionReplayTests {
         FakeHost offline = new FakeHost();
         offline.networking = false;
         SessionReplayUploader uploader = new SessionReplayUploader(new File(directory, "queue"), offline, SessionReplayUploader.newExecutor(), 0);
-        uploader.addChunk(new byte[] { 1 }, "device-1", "rec1", "stream1", 0, false, 10L, 20L, "{}");
-        uploader.addChunk(new byte[] { 2 }, "device-1", "rec1", "stream1", 1, true, 20L, 30L, "{}");
+        uploader.addChunk(new byte[] { 1 }, FakeHost.given("device-1"), "rec1", "stream1", 0, false, 10L, 20L, "{}");
+        uploader.addChunk(new byte[] { 2 }, FakeHost.given("device-1"), "rec1", "stream1", 1, true, 20L, 30L, "{}");
         awaitIdle(uploader);
         Assert.assertEquals(2, srjobCount(directory));
 
@@ -806,7 +806,7 @@ public class SessionReplayTests {
         Assert.assertEquals(0, srjobCount(directory));
 
         // a chunk that comes after the stop is not taken
-        uploader.addChunk(new byte[] { 3 }, "device-1", "rec1", "stream1", 2, true, 30L, 40L, "{}");
+        uploader.addChunk(new byte[] { 3 }, FakeHost.given("device-1"), "rec1", "stream1", 2, true, 30L, 40L, "{}");
         awaitIdle(uploader);
         Assert.assertEquals(0, srjobCount(directory));
     }
@@ -816,8 +816,8 @@ public class SessionReplayTests {
         FakeHost host = new FakeHost();
         host.hold = new CountDownLatch(1);
         SessionReplayUploader uploader = new SessionReplayUploader(new File(directory, "queue"), host, SessionReplayUploader.newExecutor(), 0);
-        uploader.addChunk(new byte[] { 1 }, "device-1", "rec1", "stream1", 0, false, 10L, 20L, "{}");
-        uploader.addChunk(new byte[] { 2 }, "device-1", "rec1", "stream1", 1, true, 20L, 30L, "{}");
+        uploader.addChunk(new byte[] { 1 }, FakeHost.given("device-1"), "rec1", "stream1", 0, false, 10L, 20L, "{}");
+        uploader.addChunk(new byte[] { 2 }, FakeHost.given("device-1"), "rec1", "stream1", 1, true, 20L, 30L, "{}");
         Assert.assertTrue(host.started.await(5, TimeUnit.SECONDS));
 
         uploader.stop(true);
@@ -835,8 +835,8 @@ public class SessionReplayTests {
         FakeHost offline = new FakeHost();
         offline.networking = false;
         SessionReplayUploader first = new SessionReplayUploader(new File(directory, "queue"), offline, SessionReplayUploader.newExecutor(), 0);
-        first.addChunk(new byte[] { 1 }, "device-1", "rec1", "stream1", 0, false, 10L, 20L, "{}");
-        first.addChunk(new byte[] { 2 }, "device-1", "rec1", "stream1", 1, true, 20L, 30L, "{}");
+        first.addChunk(new byte[] { 1 }, FakeHost.given("device-1"), "rec1", "stream1", 0, false, 10L, 20L, "{}");
+        first.addChunk(new byte[] { 2 }, FakeHost.given("device-1"), "rec1", "stream1", 1, true, 20L, 30L, "{}");
         awaitIdle(first);
         first.stop(false);
         awaitIdle(first);
@@ -1019,7 +1019,7 @@ public class SessionReplayTests {
         host.settings = new JSONObject().put("rec", true).put("rec_mask", "strict");
         JSONObject owner = new JSONObject().put("app_key", host.appKey).put("privacy", SessionReplaySettings.resolve(new JSONObject().put("rec_mask", "inputs"), 0).privacy());
         SessionReplayUploader earlier = new SessionReplayUploader(new File(host.directory, "queue"), host, SessionReplayUploader.newExecutor(), 0);
-        earlier.addChunk(new byte[] { 1 }, "device-1", "rec1", "stream1", 0, true, 10L, 20L, "{}", owner);
+        earlier.addChunk(new byte[] { 1 }, FakeHost.given("device-1"), "rec1", "stream1", 0, true, 10L, 20L, "{}", owner);
         earlier.stop(false);
         awaitIdle(earlier);
         Assert.assertEquals(1, srjobCount(host.directory));

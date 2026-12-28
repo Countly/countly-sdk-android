@@ -49,7 +49,7 @@ public class SessionReplayUploaderTests {
 
     /** Adds a chunk of the given recording */
     private static void addChunk(SessionReplayUploader uploader, String recordingId, int sequence) {
-        uploader.addChunk(new byte[] { 1, 2, 3 }, "device-recorded", recordingId, "s1", sequence, false, 10L, 20L, "{}");
+        uploader.addChunk(new byte[] { 1, 2, 3 }, FakeHost.given("device-recorded"), recordingId, "s1", sequence, false, 10L, 20L, "{}");
     }
 
     /** The values of a field in the URLs of the chunks that were sent, oldest first */
@@ -90,7 +90,7 @@ public class SessionReplayUploaderTests {
     /** Adds a chunk recorded for an app under settings */
     private static void addChunkOf(@NonNull SessionReplayUploader uploader, @NonNull String recordingId, @NonNull String appKey, @NonNull String behaviorSettings) throws Exception {
         JSONObject owner = new JSONObject().put("app_key", appKey).put("privacy", settings(behaviorSettings).privacy());
-        uploader.addChunk(new byte[] { 1 }, "device", recordingId, "s1", 0, false, 10L, 20L, "{}", owner);
+        uploader.addChunk(new byte[] { 1 }, FakeHost.given("device"), recordingId, "s1", 0, false, 10L, 20L, "{}", owner);
     }
 
     /** What waits is dropped once more is hidden than in it, but not what another app recorded, also after a restart */
@@ -219,8 +219,8 @@ public class SessionReplayUploaderTests {
         SessionReplayUploader uploader = new SessionReplayUploader(queue, host, SessionReplayUploader.newExecutor(), 50);
         try {
             addChunk(uploader, 0);
-            uploader.mergeDeviceId("device-recorded", "device-second");
-            uploader.mergeDeviceId("device-second", "device-third");
+            uploader.mergeDeviceId("device-recorded", FakeHost.given("device-second"));
+            uploader.mergeDeviceId("device-second", FakeHost.given("device-third"));
             addChunk(uploader, 1);
             // the uploader works in order: with the second chunk stored, the merges are done
             long deadline = System.currentTimeMillis() + 5000;
@@ -245,7 +245,7 @@ public class SessionReplayUploaderTests {
         ScheduledExecutorService executor = SessionReplayUploader.newExecutor();
         SessionReplayUploader earlier = new SessionReplayUploader(queue, offline, executor, 0);
         addChunk(earlier, 0);
-        earlier.mergeDeviceId("device-recorded", "device-second");
+        earlier.mergeDeviceId("device-recorded", FakeHost.given("device-second"));
         earlier.stop(false);
         Assert.assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
         Assert.assertEquals(1, TestFiles.chunkCount(queue));
@@ -316,7 +316,8 @@ public class SessionReplayUploaderTests {
 
     /** Leaves the file of a chunk made at the given time */
     private void writeChunkFile(String recordingId, long created) throws Exception {
-        JSONObject header = new JSONObject().put("rid", recordingId).put("stream", "s1").put("seq", 0).put("meta", "{}").put("created", created).put("device_id", "device-recorded");
+        JSONObject header = new JSONObject().put("rid", recordingId).put("stream", "s1").put("seq", 0).put("meta", "{}").put("created", created)
+            .put("device_id", "device-recorded").put("device_id_type", "OPEN_UDID");
         Assert.assertTrue(SessionReplayChunkFiles.write(new File(queue, recordingId + ".srjob"), header, new byte[] { 1, 2, 3 }));
     }
 
