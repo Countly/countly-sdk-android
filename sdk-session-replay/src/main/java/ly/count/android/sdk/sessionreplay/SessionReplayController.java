@@ -272,6 +272,7 @@ final class SessionReplayController {
                 if (withoutMerge) {
                     closeOpenRecordings();
                     stopCapture();
+                    studyEndedIdle = false;
                     stream = SessionReplayRules.randomId("s");
                 }
                 applyCaptureState();

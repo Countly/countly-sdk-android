@@ -967,6 +967,45 @@ public class SessionReplayTests {
         }
     }
 
+    /** A study that waits for a touch, as the user before was idle, records the next user at once */
+    @Test
+    public void anotherUser_isRecordedAtOnceForAStudyThatEndedIdle() throws Exception {
+        final ReplayHarness harness = new ReplayHarness();
+        final FakeHost host = new FakeHost();
+        host.settings = ReplayHarness.studySettings().put("rec", false);
+        SessionReplayController controller = null;
+        try {
+            final SessionReplayController started = harness.start(host);
+            controller = started;
+            ReplayHarness.waitUntil("capture", () -> harness.onMain(started::isCapturing));
+            setField(started, "lastActivity", 0L);
+            long deadline = System.currentTimeMillis() + SessionReplayController.KEYFRAME_INTERVAL_MS + 5000;
+            while (harness.onMain(started::isCapturing)) {
+                Assert.assertTrue("the study goes on", System.currentTimeMillis() < deadline);
+                Thread.sleep(100);
+            }
+
+            harness.onMain(() -> {
+                started.onDeviceIdChanged(false);
+                return null;
+            });
+            Assert.assertFalse("the same user still waits for a touch", harness.onMain(started::isCapturing));
+
+            host.deviceId = "user-after";
+            harness.onMain(() -> {
+                started.onDeviceIdChanged(true);
+                return null;
+            });
+            Assert.assertTrue(harness.onMain(started::isCapturing));
+        } finally {
+            if (controller != null) {
+                controller.shutdown(true);
+            }
+            harness.finish();
+            TestFiles.deleteRecursively(host.directory);
+        }
+    }
+
     /** Without the consent nothing more is recorded, and what was recorded with it is still sent */
     @Test
     public void removedConsent_endsTheOpenRecordingAndStillSendsIt() throws Exception {
