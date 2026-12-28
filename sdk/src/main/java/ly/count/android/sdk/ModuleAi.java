@@ -89,6 +89,9 @@ public class ModuleAi extends ModuleBase {
                 healthTracker.recordLogCode("w121");
             }
         }
+        L.i(TAG + "the options are applied, observabilityLevel:[" + level + "], textPreviewLength:[" + previewLength + "], paramValueLength:[" + paramLength
+            + "], environment:[" + environment + "], source:[" + source + "], tagCount:[" + tags.size() + "], modelPriceCount:[" + prices.size()
+            + "], runIdProviderProvided:[" + (runIdProvider != null) + "], promptCallbackProvided:[" + (promptCallback != null) + "]");
 
         aiInterface = new Ai();
     }
@@ -938,7 +941,6 @@ public class ModuleAi extends ModuleBase {
     @Nullable AiPromptInfo record(@Nullable AiInteraction interaction, @NonNull String method, @Nullable TimerValues timer) {
         AiPromptInfo info = null;
         synchronized (_cly) {
-            L.i("[Ai] Calling " + method);
             try {
                 info = recordInteractionInternal(interaction, method, timer);
             } catch (Exception e) {
@@ -1016,6 +1018,7 @@ public class ModuleAi extends ModuleBase {
          * server turned tracking off, or the call was invalid)
          */
         public @Nullable AiPromptInfo recordInteraction(@Nullable AiInteraction interaction) {
+            L.i("[Ai] Calling recordInteraction, interaction:[" + interaction + "]");
             return record(interaction, "recordInteraction", null);
         }
 
@@ -1029,7 +1032,7 @@ public class ModuleAi extends ModuleBase {
          * @return the timer of the call
          */
         public @NonNull AiInteractionTimer startInteraction(@Nullable String model, @Nullable String provider) {
-            L.i("[Ai] Calling startInteraction, model:[" + model + "]");
+            L.i("[Ai] Calling startInteraction, model:[" + model + "], provider:[" + provider + "]");
             AiInteractionTimer timer = new AiInteractionTimer(ModuleAi.this, model, provider);
             timerStarted(timer);
             return timer;
@@ -1043,7 +1046,7 @@ public class ModuleAi extends ModuleBase {
          */
         public void recordToolCalls(@Nullable AiToolRun run) {
             synchronized (_cly) {
-                L.i("[Ai] Calling recordToolCalls");
+                L.i("[Ai] Calling recordToolCalls, run:[" + run + "]");
                 try {
                     recordToolCallsInternal(run, "recordToolCalls");
                 } catch (Exception e) {
@@ -1059,7 +1062,7 @@ public class ModuleAi extends ModuleBase {
          */
         public void recordFeedback(@Nullable AiFeedback feedback) {
             synchronized (_cly) {
-                L.i("[Ai] Calling recordFeedback");
+                L.i("[Ai] Calling recordFeedback, feedback:[" + feedback + "]");
                 try {
                     recordFeedbackInternal(feedback, "recordFeedback");
                 } catch (Exception e) {
@@ -1077,7 +1080,7 @@ public class ModuleAi extends ModuleBase {
          */
         public void recordFeedback(@Nullable AiPromptInfo info, @Nullable AiRating rating) {
             synchronized (_cly) {
-                L.i("[Ai] Calling recordFeedback with prompt info");
+                L.i("[Ai] Calling recordFeedback with prompt info, info:[" + info + "], rating:[" + rating + "]");
                 try {
                     if (info == null) {
                         warn("recordFeedback", "the prompt info is missing, the call is ignored", "w700");
@@ -1106,7 +1109,7 @@ public class ModuleAi extends ModuleBase {
          */
         public void recordFeedback(@Nullable String promptId, @Nullable String runId, @Nullable AiRating rating) {
             synchronized (_cly) {
-                L.i("[Ai] Calling recordFeedback with IDs");
+                L.i("[Ai] Calling recordFeedback with IDs, promptId:[" + promptId + "], runId:[" + runId + "], rating:[" + rating + "]");
                 try {
                     recordFeedbackInternal(new AiFeedback(promptId, rating).setRunId(runId), "recordFeedback");
                 } catch (Exception e) {

@@ -85,4 +85,13 @@ public class AiPromptInfo {
     public @Nullable String getThreadId() {
         return threadId;
     }
+
+    /**
+     * @return the IDs of the call, its model and its status, for the log
+     */
+    @Override
+    public @NonNull String toString() {
+        return "AiPromptInfo{runId:[" + runId + "], eventId:[" + eventId + "], generationIndex:[" + generationIndex + "], provider:[" + provider
+            + "], model:[" + model + "], status:[" + status + "], threadId:[" + threadId + "]}";
+    }
 }

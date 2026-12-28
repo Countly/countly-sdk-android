@@ -48,10 +48,15 @@ public class AiInteractionTimer {
      *
      * @return this timer, for chaining calls
      */
-    public synchronized @NonNull AiInteractionTimer firstToken() {
-        if (!ended && firstTokenAt == null) {
+    public @NonNull AiInteractionTimer firstToken() {
+        synchronized (this) {
+            if (ended || firstTokenAt != null) {
+                return this;
+            }
             firstTokenAt = UtilsTime.monotonicTimeMs();
         }
+        // only the call that counts, because an app can report every token of an answer
+        module.L.i("[Ai] Calling firstToken, " + about());
         return this;
     }
 
@@ -63,6 +68,7 @@ public class AiInteractionTimer {
      * @return the IDs of the recorded call, to rate its answer later; null when nothing was recorded or the timer had ended
      */
     public @Nullable AiPromptInfo end(@Nullable AiUsage usage, @Nullable AiStatus status) {
+        module.L.i("[Ai] Calling end, " + about() + ", status:[" + status + "], usageProvided:[" + (usage != null) + "]");
         return finish(new AiInteraction().setUsage(usage).setStatus(status), "end");
     }
 
@@ -75,6 +81,7 @@ public class AiInteractionTimer {
      * @return the IDs of the recorded call, to rate its answer later; null when nothing was recorded or the timer had ended
      */
     public @Nullable AiPromptInfo end(@Nullable AiInteraction interaction) {
+        module.L.i("[Ai] Calling end with an interaction, " + about() + ", interaction:[" + interaction + "]");
         return finish(interaction != null ? interaction : new AiInteraction(), "end");
     }
 
@@ -85,7 +92,15 @@ public class AiInteractionTimer {
      * @return the IDs of the recorded call; null when nothing was recorded or the timer had ended
      */
     public @Nullable AiPromptInfo fail(@Nullable String error) {
+        module.L.i("[Ai] Calling fail, " + about() + ", errorProvided:[" + (error != null) + "]");
         return finish(new AiInteraction().setStatus(AiStatus.ERROR).setError(error), "fail");
+    }
+
+    /**
+     * @return what the timer was started with, for the log line of each public call
+     */
+    private @NonNull String about() {
+        return "model:[" + model + "], provider:[" + provider + "], runId:[" + runId + "]";
     }
 
     /**

@@ -4,10 +4,10 @@
 // integrators what changed.
 
 public class ly.count.android.sdk.AiInteractionTimer {
+  public ly.count.android.sdk.AiInteractionTimer firstToken();
   public ly.count.android.sdk.ai.AiPromptInfo end(ly.count.android.sdk.ai.AiInteraction);
   public ly.count.android.sdk.ai.AiPromptInfo end(ly.count.android.sdk.ai.AiUsage, ly.count.android.sdk.ai.AiStatus);
   public ly.count.android.sdk.ai.AiPromptInfo fail(java.lang.String);
-  public synchronized ly.count.android.sdk.AiInteractionTimer firstToken();
 }
 
 public class ly.count.android.sdk.AttributionIndirectKey {
@@ -1027,6 +1027,7 @@ public class ly.count.android.sdk.ai.AiFeedback {
   public java.lang.String getThreadId();
   public java.lang.String getTraceId();
   public java.lang.String getWorkflowName();
+  public java.lang.String toString();
   public ly.count.android.sdk.ai.AiFeedback setAgentName(java.lang.String);
   public ly.count.android.sdk.ai.AiFeedback setCategory(java.lang.String);
   public ly.count.android.sdk.ai.AiFeedback setComment(java.lang.String);
@@ -1068,6 +1069,7 @@ public class ly.count.android.sdk.ai.AiInteraction {
   public java.lang.String getThreadId();
   public java.lang.String getTraceId();
   public java.lang.String getWorkflowName();
+  public java.lang.String toString();
   public java.util.List<ly.count.android.sdk.ai.AiToolCall> getTools();
   public java.util.Map<java.lang.String, ?> getProviderMetadata();
   public ly.count.android.sdk.ai.AiInteraction setAgentName(java.lang.String);
@@ -1132,6 +1134,7 @@ public class ly.count.android.sdk.ai.AiPromptInfo {
   public java.lang.String getProvider();
   public java.lang.String getRunId();
   public java.lang.String getThreadId();
+  public java.lang.String toString();
   public ly.count.android.sdk.ai.AiPromptInfo(java.lang.String, java.lang.String, int, java.lang.String, java.lang.String, ly.count.android.sdk.ai.AiStatus, java.lang.String);
   public ly.count.android.sdk.ai.AiStatus getStatus();
 }
@@ -1198,6 +1201,7 @@ public class ly.count.android.sdk.ai.AiToolRun {
   public java.lang.String getThreadId();
   public java.lang.String getTraceId();
   public java.lang.String getWorkflowName();
+  public java.lang.String toString();
   public java.util.List<ly.count.android.sdk.ai.AiToolCall> getTools();
   public ly.count.android.sdk.ai.AiToolRun setAgentName(java.lang.String);
   public ly.count.android.sdk.ai.AiToolRun setEndedAt(java.lang.Long);

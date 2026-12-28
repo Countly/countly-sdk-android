@@ -241,4 +241,13 @@ public class AiFeedback {
     public @Nullable String getTraceId() {
         return traceId;
     }
+
+    /**
+     * @return what the rating is, for the log, without the comment, which a user wrote
+     */
+    @Override
+    public @NonNull String toString() {
+        return "AiFeedback{promptId:[" + promptId + "], runId:[" + runId + "], rating:[" + rating + "], score:[" + score + "], category:[" + category
+            + "], commentProvided:[" + (comment != null) + "]}";
+    }
 }

@@ -608,4 +608,13 @@ public class AiInteraction {
     public @Nullable Map<String, ?> getProviderMetadata() {
         return providerMetadata;
     }
+
+    /**
+     * @return what the call is, for the log, without its texts, which can quote a user, and without the arguments of its tools
+     */
+    @Override
+    public @NonNull String toString() {
+        return "AiInteraction{model:[" + model + "], provider:[" + provider + "], status:[" + status + "], runId:[" + runId + "], threadId:[" + threadId
+            + "], latencyMs:[" + latencyMs + "], usageProvided:[" + (usage != null) + "], toolCount:[" + AiToolCall.countOf(tools) + "]}";
+    }
 }

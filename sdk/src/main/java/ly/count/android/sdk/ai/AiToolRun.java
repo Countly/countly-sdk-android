@@ -130,4 +130,12 @@ public class AiToolRun {
     public @Nullable Long getEndedAt() {
         return endedAt;
     }
+
+    /**
+     * @return what the run is, for the log, without the arguments of its tools
+     */
+    @Override
+    public @NonNull String toString() {
+        return "AiToolRun{runId:[" + runId + "], threadId:[" + threadId + "], toolCount:[" + AiToolCall.countOf(tools) + "]}";
+    }
 }

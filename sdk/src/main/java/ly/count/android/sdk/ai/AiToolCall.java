@@ -2,6 +2,7 @@ package ly.count.android.sdk.ai;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -151,5 +152,17 @@ public class AiToolCall {
      */
     public @Nullable String getCallId() {
         return callId;
+    }
+
+    /**
+     * @param tools the tool calls of the app, or null
+     * @return how many there are, for a log line, 0 also when the app's list throws while it is read
+     */
+    static int countOf(@Nullable List<AiToolCall> tools) {
+        try {
+            return tools == null ? 0 : tools.size();
+        } catch (RuntimeException e) {
+            return 0;
+        }
     }
 }
