@@ -19,8 +19,8 @@ import org.junit.rules.TemporaryFolder
 import static org.junit.Assert.assertEquals
 import static org.junit.Assert.assertTrue
 
-/** Verifies that the native upload comes after the tasks that write the folder it reads, and neither starts nor configures any other. */
-class NativeUploadOrderTest {
+/** Verifies that both uploads come after the tasks that write what they send, and neither start nor configure any other. */
+class UploadOrderTest {
   /** The tasks with which the Android Gradle plugin builds the native code of a module, of any version, tool and variant. */
   private static final List<String> NATIVE_BUILDS = [
       'configureCMakeRelWithDebInfo[arm64-v8a]', 'buildCMakeRelWithDebInfo[arm64-v8a]', 'configureCMakeDebug[x86]-2', 'buildCMakeDebug[x86]-2',
@@ -35,21 +35,35 @@ class NativeUploadOrderTest {
   @Test
   void uploadsLibrariesThatTheSameRunMerges() {
     Assume.assumeTrue('dump_syms is a shell script here', File.separator == '/')
-    writeBuildThatMergesALibrary()
 
-    ['stored', 'reused'].each {
-      BuildResult result = GradleRunner.create().withProjectDir(temp.root).withPluginClasspath()
-          .withArguments('mergeReleaseNativeLibs', 'uploadNativeSymbols', '--configuration-cache').build()
-
-      assertEquals([':mergeReleaseNativeLibs', ':uploadNativeSymbols'], result.taskPaths(TaskOutcome.SUCCESS))
-      assertTrue(result.output, result.output.contains("Configuration cache entry ${it}"))
-    }
-    assertEquals(2, server.bodies.size())
-    server.bodies.each { assertTrue(it, it.contains('name="platform"\r\n\r\nandroid_native\r\n')) }
+    assertUploadsWhatTheSameRunWrites('mergeReleaseNativeLibs', 'uploadNativeSymbols', 'android_native')
   }
 
   @Test
-  void comesAfterTheAgpTasksThatWriteItsFolder() {
+  void uploadsTheMappingFileThatTheSameRunWrites() {
+    assertUploadsWhatTheSameRunWrites('minifyReleaseWithR8', 'uploadJavaSymbols', 'android')
+  }
+
+  @Test
+  void mappingUploadComesAfterTheAgpTasksThatWriteItsFile() {
+    [
+        'outputs/mapping/release/mapping.txt'           : ['minifyReleaseWithR8', 'l8DexDesugarLibRelease'],
+        'outputs/mapping/freeRelease/mapping.txt'       : ['minifyFreeReleaseWithR8', 'l8DexDesugarLibFreeRelease'],
+        'outputs/../outputs/mapping/release/mapping.txt': ['minifyReleaseWithR8', 'l8DexDesugarLibRelease'],
+        'outputs/proguard/release/mapping/mapping.txt'  : [],
+        '../mapping.txt'                                : [],
+    ].each { String file, List<String> writers ->
+      Project project = projectOfAgp(writers)
+      project.extensions.getByName('countly').mappingFile = file
+      Task upload = project.tasks.getByName('uploadJavaSymbols')
+
+      assertEquals(file, writers as Set, tasksBefore(upload))
+      assertEquals(file, [] as Set, tasksStartedBy(upload))
+    }
+  }
+
+  @Test
+  void nativeUploadComesAfterTheAgpTasksThatWriteItsFolder() {
     [
         [null, ['mergeReleaseNativeLibs']],
         ['intermediates/merged_native_libs/BUILD_TYPE', ['mergeReleaseNativeLibs']],
@@ -80,7 +94,7 @@ class NativeUploadOrderTest {
   }
 
   @Test
-  void comesAfterTheTasksThatWriteTheFolderSetOnTheTask() {
+  void nativeUploadComesAfterTheTasksThatWriteTheFolderSetOnTheTask() {
     Project project = projectOfAgp(['mergeFreeReleaseNativeLibs'])
     upload(project).nativeLibs = project.layout.buildDirectory.dir('intermediates/merged_native_libs/freeRelease')
 
@@ -116,6 +130,21 @@ class NativeUploadOrderTest {
     assertEquals(new File(project.projectDir.parentFile.canonicalFile, 'prebuilt/release'), upload(project).nativeLibs.get().asFile.canonicalFile)
   }
 
+  /** Asks for the upload and then for the task that writes what it sends, twice, and asserts that both runs turn that around and upload. */
+  private void assertUploadsWhatTheSameRunWrites(String writer, String upload, String platform) {
+    writeBuildThatUploads()
+
+    ['stored', 'reused'].each {
+      BuildResult result = GradleRunner.create().withProjectDir(temp.root).withPluginClasspath()
+          .withArguments(upload, writer, '--configuration-cache').build()
+
+      assertEquals([":${writer}", ":${upload}"]*.toString(), result.taskPaths(TaskOutcome.SUCCESS))
+      assertTrue(result.output, result.output.contains("Configuration cache entry ${it}"))
+    }
+    assertEquals(2, server.bodies.size())
+    server.bodies.each { assertTrue(it, it.contains("name=\"platform\"\r\n\r\n${platform}\r\n")) }
+  }
+
   /** The names of the tasks that come before this one when they are part of the run. */
   private static Set<String> tasksBefore(Task task) {
     task.mustRunAfter.getDependencies(task)*.name as Set
@@ -131,14 +160,14 @@ class NativeUploadOrderTest {
     project.tasks.getByName('uploadNativeSymbols') as UploadNativeSymbolsTask
   }
 
-  /** A project with the plugin and the native tasks of the Android Gradle plugin, of which all but these fail when something configures them. */
+  /** A project with the plugin and tasks of the Android Gradle plugin, of which all but these fail when something configures them. */
   private Project projectOfAgp(List<String> usable) {
     Project project = ProjectBuilder.builder().withProjectDir(temp.newFolder()).build()
     project.extensions.add('android', [defaultConfig: [versionName: '1.0']])
     project.pluginManager.apply(UploadSymbolsPlugin)
     List<String> names = NATIVE_BUILDS + ['Release', 'FreeRelease', 'Debug', 'DebugAndroidTest'].collectMany {
       ["merge${it}NativeLibs", "merge${it}JniLibFolders", "strip${it}DebugSymbols", "copy${it}JniLibsProjectOnly", "copy${it}JniLibsProjectAndLocalJars",
-       "prefab${it}Package", "externalNativeBuildClean${it}", "compile${it}JavaWithJavac"]*.toString()
+       "prefab${it}Package", "externalNativeBuildClean${it}", "minify${it}WithR8", "l8DexDesugarLib${it}", "compile${it}JavaWithJavac"]*.toString()
     }
     names.each { String name ->
       project.tasks.register(name) {
@@ -150,8 +179,8 @@ class NativeUploadOrderTest {
     project
   }
 
-  /** Writes a build whose merge task creates a library where AGP does, and that uploads to the recording server. */
-  private void writeBuildThatMergesALibrary() {
+  /** Writes a build whose tasks create a library and a mapping file where AGP does, and that uploads to the recording server. */
+  private void writeBuildThatUploads() {
     temp.newFile('settings.gradle')
     temp.newFile('dump_syms').with {
       text = '#!/bin/sh\necho "MODULE Linux arm64 A139F3051119770088C62C06AD1B2B800 libproof.so"\n'
@@ -170,6 +199,12 @@ class NativeUploadOrderTest {
           outputs.dir(merged)
           outputs.upToDateWhen { false }
           doLast { new File(merged.get().asFile, 'libproof.so').text = 'library' }
+        }
+        tasks.register('minifyReleaseWithR8') {
+          def mapping = layout.buildDirectory.file('outputs/mapping/release/mapping.txt')
+          outputs.file(mapping)
+          outputs.upToDateWhen { false }
+          doLast { mapping.get().asFile.text = 'a.b.C -> a.a:' }
         }
         """.stripIndent()
   }

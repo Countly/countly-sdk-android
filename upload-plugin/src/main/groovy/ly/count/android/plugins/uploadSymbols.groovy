@@ -13,6 +13,11 @@ import java.util.regex.Pattern
 class UploadSymbolsPluginExtension {
   String app_key = ""
   String server = ""
+  /**
+   * The mapping file to upload, relative to the build directory. The upload does not build it: run on its
+   * own, it sends the file that is there. When the same run builds it, the upload comes after R8. For
+   * another shrinker, set that order yourself, with mustRunAfter on uploadJavaSymbols.
+   */
   String mappingFile = "outputs/mapping/release/mapping.txt"
   String dumpSymsPath = "/usr/bin"
   /**
@@ -37,21 +42,23 @@ class UploadSymbolsPluginExtension {
 
 class UploadSymbolsPlugin implements Plugin<Project> {
   /**
-   * The folders below intermediates that get .so files, and the tasks of the Android Gradle plugin that
-   * write them. %s stands for the variant, the name of the next folder. Below cxx that folder is a native
-   * build type, which tells neither the task nor the variant, so every native build of the module counts.
+   * The folders of the build directory that hold what the uploads send, and the tasks of the Android Gradle
+   * plugin that write them. %s stands for the variant, the name of the next folder. Below cxx that folder is
+   * a native build type, which tells neither the task nor the variant, so every native build of the module
+   * counts. With core library desugaring, AGP 9 leaves the writing of the mapping file to L8.
    */
-  private static final Map<String, String> NATIVE_LIBS_TASKS = [
-      cmake                     : 'externalNativeBuild%s',
-      cxx                       : '(configure|build)(CMake|NdkBuild|Ninja).+|externalNativeBuild(?!Clean).+',
-      library_and_local_jars_jni: 'copy%sJniLibsProjectAndLocalJars',
-      library_jni               : 'copy%sJniLibsProjectOnly',
-      merged_jni_libs           : 'merge%sJniLibFolders',
-      merged_native_libs        : 'merge%sNativeLibs',
-      ndkBuild                  : 'externalNativeBuild%s',
-      ninja                     : 'externalNativeBuild%s',
-      prefab_package            : 'prefab%sPackage',
-      stripped_native_libs      : 'strip%sDebugSymbols',
+  private static final Map<String, String> AGP_TASKS = [
+      'intermediates/cmake'                     : 'externalNativeBuild%s',
+      'intermediates/cxx'                       : '(configure|build)(CMake|NdkBuild|Ninja).+|externalNativeBuild(?!Clean).+',
+      'intermediates/library_and_local_jars_jni': 'copy%sJniLibsProjectAndLocalJars',
+      'intermediates/library_jni'               : 'copy%sJniLibsProjectOnly',
+      'intermediates/merged_jni_libs'           : 'merge%sJniLibFolders',
+      'intermediates/merged_native_libs'        : 'merge%sNativeLibs',
+      'intermediates/ndkBuild'                  : 'externalNativeBuild%s',
+      'intermediates/ninja'                     : 'externalNativeBuild%s',
+      'intermediates/prefab_package'            : 'prefab%sPackage',
+      'intermediates/stripped_native_libs'      : 'strip%sDebugSymbols',
+      'outputs/mapping'                         : 'minify%sWithR8|l8DexDesugarLib%s',
   ]
 
   void apply(Project project) {
@@ -68,6 +75,8 @@ class UploadSymbolsPlugin implements Plugin<Project> {
       def noteJava = ext.noteJava
       def uploadTimeout = ext.uploadTimeout
       def mappingFilePath = "${project.buildDir}/${ext.mappingFile}"
+      // An order and not a dependency: a build started by the upload could replace the mapping file of the app that shipped.
+      mustRunAfter { agpTasksWriting(project, new File(mappingFilePath)) }
 
       if (!appKey || !serverUrl) {
         logger.warn("[Countly] uploadJavaSymbols: 'app_key' or 'server' is empty. " +
@@ -170,24 +179,30 @@ class UploadSymbolsPlugin implements Plugin<Project> {
   }
 
   /**
-   * The names of the Android Gradle plugin's tasks that write the folder this upload reads. The path of the
-   * folder alone tells them: Gradle configures a task before it shows its outputs, and a task that the run
-   * has no use for may fail at that.
+   * The names of the Android Gradle plugin's tasks that write the folder of this upload. None when the
+   * folder comes from the task that builds it: that sets the order already, and Gradle may refuse to tell
+   * the folder before that task ran.
    */
   private static Collection<String> nativeLibsTasks(Project project, UploadNativeSymbolsTask upload) {
-    // A folder that comes from the task that builds it has its order, and may not be readable before that task ran.
-    if (upload.inputs.files.buildDependencies.getDependencies(upload)) {
+    boolean handedOver = upload.inputs.files.buildDependencies.getDependencies(upload)
+    handedOver ? [] : agpTasksWriting(project, upload.nativeLibs.orNull?.asFile)
+  }
+
+  /**
+   * The names of the Android Gradle plugin's tasks that write this file or folder, null for none. The path
+   * alone tells them: Gradle configures a task before it shows its outputs, and a task that the run has no
+   * use for may fail at that.
+   */
+  private static Collection<String> agpTasksWriting(Project project, File output) {
+    Path build = project.layout.buildDirectory.get().asFile.toPath()
+    Path path = output?.toPath()?.normalize()
+    if (!path?.startsWith(build)) {
       return []
     }
-    Path intermediates = project.layout.buildDirectory.dir('intermediates').get().asFile.toPath()
-    Path folder = upload.nativeLibs.orNull?.asFile?.toPath()
-    if (!folder?.startsWith(intermediates)) {
-      return []
-    }
-    List<String> names = intermediates.relativize(folder)*.toString()
-    String variant = names.size() > 1 ? Pattern.quote(names[1].capitalize()) : '.+'
-    Pattern tasks = ~String.format(NATIVE_LIBS_TASKS.getOrDefault(names[0], ''), variant)
-    project.tasks.names.findAll { it ==~ tasks }
+    def (String area, String kind, String variant) = build.relativize(path)*.toString()
+    String names = AGP_TASKS.getOrDefault(area + '/' + kind, '')
+    Pattern writers = ~names.replace('%s', variant ? Pattern.quote(variant.capitalize()) : '.+')
+    project.tasks.names.findAll { it ==~ writers }
   }
 
   /** SingleArtifact.MERGED_NATIVE_LIBS, or null when this AGP is too old to have it. */
