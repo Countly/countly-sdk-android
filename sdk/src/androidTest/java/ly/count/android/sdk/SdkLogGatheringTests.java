@@ -1150,6 +1150,9 @@ public class SdkLogGatheringTests {
         assertLineConsent(new String[] { Countly.CountlyFeatureNames.views }, "[Views] Calling startView vn[" + secretViewName + "]");
         assertLineConsent(new String[] { Countly.CountlyFeatureNames.users }, "[UserProfile] Calling 'setProperty'");
         assertLineConsent(new String[] { Countly.CountlyFeatureNames.push }, "[CountlyPush, displayDialog] Showing the dialog");
+        assertLineConsent(new String[] { Countly.CountlyFeatureNames.events }, "[Ai] Calling startInteraction, model:[gpt-4o], provider:[openai]");
+        assertLineConsent(new String[] { Countly.CountlyFeatureNames.events }, "[ModuleAi] recordOpenTimers, open timers:[1]");
+        assertLineConsent(new String[] { Countly.CountlyFeatureNames.events }, "[ConfigAi] setTags, the tags must be a list of strings, the value is ignored");
 
         assertLineConsent(null, "[ModuleEvents] recordEventInternal, key:[[CLY]_unknown_internal]");
         assertLineConsent(null, "[CountlyStore] recordEventToEventQueue, key:[" + secretEventKey + "]");

@@ -86,7 +86,7 @@ public class ModuleLog {
 
     static {
         Map<String, String[]> consent = new HashMap<>();
-        mapLogLineConsent(consent, Countly.CountlyFeatureNames.events, "ModuleEvents", "Events");
+        mapLogLineConsent(consent, Countly.CountlyFeatureNames.events, "ModuleEvents", "Events", "ModuleAi", "Ai", "ConfigAi");
         mapLogLineConsent(consent, Countly.CountlyFeatureNames.sessions, "ModuleSessions", "Sessions");
         mapLogLineConsent(consent, Countly.CountlyFeatureNames.views, "ModuleViews", "Views", "View");
         mapLogLineConsent(consent, Countly.CountlyFeatureNames.users, "ModuleUserProfile", "UserProfile", "UserData");
