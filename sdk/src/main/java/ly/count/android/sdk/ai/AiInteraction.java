@@ -382,7 +382,8 @@ public final class AiInteraction {
      * boolean, map or list is left out.
      * <p>
      * They are sent at every observability level, so leave out what your users write. The SDK internal limits of a segmentation
-     * apply, nested values included: long names and texts are cut, and a list with more values than fit is left out.
+     * apply, nested values included. By default names are cut to 128 characters and texts to 256, and 100 values fit, in the order
+     * of their names. The values after that are left out, and a list that does not fit as a whole is left out too.
      *
      * @param providerMetadata names and values
      * @return this object, for chaining calls
