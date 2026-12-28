@@ -6,15 +6,15 @@ import java.util.List;
 import java.util.Map;
 
 public class ModuleSessions extends ModuleBase {
-    boolean manualSessionControlEnabled = false;
-    boolean manualSessionControlHybridModeEnabled = false;
+    boolean manualSessionControlEnabled;
+    boolean manualSessionControlHybridModeEnabled;
     long prevSessionDurationStartTime_ = UtilsTime.monotonicTimeMs();
     boolean sessionRunning = false;
     private boolean sessionStartedAutomatically = false;
     final Sessions sessionInterface;
 
     @Nullable
-    Map<String, String> metricOverride = null;
+    Map<String, String> metricOverride;
 
     ModuleSessions(Countly cly, CountlyConfig config) {
         super(cly, config);

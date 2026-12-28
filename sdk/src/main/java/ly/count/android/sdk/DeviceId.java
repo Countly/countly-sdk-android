@@ -64,7 +64,7 @@ public class DeviceId {
                     //if the provided ID is 'null' then that means that a new ID must be generated
                     L.i("[DeviceId-int] Using UUID");
                     setAndStoreId(DeviceIdType.OPEN_UDID, openUDIDProvider.getUUID());
-                } else if (providedId.equals(temporaryCountlyDeviceId)) {
+                } else if (temporaryCountlyDeviceId.equals(providedId)) {
                     L.i("[DeviceId-int] Entering temp ID mode");
 
                     setAndStoreId(DeviceIdType.TEMPORARY_ID, providedId);
@@ -206,6 +206,6 @@ public class DeviceId {
             return false;
         }
 
-        return id.equals(temporaryCountlyDeviceId);
+        return temporaryCountlyDeviceId.equals(id);
     }
 }

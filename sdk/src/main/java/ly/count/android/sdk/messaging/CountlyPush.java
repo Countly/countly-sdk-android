@@ -510,10 +510,8 @@ public class CountlyPush {
             builder.setNumber(msg.badge());
         }
 
-        if (android.os.Build.VERSION.SDK_INT > 21) {
-            if (notificationAccentColor != null) {
-                builder.setColor(notificationAccentColor);
-            }
+        if (android.os.Build.VERSION.SDK_INT > 21 && notificationAccentColor != null) {
+            builder.setColor(notificationAccentColor);
         }
 
         builder.setAutoCancel(true)
@@ -529,7 +527,7 @@ public class CountlyPush {
         }
 
         if (msg.sound() != null) {
-            if (msg.sound().equals("default")) {
+            if ("default".equals(msg.sound())) {
                 builder.setDefaults(Notification.DEFAULT_SOUND);
             } else {
                 builder.setSound(Uri.parse(msg.sound()));
@@ -1113,8 +1111,8 @@ public class CountlyPush {
     private static String getEMUIVersion() {
         try {
             String line = Build.DISPLAY;
-            int spaceIndex = line.indexOf(" ");
-            int lastIndex = line.indexOf("(");
+            int spaceIndex = line.indexOf(' ');
+            int lastIndex = line.indexOf('(');
             if (lastIndex != -1) {
                 return line.substring(spaceIndex, lastIndex).trim();
             } else {
@@ -1126,14 +1124,14 @@ public class CountlyPush {
     }
 
     public static void setNotificationAccentColor(int alpha, int red, int green, int blue) {
-        alpha = Math.min(255, Math.max(0, alpha));
-        red = Math.min(255, Math.max(0, red));
-        green = Math.min(255, Math.max(0, green));
-        blue = Math.min(255, Math.max(0, blue));
+        final int a = Math.min(255, Math.max(0, alpha));
+        final int r = Math.min(255, Math.max(0, red));
+        final int g = Math.min(255, Math.max(0, green));
+        final int b = Math.min(255, Math.max(0, blue));
 
-        Countly.sharedInstance().L.d("[CountlyPush] Calling [setNotificationAccentColor], [" + alpha + "][" + red + "][" + green + "][" + blue + "]");
+        Countly.sharedInstance().L.d("[CountlyPush] Calling [setNotificationAccentColor], [" + a + "][" + r + "][" + g + "][" + b + "]");
 
-        notificationAccentColor = Color.argb(alpha, red, green, blue);
+        notificationAccentColor = Color.argb(a, r, g, b);
     }
 
     /**
@@ -1365,7 +1363,7 @@ public class CountlyPush {
      */
     @Nullable private static byte[] readAtMost(@NonNull InputStream input, int maxBytes) throws IOException {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-        byte[] buf = new byte[16384];
+        byte[] buf = new byte[16_384];
         int read;
         while ((read = input.read(buf, 0, buf.length)) != -1) {
             bytes.write(buf, 0, read);

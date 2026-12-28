@@ -161,8 +161,8 @@ public class ModuleEvents extends ModuleBase implements EventProvider {
         if (count < 1) {
             L.w("[ModuleEvents] recordEventInternal, event count should be greater than zero. Key:[" + key + "] count:[" + count + "]");
             healthTracker.recordLogCode("w750", "events");
-            count = 1;
         }
+        final int eventCount = Math.max(count, 1);
         double sum = recordedSum;
         if (Double.isNaN(sum) || Double.isInfinite(sum)) {
             L.w("[ModuleEvents] recordEventInternal, event sum can not be NaN or infinity, it is ignored. Key:[" + key + "] sum:[" + sum + "]");
@@ -172,11 +172,11 @@ public class ModuleEvents extends ModuleBase implements EventProvider {
         if (dur < 0 || Double.isNaN(dur) || Double.isInfinite(dur)) {
             L.w("[ModuleEvents] recordEventInternal, event duration can not be negative, NaN or infinity, it is ignored. Key:[" + key + "] dur:[" + dur + "]");
             healthTracker.recordLogCode("w750", "events");
-            dur = 0;
         }
+        final double eventDuration = dur < 0 || Double.isNaN(dur) || Double.isInfinite(dur) ? 0 : dur;
 
         //the segmentation is logged once the filters and consent have decided what is recorded, see recordEventToEventQueue
-        L.d("[ModuleEvents] recordEventInternal, key:[" + key + "] eventIdOverride:[" + eventIdOverride + "] segmentation entries:[" + (segmentation == null ? 0 : segmentation.size()) + "] count:[" + count + "] sum:[" + sum + "] dur:[" + dur + "] instant:[" + instant + "]");
+        L.d("[ModuleEvents] recordEventInternal, key:[" + key + "] eventIdOverride:[" + eventIdOverride + "] segmentation entries:[" + (segmentation == null ? 0 : segmentation.size()) + "] count:[" + eventCount + "] sum:[" + sum + "] dur:[" + eventDuration + "] instant:[" + instant + "]");
 
         if (segmentation != null) {
             UtilsInternalLimits.removeUnsupportedDataTypes(segmentation, L);
@@ -184,9 +184,7 @@ public class ModuleEvents extends ModuleBase implements EventProvider {
 
         //record the current event timestamps
         //if a past event is recorded, instant value will not be null
-        if (instant == null) {
-            instant = UtilsTime.getCurrentInstant();
-        }
+        final UtilsTime.Instant eventInstant = instant == null ? UtilsTime.getCurrentInstant() : instant;
 
         String eventId;
 
@@ -199,9 +197,9 @@ public class ModuleEvents extends ModuleBase implements EventProvider {
             eventId = eventIdOverride;
         }
 
-        final long timestamp = instant.timestampMs;
-        final int hour = instant.hour;
-        final int dow = instant.dow;
+        final long timestamp = eventInstant.timestampMs;
+        final int hour = eventInstant.hour;
+        final int dow = eventInstant.dow;
 
         String pvid = null; // Previous View ID
         String cvid = null; // Current View ID
@@ -253,12 +251,13 @@ public class ModuleEvents extends ModuleBase implements EventProvider {
             L.w("[ModuleEvents] recordEventInternal, the user profile module is gone, not saving pending profile changes");
         }
 
+        Map<String, Object> eventSegmentation = segmentation;
         if (visibilityTracking) {
-            if (segmentation == null) {
-                segmentation = new HashMap<>();
+            if (eventSegmentation == null) {
+                eventSegmentation = new HashMap<>();
             }
 
-            if (ModuleViews.VIEW_EVENT_KEY.equals(key) && !segmentation.containsKey("visit")) {
+            if (ModuleViews.VIEW_EVENT_KEY.equals(key) && !eventSegmentation.containsKey("visit")) {
                 L.d("[ModuleEvents] recordEventInternal, visibility key will not be added to the end view event");
             } else {
                 String appInBackground = deviceInfo.isInBackground();
@@ -268,7 +267,7 @@ public class ModuleEvents extends ModuleBase implements EventProvider {
                 }
                 L.d("[ModuleEvents] recordEventInternal, Adding visibility tracking to segmentation app in background:[" + appInBackground + "] cly_v:[" + state + "]");
 
-                segmentation.put(VISIBILITY_KEY, state);
+                eventSegmentation.put(VISIBILITY_KEY, state);
             }
         }
 
@@ -276,14 +275,14 @@ public class ModuleEvents extends ModuleBase implements EventProvider {
             case ModuleFeedback.NPS_EVENT_KEY:
             case ModuleFeedback.SURVEY_EVENT_KEY:
                 if (internalEventConsentGiven(key)) {
-                    eventQueueProvider.recordEventToEventQueue(key, segmentation, count, sum, dur, timestamp, hour, dow, eventId, pvid, cvid, null);
+                    eventQueueProvider.recordEventToEventQueue(key, eventSegmentation, eventCount, sum, eventDuration, timestamp, hour, dow, eventId, pvid, cvid, null);
                     sendEventsIfNeededWhenPossible(true);
                     notifyContentTrigger(ContentTriggers.Trigger.event(key, false));
                 }
                 break;
             case ModuleFeedback.RATING_EVENT_KEY:
                 if (internalEventConsentGiven(key)) {
-                    eventQueueProvider.recordEventToEventQueue(key, segmentation, count, sum, dur, timestamp, hour, dow, eventId, pvid, cvid, null);
+                    eventQueueProvider.recordEventToEventQueue(key, eventSegmentation, eventCount, sum, eventDuration, timestamp, hour, dow, eventId, pvid, cvid, null);
                     sendEventsIfNeededWhenPossible(false);
                     notifyContentTrigger(ContentTriggers.Trigger.event(key, false));
                 }
@@ -291,46 +290,46 @@ public class ModuleEvents extends ModuleBase implements EventProvider {
             case ModuleViews.VIEW_EVENT_KEY:
                 if (internalEventConsentGiven(key)) {
 
-                    if (segmentation == null) {
-                        segmentation = new HashMap<>();
+                    if (eventSegmentation == null) {
+                        eventSegmentation = new HashMap<>();
                     }
 
                     if (viewNameRecordingEnabled) {
-                        segmentation.put(PREVIOUS_VIEW_NAME_KEY, pvn);
+                        eventSegmentation.put(PREVIOUS_VIEW_NAME_KEY, pvn);
                     }
 
-                    eventQueueProvider.recordEventToEventQueue(key, segmentation, count, sum, dur, timestamp, hour, dow, eventId, pvid, cvid, null);
+                    eventQueueProvider.recordEventToEventQueue(key, eventSegmentation, eventCount, sum, eventDuration, timestamp, hour, dow, eventId, pvid, cvid, null);
                     sendEventsIfNeededWhenPossible(false);
 
                     String viewName = viewsModule != null ? viewsModule.viewNameFor(eventId) : null;
-                    if (viewName == null && segmentation.get("name") instanceof String) {
-                        viewName = (String) segmentation.get("name");
+                    if (viewName == null && eventSegmentation.get("name") instanceof String) {
+                        viewName = (String) eventSegmentation.get("name");
                     }
                     if (viewName != null) {
-                        notifyContentTrigger(ContentTriggers.Trigger.view(viewName, !segmentation.containsKey("visit")));
+                        notifyContentTrigger(ContentTriggers.Trigger.view(viewName, !eventSegmentation.containsKey("visit")));
                     }
                 }
                 break;
             case ModuleViews.ORIENTATION_EVENT_KEY:
                 if (internalEventConsentGiven(key)) {
-                    eventQueueProvider.recordEventToEventQueue(key, segmentation, count, sum, dur, timestamp, hour, dow, eventId, pvid, cvid, null);
+                    eventQueueProvider.recordEventToEventQueue(key, eventSegmentation, eventCount, sum, eventDuration, timestamp, hour, dow, eventId, pvid, cvid, null);
                     sendEventsIfNeededWhenPossible(false);
                     notifyContentTrigger(ContentTriggers.Trigger.event(key, false));
                 }
                 break;
             case ModulePush.PUSH_EVENT_ACTION:
                 if (internalEventConsentGiven(key)) {
-                    eventQueueProvider.recordEventToEventQueue(key, segmentation, count, sum, dur, timestamp, hour, dow, eventId, pvid, cvid, null);
+                    eventQueueProvider.recordEventToEventQueue(key, eventSegmentation, eventCount, sum, eventDuration, timestamp, hour, dow, eventId, pvid, cvid, null);
                     sendEventsIfNeededWhenPossible(true);
                     notifyContentTrigger(ContentTriggers.Trigger.event(key, false));
                 }
                 break;
             case ACTION_EVENT_KEY:
                 if (internalEventConsentGiven(key)) {
-                    if (segmentation != null) {
-                        UtilsInternalLimits.removeUnsupportedDataTypes(segmentation, L);
+                    if (eventSegmentation != null) {
+                        UtilsInternalLimits.removeUnsupportedDataTypes(eventSegmentation, L);
                     }
-                    eventQueueProvider.recordEventToEventQueue(key, segmentation, count, sum, dur, timestamp, hour, dow, eventId, pvid, cvid, null);
+                    eventQueueProvider.recordEventToEventQueue(key, eventSegmentation, eventCount, sum, eventDuration, timestamp, hour, dow, eventId, pvid, cvid, null);
                     sendEventsIfNeededWhenPossible(false);
                     notifyContentTrigger(ContentTriggers.Trigger.event(key, false));
                 }
@@ -347,26 +346,26 @@ public class ModuleEvents extends ModuleBase implements EventProvider {
                         return;
                     }
 
-                    if (segmentation == null) {
-                        segmentation = new HashMap<>();
+                    if (eventSegmentation == null) {
+                        eventSegmentation = new HashMap<>();
                     }
 
                     // apply segmentation listing filters
-                    UtilsListingFilters.applySegmentationFilter(segmentation, configProvider, L);
+                    UtilsListingFilters.applySegmentationFilter(eventSegmentation, configProvider, L);
 
                     // then apply specific event segmentation listing filters if any
-                    UtilsListingFilters.applyEventSegmentationFilter(key, segmentation, configProvider, L);
+                    UtilsListingFilters.applyEventSegmentationFilter(key, eventSegmentation, configProvider, L);
 
                     String keyTruncated = UtilsInternalLimits.truncateKeyLength(key, _cly.sdkInternalLimits_.maxKeyLength, L, "[ModuleEvents] recordEventInternal");
 
-                    UtilsInternalLimits.applySdkInternalLimitsToSegmentation(segmentation, _cly.sdkInternalLimits_, L, "[ModuleEvents] recordEventInternal");
+                    UtilsInternalLimits.applySdkInternalLimitsToSegmentation(eventSegmentation, _cly.sdkInternalLimits_, L, "[ModuleEvents] recordEventInternal");
 
                     if (viewNameRecordingEnabled) {
-                        segmentation.put(CURRENT_VIEW_NAME_KEY, cvn);
-                        segmentation.put(PREVIOUS_EVENT_NAME_KEY, pen);
+                        eventSegmentation.put(CURRENT_VIEW_NAME_KEY, cvn);
+                        eventSegmentation.put(PREVIOUS_EVENT_NAME_KEY, pen);
                     }
 
-                    eventQueueProvider.recordEventToEventQueue(keyTruncated, segmentation, count, sum, dur, timestamp, hour, dow, eventId, pvid, cvid, previousEventId);
+                    eventQueueProvider.recordEventToEventQueue(keyTruncated, eventSegmentation, eventCount, sum, eventDuration, timestamp, hour, dow, eventId, pvid, cvid, previousEventId);
                     previousEventId = eventId;
                     previousEventName = keyTruncated;
                     sendEventsIfNeededWhenPossible(false);
@@ -464,14 +463,13 @@ public class ModuleEvents extends ModuleBase implements EventProvider {
             if (count < 1) {
                 L.w("[ModuleEvents] endEventInternal, event count should be greater than zero, key [" + key + "], dur:[" + count + "]. Count will be reset to '1'.");
                 healthTracker.recordLogCode("w750", "events");
-                count = 1;
             }
             L.d("[ModuleEvents] Ending event: [" + key + "]");
 
             double duration = (UtilsTime.monotonicTimeMs() - event.monotonicStartMs) / 1000.0;
             UtilsTime.Instant instant = new UtilsTime.Instant(event.timestamp, event.hour, event.dow);
 
-            eventProvider.recordEventInternal(key, segmentation, count, sum, duration, instant, null);
+            eventProvider.recordEventInternal(key, segmentation, Math.max(count, 1), sum, duration, instant, null);
             return true;
         } else {
             L.w("[ModuleEvents] endEventInternal, no timed event with this key is running, the call is ignored. Key:[" + key + "]");
@@ -580,10 +578,9 @@ public class ModuleEvents extends ModuleBase implements EventProvider {
                 if (timestamp <= 0) {
                     L.w("[Events] recordPastEvent, provided timestamp has to be greater that zero. Replacing that timestamp with the current time");
                     healthTracker.recordLogCode("w750", "events");
-                    timestamp = UtilsTime.currentTimestampMs();
                 }
 
-                UtilsTime.Instant instant = UtilsTime.Instant.get(timestamp);
+                UtilsTime.Instant instant = UtilsTime.Instant.get(timestamp <= 0 ? UtilsTime.currentTimestampMs() : timestamp);
                 recordEventInternal(key, segmentation, count, sum, dur, instant, null);
             }
         }

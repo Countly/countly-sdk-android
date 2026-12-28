@@ -93,13 +93,11 @@ public class ModuleRequestQueue extends ModuleBase implements BaseInfoProvider {
                     continue;
                 }
 
-                boolean found = false;
                 String[] parts = storedRequest.split("&");
 
                 for (int b = 0; b < parts.length; b++) {
                     if (parts[b].contains("app_key=")) {
                         parts[b] = replacementPart;
-                        found = true;
                         break;
                     }
                 }
@@ -109,7 +107,7 @@ public class ModuleRequestQueue extends ModuleBase implements BaseInfoProvider {
 
                 for (int c = 0; c < parts.length; c++) {
                     if (c != 0) {
-                        stringBuilder.append("&");
+                        stringBuilder.append('&');
                     }
                     stringBuilder.append(parts[c]);
                 }
@@ -178,8 +176,8 @@ public class ModuleRequestQueue extends ModuleBase implements BaseInfoProvider {
     private void checkIfDeviceIsAppCrawler() {
         String deviceName = deviceInfo.mp.getDevice();
 
-        for (int a = 0; a < appCrawlerNames.size(); a++) {
-            if (deviceName.equals(appCrawlerNames.get(a))) {
+        for (String appCrawlerName : appCrawlerNames) {
+            if (deviceName.equals(appCrawlerName)) {
                 deviceIsAppCrawler = true;
                 return;
             }

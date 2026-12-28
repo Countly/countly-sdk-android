@@ -1066,7 +1066,7 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
             tsStart = UtilsTime.getNanoTime();
         }
 
-        if (eventsToRemove != null && eventsToRemove.size() > 0) {
+        if (eventsToRemove != null && !eventsToRemove.isEmpty()) {
             final List<Event> events = getEventList();
             if (events.removeAll(eventsToRemove)) {
                 storageWriteEventQueue(joinEvents(events, DELIMITER, pcc, L), false);

@@ -10,7 +10,7 @@ import java.lang.ref.WeakReference;
  * Populated by {@link CountlyInitProvider} via ActivityLifecycleCallbacks
  * registered before Application.onCreate(), ensuring the first Activity is never missed.
  */
-class CountlyActivityHolder {
+final class CountlyActivityHolder {
     private static final CountlyActivityHolder instance = new CountlyActivityHolder();
     private @Nullable WeakReference<Activity> currentActivity;
 

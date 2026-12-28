@@ -40,7 +40,7 @@ final class BreakpadSymbols {
   }
 
   static Module parseModuleLine(String line) {
-    if (line == null || line.trim().isEmpty()) {
+    if (!line?.trim()) {
       throw new IllegalArgumentException("dump_syms produced no output")
     }
     String[] words = line.trim().split(/\s+/)

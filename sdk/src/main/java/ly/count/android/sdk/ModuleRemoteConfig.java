@@ -3,7 +3,6 @@ package ly.count.android.sdk;
 import android.text.TextUtils;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -23,7 +22,7 @@ public class ModuleRemoteConfig extends ModuleBase {
     boolean updateRemoteConfigAfterIdChange = false;
     Map<String, String[]> variantContainer = new HashMap<>(); // Stores the fetched A/B test variants
     Map<String, ExperimentInformation> experimentContainer = new HashMap<>(); // Stores the fetched A/B test information (includes exp ID, description etc.)
-    RemoteConfig remoteConfigInterface = null;
+    RemoteConfig remoteConfigInterface;
 
     //set by halt(); a download still in flight checks it before writing anything
     private volatile boolean halted = false;
@@ -42,14 +41,14 @@ public class ModuleRemoteConfig extends ModuleBase {
     // if set to true we should add 'oi=1' to our RC download call
     boolean autoEnrollEnabled;
 
-    boolean remoteConfigValuesShouldBeCached = false;
+    boolean remoteConfigValuesShouldBeCached;
 
     List<RCDownloadCallback> downloadCallbacks = new CopyOnWriteArrayList<>();
 
     public final static String variantObjectNameKey = "name";
 
     @Nullable
-    Map<String, String> metricOverride = null;
+    Map<String, String> metricOverride;
 
     ModuleRemoteConfig(Countly cly, final CountlyConfig config) {
         super(cly, config);
@@ -336,7 +335,7 @@ public class ModuleRemoteConfig extends ModuleBase {
         boolean result = false;
 
         try {
-            if (responseJson.get("result").equals("Success")) {
+            if ("Success".equals(responseJson.get("result"))) {
                 result = true;
             }
         } catch (JSONException e) {
@@ -467,12 +466,10 @@ public class ModuleRemoteConfig extends ModuleBase {
 
     @Override
     void onConsentChanged(@NonNull final List<String> consentChangeDelta, final boolean newConsent, @NonNull final ModuleConsent.ConsentChangeSource changeSource) {
-        if (consentChangeDelta.contains(Countly.CountlyFeatureNames.remoteConfig) && changeSource == ChangeConsentCall) {
-            if (newConsent) {
-                L.d("[RemoteConfig] onConsentChanged, Consent given, will update RC values");
-                //if consent was just given trigger automatic RC download if needed
-                RCAutomaticDownloadTrigger(false);
-            }
+        if (consentChangeDelta.contains(Countly.CountlyFeatureNames.remoteConfig) && changeSource == ChangeConsentCall && newConsent) {
+            L.d("[RemoteConfig] onConsentChanged, Consent given, will update RC values");
+            //if consent was just given trigger automatic RC download if needed
+            RCAutomaticDownloadTrigger(false);
         }
     }
 
@@ -541,12 +538,10 @@ public class ModuleRemoteConfig extends ModuleBase {
                     healthTracker.recordLogCode("w700");
                 }
 
-                if (callback == null) {
-                    callback = (downloadResult, error, fullValueUpdate, downloadedValues) -> {
-                    };
-                }
+                final RCDownloadCallback usedCallback = callback != null ? callback : (downloadResult, error, fullValueUpdate, downloadedValues) -> {
+                };
 
-                updateRemoteConfigValues(null, keysToOmit, callback);
+                updateRemoteConfigValues(null, keysToOmit, usedCallback);
             }
         }
 
@@ -571,12 +566,10 @@ public class ModuleRemoteConfig extends ModuleBase {
                     healthTracker.recordLogCode("w700");
                 }
 
-                if (callback == null) {
-                    callback = (downloadResult, error, fullValueUpdate, downloadedValues) -> {
-                    };
-                }
+                final RCDownloadCallback usedCallback = callback != null ? callback : (downloadResult, error, fullValueUpdate, downloadedValues) -> {
+                };
 
-                updateRemoteConfigValues(keysToInclude, null, callback);
+                updateRemoteConfigValues(keysToInclude, null, usedCallback);
             }
         }
 
@@ -596,12 +589,10 @@ public class ModuleRemoteConfig extends ModuleBase {
                     return;
                 }
 
-                if (callback == null) {
-                    callback = (downloadResult, error, fullValueUpdate, downloadedValues) -> {
-                    };
-                }
+                final RCDownloadCallback usedCallback = callback != null ? callback : (downloadResult, error, fullValueUpdate, downloadedValues) -> {
+                };
 
-                updateRemoteConfigValues(null, null, callback);
+                updateRemoteConfigValues(null, null, usedCallback);
             }
         }
 
@@ -717,15 +708,11 @@ public class ModuleRemoteConfig extends ModuleBase {
             synchronized (_cly) {
                 L.i("[RemoteConfig] exitABTestsForKeys");
 
-                if (keys == null) {
-                    keys = new String[0];
-                }
-
                 if (!consentProvider.getConsent(Countly.CountlyFeatureNames.remoteConfig)) {
                     return;
                 }
 
-                exitABTestsForKeysInternal(keys);
+                exitABTestsForKeysInternal(keys == null ? new String[0] : keys);
             }
         }
 
@@ -834,12 +821,10 @@ public class ModuleRemoteConfig extends ModuleBase {
                     return;
                 }
 
-                if (completionCallback == null) {
-                    completionCallback = (result, error) -> {
-                    };
-                }
+                final RCVariantCallback usedCallback = completionCallback != null ? completionCallback : (result, error) -> {
+                };
 
-                testingFetchVariantInformationInternal(completionCallback, false);
+                testingFetchVariantInformationInternal(usedCallback, false);
             }
         }
 
@@ -858,12 +843,10 @@ public class ModuleRemoteConfig extends ModuleBase {
                     return;
                 }
 
-                if (completionCallback == null) {
-                    completionCallback = (result, error) -> {
-                    };
-                }
+                final RCVariantCallback usedCallback = completionCallback != null ? completionCallback : (result, error) -> {
+                };
 
-                testingFetchVariantInformationInternal(completionCallback, true);
+                testingFetchVariantInformationInternal(usedCallback, true);
             }
         }
 
@@ -890,12 +873,10 @@ public class ModuleRemoteConfig extends ModuleBase {
                     return;
                 }
 
-                if (completionCallback == null) {
-                    completionCallback = (result, error) -> {
-                    };
-                }
+                final RCVariantCallback usedCallback = completionCallback != null ? completionCallback : (result, error) -> {
+                };
 
-                testingEnrollIntoVariantInternal(keyName, variantName, completionCallback);
+                testingEnrollIntoVariantInternal(keyName, variantName, usedCallback);
             }
         }
     }

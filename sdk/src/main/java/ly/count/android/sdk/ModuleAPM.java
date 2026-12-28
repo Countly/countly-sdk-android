@@ -15,7 +15,7 @@ public class ModuleAPM extends ModuleBase {
 
     final static String[] reservedKeys = { "response_time", "response_payload_size", "response_code", "request_payload_size", "duration", "slow_rendering_frames", "frozen_frames" };
 
-    Apm apmInterface = null;
+    Apm apmInterface;
 
     //trace starts are on UtilsTime.monotonicTimeMs(); a trace is sent with its end timestamp minus its duration as start, so all three agree
     Map<String, Long> codeTraces;
@@ -35,7 +35,7 @@ public class ModuleAPM extends ModuleBase {
     final boolean appStartGivenByApp;
     boolean trackForegroundBackground;
 
-    boolean appStartRecorded = false;
+    boolean appStartRecorded;
 
     //names of the instances whose app start this process recorded: an instance initialised again does not record a
     //second one, and every other instance still records its own for its own app
@@ -220,9 +220,8 @@ public class ModuleAPM extends ModuleBase {
         }
 
         if (traceKey.length() > 2048) {
-            traceKey = traceKey.substring(0, 2047);
-
             L.w("[ModuleAPM] validateAndModifyTraceKey, trace keys can't be longer than 2048 characters, it will be trimmed down");
+            return traceKey.substring(0, 2047);
         }
 
         return traceKey;
@@ -319,39 +318,35 @@ public class ModuleAPM extends ModuleBase {
             return;
         }
 
+        int checkedResponseCode = responseCode;
         if (!(responseCode >= 100 && responseCode < 600)) {
             L.w("[ModuleAPM] Invalid response code was provided, setting to '0'");
             healthTracker.recordLogCode("w700");
-            responseCode = 0;
+            checkedResponseCode = 0;
         }
 
         if (requestPayloadSize < 0) {
             L.w("[ModuleAPM] Invalid request payload size was provided, setting to '0'");
             healthTracker.recordLogCode("w700");
-            requestPayloadSize = 0;
         }
 
         if (responsePayloadSize < 0) {
             L.w("[ModuleAPM] Invalid response payload size was provided, setting to '0'");
             healthTracker.recordLogCode("w700");
-            responsePayloadSize = 0;
         }
 
         if (startTimestamp > endTimestamp) {
             L.w("[ModuleAPM] End timestamp is smaller than start timestamp, switching values");
             healthTracker.recordLogCode("w700");
-
-            long tmp = startTimestamp;
-            startTimestamp = endTimestamp;
-            endTimestamp = tmp;
         }
+        long firstTimestamp = Math.min(startTimestamp, endTimestamp);
+        long lastTimestamp = Math.max(startTimestamp, endTimestamp);
 
         //validate trace key
-        networkTraceKey = UtilsInternalLimits.truncateKeyLength(networkTraceKey, _cly.sdkInternalLimits_.maxKeyLength, L, "[ModuleAPM] recordNetworkRequestInternal");
-        networkTraceKey = validateAndModifyTraceKey(networkTraceKey);
+        String traceKey = validateAndModifyTraceKey(UtilsInternalLimits.truncateKeyLength(networkTraceKey, _cly.sdkInternalLimits_.maxKeyLength, L, "[ModuleAPM] recordNetworkRequestInternal"));
 
-        Long responseTimeMs = endTimestamp - startTimestamp;
-        requestQueueProvider.sendAPMNetworkTrace(networkTraceKey, responseTimeMs, responseCode, requestPayloadSize, responsePayloadSize, startTimestamp, endTimestamp);
+        Long responseTimeMs = lastTimestamp - firstTimestamp;
+        requestQueueProvider.sendAPMNetworkTrace(traceKey, responseTimeMs, checkedResponseCode, Math.max(requestPayloadSize, 0), Math.max(responsePayloadSize, 0), firstTimestamp, lastTimestamp);
     }
 
     void clearNetworkTraces() {
@@ -501,14 +496,12 @@ public class ModuleAPM extends ModuleBase {
 
     @Override
     void onConsentChanged(@NonNull final List<String> consentChangeDelta, final boolean newConsent, @NonNull final ModuleConsent.ConsentChangeSource changeSource) {
-        if (consentChangeDelta.contains(Countly.CountlyFeatureNames.apm)) {
-            if (!newConsent) {
-                //in case APM consent is removed, clear custom and network traces
-                //called directly: _cly.moduleAPM is this very module, so the hop through _cly added nothing
-                //but a field that teardown nulls
-                clearNetworkTraces();
-                cancelAllTracesInternal();
-            }
+        if (consentChangeDelta.contains(Countly.CountlyFeatureNames.apm) && !newConsent) {
+            //in case APM consent is removed, clear custom and network traces
+            //called directly: _cly.moduleAPM is this very module, so the hop through _cly added nothing
+            //but a field that teardown nulls
+            clearNetworkTraces();
+            cancelAllTracesInternal();
         }
     }
 

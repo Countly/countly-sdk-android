@@ -25,7 +25,7 @@ public class HealthCheckCounter implements HealthTracker {
     private volatile boolean recordingStoppedForCrash = false;
     @Nullable volatile ConsentProvider consentProvider = null;
 
-    static final int countCap = 65535;
+    static final int countCap = 65_535;
 
     private final static String keyLogError = "LErr";
     private final static String keyLogWarning = "LWar";

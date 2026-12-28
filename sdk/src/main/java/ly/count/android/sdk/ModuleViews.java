@@ -228,8 +228,7 @@ public class ModuleViews extends ModuleBase implements ViewIdProvider {
             L.d("[ModuleViews] autoCloseRequiredViews, about to close [" + viewsToRemove.size() + "] views");
         }
 
-        for (int a = 0; a < viewsToRemove.size(); a++) {
-            ViewData vd = viewsToRemove.get(a);
+        for (ViewData vd : viewsToRemove) {
             if (!vd.willStartAgain) {
                 stopViewWithIDInternal(vd.viewID, customViewSegmentation);
             } else if (closeAllViews) {
@@ -359,18 +358,18 @@ public class ModuleViews extends ModuleBase implements ViewIdProvider {
             return;
         }
 
-        viewID = currentIDFor(viewID);
+        final String currentID = currentIDFor(viewID);
 
         //todo extract common checks
-        if (!viewDataMap.containsKey(viewID)) {
+        if (!viewDataMap.containsKey(currentID)) {
             L.w("[ModuleViews] stopViewWithIDInternal, there is no view with the provided view id to close");
             healthTracker.recordLogCode("w730", "views");
             return;
         }
 
-        ViewData vd = viewDataMap.get(viewID);
+        ViewData vd = viewDataMap.get(currentID);
         if (vd == null) {
-            L.e("[ModuleViews] stopViewWithIDInternal, view id:[" + viewID + "] has a 'null' value. This should not be happening");
+            L.e("[ModuleViews] stopViewWithIDInternal, view id:[" + currentID + "] has a 'null' value. This should not be happening");
             return;
         }
 
@@ -433,17 +432,17 @@ public class ModuleViews extends ModuleBase implements ViewIdProvider {
             return;
         }
 
-        viewID = currentIDFor(viewID);
+        final String currentID = currentIDFor(viewID);
 
-        if (!viewDataMap.containsKey(viewID)) {
+        if (!viewDataMap.containsKey(currentID)) {
             L.w("[ModuleViews] pauseViewWithIDInternal, there is no view with the provided view id to pause");
             healthTracker.recordLogCode("w730", "views");
             return;
         }
 
-        ViewData vd = viewDataMap.get(viewID);
+        ViewData vd = viewDataMap.get(currentID);
         if (vd == null) {
-            L.e("[ModuleViews] pauseViewWithIDInternal, view id:[" + viewID + "] has a 'null' value. This should not be happening");
+            L.e("[ModuleViews] pauseViewWithIDInternal, view id:[" + currentID + "] has a 'null' value. This should not be happening");
             return;
         }
 
@@ -451,15 +450,15 @@ public class ModuleViews extends ModuleBase implements ViewIdProvider {
             return;
         }
 
-        L.d("[ModuleViews] pauseViewWithIDInternal, pausing view for ID:[" + viewID + "], name:[" + vd.viewName + "]");
+        L.d("[ModuleViews] pauseViewWithIDInternal, pausing view for ID:[" + currentID + "], name:[" + vd.viewName + "]");
 
         if (vd.willStartAgain) {
-            L.d("[ModuleViews] pauseViewWithIDInternal, the app went to the background, which already ended the view, nothing to pause. ID:[" + viewID + "], name:[" + vd.viewName + "]");
+            L.d("[ModuleViews] pauseViewWithIDInternal, the app went to the background, which already ended the view, nothing to pause. ID:[" + currentID + "], name:[" + vd.viewName + "]");
             return;
         }
 
         if (vd.viewStartTimeSeconds == 0) {
-            L.w("[ModuleViews] pauseViewWithIDInternal, pausing a view that is already paused. ID:[" + viewID + "], name:[" + vd.viewName + "]");
+            L.w("[ModuleViews] pauseViewWithIDInternal, pausing a view that is already paused. ID:[" + currentID + "], name:[" + vd.viewName + "]");
             healthTracker.recordLogCode("w731", "views");
             return;
         }
@@ -476,17 +475,17 @@ public class ModuleViews extends ModuleBase implements ViewIdProvider {
             return;
         }
 
-        viewID = currentIDFor(viewID);
+        final String currentID = currentIDFor(viewID);
 
-        if (!viewDataMap.containsKey(viewID)) {
+        if (!viewDataMap.containsKey(currentID)) {
             L.w("[ModuleViews] resumeViewWithIDInternal, there is no view with the provided view id to resume");
             healthTracker.recordLogCode("w730", "views");
             return;
         }
 
-        ViewData vd = viewDataMap.get(viewID);
+        ViewData vd = viewDataMap.get(currentID);
         if (vd == null) {
-            L.e("[ModuleViews] resumeViewWithIDInternal, view id:[" + viewID + "] has a 'null' value. This should not be happening");
+            L.e("[ModuleViews] resumeViewWithIDInternal, view id:[" + currentID + "] has a 'null' value. This should not be happening");
             return;
         }
 
@@ -494,10 +493,10 @@ public class ModuleViews extends ModuleBase implements ViewIdProvider {
             return;
         }
 
-        L.d("[ModuleViews] resumeViewWithIDInternal, resuming view for ID:[" + viewID + "], name:[" + vd.viewName + "]");
+        L.d("[ModuleViews] resumeViewWithIDInternal, resuming view for ID:[" + currentID + "], name:[" + vd.viewName + "]");
 
         if (vd.viewStartTimeSeconds > 0) {
-            L.w("[ModuleViews] resumeViewWithIDInternal, resuming a view that is already running. ID:[" + viewID + "], name:[" + vd.viewName + "]");
+            L.w("[ModuleViews] resumeViewWithIDInternal, resuming a view that is already running. ID:[" + currentID + "], name:[" + vd.viewName + "]");
             healthTracker.recordLogCode("w731", "views");
             return;
         }
@@ -512,17 +511,17 @@ public class ModuleViews extends ModuleBase implements ViewIdProvider {
             return;
         }
 
-        viewID = currentIDFor(viewID);
+        final String currentID = currentIDFor(viewID);
 
-        if (!viewDataMap.containsKey(viewID)) {
+        if (!viewDataMap.containsKey(currentID)) {
             L.w("[ModuleViews] addSegmentationToViewWithID, there is no view with the provided view id");
             healthTracker.recordLogCode("w730", "views");
             return;
         }
 
-        ViewData vd = viewDataMap.get(viewID);
+        ViewData vd = viewDataMap.get(currentID);
         if (vd == null) {
-            L.e("[ModuleViews] addSegmentationToViewWithID, view id:[" + viewID + "] has a 'null' view data. This should not be happening");
+            L.e("[ModuleViews] addSegmentationToViewWithID, view id:[" + currentID + "] has a 'null' view data. This should not be happening");
             return;
         }
 
@@ -534,17 +533,14 @@ public class ModuleViews extends ModuleBase implements ViewIdProvider {
     }
 
     private void applyLimitsToViewSegmentation(@Nullable Map<String, Object> viewSegmentation, @NonNull String function, @NonNull Map<String, Object> source) {
-        if (viewSegmentation == null) {
-            viewSegmentation = new HashMap<>();
-        }
+        final Map<String, Object> segmentation = viewSegmentation == null ? new HashMap<>() : viewSegmentation;
 
-        assert viewSegmentation != null;
         assert source != null;
         assert function != null;
 
-        UtilsInternalLimits.removeReservedKeysFromSegmentation(viewSegmentation, reservedSegmentationKeysViews, "[ModuleViews] " + function + ", ", L);
-        UtilsInternalLimits.applySdkInternalLimitsToSegmentation(viewSegmentation, _cly.sdkInternalLimits_, L, "[ModuleViews] " + function);
-        source.putAll(viewSegmentation);
+        UtilsInternalLimits.removeReservedKeysFromSegmentation(segmentation, reservedSegmentationKeysViews, "[ModuleViews] " + function + ", ", L);
+        UtilsInternalLimits.applySdkInternalLimitsToSegmentation(segmentation, _cly.sdkInternalLimits_, L, "[ModuleViews] " + function);
+        source.putAll(segmentation);
         UtilsInternalLimits.truncateSegmentationValues(source, _cly.sdkInternalLimits_.maxSegmentationValues, "[ModuleViews] " + function, L);
     }
 

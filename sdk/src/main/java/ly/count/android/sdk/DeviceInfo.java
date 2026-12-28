@@ -77,7 +77,9 @@ class DeviceInfo {
             @NonNull
             @Override public String getOS() {
                 String ov = DeviceInfo.this.mpOverride.getOS();
-                if (ov != null) return ov;
+                if (ov != null) {
+                    return ov;
+                }
                 return "Android";
             }
 
@@ -85,7 +87,9 @@ class DeviceInfo {
             @Override
             public String getOSVersion() {
                 String ov = DeviceInfo.this.mpOverride.getOSVersion();
-                if (ov != null) return ov;
+                if (ov != null) {
+                    return ov;
+                }
                 return android.os.Build.VERSION.RELEASE;
             }
 
@@ -93,7 +97,9 @@ class DeviceInfo {
             @Override
             public String getDevice() {
                 String ov = DeviceInfo.this.mpOverride.getDevice();
-                if (ov != null) return ov;
+                if (ov != null) {
+                    return ov;
+                }
                 return android.os.Build.MODEL;
             }
 
@@ -101,7 +107,9 @@ class DeviceInfo {
             @Override
             public String getManufacturer() {
                 String ov = DeviceInfo.this.mpOverride.getManufacturer();
-                if (ov != null) return ov;
+                if (ov != null) {
+                    return ov;
+                }
                 return Build.MANUFACTURER;
             }
 
@@ -119,7 +127,9 @@ class DeviceInfo {
                 // were returning null, even though the documentation doesn't say they should do so; so now
                 // we catch Throwable and return empty string if that happens
                 String ov = DeviceInfo.this.mpOverride.getResolution(context);
-                if (ov != null) return ov;
+                if (ov != null) {
+                    return ov;
+                }
                 String resolution = "";
                 try {
                     final DisplayMetrics metrics = getDisplayMetrics(context);
@@ -134,7 +144,9 @@ class DeviceInfo {
             @Override
             public DisplayMetrics getDisplayMetrics(@NonNull final Context context) {
                 DisplayMetrics ov = DeviceInfo.this.mpOverride.getDisplayMetrics(context);
-                if (ov != null) return ov;
+                if (ov != null) {
+                    return ov;
+                }
                 return UtilsDevice.getDisplayMetrics(context);
             }
 
@@ -142,7 +154,9 @@ class DeviceInfo {
             @Override
             public String getDensity(@NonNull final Context context) {
                 String ov = DeviceInfo.this.mpOverride.getDensity(context);
-                if (ov != null) return ov;
+                if (ov != null) {
+                    return ov;
+                }
                 String densityStr;
                 final int density = context.getResources().getDisplayMetrics().densityDpi;
                 switch (density) {
@@ -186,7 +200,9 @@ class DeviceInfo {
             @Override
             public String getCarrier(@NonNull final Context context) {
                 String ov = DeviceInfo.this.mpOverride.getCarrier(context);
-                if (ov != null) return ov;
+                if (ov != null) {
+                    return ov;
+                }
                 String carrier = "";
                 final TelephonyManager manager = (TelephonyManager) context.getSystemService(Context.TELEPHONY_SERVICE);
                 if (manager != null) {
@@ -196,7 +212,7 @@ class DeviceInfo {
                     carrier = "";
                     L.i("[DeviceInfo] No carrier found");
                 }
-                if (carrier.equals("--")) {
+                if ("--".equals(carrier)) {
                     carrier = "";
                 }
                 return carrier;
@@ -205,7 +221,9 @@ class DeviceInfo {
             @Override
             public String getTimezoneOffset() {
                 String ov = DeviceInfo.this.mpOverride.getTimezoneOffset();
-                if (ov != null) return ov;
+                if (ov != null) {
+                    return ov;
+                }
                 return Integer.toString(TimeZone.getDefault().getOffset(new Date().getTime()) / 60_000);
             }
 
@@ -213,7 +231,9 @@ class DeviceInfo {
             @Override
             public String getLocale() {
                 String ov = DeviceInfo.this.mpOverride.getLocale();
-                if (ov != null) return ov;
+                if (ov != null) {
+                    return ov;
+                }
                 final Locale locale = Locale.getDefault();
                 return locale.getLanguage() + "_" + locale.getCountry();
             }
@@ -227,7 +247,9 @@ class DeviceInfo {
             @Override
             public String getAppVersion(@NonNull final Context context) {
                 String ov = DeviceInfo.this.mpOverride.getAppVersion(context);
-                if (ov != null) return ov;
+                if (ov != null) {
+                    return ov;
+                }
                 String result = Countly.DEFAULT_APP_VERSION;
                 try {
                     String tmpVersion = context.getPackageManager().getPackageInfo(context.getPackageName(), 0).versionName;
@@ -247,7 +269,9 @@ class DeviceInfo {
             @Override
             public String getStore(@NonNull final Context context) {
                 String ov = DeviceInfo.this.mpOverride.getStore(context);
-                if (ov != null) return ov;
+                if (ov != null) {
+                    return ov;
+                }
                 String result = "";
                 try {
                     result = context.getPackageManager().getInstallerPackageName(context.getPackageName());
@@ -270,7 +294,9 @@ class DeviceInfo {
             @Override
             public String getDeviceType(@NonNull final Context context) {
                 String ov = DeviceInfo.this.mpOverride.getDeviceType(context);
-                if (ov != null) return ov;
+                if (ov != null) {
+                    return ov;
+                }
                 if (Utils.isDeviceTv(context)) {
                     return "smarttv";
                 }
@@ -283,7 +309,9 @@ class DeviceInfo {
             @Override
             public String getTotalRAM() {
                 String ov = DeviceInfo.this.mpOverride.getTotalRAM();
-                if (ov != null) return ov;
+                if (ov != null) {
+                    return ov;
+                }
                 return Long.toString(getTotalRAMInternal());
             }
 
@@ -295,7 +323,9 @@ class DeviceInfo {
             @Override
             public String getRamCurrent(Context context) {
                 String ov = DeviceInfo.this.mpOverride.getRamCurrent(context);
-                if (ov != null) return ov;
+                if (ov != null) {
+                    return ov;
+                }
                 ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
                 ActivityManager activityManager = (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
                 activityManager.getMemoryInfo(mi);
@@ -309,7 +339,9 @@ class DeviceInfo {
             @Override
             public String getRamTotal() {
                 String ov = DeviceInfo.this.mpOverride.getRamTotal();
-                if (ov != null) return ov;
+                if (ov != null) {
+                    return ov;
+                }
                 return Long.toString(getTotalRAMInternal());
             }
 
@@ -317,7 +349,9 @@ class DeviceInfo {
             @Override
             public String getCpu() {
                 String ov = DeviceInfo.this.mpOverride.getCpu();
-                if (ov != null) return ov;
+                if (ov != null) {
+                    return ov;
+                }
                 return Build.SUPPORTED_ABIS[0];
             }
 
@@ -325,7 +359,9 @@ class DeviceInfo {
             @Override
             public String getOpenGL(Context context) {
                 String ov = DeviceInfo.this.mpOverride.getOpenGL(context);
-                if (ov != null) return ov;
+                if (ov != null) {
+                    return ov;
+                }
                 PackageManager packageManager = context.getPackageManager();
                 FeatureInfo[] featureInfos = packageManager.getSystemAvailableFeatures();
                 if (featureInfos != null && featureInfos.length > 0) {
@@ -346,7 +382,9 @@ class DeviceInfo {
             @NonNull
             public DiskMetric getDiskSpaces(Context context) {
                 DiskMetric ov = DeviceInfo.this.mpOverride.getDiskSpaces(context);
-                if (ov != null) return ov;
+                if (ov != null) {
+                    return ov;
+                }
                 long totalBytes = 0;
                 long usedBytes = 0;
 
@@ -368,11 +406,9 @@ class DeviceInfo {
                         File path = Environment.getDataDirectory(); // /data
                         StatFs statFs = new StatFs(path.getAbsolutePath());
 
-                        long blockSize, totalBlocks, availableBlocks;
-
-                        blockSize = statFs.getBlockSizeLong();
-                        totalBlocks = statFs.getBlockCountLong();
-                        availableBlocks = statFs.getAvailableBlocksLong();
+                        long blockSize = statFs.getBlockSizeLong();
+                        long totalBlocks = statFs.getBlockCountLong();
+                        long availableBlocks = statFs.getAvailableBlocksLong();
 
                         totalBytes = totalBlocks * blockSize;
                         long freeBytes = availableBlocks * blockSize;
@@ -393,7 +429,9 @@ class DeviceInfo {
             @Override
             public String getBatteryLevel(Context context) {
                 String ov = DeviceInfo.this.mpOverride.getBatteryLevel(context);
-                if (ov != null) return ov;
+                if (ov != null) {
+                    return ov;
+                }
                 try {
                     Intent batteryIntent;
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -419,7 +457,9 @@ class DeviceInfo {
             @Override
             public String getOrientation(Context context) {
                 String ov = DeviceInfo.this.mpOverride.getOrientation(context);
-                if (ov != null) return ov;
+                if (ov != null) {
+                    return ov;
+                }
                 int orientation = context.getResources().getConfiguration().orientation;
                 switch (orientation) {
                     case Configuration.ORIENTATION_LANDSCAPE:
@@ -439,7 +479,9 @@ class DeviceInfo {
             @Override
             public String isRooted() {
                 String ov = DeviceInfo.this.mpOverride.isRooted();
-                if (ov != null) return ov;
+                if (ov != null) {
+                    return ov;
+                }
                 return getRootedStatusInternal();
             }
 
@@ -448,7 +490,9 @@ class DeviceInfo {
             @Override
             public String isOnline(Context context) {
                 String ov = DeviceInfo.this.mpOverride.isOnline(context);
-                if (ov != null) return ov;
+                if (ov != null) {
+                    return ov;
+                }
                 try {
                     ConnectivityManager conMgr = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
                     if (conMgr != null && conMgr.getActiveNetworkInfo() != null
@@ -468,7 +512,9 @@ class DeviceInfo {
             @Override
             public String isMuted(Context context) {
                 String ov = DeviceInfo.this.mpOverride.isMuted(context);
-                if (ov != null) return ov;
+                if (ov != null) {
+                    return ov;
+                }
                 try {
                     AudioManager audio = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
                     switch (audio.getRingerMode()) {
@@ -486,16 +532,20 @@ class DeviceInfo {
             @Override
             public String hasHinge(Context context) {
                 String ov = DeviceInfo.this.mpOverride.hasHinge(context);
-                if (ov != null) return ov;
+                if (ov != null) {
+                    return ov;
+                }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    return context.getPackageManager().hasSystemFeature(PackageManager.FEATURE_SENSOR_HINGE_ANGLE) + "";
+                    return String.valueOf(context.getPackageManager().hasSystemFeature(PackageManager.FEATURE_SENSOR_HINGE_ANGLE));
                 }
                 return "false";
             }
 
             @Override public String getRunningTime() {
                 String ov = DeviceInfo.this.mpOverride.getRunningTime();
-                if (ov != null) return ov;
+                if (ov != null) {
+                    return ov;
+                }
                 return Long.toString(UtilsTime.monotonicTimeSeconds() - startTime);
             }
         };
@@ -677,10 +727,8 @@ class DeviceInfo {
 
         String appVersion = mp.getAppVersion(context);
 
-        if (metricOverride != null) {
-            if (metricOverride.containsKey("_app_version")) {
-                appVersion = metricOverride.get("_app_version");
-            }
+        if (metricOverride != null && metricOverride.containsKey("_app_version")) {
+            appVersion = metricOverride.get("_app_version");
         }
 
         metrics.put("_app_version", appVersion);

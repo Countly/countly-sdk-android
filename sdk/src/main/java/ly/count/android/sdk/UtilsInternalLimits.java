@@ -327,7 +327,7 @@ public class UtilsInternalLimits {
     static boolean removeUnsupportedDataTypes(@NonNull Map<String, Object> data, @NonNull ModuleLog L) {
         assert data != null;
 
-        StringBuilder removedKeys = new StringBuilder();
+        StringBuilder removedKeys = new StringBuilder(128);
         Map<String, Object> gonnaReplace = new ConcurrentHashMap<>();
 
         for (Iterator<Map.Entry<String, Object>> it = data.entrySet().iterator(); it.hasNext(); ) {

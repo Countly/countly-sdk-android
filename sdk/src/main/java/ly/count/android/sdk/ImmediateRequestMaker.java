@@ -57,8 +57,6 @@ class ImmediateRequestMaker extends AsyncTask<Object, Void, JSONObject> implemen
     protected JSONObject doInBackground(Object... params) {
         final String requestData = (String) params[0];
         final String customEndpoint = (String) params[1];
-        final ConnectionProcessor cp = (ConnectionProcessor) params[2];
-        final boolean requestShouldBeDelayed = (boolean) params[3];
         final boolean networkingIsEnabled = (boolean) params[4];
         callback = (InternalImmediateRequestCallback) params[5];
         L = (ModuleLog) params[6];
@@ -69,6 +67,8 @@ class ImmediateRequestMaker extends AsyncTask<Object, Void, JSONObject> implemen
             return null;
         }
 
+        final ConnectionProcessor cp = (ConnectionProcessor) params[2];
+        final boolean requestShouldBeDelayed = (boolean) params[3];
         L.v("[ImmediateRequestMaker] Starting request");
 
         HttpURLConnection connection = null;
@@ -124,10 +124,10 @@ class ImmediateRequestMaker extends AsyncTask<Object, Void, JSONObject> implemen
             reader = new BufferedReader(new InputStreamReader(stream));
 
             StringBuilder buffer = new StringBuilder();
-            String line = "";
+            String line;
 
             while ((line = reader.readLine()) != null) {
-                buffer.append(line).append("\n");
+                buffer.append(line).append('\n');
             }
 
             final String receivedBuffer = buffer.toString();

@@ -246,6 +246,7 @@ public class CountlyConfig {
     public PerformanceCounterCollector pcc;
 
     public CountlyConfig() {
+        super();
     }
 
     /**

@@ -211,7 +211,7 @@ public class ModuleConsent extends ModuleBase implements ConsentProvider {
         //make sure push consent has been added to the feature map
         getConsent(Countly.CountlyFeatureNames.push);
 
-        StringBuilder sb = new StringBuilder();
+        StringBuilder sb = new StringBuilder(1024);
 
         for (String key : featureConsentValues.keySet()) {
             sb.append("Feature named [").append(key).append("], consent value: [").append(featureConsentValues.get(key)).append("]\n");
@@ -263,25 +263,24 @@ public class ModuleConsent extends ModuleBase implements ConsentProvider {
      */
     private @NonNull String formatConsentState(@NonNull final Map<String, Boolean> features) {
         StringBuilder preparedConsent = new StringBuilder();
-        preparedConsent.append("{");
+        preparedConsent.append('{');
 
         boolean commaAdded = false;
 
         for (Map.Entry<String, Boolean> entry : features.entrySet()) {
             if (commaAdded) {
-                preparedConsent.append(",");
+                preparedConsent.append(',');
             } else {
                 commaAdded = true;
             }
 
             preparedConsent.append('"');
             preparedConsent.append(entry.getKey());
-            preparedConsent.append('"');
-            preparedConsent.append(':');
+            preparedConsent.append("\":");
             preparedConsent.append(entry.getValue());
         }
 
-        preparedConsent.append("}");
+        preparedConsent.append('}');
 
         return preparedConsent.toString();
     }
