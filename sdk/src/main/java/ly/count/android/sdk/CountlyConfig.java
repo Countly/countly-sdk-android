@@ -145,6 +145,8 @@ public class CountlyConfig {
     protected boolean enableAllConsents = false;
     protected String[] enabledFeatureNames = null;
 
+    boolean tempConsentModeEnabled = false;
+
     protected boolean httpPostForced = false;
 
     protected boolean temporaryDeviceIdEnabled = false;
@@ -232,6 +234,9 @@ public class CountlyConfig {
 
     // If set to true, the SDK will not restart manual views while switching between foreground and background
     boolean disableViewRestartForManualRecording = false;
+
+    // If set to true, taps on one spot in quick succession are recorded as rage clicks
+    boolean rageClickTrackingEnabled = false;
 
     /**
      * THIS VARIABLE SHOULD NOT BE USED
@@ -555,6 +560,22 @@ public class CountlyConfig {
     }
 
     /**
+     * Until the user gives or removes the consent for all features, the SDK records as with consent, but keeps
+     * everything in memory and sends nothing. Giving all consents stores and sends what was recorded, removing them
+     * deletes it. Remote config, content, feedback, star rating and push wait for the consent. The decision is not stored,
+     * so give or remove the consent after every init. After a device ID change without merge the next user has not decided
+     * yet.
+     * Has an effect only while consent is required. With this option consent is given and removed for all features at
+     * once only. Off by default.
+     *
+     * @return Returns the same config object for convenient linking
+     */
+    public synchronized CountlyConfig enableTempConsentMode() {
+        tempConsentModeEnabled = true;
+        return this;
+    }
+
+    /**
      * Set the override for forcing to use HTTP POST for all connections to the server
      *
      * @param isForced the flag for the new status, set "true" if you want it to be forced
@@ -838,7 +859,7 @@ public class CountlyConfig {
     }
 
     /**
-     * Disable location tracking
+     * Disable location tracking. It stays disabled when the consent for the location is given later.
      *
      * @return Returns the same config object for convenient linking
      */
@@ -848,7 +869,7 @@ public class CountlyConfig {
     }
 
     /**
-     * Set location parameters.
+     * Set location parameters. When consent is required, they are used as soon as the "location" consent is given.
      * This will be ignored if set together with `setDisableLocation`
      *
      * @param country_code ISO Country code for the user's country
@@ -1112,6 +1133,24 @@ public class CountlyConfig {
      */
     public synchronized CountlyConfig disableViewRestartForManualRecording() {
         this.disableViewRestartForManualRecording = true;
+        return this;
+    }
+
+    /**
+     * Enable recording rage clicks: 4 taps on one spot of the screen within a second, a sign that nothing seemed to happen.
+     * Each is recorded with the current view, the place of the first tap and the class and ID of the view that reacts to it,
+     * never its text, at most 10 times each time the user is on a view. Taps in dialogs are not followed.
+     * To leave out a view that is tapped fast on purpose, such as a quantity button, and the views inside it,
+     * put "cly_frustration_ignore" in its tag. A Jetpack Compose screen is one view, so all of its elements have the same
+     * name, and the tag of its ComposeView leaves out the whole screen.
+     * Update the Countly server first: a server from 26.01 on that does not show frustration clicks yet lists a view named
+     * "[CLY]_action" for them.
+     * When consent is required, this needs the "clicks" consent.
+     *
+     * @return Returns the same config object for convenient linking
+     */
+    public synchronized CountlyConfig enableRageClickTracking() {
+        this.rageClickTrackingEnabled = true;
         return this;
     }
 

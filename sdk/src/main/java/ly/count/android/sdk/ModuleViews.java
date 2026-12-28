@@ -45,6 +45,8 @@ public class ModuleViews extends ModuleBase implements ViewIdProvider {
     //background and reopened on foreground gets a fresh ID, so without this the ID the host saved stops resolving.
     final Map<String, String> restartedViewIDs = new ConcurrentHashMap<>();
 
+    long viewTrackingOffSinceSeconds = 0; // on UtilsTime.monotonicTimeSeconds(); 0 while view tracking is on
+
     SafeIDGenerator safeViewIDGenerator;
 
     String[] reservedSegmentationKeysViews = { "name", "visit", "start", "segment" };
@@ -254,14 +256,16 @@ public class ModuleViews extends ModuleBase implements ViewIdProvider {
             return null;
         }
 
-        if (!configProvider.getViewTrackingEnabled()) {
-            L.d("[ModuleViews] startViewInternal, View tracking is disabled, ignoring call, view will not be started view name:[" + viewName + "]");
-            return null;
-        }
-
         if (viewName == null || viewName.isEmpty()) {
             L.w("[ModuleViews] startViewInternal, Trying to record view with null or empty view name, ignoring request");
             healthTracker.recordLogCode("w710", "views");
+            return null;
+        }
+
+        if (!configProvider.getViewTrackingEnabled()) {
+            L.d("[ModuleViews] startViewInternal, View tracking is disabled, ignoring call, view will not be started view name:[" + viewName + "]");
+            //the user left the screen of the running auto-stopped view all the same, so it ends, without an event
+            autoCloseRequiredViews(false, null);
             return null;
         }
 
@@ -296,7 +300,7 @@ public class ModuleViews extends ModuleBase implements ViewIdProvider {
         //Read once into a local: teardown nulls moduleSessions, and this runs on the main thread via
         //onActivityStarted. A missing sessions module means there is no session, which is the same answer
         //sessionIsRunning() would give.
-        ModuleSessions sessionsModule = _cly.moduleSessions;
+        ModuleSessions sessionsModule = sibling(_cly.moduleSessions);
         boolean firstViewInSession = firstView && sessionsModule != null && sessionsModule.sessionIsRunning();
 
         Map<String, Object> viewSegmentation = CreateViewEventSegmentation(currentViewData, firstViewInSession, true, accumulatedEventSegm);
@@ -377,12 +381,6 @@ public class ModuleViews extends ModuleBase implements ViewIdProvider {
             return;
         }
 
-        if (!configProvider.getViewTrackingEnabled()) {
-            // stopallviews
-            L.d("[ModuleViews] stopViewWithIDInternal, View tracking is disabled, ignoring call, it will not be stopped view name:[" + vd.viewName + "]");
-            return;
-        }
-
         recordViewEndEvent(vd, customViewSegmentation, "stopViewWithIDInternal");
 
         if (!vd.willStartAgain) {
@@ -392,6 +390,13 @@ public class ModuleViews extends ModuleBase implements ViewIdProvider {
     }
 
     void recordViewEndEvent(ViewData vd, @Nullable Map<String, Object> customViewSegmentation, String viewRecordingSource) {
+        if (!configProvider.getViewTrackingEnabled()) {
+            //its time so far is not counted later either: an end recorded once view tracking is back on carries none of it
+            L.d("[ModuleViews] " + viewRecordingSource + ", View tracking is disabled, no end event is recorded, view name:[" + vd.viewName + "]");
+            vd.viewStartTimeSeconds = 0;
+            return;
+        }
+
         long lastElapsedDurationSeconds = 0;
         //we sanity check the time component and print error in case of problem
         if (vd.viewStartTimeSeconds < 0) {
@@ -446,12 +451,12 @@ public class ModuleViews extends ModuleBase implements ViewIdProvider {
             return;
         }
 
-        if (!configProvider.getViewTrackingEnabled()) {
-            L.d("[ModuleViews] resumeViewWithIDInternal, View tracking is disabled, ignoring call, it will not be paused view name:[" + vd.viewName + "]");
+        L.d("[ModuleViews] pauseViewWithIDInternal, pausing view for ID:[" + viewID + "], name:[" + vd.viewName + "]");
+
+        if (vd.willStartAgain) {
+            L.d("[ModuleViews] pauseViewWithIDInternal, the app went to the background, which already ended the view, nothing to pause. ID:[" + viewID + "], name:[" + vd.viewName + "]");
             return;
         }
-
-        L.d("[ModuleViews] pauseViewWithIDInternal, pausing view for ID:[" + viewID + "], name:[" + vd.viewName + "]");
 
         if (vd.viewStartTimeSeconds == 0) {
             L.w("[ModuleViews] pauseViewWithIDInternal, pausing a view that is already paused. ID:[" + viewID + "], name:[" + vd.viewName + "]");
@@ -486,11 +491,6 @@ public class ModuleViews extends ModuleBase implements ViewIdProvider {
         }
 
         if (!consentProvider.getConsent(Countly.CountlyFeatureNames.views)) {
-            return;
-        }
-
-        if (!configProvider.getViewTrackingEnabled()) {
-            L.d("[ModuleViews] resumeViewWithIDInternal, View tracking is disabled, ignoring call, it will not be resumed view name:[" + vd.viewName + "]");
             return;
         }
 
@@ -662,6 +662,12 @@ public class ModuleViews extends ModuleBase implements ViewIdProvider {
     private void restartStoppedView(@NonNull ViewData vd) {
         String restartedViewID = startViewInternal(vd.viewName, vd.viewSegmentation, vd.isAutoStoppedView);
 
+        ViewData restartedView = restartedViewID == null ? null : viewDataMap.get(restartedViewID);
+        if (restartedView != null && vd.viewSegmentation != null) {
+            //the segmentation added to the view stays with it for its end and every later restart
+            restartedView.viewSegmentation = new HashMap<>(vd.viewSegmentation);
+        }
+
         if (restartedViewID == null) {
             //the view could not be reopened, so no ID the host holds for it points anywhere any more
             forgetRestartedView(vd.viewID);
@@ -680,22 +686,53 @@ public class ModuleViews extends ModuleBase implements ViewIdProvider {
         }
     }
 
+    /**
+     * Keeps the time view tracking is off out of the views that run through it: once it is back on, their start moves
+     * forward by that time.
+     */
+    @Override
+    void onSdkConfigurationChanged(@NonNull CountlyConfig config) {
+        long now = UtilsTime.monotonicTimeSeconds();
+        if (!configProvider.getViewTrackingEnabled()) {
+            if (viewTrackingOffSinceSeconds == 0) {
+                viewTrackingOffSinceSeconds = now;
+            }
+            return;
+        }
+
+        if (viewTrackingOffSinceSeconds == 0) {
+            return;
+        }
+
+        for (ViewData vd : viewDataMap.values()) {
+            if (vd.viewStartTimeSeconds > 0) {
+                //a view resumed while view tracking was off started later than that
+                vd.viewStartTimeSeconds += now - Math.max(viewTrackingOffSinceSeconds, vd.viewStartTimeSeconds);
+            }
+        }
+        viewTrackingOffSinceSeconds = 0;
+    }
+
+    /**
+     * Stops the running views before the "views" consent is removed. While the user is undecided nothing of them was sent, so
+     * the last one is forgotten too, and later views and events do not name it.
+     */
     @Override
     void consentWillChange(@NonNull List<String> consentThatWillChange, final boolean isConsentGiven) {
         if (consentThatWillChange.contains(Countly.CountlyFeatureNames.views) && !isConsentGiven) {
             stopAllViewsInternal(null);
+            if (consentProvider.isConsentUndecided()) {
+                currentViewID = null;
+                currentViewName = "";
+            }
         }
     }
 
     @Override
     void onActivityStopped(int updatedActivityCount) {
-        if (configProvider.getAutomaticViewTrackingEnabled()) {
-            //main purpose of this is handling transitions when the app is getting closed/minimised
-            //for cases when going from one view to another we would report the duration there
-            if (updatedActivityCount <= 0) {
-                //try to close the last open view with the current view ID
-                stopViewWithIDInternal(currentViewID, null);
-            }
+        //only for an app that is closed or minimised: from one activity to the next, the start of the next one ends the view
+        if (configProvider.getAutomaticViewTrackingEnabled() && updatedActivityCount <= 0 && currentViewID != null && viewDataMap.containsKey(currentViewID)) {
+            stopViewWithIDInternal(currentViewID, null);
         }
 
         if (updatedActivityCount <= 0 && (configProvider.getAutomaticViewTrackingEnabled() || restartManualViews)) {
@@ -802,10 +839,8 @@ public class ModuleViews extends ModuleBase implements ViewIdProvider {
 
     @Override
     void halt() {
-        if (automaticViewSegmentation != null) {
-            automaticViewSegmentation.clear();
-            automaticViewSegmentation = null;
-        }
+        //emptied, not null: an interface the app kept still reaches this module
+        automaticViewSegmentation.clear();
         autoTrackingActivityExceptions = null;
         automaticViewActivity = null;
     }

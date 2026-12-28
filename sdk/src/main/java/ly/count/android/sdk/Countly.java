@@ -270,6 +270,7 @@ public class Countly {
     ModuleContent moduleContent = null;
     ModuleConnectionTest moduleConnectionTest = null;
     ModuleAi moduleAi = null;
+    ModuleClicks moduleClicks = null;
 
     //reference to countly store
     CountlyStore countlyStore;
@@ -659,6 +660,11 @@ public class Countly {
 
         //determine whether console logging must stay off for production builds before any logging call
         loggingForcedOffForProduction = shouldForceLoggingOffForProduction(config);
+        if (loggingForcedOffForProduction) {
+            //the app may have turned console logging on with setLoggingEnabled before init
+            enableLogging_ = false;
+            L.setLoggingEnabled(false);
+        }
 
         //enable logging
         if (config.loggingEnabled) {
@@ -1051,6 +1057,7 @@ public class Countly {
             moduleContent = new ModuleContent(this, config);
             moduleConnectionTest = new ModuleConnectionTest(this, config);
             moduleAi = new ModuleAi(this, config);
+            moduleClicks = new ModuleClicks(this, config);
 
             modules.clear();
             modules.add(moduleConfiguration);
@@ -1071,6 +1078,7 @@ public class Countly {
             modules.add(moduleContent);
             modules.add(moduleConnectionTest);
             modules.add(moduleAi);
+            modules.add(moduleClicks);
 
             modules.add(moduleHealthCheck);//set this at the end to detect any health issues with other modules before sending the report
 
@@ -1119,12 +1127,14 @@ public class Countly {
                 L.i("[Countly] init, custom network request headers are copied at init: later changes to the map you passed to CountlyConfig will NOT be picked up. Use Countly.requestQueue().addCustomNetworkRequestHeaders(...) to change them while the SDK is running");
 
                 connectionQueue_.setRequestHeaderCustomValues(requestHeaderCustomValues);
+            } else {
+                requestHeaderCustomValues = null;
             }
 
             if (config.httpPostForced) {
                 L.d("[Init] Setting HTTP POST to be forced");
-                isHttpPostForced = config.httpPostForced;
             }
+            isHttpPostForced = config.httpPostForced;
 
             if (config.tamperingProtectionSalt != null) {
                 L.d("[Init] Enabling tamper protection");
@@ -1190,6 +1200,7 @@ public class Countly {
             connectionQueue_.setContext(context_);
             connectionQueue_.claimStorage(storageNamespace_);
             final String requestSaltSnapshot = config.tamperingProtectionSalt;
+            final boolean httpPostForcedSnapshot = config.httpPostForced;
             connectionQueue_.requestInfoProvider = new RequestInfoProvider() {
                 //These are called from the network thread, outside any try block, for every request the
                 //ConnectionProcessor drains. requestQueue() returns null as soon as sdkIsInitialised is
@@ -1197,7 +1208,8 @@ public class Countly {
                 //deliberately puts one in flight - so read the modules directly and fall back to the
                 //configured values instead of throwing out of run() and stopping the drain.
                 @Override public boolean isHttpPostForced() {
-                    return moduleRequestQueue != null ? moduleRequestQueue.isHttpPostForcedInternal() : isHttpPostForced;
+                    //frozen at init: a stopped run still sends its requests while the next init sets its own value
+                    return httpPostForcedSnapshot;
                 }
 
                 @Override public boolean isDeviceAppCrawler() {
@@ -1232,6 +1244,9 @@ public class Countly {
             tearingDown = false;
             sdkIsInitialised = true;
             //AFTER THIS POINT THE SDK IS COUNTED AS INITIALISED
+
+            //before activities can arrive, so that what they record does not join the events an earlier run stored
+            moduleConsent.holdUntilDecided();
 
             if (instanceTrackingForTests) {
                 // Test support only: remember this instance so the test runner can halt it (and stop
@@ -1658,6 +1673,7 @@ public class Countly {
         }
 
         for (ModuleBase module : modules) {
+            module.instanceStopped.set(true);
             //one module failing must not leave the instance half torn down, unable to start again
             try {
                 module.halt();
@@ -1699,6 +1715,7 @@ public class Countly {
         moduleContent = null;
         moduleConnectionTest = null;
         moduleAi = null;
+        moduleClicks = null;
 
         // Reset configuration values that may have been changed during runtime
         loggingForcedOffForProduction = false;
@@ -1778,7 +1795,7 @@ public class Countly {
         if (L.logEnabled()) {
             L.d("[Countly] onActivityStarted, " + activity.getClass().getSimpleName());
         }
-        onStartInternal(activity);
+        runActivityCallback(() -> onStartInternal(activity));
     }
 
     void dispatchActivityResumed(@NonNull Activity activity) {
@@ -1788,9 +1805,11 @@ public class Countly {
         if (L.logEnabled()) {
             L.d("[Countly] onActivityResumed, " + activity.getClass().getSimpleName());
         }
-        for (ModuleBase module : modules) {
-            module.callbackOnActivityResumed(activity);
-        }
+        runActivityCallback(() -> {
+            for (ModuleBase module : modules) {
+                module.callbackOnActivityResumed(activity);
+            }
+        });
     }
 
     void dispatchActivityStopped(@NonNull Activity activity) {
@@ -1800,9 +1819,31 @@ public class Countly {
         if (L.logEnabled()) {
             L.d("[Countly] onActivityStopped, " + activity.getClass().getSimpleName());
         }
-        onStopInternal();
-        for (ModuleBase module : modules) {
-            module.callbackOnActivityStopped(activity);
+        runActivityCallback(() -> {
+            onStopInternal();
+            for (ModuleBase module : modules) {
+                module.callbackOnActivityStopped(activity);
+            }
+        });
+    }
+
+    /**
+     * Runs what an activity callback does in the modules. In temporary consent mode it holds the instance lock, as the calls
+     * of the app do, so that a consent call or a device ID change on another thread comes before or after the whole callback.
+     *
+     * @param callback what the activity callback does
+     */
+    private void runActivityCallback(@NonNull Runnable callback) {
+        ModuleConsent consentModule = moduleConsent;
+        if (consentModule == null || !consentModule.tempConsentMode) {
+            callback.run();
+            return;
+        }
+        synchronized (this) {
+            //a teardown can have come first while this waited for the lock
+            if (!tearingDown && sdkIsInitialised) {
+                callback.run();
+            }
         }
     }
 

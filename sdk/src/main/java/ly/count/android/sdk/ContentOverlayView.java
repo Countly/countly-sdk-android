@@ -998,7 +998,7 @@ class ContentOverlayView extends FrameLayout {
                         segmentation.put(key, value);
                     }
 
-                    events.recordEvent(eventJson.get("key").toString(), ModuleContent.withGlobalContentSegmentation(cly, segmentation));
+                    events.recordEvent(eventJson.get("key").toString(), ModuleContent.withGlobalContentSegmentation(cly, segmentation), 1, 0, contentEventDuration(eventJson));
                 } catch (JSONException e) {
                     Log.e(Countly.TAG, "[ContentOverlayView] eventAction, Failed to parse event JSON", e);
                 }
@@ -1006,6 +1006,21 @@ class ContentOverlayView extends FrameLayout {
 
             requestQueue.attemptToSendStoredRequests();
         }
+    }
+
+    /**
+     * The duration a content event carries, in seconds.
+     *
+     * @param eventJson the event the content sent
+     * @return its "dur" value when that is a finite, non-negative number, otherwise 0
+     */
+    private static double contentEventDuration(@NonNull JSONObject eventJson) {
+        Object dur = eventJson.opt("dur");
+        if (!(dur instanceof Number)) {
+            return 0;
+        }
+        double seconds = ((Number) dur).doubleValue();
+        return Double.isNaN(seconds) || Double.isInfinite(seconds) || seconds < 0 ? 0 : seconds;
     }
 
     private void startActivityFromOverlay(@NonNull Intent intent) {

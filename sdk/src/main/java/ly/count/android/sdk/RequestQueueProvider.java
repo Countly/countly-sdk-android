@@ -28,6 +28,15 @@ interface RequestQueueProvider {
     void sendCrashReport(@NonNull final String crashData, final boolean nonFatalCrash);
 
     /**
+     * Queues the report of a crash that did not happen now, such as one of an earlier run.
+     *
+     * @param crashData the crash as a JSON object
+     * @param nonFatalCrash false when the crash ended the app
+     * @param timestampMs when it happened, in milliseconds since the epoch
+     */
+    void sendCrashReport(@NonNull String crashData, boolean nonFatalCrash, long timestampMs);
+
+    /**
      * @return true if the batch was queued, false if the queue refused it and the caller still owns the lines
      */
     boolean sendSdkLogs(@NonNull final String logBatch);
@@ -57,10 +66,10 @@ interface RequestQueueProvider {
      * Queues the connection test report as its own request.
      *
      * @param resultsJson the report
-     * @param deviceId the device ID the test was armed for, null for the current one
+     * @param armedFor the device ID the test was armed for and its type, null for the current ones
      * @return false when the queue refused the report
      */
-    boolean sendConnectionTestResults(@NonNull String resultsJson, @Nullable String deviceId);
+    boolean sendConnectionTestResults(@NonNull String resultsJson, @Nullable DeviceId.Snapshot armedFor);
 
     void enrollToKeys(@NonNull String[] keys);
 
@@ -85,6 +94,8 @@ interface RequestQueueProvider {
 
     String prepareFeedbackListRequest();
 
+    String prepareFeedbackWidgetDataRequest(@NonNull String widgetId, @NonNull String appVersion);
+
     String prepareServerConfigRequest();
 
     String prepareHealthCheckRequest(String preparedMetrics);
@@ -92,4 +103,13 @@ interface RequestQueueProvider {
     String prepareFetchContents(int portraitWidth, int portraitHeight, int landscapeWidth, int landscapeHeight, String[] categories, String language, String deviceType, @Nullable String contentId);
 
     void registerInternalGlobalRequestCallbackAction(Runnable runnable);
+
+    /**
+     * Replaces the stored requests with what the rewrite gives for them, as one step against the requests sent and
+     * recorded meanwhile.
+     *
+     * @param rewrite gives the requests to store in place of the stored ones
+     * @return true when the rewritten requests were stored, false when the rewrite gave null and nothing was written
+     */
+    boolean rewriteStoredRequests(@NonNull StoredRequestsRewrite rewrite);
 }

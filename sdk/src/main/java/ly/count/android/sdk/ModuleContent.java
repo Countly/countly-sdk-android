@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.json.JSONObject;
 
 public class ModuleContent extends ModuleBase {
@@ -42,12 +43,16 @@ public class ModuleContent extends ModuleBase {
     private final Handler triggerHandler = new Handler(Looper.getMainLooper());
     private final AtomicBoolean contentZoneWanted = new AtomicBoolean(false);
     private final AtomicBoolean contentZoneExited = new AtomicBoolean(false);
+    //how often the app, a removed consent or a new user ended the zone, so that content requested before is told apart
+    private final AtomicInteger contentZoneExitCount = new AtomicInteger(0);
     private final AtomicBoolean triggersHalted = new AtomicBoolean(false);
     private boolean triggerRoundRunning = false;
     private boolean triggerRoundPending = false;
     private int contentTriggerChain = 0;
     private final AtomicBoolean behaviorSettingsSettled = new AtomicBoolean(false);
     private final List<ContentTriggers.Trigger> earlyTriggers = new ArrayList<>();
+    //the settings decide about entering the content zone once in a run, with the first consent. Leaving it is up to the app
+    private boolean settingsZoneHandled = false;
 
     //Weak, like CountlyActivityHolder: the clearing path (onActivityDestroyed) only runs when the
     //instance was initialised with an Application class - an instance without one (seeded through
@@ -154,7 +159,7 @@ public class ModuleContent extends ModuleBase {
     void onSdkConfigurationChanged(@NonNull CountlyConfig config) {
         //Reached on the main thread from the server-config response, so a teardown can have nulled
         //moduleConfiguration in between; keep the current value rather than crashing on a dying instance.
-        ModuleConfiguration configurationModule = _cly.moduleConfiguration;
+        ModuleConfiguration configurationModule = sibling(_cly.moduleConfiguration);
         if (configurationModule == null) {
             L.w("[ModuleContent] onSdkConfigurationChanged, the configuration module is gone, keeping the current zone timer interval");
             return;
@@ -169,6 +174,10 @@ public class ModuleContent extends ModuleBase {
 
     @Override
     void initFinished(@NonNull CountlyConfig config) {
+        if (settingsZoneHandled) {
+            return;
+        }
+        settingsZoneHandled = consentProvider.getConsentSilently(Countly.CountlyFeatureNames.content);
         if (configProvider.getContentZoneEnabled()) {
             enterContentZoneInternal(null, 0, null);
         }
@@ -237,6 +246,13 @@ public class ModuleContent extends ModuleBase {
     void fetchContentsInternal(@NonNull String[] categories, @Nullable Runnable callbackOnFailure, @Nullable String contentId) {
         L.d("[ModuleContent] fetchContentsInternal, shouldFetchContents: [" + shouldFetchContents + "], categories: [" + Arrays.toString(categories) + "], contentId: [" + contentId + "]");
 
+        //every content request goes through here, and a stopped instance's connection queue has no context to build one
+        if (ignoredAfterStop("[ModuleContent] fetchContentsInternal")) {
+            return;
+        }
+
+        //read before the device ID goes into the request, so a change that lands while the request is built is noticed
+        final int exitsAtRequest = contentZoneExitCount.get();
         DisplayMetrics displayMetrics = deviceInfo.mp.getDisplayMetrics(_cly.context_);
         String requestData = prepareContentFetchRequest(displayMetrics, categories, contentId);
 
@@ -265,18 +281,7 @@ public class ModuleContent extends ModuleBase {
                         return;
                     }
 
-                    new Handler(Looper.getMainLooper()).post(() -> {
-                        shouldFetchContents = false; // disable fetching contents until the next time, this will disable the timer fetching
-                        isCurrentlyInContentZone = true;
-
-                        Activity heldActivity = getCurrentActivity();
-                        if (heldActivity != null && !heldActivity.isFinishing()) {
-                            showContentOverlay(heldActivity, placementCoordinates);
-                        } else {
-                            L.d("[ModuleContent] fetchContentsInternal, no active activity, buffering content");
-                            pendingContentConfigs = placementCoordinates;
-                        }
-                    });
+                    new Handler(Looper.getMainLooper()).post(() -> showFetchedContent(placementCoordinates, exitsAtRequest));
                 } else {
                     L.w("[ModuleContent] fetchContentsInternal, response is not valid, skipping");
                     if (callbackOnFailure != null) {
@@ -290,6 +295,33 @@ public class ModuleContent extends ModuleBase {
                 }
             }
         }, L);
+    }
+
+    /**
+     * Shows fetched content, or keeps it until an activity is in front. Content requested before the zone was exited is
+     * dropped, it can belong to the previous user. The instance lock is held, so that an exit comes before or after this.
+     *
+     * @param placementCoordinates where and what to show, by orientation
+     * @param exitsAtRequest value of 'contentZoneExitCount' when the content was requested
+     */
+    private void showFetchedContent(@NonNull Map<Integer, TransparentActivityConfig> placementCoordinates, int exitsAtRequest) {
+        synchronized (_cly) {
+            if (exitsAtRequest != contentZoneExitCount.get()) {
+                L.d("[ModuleContent] showFetchedContent, the content zone was exited since the request, dropping the content");
+                return;
+            }
+
+            shouldFetchContents = false; // disable fetching contents until the next time, this will disable the timer fetching
+            isCurrentlyInContentZone = true;
+
+            Activity heldActivity = getCurrentActivity();
+            if (heldActivity != null && !heldActivity.isFinishing()) {
+                showContentOverlay(heldActivity, placementCoordinates);
+            } else {
+                L.d("[ModuleContent] showFetchedContent, no active activity, buffering content");
+                pendingContentConfigs = placementCoordinates;
+            }
+        }
     }
 
     private void enterContentZoneInternal(@Nullable String[] categories, final int initialDelayMS, @Nullable Runnable callbackOnFailure) {
@@ -363,7 +395,7 @@ public class ModuleContent extends ModuleBase {
         }
 
         // Do not show content if feedback widget is currently showing
-        ModuleFeedback feedbackModule = _cly.moduleFeedback;
+        ModuleFeedback feedbackModule = sibling(_cly.moduleFeedback);
         if (feedbackModule != null && feedbackModule.feedbackOverlay != null) {
             shouldFetchContents = true;
             isCurrentlyInContentZone = false;
@@ -564,7 +596,11 @@ public class ModuleContent extends ModuleBase {
             if (contentZoneWanted.get()) {
                 contentZoneExited.set(true);
             }
-            exitContentZoneInternal();
+            exitContentZoneAndDropRequested();
+            if (consentProvider.isConsentUndecided()) {
+                //on the main thread, like all content trigger state
+                triggerHandler.post(earlyTriggers::clear);
+            }
         }
     }
 
@@ -575,7 +611,7 @@ public class ModuleContent extends ModuleBase {
             if (contentZoneWanted.get()) {
                 contentZoneExited.set(true);
             }
-            exitContentZoneInternal();
+            exitContentZoneAndDropRequested();
         }
     }
 
@@ -599,10 +635,25 @@ public class ModuleContent extends ModuleBase {
         return (heldActivity != null && !heldActivity.isFinishing()) ? heldActivity : _cly.context_;
     }
 
+    /**
+     * Exits the content zone, and has content that is still on its way dropped when it arrives. A refresh does not use
+     * this: it exits the zone only to enter it again, and dropped content may not be offered a second time.
+     */
+    private void exitContentZoneAndDropRequested() {
+        synchronized (_cly) {
+            contentZoneExitCount.incrementAndGet();
+            exitContentZoneInternal();
+        }
+    }
+
     private void exitContentZoneInternal() {
         shouldFetchContents = false;
         contentZoneWanted.set(false);
-        countlyTimer.stopTimer(L);
+        CountlyTimer timer = countlyTimer;
+        if (timer != null) {
+            //null after a halt, when an interface the app kept still reaches this module
+            timer.stopTimer(L);
+        }
         waitForDelay = 0;
         if (contentOverlay != null) {
             contentOverlay.destroy();
@@ -657,7 +708,7 @@ public class ModuleContent extends ModuleBase {
                 enterContentZoneInternal(null, 0, null);
             }
         });
-        ModuleRequestQueue requestQueueModule = _cly.moduleRequestQueue;
+        ModuleRequestQueue requestQueueModule = sibling(_cly.moduleRequestQueue);
         if (requestQueueModule != null) {
             requestQueueModule.attemptToSendStoredRequestsInternal();
         }
@@ -768,7 +819,7 @@ public class ModuleContent extends ModuleBase {
         List<ContentTriggers.Trigger> early = new ArrayList<>(earlyTriggers);
         earlyTriggers.clear();
 
-        ModuleConfiguration configurationModule = _cly.moduleConfiguration;
+        ModuleConfiguration configurationModule = sibling(_cly.moduleConfiguration);
         if (configurationModule != null && !configurationModule.behaviorSettingsStoredAtInit && configProvider.getContentZoneEnabled() && !contentZoneWanted.get() && !contentZoneExited.get()) {
             L.d("[ModuleContent] settleEarlyTriggers, no behavior settings were stored at init, and the first answer has 'ecz' on, entering the content zone");
             enterContentZoneInternal(null, 0, null);
@@ -794,7 +845,7 @@ public class ModuleContent extends ModuleBase {
         triggerRoundRunning = true;
         triggerRoundPending = false;
 
-        ModuleRequestQueue requestQueueModule = _cly.moduleRequestQueue;
+        ModuleRequestQueue requestQueueModule = sibling(_cly.moduleRequestQueue);
         if (requestQueueModule != null) {
             requestQueueModule.sendEventsIfNeeded(true);
         }
@@ -848,7 +899,7 @@ public class ModuleContent extends ModuleBase {
             return;
         }
 
-        ModuleRequestQueue requestQueueModule = _cly.moduleRequestQueue;
+        ModuleRequestQueue requestQueueModule = sibling(_cly.moduleRequestQueue);
         if (requestQueueModule != null) {
             requestQueueModule.attemptToSendStoredRequestsInternal();
         }
@@ -924,7 +975,7 @@ public class ModuleContent extends ModuleBase {
             }
 
             contentZoneExited.set(true);
-            exitContentZoneInternal();
+            exitContentZoneAndDropRequested();
         }
 
         /**

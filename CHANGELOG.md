@@ -1,28 +1,56 @@
 ## XX.XX.XX
-* Added a new configuration option `setConnectionFactory(ConnectionFactory)` that sends the SDK's server requests through connections the app creates, for example to pass them to another app on the device that holds the network access, as the new "ly.count.android:sdk-hub" library does.
-  Such a connection can answer with the `X-Countly-Final-Refusal` header (`ConnectionFactory.FINAL_REFUSAL_HEADER`) to have the SDK drop a request that can never be accepted instead of retrying it. The SDK ignores this header on connections it opens itself.
-* Added AI observability, reached through "Countly.sharedInstance().ai()". It records the model calls, tool calls and answer ratings of the app as the events the server's AI analytics shows, under the "events" consent:
-  * "recordInteraction(AiInteraction)" records a model call with its token counts, cost, latency, tools and status, and returns the IDs of the call
-  * "startInteraction(model, provider)" returns a timer that measures the latency and the time to first token of a call
-  * "recordToolCalls(AiToolRun)" records the tool calls of a run that called no model
-  * "recordFeedback" records a thumbs up or down, or a score, for the answer of a call recorded in the app or by a backend
-  * the new "ai" config group sets what leaves the app (observability level, text preview and argument lengths), the environment, source and tags of the events, and model prices
-  * the types these calls take and return, such as "AiInteraction", "AiUsage" and "AiPromptInfo", are in the new "ly.count.android.sdk.ai" package
+* Added a new configuration option `setConnectionFactory(ConnectionFactory)` for sending the SDK's requests through connections the app creates, as the new "ly.count.android:sdk-hub" library does.
+* Added "enableANRReporting()" to the crash config for reporting when Android closed the app because it did not respond (ANR). It needs Android 11 or higher, and the report is sent as an unhandled crash at the next start.
+* Added the device ID type to every request, so users whose device ID the app provides are now counted as identified on the dashboard.
+* Added a new configuration option `enableTempConsentMode()` to record in memory until the user gives or removes the consent for all features.
+* Added a new configuration option `enableRageClickTracking()` that records 4 quick taps on one spot of the screen as a rage click. It is off by default and needs the `clicks` consent.
+  A view with `cly_frustration_ignore` in its tag is left out. Update the Countly server first, as an older server from 26.01 on lists a view named `[CLY]_action` for these taps.
+* Added AI observability, reached through `Countly.sharedInstance().ai()`, which records the model calls, tool calls and answer ratings of the app for the AI analytics of the server. It needs the "events" consent.
+  * `recordInteraction` records a model call, and `startInteraction` returns a timer that measures one.
+  * `recordToolCalls` records the tool calls of a run that called no model, and `recordFeedback` records the rating of an answer.
+  * By default no tool calls and no texts are sent. `setObservabilityLevel` of the new `ai` config group turns them on, and `setModelPrice` sets your own price for a model.
+  * The types of these calls are in the new `ly.count.android.sdk.ai` package.
 
-* Mitigated an issue where full screen content and feedback widgets were shifted toward the display cutout, or pushed against it, on devices with a cutout on the left or top of the screen.
-* Mitigated an issue where requests recorded in temporary device ID mode were sent under a wrong device ID when the ID given later had characters such as "+", "&" or a space. The server then kept a separate user for them.
-* Mitigated an issue where content and feedback widgets could leave a thin strip uncovered at the right or bottom edge of the screen, or of the safe area when they are shown in the safe area.
-* Mitigated an issue where the star rating dialog brought back the status and navigation bars when shown over a full screen activity. The dialog now keeps hidden the bars the activity hides.
-* Mitigated an issue where the dialog shown for a push with a picture while the app is in the foreground left out the push's text on a screen held sideways. The picture now takes at most half of the screen's height, and the dialog scrolls when its text does not fit.
-* Mitigated an issue where content and feedback widgets kept their size when the screen changed size without turning, as when a foldable folds or unfolds. They were cut off or covered only part of the screen.
-* Mitigated an issue where a content zone interval of 15 seconds, set with "setZoneTimerInterval" or in SDK behavior settings, was ignored. 15 seconds is the smallest valid interval.
-* Mitigated an issue where half of an emoji in a text, for example after the app or the value size limit cut it, kept the SDK from saving its data on older Android versions, so queued events and a changed device ID were lost when the app stopped.
-* Mitigated an issue where "NaN" or infinity inside a nested value, such as a map in a list, crashed the app when it was in a user property or in the segmentation of a crash.
+* Mitigated an issue where only the last call was sent when a user property modifier, such as "incrementBy", was called more than once for the same key.
+* Mitigated an issue where the duration of a view was wrong after SDK behavior settings turned view tracking off and on again.
+* Mitigated an issue where pausing a view in the background recorded a second end for it.
+* Mitigated an issue where segmentation added to a running view was lost when the view restarted on returning to the foreground.
+* Mitigated an issue where an empty blacklist in SDK behavior settings turned off the whitelist sent with it.
+* Mitigated an issue where a consent requirement turned on or off in SDK behavior settings took effect only in part while the SDK was running.
+* Mitigated an issue where a running session did not end when SDK behavior settings turned session tracking or automatic session tracking off.
+* Mitigated an issue where the consents of the previous user could apply to the next one after a device ID change without merge.
+* Mitigated an issue where timed events could be recorded without the "events" consent, or for the next user after a device ID change without merge.
+* Mitigated an issue where the location of the config was not used when the "location" consent was given after initialization.
+* Mitigated an issue where disabling the location before its consent was given had no effect once the consent was given.
+* Mitigated an issue where the IP address given with the location had no effect.
+* Mitigated an issue where users still got a location from their IP address after SDK behavior settings turned location tracking off.
+* Mitigated an issue where the location stayed off after SDK behavior settings turned location tracking on again.
+* Mitigated an issue where remote config values or content requested for one user could reach the next one when the device ID changed before the server answered.
+* Mitigated an issue where requests recorded in temporary device ID mode created a separate user when the device ID given later had characters such as "+" or "&".
+* Mitigated an issue where a request could be sent twice when the app keys in the queue were changed, temporary device ID mode ended, or the SDK was started again after "stop()".
+* Mitigated an issue where a start after "halt()" or "stop()" could use the settings, request headers or calls of the run before it.
+* Mitigated an issue where remote config values were downloaded twice when an initialization ended temporary device ID mode.
+* Mitigated an issue where "downloadSpecificKeys" and "downloadOmittingKeys" with an empty key array kept values the server no longer returned.
+* Mitigated an issue where a null callback given to "registerDownloadCallback" or "RemoteConfigRegisterGlobalCallback" crashed the app after a remote config download.
+* Mitigated an issue where an app start was recorded for an app that the system started in the background, and again after "halt()" or "stop()".
+* Mitigated an issue where foreground and background times were missing or wrong when activities started before initialization, or when the app reported them itself.
+* Mitigated an issue where the server could not read a trace with a quote or a backslash in its name or in a custom metric key.
+* Mitigated an issue where crash breadcrumbs stayed after the "crashes" consent was removed.
+* Mitigated an issue where the breadcrumbs of a crash report were sent again with every later one.
+* Mitigated an issue where crash reports did not show the manufacturer of the device.
+* Mitigated an issue where "NaN" or infinity in an event, a handled exception or a user property, also deep inside a nested value, could crash the app or lose data.
+* Mitigated an issue where half of an emoji in a text kept the SDK from saving its data on older Android versions.
 * Mitigated an issue where an event with ":::" in one of its texts was lost.
-* Mitigated an issue where queued events that were more than 24 days apart could be sent in the wrong order.
-* Mitigated an issue where an event could be lost when a feedback widget or the star rating dialog was closed at the moment another thread recorded one.
-* Mitigated an issue where the app crashed at the end of a remote config download when a null callback was given to "registerDownloadCallback" or "RemoteConfigRegisterGlobalCallback".
+* Mitigated an issue where an event could be lost when another thread recorded one while a feedback widget or the star rating dialog was closed.
+* Mitigated an issue where events recorded within a few milliseconds, or more than 24 days apart, could be sent out of order.
+* Mitigated an issue where full screen content and feedback widgets were shifted on devices with a display cutout, or left a thin strip of the screen uncovered.
+* Mitigated an issue where content and feedback widgets kept their size when a foldable device was folded or unfolded.
+* Mitigated an issue where events sent by content had no duration, so the average visible time of in-app messages and the average completion time of surveys were empty.
+* Mitigated an issue where a content zone interval of 15 seconds, the smallest valid one, was ignored.
 * Mitigated an issue where presenting a feedback widget could crash the app when its preflight request could not be prepared.
+* Mitigated an issue where the star rating dialog brought back the status and navigation bars over a full screen activity.
+* Mitigated an issue where the dialog of a push with a picture left out the push's text in landscape orientation.
+* Mitigated an issue where "disableSDKLoggingInProduction()" did not turn off the logging that the app had turned on with "setLoggingEnabled".
 
 ## 26.8.1
 * Added content triggers. While the content zone is entered, an event, view, session, user property, handled exception or consent change that starts a journey or campaign with content now requests that content immediately. Turn them off with "disableAutoContentTriggers()" on the content config.

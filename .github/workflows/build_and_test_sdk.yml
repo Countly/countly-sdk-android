@@ -88,6 +88,7 @@ jobs:
         if: ${{ !cancelled() && hashFiles('upload-plugin/build/jacoco/test.exec') != '' }}
         run: ./gradlew upload-plugin:jacocoTestReport -x upload-plugin:test
 
+      # Uploads overwrite: a restarted job's old files would stay, and the download step picks by id, not by time.
       - name: Upload the JVM test results
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -97,6 +98,7 @@ jobs:
             sdk-native/build/test-results/
             upload-plugin/build/test-results/
             sdk-hub/build/test-results/
+          overwrite: true
           if-no-files-found: ignore
 
       - name: Upload the Symbol Upload Plugin coverage report
@@ -105,6 +107,7 @@ jobs:
         with:
           name: coverage-upload-plugin
           path: upload-plugin/build/reports/jacoco/test/jacocoTestReport.xml
+          overwrite: true
           if-no-files-found: ignore
 
   connected:
@@ -201,6 +204,18 @@ jobs:
           path: |
             sdk/build/outputs/androidTest-results/
             sdk-hub/build/outputs/androidTest-results/
+          overwrite: true
+          if-no-files-found: ignore
+
+      # A restart replaces the results above, the only place with the device logs, so a failed attempt keeps a copy.
+      - name: Keep the results and device logs of a failed attempt
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: failed-shard-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
+          path: |
+            sdk/build/outputs/androidTest-results/
+            sdk-hub/build/outputs/androidTest-results/
           if-no-files-found: ignore
 
       - name: Upload the coverage data
@@ -209,6 +224,7 @@ jobs:
         with:
           name: coverage-shard-${{ matrix.shard }}
           path: sdk/build/outputs/code_coverage/debugAndroidTest/connected/
+          overwrite: true
           if-no-files-found: ignore
 
       - name: Upload the StrictMode records
@@ -217,6 +233,7 @@ jobs:
         with:
           name: strictmode-violations-shard-${{ matrix.shard }}
           path: sdk/build/outputs/connected_android_test_additional_output/
+          overwrite: true
           if-no-files-found: warn
 
   # Judges the violations StrictModeAuditListener recorded on every shard, whether or not their tests passed.
@@ -290,6 +307,7 @@ jobs:
         with:
           name: ci-report-unit-tests
           path: ${{ runner.temp }}/ci-report-unit-tests
+          overwrite: true
           if-no-files-found: ignore
 
       - name: Fail when a build or test job failed

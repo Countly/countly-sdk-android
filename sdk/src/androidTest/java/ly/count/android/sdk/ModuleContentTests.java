@@ -4,7 +4,9 @@ import android.app.Activity;
 import android.content.res.Configuration;
 import android.content.res.Resources;
 import android.util.DisplayMetrics;
+import androidx.annotation.NonNull;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -30,12 +32,14 @@ public class ModuleContentTests {
     Countly mCountly;
     List<String> capturedRequests;
     List<String> capturedEndpoints;
+    List<ImmediateRequestMaker.InternalImmediateRequestCallback> capturedCallbacks;
 
     @Before
     public void setUp() {
         TestUtils.getCountlyStore().clear();
         capturedRequests = new ArrayList<>();
         capturedEndpoints = new ArrayList<>();
+        capturedCallbacks = new ArrayList<>();
     }
 
     @After
@@ -48,6 +52,7 @@ public class ModuleContentTests {
                 return (requestData, customEndpoint, cp, requestShouldBeDelayed, networkingIsEnabled, callback, log) -> {
                     capturedRequests.add(requestData);
                     capturedEndpoints.add(customEndpoint);
+                    capturedCallbacks.add(callback);
                 };
             }
 
@@ -387,6 +392,119 @@ public class ModuleContentTests {
         // a device ID change must NOT silently resume a zone the developer turned off
         mCountly.deviceId().changeWithoutMerge("real_user_after_exit");
         Assert.assertFalse(readShouldFetchContents(mCountly.moduleContent));
+    }
+
+    // ======== content that is on its way when something changes ========
+
+    /** Initializes an instance without a consent requirement, whose content is only requested by the test */
+    private Countly initForContentOnItsWay() {
+        Countly countly = new Countly().init(TestUtils.createIRGeneratorConfig(createCapturingIRGenerator()).disableHealthCheck());
+        countly.moduleContent.countlyTimer = null;
+        return countly;
+    }
+
+    /**
+     * Requests content, runs the given change while the request is on its way, and then answers the request with content.
+     * No activity is in front, so content that is not dropped waits for the next one.
+     */
+    private void changeWhileContentIsOnItsWay(@NonNull Countly countly, @NonNull Runnable change) throws JSONException {
+        countly.moduleContent.fetchContentsInternal(new String[] {}, null, null);
+        Assert.assertEquals("/o/sdk/content", capturedEndpoints.get(capturedEndpoints.size() - 1));
+        ImmediateRequestMaker.InternalImmediateRequestCallback contentCallback = capturedCallbacks.get(capturedCallbacks.size() - 1);
+
+        change.run();
+
+        contentCallback.callback(new JSONObject("{\"html\":\"https://test.count.ly/content\",\"geo\":{\"p\":{\"x\":0,\"y\":0,\"w\":100,\"h\":100},\"l\":{\"x\":0,\"y\":0,\"w\":100,\"h\":100}}}"));
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+    }
+
+    /** @return true when fetched content waits for an activity to be shown on */
+    private boolean isContentWaitingToBeShown(@NonNull Countly countly) throws Exception {
+        java.lang.reflect.Field field = ModuleContent.class.getDeclaredField("pendingContentConfigs");
+        field.setAccessible(true);
+        return field.get(countly.moduleContent) != null;
+    }
+
+    /**
+     * Content requested for one user is not shown to the next one, when the device ID changes without merge before the
+     * server answers.
+     */
+    @Test
+    public void contentOnItsWay_isDropped_afterDeviceIdChangeWithoutMerge() throws Exception {
+        Countly countly = initForContentOnItsWay();
+        changeWhileContentIsOnItsWay(countly, () -> countly.deviceId().changeWithoutMerge("next_user"));
+        Assert.assertEquals("next_user", countly.deviceId().getID());
+        Assert.assertFalse(isContentWaitingToBeShown(countly));
+    }
+
+    /**
+     * After a device ID change with merge the user is still the same one, so the content is shown.
+     */
+    @Test
+    public void contentOnItsWay_isShown_afterDeviceIdChangeWithMerge() throws Exception {
+        Countly countly = initForContentOnItsWay();
+        changeWhileContentIsOnItsWay(countly, () -> countly.deviceId().changeWithMerge("same_user"));
+        Assert.assertEquals("same_user", countly.deviceId().getID());
+        Assert.assertTrue(isContentWaitingToBeShown(countly));
+    }
+
+    /**
+     * Content that arrives after the app exited the content zone is not shown, also when the app entered the zone again
+     * in between.
+     */
+    @Test
+    public void contentOnItsWay_isDropped_afterExit() throws Exception {
+        Countly countly = initForContentOnItsWay();
+        changeWhileContentIsOnItsWay(countly, () -> countly.contents().exitContentZone());
+        Assert.assertFalse(isContentWaitingToBeShown(countly));
+
+        changeWhileContentIsOnItsWay(countly, () -> {
+            countly.contents().exitContentZone();
+            countly.contents().enterContentZone();
+        });
+        Assert.assertFalse(isContentWaitingToBeShown(countly));
+        Assert.assertTrue(readShouldFetchContents(countly.moduleContent));
+    }
+
+    /**
+     * Content that arrives after the "content" consent was removed is not shown.
+     */
+    @Test
+    public void contentOnItsWay_isDropped_afterConsentRemoval() throws Exception {
+        Countly countly = initWithConsent(true);
+        changeWhileContentIsOnItsWay(countly, () -> countly.consent().removeConsent(new String[] { Countly.CountlyFeatureNames.content }));
+        Assert.assertFalse(isContentWaitingToBeShown(countly));
+    }
+
+    /**
+     * A refresh exits the content zone only to enter it again, so content that was on its way is still shown.
+     */
+    @Test
+    public void contentOnItsWay_isShown_afterRefresh() throws Exception {
+        Countly countly = initForContentOnItsWay();
+        changeWhileContentIsOnItsWay(countly, () -> countly.contents().refreshContentZone());
+        Assert.assertTrue(isContentWaitingToBeShown(countly));
+    }
+
+    /**
+     * A device ID change from another thread, while content is about to be shown, waits until the content is in place and
+     * removes it then. Otherwise it would find nothing to remove, and the content would stay for the next user.
+     */
+    @Test
+    public void contentAboutToBeShown_isRemoved_byDeviceIdChangeFromAnotherThread() throws Exception {
+        Countly countly = initForContentOnItsWay();
+        Thread change = new Thread(() -> countly.deviceId().changeWithoutMerge("next_user"));
+        Activity closingActivity = mock(Activity.class);
+        when(closingActivity.isFinishing()).thenAnswer(invocation -> {
+            change.start();
+            change.join(1000);
+            return true;
+        });
+
+        changeWhileContentIsOnItsWay(countly, () -> countly.moduleContent.onActivityStarted(closingActivity, 1));
+        change.join(5000);
+        Assert.assertEquals("next_user", countly.deviceId().getID());
+        Assert.assertFalse(isContentWaitingToBeShown(countly));
     }
 
     // ======== theme ("th") param on the content URL ========

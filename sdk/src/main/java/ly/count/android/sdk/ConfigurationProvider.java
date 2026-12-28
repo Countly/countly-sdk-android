@@ -118,8 +118,8 @@ interface ConfigurationProvider {
     }
 
     class FilterList<T> {
-        T filterList;
-        boolean isWhitelist;
+        final T filterList;
+        final boolean isWhitelist;
 
         FilterList(T filterList, boolean isWhitelist) {
             this.filterList = filterList;

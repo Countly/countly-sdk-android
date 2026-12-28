@@ -29,6 +29,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -67,8 +68,12 @@ class ConnectionQueue implements RequestQueueProvider {
     private final AtomicBoolean tornDown_ = new AtomicBoolean(false);
     /** Set when this queue's processor has to stop before its next request, see {@link #claimStorage(String)}. */
     final AtomicBoolean processorStop_ = new AtomicBoolean(false);
-    //the processor stop flag of the newest queue per storage namespace
-    private static final Map<String, AtomicBoolean> processorStopByNamespace = new ConcurrentHashMap<>();
+    private static final ConcurrentMap<String, SharedSending> sharedSendingByNamespace = new ConcurrentHashMap<>();
+    /** What this queue shares with the other queues over its storage, see {@link #claimStorage(String)}. */
+    private SharedSending sharedSending = new SharedSending();
+    //how long a processor waits for the answer to a request an earlier queue has on its way, in milliseconds: the default
+    //connect and read timeouts together, so a transport that never answers does not hold the queue back; tests shorten it
+    static long earlierQueueWaitMs = 60_000;
     //how long a push token request waits before it is queued, in milliseconds; tests shorten it
     static long tokenRequestDelayMs = 10_000;
 
@@ -77,6 +82,7 @@ class ConnectionQueue implements RequestQueueProvider {
     public PerformanceCounterCollector pcc;
 
     private Map<String, String> requestHeaderCustomValues;
+
     Map<String, String> metricOverride = null;
 
     protected ModuleLog L;
@@ -268,16 +274,13 @@ class ConnectionQueue implements RequestQueueProvider {
         data += "&begin_session=1"
             + "&metrics=" + preparedMetrics;//can be only sent with begin session
 
-        if (configProvider.getLocationTrackingEnabled()) {
-            String locationData = prepareLocationData(locationDisabled, locationCountryCode, locationCity, locationGpsCoordinates, locationIpAddress);
-            if (!locationData.isEmpty()) {
-                data += locationData;
-            }
-        }
+        //without an empty location, the server would look it up from the IP address
+        boolean locationOff = locationDisabled || !configProvider.getLocationTrackingEnabled();
+        String locationData = prepareLocationData(locationOff, locationCountryCode, locationCity, locationGpsCoordinates, locationIpAddress);
 
         cly.isBeginSessionSent = true;
 
-        addRequestToQueue(data, false, null);
+        addRequestToQueue(data + locationData, false, null);
         tick();
     }
 
@@ -366,7 +369,8 @@ class ConnectionQueue implements RequestQueueProvider {
         }
         L.d("[Connection Queue] changeDeviceId");
 
-        String data = prepareCommonRequestData(deviceId);
+        //the merge is filed under the new ID, which is always one the developer gave
+        String data = prepareCommonRequestData(new DeviceId.Snapshot(deviceId, DeviceIdType.DEVELOPER_SUPPLIED));
 
         data += "&old_device_id=" + UtilsNetworking.urlEncodeString(oldDeviceId);
 
@@ -453,11 +457,14 @@ class ConnectionQueue implements RequestQueueProvider {
         }
         L.d("[Connection Queue] sendLocation");
 
-        String data = prepareCommonRequestData();
+        //the server uses the IP address only when a session begins
+        String locationData = prepareLocationData(locationDisabled, locationCountryCode, locationCity, locationGpsCoordinates, null);
+        if (locationData.isEmpty()) {
+            L.d("[Connection Queue] sendLocation, nothing to send now, the next session has the IP address");
+            return;
+        }
 
-        data += prepareLocationData(locationDisabled, locationCountryCode, locationCity, locationGpsCoordinates, locationIpAddress);
-
-        addRequestToQueue(data, false, null);
+        addRequestToQueue(prepareCommonRequestData() + locationData, false, null);
 
         tick();
     }
@@ -568,6 +575,15 @@ class ConnectionQueue implements RequestQueueProvider {
      * @throws IllegalStateException if context, app key, store, or server URL have not been set
      */
     public void sendCrashReport(@NonNull final String crashData, final boolean nonFatalCrash) {
+        sendCrashReport(crashData, nonFatalCrash, UtilsTime.getCurrentInstant());
+    }
+
+    @Override
+    public void sendCrashReport(@NonNull String crashData, boolean nonFatalCrash, long timestampMs) {
+        sendCrashReport(crashData, nonFatalCrash, UtilsTime.Instant.get(timestampMs));
+    }
+
+    private void sendCrashReport(@NonNull String crashData, boolean nonFatalCrash, @NonNull UtilsTime.Instant instant) {
         if (!checkInternalState()) {
             return;
         }
@@ -578,7 +594,7 @@ class ConnectionQueue implements RequestQueueProvider {
             return;
         }
 
-        final String data = prepareCommonRequestData()
+        final String data = prepareCommonRequestDataShort(instant) + localTimeParams(instant)
             + "&crash=" + UtilsNetworking.urlEncodeString(crashData);
 
         //in case of a fatal crash, write it in sync to shared preferences
@@ -595,10 +611,10 @@ class ConnectionQueue implements RequestQueueProvider {
     /**
      * Queues the common parameters plus one URL encoded value and kicks the queue.
      *
-     * @param deviceId the device ID to file the request under, null for the current one
+     * @param filedUnder the device ID and type to file the request under, null for the current ones
      * @return false if the request was refused
      */
-    private boolean queueSingleParamRequest(@NonNull final String caller, @NonNull final String key, @NonNull final String rawValue, @Nullable final String deviceId) {
+    private boolean queueSingleParamRequest(@NonNull final String caller, @NonNull final String key, @NonNull final String rawValue, @Nullable final DeviceId.Snapshot filedUnder) {
         if (!checkInternalState()) {
             return false;
         }
@@ -609,7 +625,7 @@ class ConnectionQueue implements RequestQueueProvider {
         }
         L.d("[ConnectionQueue] " + caller);
 
-        String commonData = deviceId == null ? prepareCommonRequestData() : prepareCommonRequestData(deviceId);
+        String commonData = filedUnder == null ? prepareCommonRequestData() : prepareCommonRequestData(filedUnder);
         addRequestToQueue(commonData + "&" + key + "=" + UtilsNetworking.urlEncodeString(rawValue), false, null);
         tick();
         return true;
@@ -667,8 +683,8 @@ class ConnectionQueue implements RequestQueueProvider {
      * requires: the report holds probe results only, though like every request it carries the device ID.
      */
     @Override
-    public boolean sendConnectionTestResults(@NonNull String resultsJson, @Nullable String deviceId) {
-        return queueSingleParamRequest("sendConnectionTestResults", ModuleConnectionTest.keyResults, resultsJson, deviceId);
+    public boolean sendConnectionTestResults(@NonNull String resultsJson, @Nullable DeviceId.Snapshot armedFor) {
+        return queueSingleParamRequest("sendConnectionTestResults", ModuleConnectionTest.keyResults, resultsJson, armedFor);
     }
 
     /**
@@ -735,7 +751,7 @@ class ConnectionQueue implements RequestQueueProvider {
         // &apm={"type":"device","name":"forLoopProfiling_1","apm_metrics":{"duration": 10, "memory": 200}, "stz": 1584698900, "etz": 1584699900}
         // &timestamp=1584698900&count=1
 
-        String apmData = "{\"type\":\"device\",\"name\":\"" + key + "\", \"apm_metrics\":{\"duration\": " + durationMs + customMetrics + "}, \"stz\": " + startMs + ", \"etz\": " + endMs + "}";
+        String apmData = "{\"type\":\"device\",\"name\":" + Utils.jsonQuote(key) + ", \"apm_metrics\":{\"duration\": " + durationMs + customMetrics + "}, \"stz\": " + startMs + ", \"etz\": " + endMs + "}";
 
         final String data = prepareCommonRequestData()
             + "&count=1"
@@ -763,7 +779,7 @@ class ConnectionQueue implements RequestQueueProvider {
         // &timestamp=1584698900&count=1
 
         String apmMetrics = "{\"response_time\": " + responseTimeMs + ", \"response_payload_size\":" + responsePayloadSize + ", \"response_code\":" + responseCode + ", \"request_payload_size\":" + requestPayloadSize + "}";
-        String apmData = "{\"type\":\"network\",\"name\":\"" + networkTraceKey + "\", \"apm_metrics\":" + apmMetrics + ", \"stz\": " + startMs + ", \"etz\": " + endMs + "}";
+        String apmData = "{\"type\":\"network\",\"name\":" + Utils.jsonQuote(networkTraceKey) + ", \"apm_metrics\":" + apmMetrics + ", \"stz\": " + startMs + ", \"etz\": " + endMs + "}";
 
         final String data = prepareCommonRequestData()
             + "&count=1"
@@ -826,15 +842,28 @@ class ConnectionQueue implements RequestQueueProvider {
 
     @NonNull
     String prepareCommonRequestData() {
-        return prepareCommonRequestData(deviceIdProvider_.getDeviceId());
+        UtilsTime.Instant instant = UtilsTime.getCurrentInstant();
+        return prepareCommonRequestDataShort(instant) + localTimeParams(instant);
     }
 
+    /**
+     * The parameters every request carries, for a request filed under the given device ID
+     *
+     * @param filedUnder the device ID the request is filed under and its type, sent as "t"
+     * @return the common parameters
+     */
     @NonNull
-    String prepareCommonRequestData(@NonNull String deviceId) {
+    String prepareCommonRequestData(@NonNull DeviceId.Snapshot filedUnder) {
         UtilsTime.Instant instant = UtilsTime.getCurrentInstant();
+        return prepareCommonRequestDataShort(instant, filedUnder) + localTimeParams(instant);
+    }
 
-        return prepareCommonRequestDataShort(instant, deviceId)
-            + "&hour=" + instant.hour
+    /**
+     * @return the local hour, day of the week and time zone of a request recorded at the given time
+     */
+    @NonNull
+    private String localTimeParams(@NonNull UtilsTime.Instant instant) {
+        return "&hour=" + instant.hour
             + "&dow=" + instant.dow
             + "&tz=" + deviceInfo.mp.getTimezoneOffset();
     }
@@ -847,17 +876,18 @@ class ConnectionQueue implements RequestQueueProvider {
 
     @NonNull
     String prepareCommonRequestDataShort(@NonNull UtilsTime.Instant instant) {
-        return prepareCommonRequestDataShort(instant, deviceIdProvider_.getDeviceId());
+        return prepareCommonRequestDataShort(instant, deviceIdProvider_.getDeviceIdInstance().snapshot());
     }
 
     @NonNull
-    String prepareCommonRequestDataShort(@NonNull UtilsTime.Instant instant, @NonNull String deviceId) {
+    String prepareCommonRequestDataShort(@NonNull UtilsTime.Instant instant, @NonNull DeviceId.Snapshot filedUnder) {
         return "app_key=" + UtilsNetworking.urlEncodeString(baseInfoProvider.getAppKey())
-            + "&device_id=" + UtilsNetworking.urlEncodeString(deviceId)
+            + "&device_id=" + UtilsNetworking.urlEncodeString(filedUnder.id)
             + "&timestamp=" + instant.timestampMs
             + "&sdk_version=" + cly.COUNTLY_SDK_VERSION_STRING
             + "&sdk_name=" + cly.COUNTLY_SDK_NAME
-            + "&av=" + UtilsNetworking.urlEncodeString(deviceInfo.getAppVersionWithOverride(context_, metricOverride));
+            + "&av=" + UtilsNetworking.urlEncodeString(deviceInfo.getAppVersionWithOverride(context_, metricOverride))
+            + "&t=" + filedUnder.type.requestValue;
     }
 
     private String prepareLocationData(boolean locationDisabled, String locationCountryCode, String locationCity, String locationGpsCoordinates, String locationIpAddress) {
@@ -885,7 +915,7 @@ class ConnectionQueue implements RequestQueueProvider {
             }
 
             if (locationIpAddress != null && !locationIpAddress.isEmpty()) {
-                data += "&ip=" + UtilsNetworking.urlEncodeString(locationIpAddress);
+                data += "&ip_address=" + UtilsNetworking.urlEncodeString(locationIpAddress);
             }
         }
         return data;
@@ -949,6 +979,22 @@ class ConnectionQueue implements RequestQueueProvider {
 
     public String prepareFeedbackListRequest() {
         return prepareCommonRequestData() + "&method=feedback";
+    }
+
+    /**
+     * The request for the data of a feedback widget. "shown" makes the server count an impression of the widget.
+     *
+     * @param widgetId the ID of the widget
+     * @param appVersion the version of the app the widget is shown in
+     * @return the request data
+     */
+    @Override
+    public String prepareFeedbackWidgetDataRequest(@NonNull String widgetId, @NonNull String appVersion) {
+        return prepareCommonRequestData()
+            + "&widget_id=" + UtilsNetworking.urlEncodeString(widgetId)
+            + "&shown=1"
+            + "&platform=android"
+            + "&app_version=" + UtilsNetworking.urlEncodeString(appVersion);
     }
 
     /**
@@ -1034,16 +1080,40 @@ class ConnectionQueue implements RequestQueueProvider {
 
     /**
      * Makes this queue the sender for a storage namespace. A processor that an earlier queue started on the same storage,
-     * such as a stopped instance's that is still sending what its teardown queued, stops before its next request, so
-     * the two do not send the same stored requests side by side.
+     * such as a stopped instance's that is still sending what its teardown queued, stops before its next request, and
+     * this queue's processor waits for the answer to the one it has on its way, so the two do not send the same stored
+     * requests side by side.
      *
      * @param storageNamespace the namespace of the storage this queue sends from
      */
     void claimStorage(@NonNull String storageNamespace) {
-        AtomicBoolean previous = processorStopByNamespace.put(storageNamespace, processorStop_);
-        if (previous != null && previous != processorStop_) {
-            previous.set(true);
+        //ConcurrentMap's own putIfAbsent, as computeIfAbsent and the one of Map need API 24
+        SharedSending shared = sharedSendingByNamespace.get(storageNamespace);
+        if (shared == null) {
+            sharedSendingByNamespace.putIfAbsent(storageNamespace, new SharedSending());
+            shared = sharedSendingByNamespace.get(storageNamespace);
         }
+        synchronized (shared) {
+            if (shared.owner != null && !processorStop_.equals(shared.owner)) {
+                shared.owner.set(true);
+            }
+            shared.owner = processorStop_;
+        }
+        sharedSending = shared;
+    }
+
+    /**
+     * What the queues over one storage share, as a stopped instance's queue may still wait for an answer when the next
+     * init builds a queue over the same stored requests. Its monitor guards the fields and is taken before the store's.
+     * A queue is known by its stop flag, so that a discarded one is not kept in memory.
+     */
+    private static final class SharedSending {
+        /** The queue that sends from the storage, see {@link #claimStorage(String)}. */
+        @Nullable AtomicBoolean owner;
+        /** The queue whose processor took the request on its way. */
+        @Nullable AtomicBoolean sender;
+        /** What the storage holds now for the request on its way, null when there is none or a rewrite removed it. */
+        @Nullable String requestOnItsWay;
     }
 
     /**
@@ -1117,7 +1187,117 @@ class ConnectionQueue implements RequestQueueProvider {
         cp.stopRequested = processorStop_;
         cp.baseInfoProvider = baseInfoProvider;
         cp.connectionFactory = connectionFactory_;
+        cp.queue = this;
         return cp;
+    }
+
+    /**
+     * Reads the stored requests for a processor that sends the first of them, and notes that one as on its way, so a
+     * rewrite of the queue before its answer can follow it. While an earlier queue over the same storage has a stored
+     * request on its way, this waits for the answer: the request is sent again only when that attempt failed.
+     *
+     * @return the stored requests, oldest first
+     */
+    @Nullable String[] storedRequestsToSend() {
+        final SharedSending shared = sharedSending;
+        synchronized (shared) {
+            final long waitingSince = UtilsTime.getNanoTime();
+            String[] storedRequests = storageProvider.getRequests();
+            while (isOnItsWayFromEarlierQueue(storedRequests)) {
+                long waitMs = earlierQueueWaitMs - TimeUnit.NANOSECONDS.toMillis(UtilsTime.getNanoTime() - waitingSince);
+                if (waitMs <= 0) {
+                    L.w("[ConnectionQueue] storedRequestsToSend, no answer yet to the request an earlier queue has on its way, sending it again");
+                    break;
+                }
+                L.d("[ConnectionQueue] storedRequestsToSend, an earlier queue has a stored request on its way, waiting for its answer");
+                try {
+                    shared.wait(waitMs);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+                storedRequests = storageProvider.getRequests();
+            }
+            //a stopped queue sends no more, and the one that took over may have a request on its way already
+            if (!processorStop_.get()) {
+                shared.sender = processorStop_;
+                shared.requestOnItsWay = storedRequests != null && storedRequests.length > 0 ? storedRequests[0] : null;
+            }
+            return storedRequests;
+        }
+    }
+
+    /**
+     * Tells whether an earlier queue over the same storage waits for the answer to one of the stored requests. The caller
+     * holds the monitor of {@link #sharedSending}. A stopped queue has nothing to wait for, as it sends no more.
+     */
+    private boolean isOnItsWayFromEarlierQueue(@Nullable String[] storedRequests) {
+        return !processorStop_.get() && storedRequests != null && sharedSending.requestOnItsWay != null
+            && !processorStop_.equals(sharedSending.sender) && Arrays.asList(storedRequests).contains(sharedSending.requestOnItsWay);
+    }
+
+    /**
+     * Removes the request the processor took from the queue, as the queue holds it now: a rewrite since then may have
+     * changed it, or removed it already.
+     */
+    void removeSentRequest() {
+        final SharedSending shared = sharedSending;
+        synchronized (shared) {
+            if (processorStop_.equals(shared.sender) && shared.requestOnItsWay != null) {
+                storageProvider.removeRequest(shared.requestOnItsWay);
+                shared.requestOnItsWay = null;
+            }
+        }
+    }
+
+    /**
+     * Called when this queue's processor ended, so it waits for no answer any more: a queue that took over the storage
+     * goes on, with the request that was on its way when its attempt failed.
+     */
+    void processorEnded() {
+        final SharedSending shared = sharedSending;
+        synchronized (shared) {
+            if (processorStop_.equals(shared.sender)) {
+                shared.requestOnItsWay = null;
+                shared.notifyAll();
+            }
+        }
+    }
+
+    /**
+     * {@inheritDoc}
+     * <p>
+     * The store's methods lock on the store, so holding it keeps the read and the write together: a new request can not
+     * come in between, and neither can a processor's removal, which takes the shared monitor. The request on its way,
+     * this queue's or an earlier one's, is followed to what the rewrite stores for it.
+     */
+    @Override
+    public boolean rewriteStoredRequests(@NonNull StoredRequestsRewrite rewrite) {
+        final SharedSending shared = sharedSending;
+        final StorageProvider store = storageProvider;
+        synchronized (shared) {
+            synchronized (store) {
+                store.rewriteHeldRequests(rewrite);
+                String[] storedRequests = store.getRequests();
+                if (storedRequests == null) {
+                    storedRequests = new String[0];
+                }
+                List<String> rewritten = rewrite.rewrite(storedRequests);
+                if (rewritten == null) {
+                    return false;
+                }
+                store.replaceRequestList(rewritten);
+                if (shared.requestOnItsWay != null) {
+                    int index = Arrays.asList(storedRequests).indexOf(shared.requestOnItsWay);
+                    if (rewritten.size() == storedRequests.length && index >= 0) {
+                        shared.requestOnItsWay = rewritten.get(index);
+                    } else if (!rewritten.contains(shared.requestOnItsWay)) {
+                        shared.requestOnItsWay = null;
+                    }
+                }
+                return true;
+            }
+        }
     }
 
     /** @return the SSL socket factory this queue's requests go through, null for the platform default */
@@ -1133,7 +1313,7 @@ class ConnectionQueue implements RequestQueueProvider {
                 return true;
             }
         }
-        return false;
+        return storageProvider.heldRequestsContain(sdkLogsTag);
     }
 
     public boolean queueContainsTemporaryIdItems() {
@@ -1146,7 +1326,7 @@ class ConnectionQueue implements RequestQueueProvider {
             }
         }
 
-        return false;
+        return storageProvider.heldRequestsContain(temporaryIdTag);
     }
 
     /**

@@ -10,6 +10,7 @@ public class ModuleSessions extends ModuleBase {
     boolean manualSessionControlHybridModeEnabled = false;
     long prevSessionDurationStartTime_ = UtilsTime.monotonicTimeMs();
     boolean sessionRunning = false;
+    private boolean sessionStartedAutomatically = false;
     final Sessions sessionInterface;
 
     @Nullable
@@ -72,13 +73,14 @@ public class ModuleSessions extends ModuleBase {
         //into a local before it is used - reading the field twice could return null after the check. A module
         //that is already gone only costs its own step; the session itself still begins, because a
         //begin_session that never went out would leave a later end_session with nothing to close.
-        ModuleUserProfile userProfile = _cly.moduleUserProfile;
-        ModuleLocation location = _cly.moduleLocation;
-        ModuleViews views = _cly.moduleViews;
+        ModuleUserProfile userProfile = sibling(_cly.moduleUserProfile);
+        ModuleLocation location = sibling(_cly.moduleLocation);
+        ModuleViews views = sibling(_cly.moduleViews);
 
         //prepare metrics
         String preparedMetrics = deviceInfo.getMetrics(_cly.context_, metricOverride, L);
         sessionRunning = true;
+        sessionStartedAutomatically = automaticSessionTrackingEnabled();
         prevSessionDurationStartTime_ = UtilsTime.monotonicTimeMs();
         if (userProfile != null) {
             userProfile.saveInternal();
@@ -95,7 +97,7 @@ public class ModuleSessions extends ModuleBase {
             requestQueueProvider.beginSession(false, null, null, null, null, preparedMetrics);
         }
 
-        ModuleContent contentModule = _cly.moduleContent;
+        ModuleContent contentModule = sibling(_cly.moduleContent);
         if (contentModule != null) {
             contentModule.onContentTrigger(ContentTriggers.Trigger.of(ContentTriggers.KEY_SESSION));
         }
@@ -135,7 +137,7 @@ public class ModuleSessions extends ModuleBase {
                 healthTracker.recordUsage("sessions", "update:a");
             }
 
-            ModuleUserProfile userProfile = _cly.moduleUserProfile;
+            ModuleUserProfile userProfile = sibling(_cly.moduleUserProfile);
             if (userProfile != null) {
                 userProfile.saveInternal();
             } else {
@@ -151,7 +153,7 @@ public class ModuleSessions extends ModuleBase {
     }
 
     /**
-     * Ends the running session when consent and the behavior settings allow it, and stores the health check counters, as
+     * Ends the running session when consent allows it, and stores the health check counters, as
      * the end of a session can be the end of the run.
      *
      * @param checkConsent false when the sessions consent was just removed and the session still has to end
@@ -164,12 +166,9 @@ public class ModuleSessions extends ModuleBase {
             return;
         }
 
-        if (!configProvider.getSessionTrackingEnabled()) {
-            return;
-        }
-
+        //the session tracking setting is not checked: a session that runs when the server turns it off still ends normally
         if (!sessionIsRunning()) {
-            L.w("[ModuleSessions] No session is running, this 'endSessionInternal' will be ignored");
+            L.d("[ModuleSessions] No session is running, this 'endSessionInternal' will be ignored");
             return;
         }
 
@@ -181,9 +180,9 @@ public class ModuleSessions extends ModuleBase {
         //a teardown on another thread nulled moduleViews, and the NPE escaped Activity.onStop. Each sibling is
         //snapshotted and skipped on its own so that end_session still goes out when one of them is already
         //gone - a session left open forever is worse than one that ends without its trailing bookkeeping.
-        ModuleRequestQueue requestQueue = _cly.moduleRequestQueue;
-        ModuleUserProfile userProfile = _cly.moduleUserProfile;
-        ModuleViews views = _cly.moduleViews;
+        ModuleRequestQueue requestQueue = sibling(_cly.moduleRequestQueue);
+        ModuleUserProfile userProfile = sibling(_cly.moduleUserProfile);
+        ModuleViews views = sibling(_cly.moduleViews);
 
         if (requestQueue != null) {
             requestQueue.sendEventsIfNeeded(true);
@@ -223,7 +222,7 @@ public class ModuleSessions extends ModuleBase {
 
     /**
      * Whether sessions can be tracked now: the sessions consent is given and the behavior settings allow session tracking.
-     * A manual session call that is out of order is reported only then, as it would be ignored anyway otherwise.
+     * An out of order "beginSession" or "updateSession" is reported only then, as it would be ignored anyway otherwise.
      *
      * @return true when session calls are not ignored for consent or the behavior settings
      */
@@ -269,7 +268,7 @@ public class ModuleSessions extends ModuleBase {
                 }
             } else {
                 L.d("[ModuleSessions] Ending session due to consent change");
-                ModuleLocation location = _cly.moduleLocation;
+                ModuleLocation location = sibling(_cly.moduleLocation);
                 if (!_cly.isBeginSessionSent && location != null) {
                     //if session consent was removed and first begins session was not sent
                     //that means that we might not have sent the initially given location information
@@ -279,12 +278,28 @@ public class ModuleSessions extends ModuleBase {
                 if (sessionIsRunning()) {
                     endSessionInternal(false);
                 } else {
-                    ModuleViews views = _cly.moduleViews;
+                    ModuleViews views = sibling(_cly.moduleViews);
                     if (views != null) {
                         views.resetFirstView();
                     }
                 }
             }
+        }
+    }
+
+    /**
+     * Brings the session in line with automatic session tracking after the server changed the settings. Once it is on, a
+     * session begins while the app is in the foreground. Once it is off, the session it started ends and the app's own
+     * calls control the sessions.
+     */
+    @Override
+    void onSdkConfigurationChanged(@NonNull CountlyConfig config) {
+        if (automaticSessionTrackingEnabled()) {
+            if (!sessionIsRunning() && _cly.isInitialized() && _cly.lifeCycleAtleastStarted()) {
+                beginSessionInternal();
+            }
+        } else if (sessionIsRunning() && sessionStartedAutomatically) {
+            endSessionInternal();
         }
     }
 
@@ -372,7 +387,8 @@ public class ModuleSessions extends ModuleBase {
                     return;
                 }
 
-                if (sessionsCanBeTracked() && !sessionIsRunning()) {
+                //the session tracking setting is not checked, as "endSession" also works while the server has it off
+                if (consentProvider.getConsent(Countly.CountlyFeatureNames.sessions) && !sessionIsRunning()) {
                     L.w("[Sessions] 'endSession' will be ignored, no session is running");
                     healthTracker.recordLogCode("w760", "sessions");
                     return;

@@ -325,6 +325,31 @@ public class ContentOverlayViewTests {
     }
 
     /**
+     * A content event keeps the duration the page sent with it ("dur", in seconds): how long a message
+     * was on screen, or how long a survey took. An event without one, or with a negative one, is
+     * recorded without a duration.
+     */
+    @Test
+    public void contentUrlAction_eventAction_keepsTheDurationThePageSent() {
+        EventProvider ep = TestUtils.setEventProviderToMock(Countly.sharedInstance(), mock(EventProvider.class));
+
+        withActivity(activity -> {
+            overlay = createOverlay(activity);
+            String url = Utils.COMM_URL + "/?cly_x_action_event=1&action=event"
+                + "&event=[{\"key\":\"[CLY]_content_interacted\",\"dur\":12,\"segmentation\":{\"dismissed\":1}},"
+                + "{\"key\":\"[CLY]_survey\",\"dur\":7.5,\"sg\":{\"answered\":1}},"
+                + "{\"key\":\"no_duration\",\"sg\":{\"a\":1}},"
+                + "{\"key\":\"negative_duration\",\"dur\":-3,\"sg\":{\"b\":1}}]";
+            Assert.assertTrue(overlay.contentUrlAction(url, overlay.webView));
+        });
+
+        verify(ep).recordEventInternal("[CLY]_content_interacted", TestUtils.map("dismissed", 1), 1, 0, 12, null, null);
+        verify(ep).recordEventInternal("[CLY]_survey", TestUtils.map("answered", 1), 1, 0, 7.5, null, null);
+        verify(ep).recordEventInternal("no_duration", TestUtils.map("a", 1), 1, 0, 0, null, null);
+        verify(ep).recordEventInternal("negative_duration", TestUtils.map("b", 1), 1, 0, 0, null, null);
+    }
+
+    /**
      * Multiple events in a single JSON array are all processed without error.
      */
     @Test

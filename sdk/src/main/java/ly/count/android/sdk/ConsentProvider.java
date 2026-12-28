@@ -15,4 +15,13 @@ interface ConsentProvider {
     boolean getConsentSilently(@NonNull String featureName);
 
     boolean anyConsentGiven();
+
+    /**
+     * Tells whether the user still has to decide about the consent, see {@link CountlyConfig#enableTempConsentMode()}.
+     * Until then the features that record have {@link #getConsent(String)}, but what they record stays in memory and
+     * nothing of it leaves the device.
+     *
+     * @return true while the user has not decided
+     */
+    boolean isConsentUndecided();
 }
