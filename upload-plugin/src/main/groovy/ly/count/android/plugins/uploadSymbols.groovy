@@ -21,8 +21,9 @@ class UploadSymbolsPluginExtension {
    * ships: the module's own, still unstripped, plus the ones pulled out of AARs.
    *
    * The upload builds nothing in this directory. When the same run does, the upload comes after the
-   * tasks of the Android Gradle plugin that write there. If a task of your own writes there, order the
-   * upload after it yourself, with mustRunAfter.
+   * tasks of the Android Gradle plugin in the same module that write there. For a task of another module
+   * or of your own, set that order yourself, with mustRunAfter on the upload of the variant:
+   * uploadNativeSymbolsRelease, or uploadNativeSymbols when that is the only one.
    */
   String nativeObjectFilesDir = null
   String noteJava = "sdk-plugin automatic upload of mapping.txt"
