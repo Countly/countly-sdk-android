@@ -259,6 +259,14 @@ public class ModuleDeviceId extends ModuleBase implements OpenUDIDProvider, Devi
         }
         _cly.notifyDeviceIdChange(true);
 
+        //the server can have other settings for the new user. They wait for the decision of a user who is undecided, which the consent
+        //module knows only now
+        if (configurationModule != null) {
+            configurationModule.fetchConfigFromServer(_cly.config_);
+        } else {
+            L.w("[ModuleDeviceId] changeDeviceIdWithoutMerge, the configuration module is gone, not fetching the settings of the new user");
+        }
+
         //after the session of the new user began, as this is its first view
         if (viewsModule != null) {
             viewsModule.startViewOfShownActivity("[deviceIdChanged]");

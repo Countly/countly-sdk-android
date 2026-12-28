@@ -644,8 +644,8 @@ public class SdkLogGatheringTests {
         final List<String> batchDeviceIds = new CopyOnWriteArrayList<>();
 
         //a batch larger than what is recorded below, so only the change itself can make those lines go out
-        String response = gatheringResponse(false).logGatheringOn(consentGatherId, logGatheringAllLevels, logGatheringDefaultBatchSize).build();
-        countly = initGathering(null, new String[] { response }, acceptingRequestQueue(uploadedLines, batchDeviceIds), null);
+        final String[] response = { gatheringResponse(false).logGatheringOn(consentGatherId, logGatheringAllLevels, logGatheringDefaultBatchSize).build() };
+        countly = initGathering(null, response, acceptingRequestQueue(uploadedLines, batchDeviceIds), null);
         assertGathering(consentGatherId, logGatheringAllLevels, logGatheringDefaultBatchSize);
 
         countly.deviceId().changeWithMerge("cly_merged_device_id");
@@ -655,6 +655,7 @@ public class SdkLogGatheringTests {
         batchDeviceIds.clear();
 
         recordLinesCarryingUserData();
+        response[0] = new ServerConfigBuilder().defaults().consentRequired(false).build();
         countly.deviceId().changeWithoutMerge("cly_new_device_id");
         final int uploadedByTheChange = uploadedLines.size();
         Thread.sleep(1000);
@@ -683,12 +684,14 @@ public class SdkLogGatheringTests {
         final List<String> uploadedLines = new CopyOnWriteArrayList<>();
         final List<String> batchDeviceIds = new CopyOnWriteArrayList<>();
 
-        countly = initGathering(new String[] { Countly.CountlyFeatureNames.sessions }, new String[] { gatheringResponse(true).build() }, acceptingRequestQueue(uploadedLines, batchDeviceIds), null);
+        final String[] response = { gatheringResponse(true).build() };
+        countly = initGathering(new String[] { Countly.CountlyFeatureNames.sessions }, response, acceptingRequestQueue(uploadedLines, batchDeviceIds), null);
         assertGathering(consentGatherId, logGatheringAllLevels, logGatheringMinBatchSize);
 
         recordLinesCarryingUserData();
         Assert.assertTrue(countly.L.awaitingConsentLineCount() > 0);
 
+        response[0] = new ServerConfigBuilder().defaults().consentRequired(true).build();
         countly.deviceId().changeWithoutMerge("cly_new_device_id");
         Assert.assertEquals(0, countly.L.awaitingConsentLineCount());
         assertDecidedAgainstGathering();
@@ -804,7 +807,8 @@ public class SdkLogGatheringTests {
         armed[0] = true;
         countly.moduleConfiguration.fetchConfigFromServer(config);
         change[0].join(5000);
-        Assert.assertEquals(2, heldAnswers.size());
+        //the ones of the init, of the update and of the next user
+        Assert.assertEquals(3, heldAnswers.size());
         heldAnswers.get(1).callback(new JSONObject(gatheringResponse(false).build()));
 
         Assert.assertEquals("cly_new_device_id", countly.deviceId().getID());

@@ -963,8 +963,8 @@ public class TempConsentModeTests {
     /**
      * After a yes, here the one of the config, everything of the user is sent as usual when the next one comes, the end of the
      * running view and session included, and under the old device ID. The next user is undecided: nothing about them leaves
-     * until their own yes, and the settings fetch and the health check are not repeated. The star rating counts this run for
-     * the next user too.
+     * until their own yes. The settings are fetched for them then, and the health check is not repeated. The star rating
+     * counts this run for the next user too.
      */
     @Test
     public void deviceIdWithoutMergeAfterAYes_sendsTheOldUserAndHoldsTheNext() throws InterruptedException, JSONException {
@@ -990,7 +990,7 @@ public class TempConsentModeTests {
         giveAll();
         sendRecorded();
         checkSent("begin", "events[of_bob]", "consent given");
-        checkAsked();
+        checkAsked("settings");
         check("device IDs", Collections.singletonList("bob"), server.valuesOf("device_id"));
         check("sessions the star rating counted", 1, countly.ratings().getCurrentVersionsSessionCount());
     }
@@ -1011,7 +1011,7 @@ public class TempConsentModeTests {
         giveAll();
         sendRecorded();
         checkSent("begin", "consent given", "events[of_bob]");
-        checkAsked();
+        checkAsked("settings");
         check("device IDs", Collections.singletonList("bob"), server.valuesOf("device_id"));
     }
 
@@ -1396,7 +1396,8 @@ public class TempConsentModeTests {
 
     /**
      * The server lifts the requirement while the user is undecided, in an answer that was on its way: what was recorded is
-     * stored and sent at once and the waiting features start. No consent state is sent, as none is required.
+     * stored and sent at once, the waiting features start, and the settings of this user are fetched. No consent state is
+     * sent, as none is required.
      */
     @Test
     public void serverLiftsTheRequirement_whatWaitsIsSent() throws InterruptedException, JSONException {
@@ -1413,7 +1414,7 @@ public class TempConsentModeTests {
 
         answerSettings(new ServerConfigBuilder().consentRequired(false));
         checkSent("begin", "crash");
-        checkAsked("remote config");
+        checkAsked("remote config", "settings");
         sendRecorded();
         checkSent("begin", "crash", "events[of_bob]");
         checkConsent(true);
