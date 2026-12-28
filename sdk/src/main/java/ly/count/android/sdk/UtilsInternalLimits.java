@@ -94,8 +94,7 @@ public class UtilsInternalLimits {
         assert value != null;
 
         if (value.length() > limit) {
-            boolean insideCharacter = limit > 1 && Character.isHighSurrogate(value.charAt(limit - 1)) && Character.isLowSurrogate(value.charAt(limit));
-            String truncatedValue = value.substring(0, insideCharacter ? limit - 1 : limit);
+            String truncatedValue = cut(value, limit);
             L.w(tag + ", Value length exceeds limit of " + limit + " characters. Truncating value to " + limit + " characters. Truncated to " + truncatedValue);
             if (logCode != null) {
                 L.trackLogCode(logCode);
@@ -103,6 +102,22 @@ public class UtilsInternalLimits {
             return truncatedValue;
         }
         return value;
+    }
+
+    /**
+     * Cuts a string to the limit, without a line in the log. A character of two chars, such as an emoji, is kept or left out as a
+     * whole.
+     *
+     * @param value the string to cut
+     * @param limit the maximum length
+     * @return the string, cut to the limit when it was longer
+     */
+    static @NonNull String cut(@NonNull String value, final int limit) {
+        if (value.length() <= limit) {
+            return value;
+        }
+        boolean insideCharacter = limit > 1 && Character.isHighSurrogate(value.charAt(limit - 1)) && Character.isLowSurrogate(value.charAt(limit));
+        return value.substring(0, insideCharacter ? limit - 1 : limit);
     }
 
     /**

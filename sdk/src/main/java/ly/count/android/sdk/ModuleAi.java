@@ -861,14 +861,25 @@ public class ModuleAi extends ModuleBase {
      * @return the value cut to the internal value limit
      */
     private @NonNull String cut(@NonNull String value, @NonNull String method) {
-        return UtilsInternalLimits.truncateValueSize(value, _cly.sdkInternalLimits_.maxValueSize, L, "[Ai] " + method);
+        int limit = _cly.sdkInternalLimits_.maxValueSize;
+        String cut = UtilsInternalLimits.cut(value, limit);
+        if (cut.length() < value.length()) {
+            warn(method, "a value of [" + value.length() + "] characters is longer than the value size limit of [" + limit + "], it is truncated", "w202");
+        }
+        return cut;
     }
 
     /**
      * @return the name of a value cut to the internal key limit
      */
     private @NonNull String cutName(@NonNull String name, @NonNull String method) {
-        return UtilsInternalLimits.truncateKeyLength(name, _cly.sdkInternalLimits_.maxKeyLength, L, "[Ai] " + method);
+        int limit = _cly.sdkInternalLimits_.maxKeyLength;
+        String cut = UtilsInternalLimits.cut(name, limit);
+        if (cut.length() < name.length()) {
+            // without the name itself, because the model or the app can put what a user wrote into one
+            warn(method, "a name of [" + name.length() + "] characters is longer than the key length limit of [" + limit + "], it is truncated", "w201");
+        }
+        return cut;
     }
 
     /**

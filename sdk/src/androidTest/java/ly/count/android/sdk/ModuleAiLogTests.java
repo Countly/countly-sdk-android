@@ -135,6 +135,32 @@ public class ModuleAiLogTests {
     }
 
     /**
+     * A text or a name that is longer than its limit is cut, and no line of any level quotes it: the line about it says only how
+     * long it is, and the line about the stored events how many they are.
+     */
+    @Test
+    public void aTextThatIsCut_isNotQuoted() {
+        List<String> all = new CopyOnWriteArrayList<>();
+        CountlyConfig config = TestUtils.createBaseConfig().setLoggingEnabled(true).setLogListener((message, level) -> all.add(message));
+        config.setEventQueueSizeToSend(1000);
+        config.ai.setObservabilityLevel(2);
+        countly = new Countly().init(config);
+        String text = "my card is 4111 " + new String(new char[300]).replace('\0', 'x');
+        AiToolCall tool = new AiToolCall("search").setError(text).setArguments(TestUtils.map(text, 1));
+
+        countly.ai().recordInteraction(new AiInteraction().setModel("gpt-4o").setTextInput(text).setError(text).setProviderMetadata(TestUtils.map(text, text)).setTools(Collections.singletonList(tool)));
+        countly.ai().recordFeedback(new AiFeedback("run-1", AiRating.THUMBS_DOWN).setComment(text));
+
+        int cuts = 0;
+        for (String line : all) {
+            Assert.assertFalse(line, line.contains("my card is 4111"));
+            cuts += line.contains("of [" + text.length() + "] characters is longer than the ") ? 1 : 0;
+        }
+        Assert.assertEquals(6, cuts);
+        Assert.assertTrue(all.toString(), all.contains("[CountlyStore] recordEventsToEventQueue, event count:[3]"));
+    }
+
+    /**
      * Starts a new SDK instance with the config and keeps the lines of its AI classes.
      */
     private void init(CountlyConfig config) {
