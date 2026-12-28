@@ -21,6 +21,7 @@ final class SessionReplayRecording {
     private static final int MAX_TRIGGER_KEY_LENGTH = 256;
 
     String id;
+    String stream;
     String kind;
     @Nullable String studyId;
     @Nullable JSONObject studyAnswer;
@@ -35,14 +36,16 @@ final class SessionReplayRecording {
      * A recording of the last seconds of the screen that a trigger asked for.
      *
      * @param id the ID of the recording
+     * @param stream the stream of the user it shows
      * @param type what triggered it
      * @param key the event key or view name that triggered it, or null for none
      * @param now when it was triggered, in milliseconds
      * @return the recording
      */
-    @NonNull static SessionReplayRecording triggered(@NonNull String id, @NonNull String type, @Nullable String key, long now) {
+    @NonNull static SessionReplayRecording triggered(@NonNull String id, @NonNull String stream, @NonNull String type, @Nullable String key, long now) {
         SessionReplayRecording recording = new SessionReplayRecording();
         recording.id = id;
+        recording.stream = stream;
         recording.kind = KIND_TRIGGERED;
         try {
             JSONObject trigger = new JSONObject();
@@ -64,13 +67,15 @@ final class SessionReplayRecording {
      * A recording of a study, with the limits the study gives.
      *
      * @param study what the server answered for the study
+     * @param stream the stream of the user it shows
      * @param t0 when the recording starts, in milliseconds
      * @param host where a limit that is left out is logged
      * @return the recording
      */
-    @NonNull static SessionReplayRecording study(@NonNull JSONObject study, long t0, @NonNull SessionReplayHost host) {
+    @NonNull static SessionReplayRecording study(@NonNull JSONObject study, @NonNull String stream, long t0, @NonNull SessionReplayHost host) {
         SessionReplayRecording recording = new SessionReplayRecording();
         recording.id = SessionReplayRules.randomId("r");
+        recording.stream = stream;
         recording.kind = KIND_STUDY;
         recording.studyId = study.optString("id");
         recording.studyAnswer = study;

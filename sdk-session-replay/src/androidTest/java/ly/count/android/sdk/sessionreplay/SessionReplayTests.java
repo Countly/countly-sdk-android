@@ -35,6 +35,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.After;
@@ -945,13 +946,25 @@ public class SessionReplayTests {
         }
     }
 
-    /** When another user goes on, the open recording ends and is sent as the user before, and nothing of it is kept for the next one */
+    /**
+     * When another user goes on, the open recording ends and is sent as the user before and in their stream, nothing of it
+     * is kept for the next one, and that one has a stream of their own
+     */
     @Test
     public void anotherUser_endsTheOpenRecordingOfTheUserBefore() throws Exception {
-        endsTheOpenRecordingAndSendsIt((host, controller) -> {
+        final AtomicReference<String> streamBefore = new AtomicReference<>();
+        final FakeHost sentThrough = endsTheOpenRecordingAndSendsIt((host, controller) -> {
+            streamBefore.set(host.currentStream());
             host.deviceId = "user-after";
             controller.onDeviceIdChanged(true);
+            Assert.assertNotNull(host.currentStream());
+            Assert.assertNotEquals(streamBefore.get(), host.currentStream());
         }, true);
+        synchronized (sentThrough.sentUrls) {
+            for (String url : sentThrough.sentUrls) {
+                Assert.assertTrue(url, url.contains("&stream=" + streamBefore.get() + "&"));
+            }
+        }
     }
 
     /** Without the consent nothing more is recorded, and what was recorded with it is still sent */
@@ -997,8 +1010,9 @@ public class SessionReplayTests {
      *
      * @param ending what ends the recording
      * @param goesOn whether the screen is still read then
+     * @return the host it was sent through
      */
-    private void endsTheOpenRecordingAndSendsIt(@NonNull Ending ending, boolean goesOn) throws Exception {
+    @NonNull private FakeHost endsTheOpenRecordingAndSendsIt(@NonNull Ending ending, boolean goesOn) throws Exception {
         final ReplayHarness harness = new ReplayHarness();
         final FakeHost host = new FakeHost();
         host.deviceId = "user-before";
@@ -1031,6 +1045,7 @@ public class SessionReplayTests {
                     Assert.assertTrue(url, url.contains("device_id=user-before&rid=" + recording + "&"));
                 }
             }
+            return host;
         } finally {
             if (controller != null) {
                 controller.shutdown(true);

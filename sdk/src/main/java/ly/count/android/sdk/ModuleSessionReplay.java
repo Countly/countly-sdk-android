@@ -113,6 +113,14 @@ final class ModuleSessionReplay extends ModuleBase {
         }
     }
 
+    /** Called before the device ID of another user is set: what that user does is no part of the stream recorded until now. */
+    void onUserLeaves() {
+        ConnectionQueue connectionQueue = _cly.connectionQueue_;
+        if (hooks != null && connectionQueue != null) {
+            connectionQueue.recordingStreamId.set(null);
+        }
+    }
+
     @Override
     void deviceIdChanged(boolean withoutMerge) {
         if (hooks != null) {

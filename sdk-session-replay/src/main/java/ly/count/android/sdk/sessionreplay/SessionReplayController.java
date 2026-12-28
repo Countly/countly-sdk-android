@@ -58,10 +58,11 @@ final class SessionReplayController {
     private final Handler handler;
     private final ExecutorService packExecutor;
     private final boolean maskAllTextByDeveloper;
-    private final String stream;
     private final SessionReplayDayCount dayCount;
     private final SessionReplaySender sender;
 
+    // the server takes all that names one stream for one user's, so each user has their own
+    private String stream = SessionReplayRules.randomId("s");
     private boolean isStopped;
     private boolean isForeground;
     // read also off the main thread, by sendRecording
@@ -130,10 +131,9 @@ final class SessionReplayController {
             thread.setUncaughtExceptionHandler((failed, error) -> host.log().w("[SessionReplayController] a recording chunk could not be packed, error: [" + error + "]"));
             return thread;
         });
-        this.stream = SessionReplayRules.randomId("s");
         this.uploader = new SessionReplayUploader(new File(directory, QUEUE_DIRECTORY_NAME), host);
         this.dayCount = new SessionReplayDayCount(directory, packExecutor);
-        this.sender = new SessionReplaySender(host, uploader, packExecutor, stream);
+        this.sender = new SessionReplaySender(host, uploader, packExecutor);
         dayCount.restore();
     }
 
@@ -272,6 +272,7 @@ final class SessionReplayController {
                 if (withoutMerge) {
                     closeOpenRecordings();
                     stopCapture();
+                    stream = SessionReplayRules.randomId("s");
                 }
                 applyCaptureState();
             }
@@ -681,7 +682,7 @@ final class SessionReplayController {
 
     /** Starts a study recording with the limits the study gives */
     private void startStudyRecording(@NonNull JSONObject study) {
-        SessionReplayRecording recording = SessionReplayRecording.study(study, currentChunk != null ? currentChunk.t0 : System.currentTimeMillis(), host);
+        SessionReplayRecording recording = SessionReplayRecording.study(study, stream, currentChunk != null ? currentChunk.t0 : System.currentTimeMillis(), host);
         studyRecording = recording;
         host.log().d("[SessionReplayController] a study recording starts, study: [" + recording.studyId + "], recording: [" + recording.id + "]");
         recordStartOfRecording(recording);
@@ -728,7 +729,7 @@ final class SessionReplayController {
         sealOnTime();
 
         long now = System.currentTimeMillis();
-        final SessionReplayRecording recording = SessionReplayRecording.triggered(recordingId != null ? recordingId : SessionReplayRules.randomId("r"), type, key, now);
+        final SessionReplayRecording recording = SessionReplayRecording.triggered(recordingId != null ? recordingId : SessionReplayRules.randomId("r"), stream, type, key, now);
         int keptCount = keptChunks.keptCount();
         keptChunks.open(recording, now);
         host.log().d("[SessionReplayController] a recording was triggered, trigger: [" + type + "], recording: [" + recording.id + "], keptChunkCount: [" + keptCount + "]");

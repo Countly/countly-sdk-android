@@ -441,6 +441,31 @@ public class SessionReplayCoreTests {
         }
     }
 
+    /** The requests of a user name the stream they are recorded in, those of the next user do not, from the first one on */
+    @Test
+    public void anotherUser_isNoPartOfTheStreamOfTheUserBefore() {
+        RecordingHooks hooks = new RecordingHooks();
+        Countly countly = new Countly();
+        try {
+            CountlyConfig config = new CountlyConfig(context, "appkey", "http://test.count.ly").setDeviceId("user-before").setLoggingEnabled(true).setSessionReplayHooks(hooks);
+            config.lifecycleObserver = () -> true;
+            countly.init(config);
+            hooks.hosts.get(0).setRecordingStream("stream-before");
+
+            countly.deviceId().changeWithoutMerge("user-after");
+
+            List<String> sessions = new ArrayList<>();
+            for (Map<String, String> request : TestUtils.getCurrentRQ(countly)) {
+                if (request.containsKey("begin_session") || request.containsKey("end_session")) {
+                    sessions.add(request.get("device_id") + (request.containsKey("begin_session") ? " begins " : " ends ") + request.get("rsid"));
+                }
+            }
+            Assert.assertEquals(Arrays.asList("user-before begins null", "user-before ends stream-before", "user-after begins null"), sessions);
+        } finally {
+            countly.halt();
+        }
+    }
+
     /** What is recorded waits in the offline (temporary ID) mode and may be sent when it ends */
     @Test
     public void offlineMode_holdsBackWhatIsRecorded() {

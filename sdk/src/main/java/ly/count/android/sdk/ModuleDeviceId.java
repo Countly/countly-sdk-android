@@ -241,6 +241,11 @@ public class ModuleDeviceId extends ModuleBase implements OpenUDIDProvider, Devi
             L.w("[ModuleDeviceId] changeDeviceIdWithoutMerge, the consent module is gone, not removing consent");
         }
 
+        ModuleSessionReplay sessionReplayModule = sibling(_cly.moduleSessionReplay);
+        if (sessionReplayModule != null) {
+            sessionReplayModule.onUserLeaves();
+        }
+
         if (deviceId.equals(ly.count.android.sdk.DeviceId.temporaryCountlyDeviceId)) {
             // entering temp ID mode
             deviceIdInstance.enterTempIDMode();
