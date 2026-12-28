@@ -109,11 +109,13 @@ countly {
     // optional properties for uploadNativeSymbols. Shown are the default values.
 
     // directory of .so files relative to project build directory.
+    // set it only when your .so files are elsewhere, by default the plugin
+    // uses the ones merged into your app.
     // you can check the tar.gz file created under intermediates/countly
     // BUILD_TYPE could be debug or release
-    nativeObjectFilesDir "intermediates/merged_native_libs/BUILD_TYPE"
+    // nativeObjectFilesDir "path/to/BUILD_TYPE/libs"
 
-    // path for breakpad tool dump_syms executable
+    // directory of the breakpad tool dump_syms
     dumpSymsPath "/usr/bin"
 
     // note that will be saved with the upload and can be checked in the UI

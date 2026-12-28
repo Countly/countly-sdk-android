@@ -1,6 +1,8 @@
 package ly.count.android.plugins
 
 import groovy.io.FileType
+import org.apache.tools.ant.Project
+import org.apache.tools.ant.taskdefs.Tar
 import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
 import org.gradle.api.file.DirectoryProperty
@@ -94,7 +96,7 @@ abstract class UploadNativeSymbolsTask extends DefaultTask {
     new File(work, 'modules.txt').text = modules.join('\n') + '\n'
 
     File archive = new File(work, 'symbols.tar.gz')
-    new groovy.ant.AntBuilder().tar(destfile: archive.path, basedir: work.path, includes: 'symbols/**', compression: 'gzip')
+    pack(work, archive)
 
     upload(archive, dumpSymsVersion(dumpSyms))
   }
@@ -131,6 +133,16 @@ abstract class UploadNativeSymbolsTask extends DefaultTask {
     } finally {
       raw.delete()
     }
+  }
+
+  /**
+   * Packs the symbol store below work into the archive. Runs Ant's task without an AntBuilder, which needs an
+   * XML parser: Ant keeps the first one for as long as the Gradle daemon lives, and when that came from the
+   * build classpath (AGP before 8.3 has one there), every build with another classpath fails on it.
+   */
+  private static void pack(File work, File archive) {
+    new Tar(project: new Project(), destFile: archive, basedir: work, includes: 'symbols/**',
+        compression: new Tar.TarCompressionMethod(value: 'gzip')).execute()
   }
 
   /**
