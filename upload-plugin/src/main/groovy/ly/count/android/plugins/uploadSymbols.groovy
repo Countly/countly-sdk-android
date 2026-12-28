@@ -3,9 +3,13 @@ package ly.count.android.plugins
 import org.gradle.api.GradleException
 import org.gradle.api.Plugin
 import org.gradle.api.Project
+import org.gradle.api.Task
 import org.gradle.api.file.Directory
 import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.TaskProvider
+
+import java.nio.file.Path
+import java.util.regex.Pattern
 
 class UploadSymbolsPluginExtension {
   String app_key = ""
@@ -16,6 +20,10 @@ class UploadSymbolsPluginExtension {
    * Directory of .so files to dump, relative to the build directory, where BUILD_TYPE stands for the
    * variant's build type. Unset means the libraries AGP merges for the variant, which is what the APK
    * ships: the module's own, still unstripped, plus the ones pulled out of AARs.
+   *
+   * The upload builds nothing in this directory. When the same run does, the upload comes after the
+   * tasks of the Android Gradle plugin that write there. If a task of your own writes there, order the
+   * upload after it yourself, with mustRunAfter.
    */
   String nativeObjectFilesDir = null
   String noteJava = "sdk-plugin automatic upload of mapping.txt"
@@ -28,6 +36,10 @@ class UploadSymbolsPluginExtension {
 }
 
 class UploadSymbolsPlugin implements Plugin<Project> {
+  /** The tasks with which the Android Gradle plugin builds, collects, merges and strips .so files. */
+  private static final Pattern NATIVE_LIBS_TASK =
+      ~/(configure|build)(CMake|NdkBuild).+|externalNativeBuild.+|merge.+(JniLibFolders|NativeLibs)|strip.+DebugSymbols/
+
   void apply(Project project) {
     def ext = project.extensions.create('countly', UploadSymbolsPluginExtension)
     project.tasks.register('uploadJavaSymbols') {
@@ -131,14 +143,29 @@ class UploadSymbolsPlugin implements Plugin<Project> {
       String defaultVersionName = project.android.defaultConfig.versionName
       task.versionName.convention(variantVersionName != null ? variantVersionName.orElse(defaultVersionName) : defaultVersionName)
 
-      if (ext.nativeObjectFilesDir != null) {
-        task.nativeLibs.convention(project.layout.buildDirectory.dir(BreakpadSymbols.substituteBuildType(ext.nativeObjectFilesDir, buildType)))
-      } else if (mergedLibs != null) {
+      if (ext.nativeObjectFilesDir == null && mergedLibs != null) {
         task.nativeLibs.convention(mergedLibs)
       } else {
-        task.nativeLibs.convention(project.layout.buildDirectory.dir("intermediates/merged_native_libs/${buildType}"))
+        String directory = ext.nativeObjectFilesDir != null ? ext.nativeObjectFilesDir : 'intermediates/merged_native_libs/BUILD_TYPE'
+        Provider<Directory> libs = project.layout.buildDirectory.dir(BreakpadSymbols.substituteBuildType(directory, buildType))
+        task.nativeLibs.convention(libs)
+        // An order and not a dependency, so that the upload on its own still builds nothing.
+        task.mustRunAfter { nativeLibsTasksWriting(project, libs.get().asFile.toPath()) }
       }
     }
+  }
+
+  /**
+   * The tasks of the Android Gradle plugin that write into this directory, or write a directory around
+   * it. Only tasks with a matching name are looked at, since reading a task's outputs configures it, and
+   * a run must not configure, or fail on, tasks that it has no use for.
+   */
+  private static List<Task> nativeLibsTasksWriting(Project project, Path directory) {
+    project.tasks.names.findAll { it ==~ NATIVE_LIBS_TASK }
+        .collect { project.tasks.getByName(it) }
+        .findAll { task ->
+          task.outputs.files.any { it.toPath().startsWith(directory) || directory.startsWith(it.toPath()) }
+        }
   }
 
   /** SingleArtifact.MERGED_NATIVE_LIBS, or null when this AGP is too old to have it. */
