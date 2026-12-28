@@ -94,6 +94,30 @@ class SourcesTest(unittest.TestCase):
         notes = "* Added a.\n\n* Fixed c.\n* Fixed d."
         self.assertEqual(clip_notes(notes, 25, "...\nmore"), "* Added a.\n...\nmore")
 
+    def test_a_line_longer_than_the_limit_is_cut_after_a_word(self):
+        """A line that cannot fit is cut inside, also after a short first line, so the notes never shrink to the tail."""
+        self.assertEqual(clip_notes("* Added a long line without an end.", 30, "...\nmore"), "* Added a long line\n...\nmore")
+        self.assertEqual(clip_notes("New:\nAdded a long line without an end.", 30, "...\nmore"), "New:\nAdded a long\n...\nmore")
+
+    def test_a_long_word_is_cut_at_the_limit(self):
+        """A line without a blank to cut at fills the limit exactly."""
+        clipped = clip_notes("* " + "a" * 40 + "\n* Fixed b.", 30, "...\nmore")
+        self.assertEqual(clipped, "* " + "a" * 19 + "\n...\nmore")
+        self.assertEqual(len(clipped), 30)
+
+    def test_a_code_block_that_crosses_the_cut_is_left_out(self):
+        """The block goes together with the line it starts on, and one that ends before the cut stays."""
+        block = "  ```xml\n  <a/>\n  <b/>\n  ```"
+        self.assertEqual(clip_notes(f"* Added a long line:\n{block}\n* Fixed b.", 45, "...\nmore"), "* Added a long line:\n...\nmore")
+        self.assertEqual(clip_notes(f"* Added a long line.\n* ```xml\n  <a/>\n  <b/>\n  ```\n* Fixed b.", 45, "...\nmore"), "* Added a long line.\n...\nmore")
+        self.assertEqual(clip_notes(f"* Added a:\n{block}\n* Fixed b.\n* Fixed c.", 50, "...\nmore"), f"* Added a:\n{block}\n...\nmore")
+
+    def test_a_code_block_never_costs_more_than_half_of_the_notes(self):
+        """A block that starts early is cut inside, and a snippet that ends on its own line is no open block."""
+        lines = "  line\n" * 20
+        self.assertEqual(clip_notes(f"* A:\n  ```\n{lines}  ```", 60, "...\nmore"), "* A:\n  ```\n" + "  line\n" * 5 + "...\nmore")
+        self.assertEqual(clip_notes(f"* A:\n  ```make```\n{lines}", 60, "...\nmore"), "* A:\n  ```make```\n" + "  line\n" * 4 + "...\nmore")
+
 
 if __name__ == "__main__":
     unittest.main()
