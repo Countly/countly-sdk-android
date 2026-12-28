@@ -392,7 +392,7 @@ public class ModuleEvents extends ModuleBase implements EventProvider {
     void recordAiEventsInternal(@NonNull final List<Event> events) {
         L.d("[ModuleEvents] recordAiEventsInternal, events:[" + events.size() + "]");
 
-        ModuleUserProfile userProfileModule = _cly.moduleUserProfile;
+        ModuleUserProfile userProfileModule = sibling(_cly.moduleUserProfile);
         if (userProfileModule != null) {
             userProfileModule.saveInternal();
         }

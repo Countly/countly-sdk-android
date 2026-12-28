@@ -186,7 +186,7 @@ public class ModuleDeviceId extends ModuleBase implements OpenUDIDProvider, Devi
         // in both cases we act the same as the temporary ID requests will be updated with the final ID later
 
         //an open model call belongs to the user who started it
-        ModuleAi aiModule = _cly.moduleAi;
+        ModuleAi aiModule = sibling(_cly.moduleAi);
         if (aiModule != null) {
             aiModule.recordOpenTimers();
         }

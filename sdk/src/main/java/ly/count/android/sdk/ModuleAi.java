@@ -545,7 +545,7 @@ public class ModuleAi extends ModuleBase {
      * @return false when the events module is gone, because the SDK is being stopped
      */
     private boolean emit(@NonNull List<Event> events, @NonNull String method) {
-        ModuleEvents eventsModule = _cly.moduleEvents;
+        ModuleEvents eventsModule = sibling(_cly.moduleEvents);
         if (eventsModule == null) {
             L.w(TAG + method + ", the events module is gone, the call is not recorded");
             return false;
