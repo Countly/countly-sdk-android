@@ -80,7 +80,6 @@ public final class CountlySessionReplay {
      * screens are recorded once the instance started and the server turned recording on.
      *
      * @param countlyConfig the config the SDK instance is initialised with
-     * @apiNote This is an EXPERIMENTAL feature, and it can have breaking changes
      */
     public void enable(@Nullable CountlyConfig countlyConfig) {
         log().i("[SessionReplay] Calling 'enable'");
@@ -94,8 +93,6 @@ public final class CountlySessionReplay {
     /**
      * Lets Session Replay record again after {@link #stop()}. It records by itself after the SDK starts, so this is
      * only needed after a stop call.
-     *
-     * @apiNote This is an EXPERIMENTAL feature, and it can have breaking changes
      */
     public void start() {
         log().i("[SessionReplay] Calling 'start'");
@@ -109,8 +106,6 @@ public final class CountlySessionReplay {
 
     /**
      * Stops recording until {@link #start()} is called. Recordings in progress are closed and sent.
-     *
-     * @apiNote This is an EXPERIMENTAL feature, and it can have breaking changes
      */
     public void stop() {
         log().i("[SessionReplay] Calling 'stop'");
@@ -127,7 +122,6 @@ public final class CountlySessionReplay {
      *
      * @param reason a short name for why the recording is sent, shown with it on the dashboard
      * @return the ID of the recording, or null when nothing is recorded now or the daily limit is reached
-     * @apiNote This is an EXPERIMENTAL feature, and it can have breaking changes
      */
     @Nullable public String sendRecording(@Nullable String reason) {
         log().i("[SessionReplay] Calling 'sendRecording', reason: [" + reason + "]");
@@ -143,7 +137,6 @@ public final class CountlySessionReplay {
      * Hides the text of a view and of the views inside it in recordings. The view is still drawn.
      *
      * @param view the view to mask. A null view is ignored with a warning.
-     * @apiNote This is an EXPERIMENTAL feature, and it can have breaking changes
      */
     public void maskView(@Nullable View view) {
         if (canMarkView(view, "maskView")) {
@@ -155,7 +148,6 @@ public final class CountlySessionReplay {
      * Records the text of a view masked with {@link #maskView(View)} again. A view inside a masked view stays masked.
      *
      * @param view the view to unmask. A null view is ignored with a warning.
-     * @apiNote This is an EXPERIMENTAL feature, and it can have breaking changes
      */
     public void unmaskView(@Nullable View view) {
         if (canMarkView(view, "unmaskView")) {
@@ -169,7 +161,6 @@ public final class CountlySessionReplay {
      * phone number is recorded only as what it is.
      *
      * @param view the view to show. A null view is ignored with a warning.
-     * @apiNote This is an EXPERIMENTAL feature, and it can have breaking changes
      */
     public void showView(@Nullable View view) {
         if (canMarkView(view, "showView")) {
@@ -181,7 +172,6 @@ public final class CountlySessionReplay {
      * Takes back {@link #showView(View)}: the text of the view is masked again where every text is.
      *
      * @param view the view to no longer show. A null view is ignored with a warning.
-     * @apiNote This is an EXPERIMENTAL feature, and it can have breaking changes
      */
     public void unshowView(@Nullable View view) {
         if (canMarkView(view, "unshowView")) {
@@ -193,7 +183,6 @@ public final class CountlySessionReplay {
      * Replaces a view and everything inside it with an empty box in recordings.
      *
      * @param view the view to block. A null view is ignored with a warning.
-     * @apiNote This is an EXPERIMENTAL feature, and it can have breaking changes
      */
     public void blockView(@Nullable View view) {
         if (canMarkView(view, "blockView")) {
@@ -205,7 +194,6 @@ public final class CountlySessionReplay {
      * Records a view blocked with {@link #blockView(View)} again. A view inside a blocked view stays blocked.
      *
      * @param view the view to unblock. A null view is ignored with a warning.
-     * @apiNote This is an EXPERIMENTAL feature, and it can have breaking changes
      */
     public void unblockView(@Nullable View view) {
         if (canMarkView(view, "unblockView")) {
