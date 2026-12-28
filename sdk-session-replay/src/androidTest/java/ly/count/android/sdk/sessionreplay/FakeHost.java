@@ -9,6 +9,8 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Queue;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -54,10 +56,15 @@ class FakeHost implements SessionReplayHost {
     private final AtomicInteger attempts = new AtomicInteger();
     final List<RecordedEvent> events = new ArrayList<>();
     final List<String> streams = new ArrayList<>();
-    volatile int status = 200;
-    // when set, only the chunks of this recording are answered with the status, the others arrive
+    /** What a server answers that took a request */
+    static final ServerAnswer TAKEN = new ServerAnswer(200, "{\"result\":\"Success\"}");
+
+    // the answers to the next requests; after them each one is answered with the status and the reply
+    final Queue<ServerAnswer> answers = new ConcurrentLinkedQueue<>();
+    volatile int status = TAKEN.status;
+    volatile String reply = TAKEN.text;
+    // when set, only the chunks of this recording are answered as the test says, the others arrive
     @Nullable volatile String statusOnlyFor;
-    volatile String reply = "{}";
     volatile String deviceId = "device-now";
     volatile String appKey = "key";
     volatile boolean networking = true;
@@ -97,6 +104,13 @@ class FakeHost implements SessionReplayHost {
     int sentCount() {
         synchronized (sentRequests) {
             return sentRequests.size();
+        }
+    }
+
+    /** Forgets the chunks that were sent so far */
+    void forgetSent() {
+        synchronized (sentRequests) {
+            sentRequests.clear();
         }
     }
 
@@ -205,7 +219,11 @@ class FakeHost implements SessionReplayHost {
         }
         sent.countDown();
         String only = statusOnlyFor;
-        return new ServerAnswer(only == null || only.equals(fields.get("rid")) ? status : 200, reply);
+        if (only != null && !only.equals(fields.get("rid"))) {
+            return TAKEN;
+        }
+        ServerAnswer next = answers.poll();
+        return next != null ? next : new ServerAnswer(status, reply);
     }
 
     @NonNull @Override public File storageDirectory() {

@@ -206,18 +206,37 @@ public class SessionReplayTests {
 
     // Retrying
 
+    /** Fails unless answers with each of the statuses mean the same */
+    private static void assertOutcome(@NonNull SessionReplayUploader.Outcome expected, @Nullable JSONObject reply, int... statuses) {
+        for (int status : statuses) {
+            Assert.assertEquals(status + " " + reply, expected, SessionReplayUploader.outcomeOf(status, reply));
+        }
+    }
+
+    /** Only a JSON object with "result" is an answer of the server, but a chunk that is too large is for whoever says so */
     @Test
-    public void retryDelaySeconds_followsWhatTheServerAnswered() throws Exception {
-        Assert.assertEquals(0, SessionReplayUploader.retryDelaySeconds(200, null));
-        Assert.assertEquals(SessionReplayUploader.RETRY_NETWORK_ERROR_SECONDS, SessionReplayUploader.retryDelaySeconds(0, null));
-        Assert.assertEquals(SessionReplayUploader.RETRY_DEFAULT_SECONDS, SessionReplayUploader.retryDelaySeconds(503, null));
-        Assert.assertEquals(SessionReplayUploader.RETRY_DEFAULT_SECONDS, SessionReplayUploader.retryDelaySeconds(429, null));
-        Assert.assertEquals(120, SessionReplayUploader.retryDelaySeconds(409, new JSONObject("{\"retry_after\":120}")));
-        Assert.assertEquals(SessionReplayUploader.RETRY_MAX_SECONDS, SessionReplayUploader.retryDelaySeconds(503, new JSONObject("{\"retry_after\":999999}")));
-        // a refusal without a time to wait is final
-        Assert.assertEquals(-1, SessionReplayUploader.retryDelaySeconds(409, null));
-        Assert.assertEquals(-1, SessionReplayUploader.retryDelaySeconds(403, null));
-        Assert.assertEquals(-1, SessionReplayUploader.retryDelaySeconds(400, null));
+    public void outcomeOf_followsWhatTheServerAnswered() throws Exception {
+        JSONObject ofTheServer = new JSONObject("{\"result\":\"text\"}");
+        assertOutcome(SessionReplayUploader.Outcome.DELIVERED, ofTheServer, 200, 201);
+        assertOutcome(SessionReplayUploader.Outcome.REFUSED, ofTheServer, 400, 401, 403, 404, 413);
+        for (JSONObject reply : new JSONObject[] { ofTheServer, new JSONObject("{\"error\":\"text\"}"), null }) {
+            assertOutcome(SessionReplayUploader.Outcome.PUT_OFF, reply, 409, 429);
+            assertOutcome(SessionReplayUploader.Outcome.REFUSED, reply, 413);
+            assertOutcome(SessionReplayUploader.Outcome.NO_ANSWER, reply, 500, 502, 503, 504);
+        }
+        for (JSONObject reply : new JSONObject[] { new JSONObject("{\"error\":\"text\"}"), null }) {
+            assertOutcome(SessionReplayUploader.Outcome.NO_ANSWER, reply, 0, 200, 204, 302, 400, 401, 403, 404);
+        }
+    }
+
+    /** A recording waits as long as the server asks for, at most an hour, and a minute when it does not say */
+    @Test
+    public void putOffSeconds_isWhatTheServerAskedFor() throws Exception {
+        Assert.assertEquals(120, SessionReplayUploader.putOffSeconds(new JSONObject("{\"result\":\"text\",\"retry_after\":120}")));
+        Assert.assertEquals(3600, SessionReplayUploader.putOffSeconds(new JSONObject("{\"retry_after\":999999}")));
+        for (JSONObject reply : new JSONObject[] { null, new JSONObject(), new JSONObject("{\"retry_after\":0}"), new JSONObject("{\"retry_after\":\"soon\"}") }) {
+            Assert.assertEquals(60, SessionReplayUploader.putOffSeconds(reply));
+        }
     }
 
     // Reading the screen
@@ -853,6 +872,7 @@ public class SessionReplayTests {
         // the server refuses the first one, so the second is not sent
         FakeHost host = new FakeHost();
         host.status = 403;
+        host.reply = "{\"result\":\"no\"}";
         SessionReplayUploader uploader = new SessionReplayUploader(new File(directory, "queue"), host, SessionReplayUploader.newExecutor(), 0);
         Assert.assertTrue(host.sent.await(5, TimeUnit.SECONDS));
         awaitIdle(uploader);

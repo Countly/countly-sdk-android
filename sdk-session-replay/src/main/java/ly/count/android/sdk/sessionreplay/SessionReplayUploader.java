@@ -6,10 +6,12 @@ import java.io.File;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
@@ -25,16 +27,16 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
- * Has the SDK send recording chunks to the server one by one, in the order they were made. A chunk waits in a file until it is
- * sent, so chunks that were not sent before the app closed are sent by the next start. A recording the server puts off
- * waits on its own, while the others go on.
+ * Has the SDK send recording chunks to the server one by one, in the order they were made. A chunk waits in a file until
+ * it is sent, so chunks that were not sent before the app closed are sent by the next start. A recording the server puts
+ * off waits on its own, while the others go on. While the server does not answer nothing is sent, for longer each time.
  */
 final class SessionReplayUploader {
     static final String ENDPOINT_CHUNK = "/i/session-replays/chunk";
     static final int MAX_JOBS = 400;
     static final long RETRY_NOT_READY_SECONDS = 10;
-    static final long RETRY_NETWORK_ERROR_SECONDS = 30;
-    static final long RETRY_DEFAULT_SECONDS = 60;
+    static final long RETRY_NO_ANSWER_SECONDS = 30;
+    static final long RETRY_PUT_OFF_SECONDS = 60;
     static final long RETRY_MAX_SECONDS = 3600;
     static final long MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000;
 
@@ -46,6 +48,10 @@ final class SessionReplayUploader {
     private final List<Job> jobs = new ArrayList<>();
     // until when each recording the server put off waits, by its ID
     private final Map<String, Long> putOffUntilMs = new HashMap<>();
+    // the recordings the server refused in this run, for chunks of them that come later
+    private final Set<String> refused = new HashSet<>();
+    // how long the last wait for the server was, 0 since it answered
+    private long noAnswerSeconds;
     // the device IDs merged into another one in this run, for chunks recorded before the merge that come after it
     private final Map<String, DeviceIdentity> mergedInto = new HashMap<>();
     private final long notReadyDelayMs;
@@ -58,6 +64,18 @@ final class SessionReplayUploader {
     // set at once by a stop that removes the chunks, so that a chunk still queued is not stored either
     private final AtomicBoolean isRemoving = new AtomicBoolean(false);
     private final AtomicReference<ScheduledFuture<?>> pendingRetry = new AtomicReference<>();
+
+    /** What an answer means for the chunk that was sent */
+    enum Outcome {
+        /** The server has the chunk */
+        DELIVERED,
+        /** The recording of the chunk waits, the others go on */
+        PUT_OFF,
+        /** The recording is dropped, with every chunk of it */
+        REFUSED,
+        /** The server did not answer: nothing is sent for a while */
+        NO_ANSWER
+    }
 
     /** A chunk that waits to be sent; the chunk itself stays in its file */
     private static final class Job {
@@ -114,26 +132,44 @@ final class SessionReplayUploader {
         return executor;
     }
 
-    /**
-     * How long to wait before a chunk is sent again.
-     *
-     * @return 0 when the chunk arrived, a number of seconds to wait, or -1 when the server refused the recording
-     */
-    static long retryDelaySeconds(int status, @Nullable JSONObject reply) {
-        if (status >= 200 && status < 300) {
-            return 0;
-        }
-        if (status == 0) {
-            return RETRY_NETWORK_ERROR_SECONDS;
-        }
+    /** Whether an answer is one of the server itself, and not of a proxy or a login page before it or of a server that is down */
+    private static boolean isOfTheServer(int status, @Nullable JSONObject reply) {
+        return status < 500 && reply != null && reply.has("result");
+    }
 
-        double retryAfter = reply != null ? reply.optDouble("retry_after", Double.NaN) : Double.NaN;
-        boolean hasRetryAfter = !Double.isNaN(retryAfter);
-        if (status == 429 || status >= 500 || (status == 409 && hasRetryAfter)) {
-            double delay = hasRetryAfter && retryAfter > 0 ? retryAfter : RETRY_DEFAULT_SECONDS;
-            return Math.max(1, Math.min(RETRY_MAX_SECONDS, Math.round(delay)));
+    /**
+     * What an answer means for the chunk that was sent.
+     *
+     * @param status the HTTP status, 0 when no answer came
+     * @param reply the JSON object the server answered with, or null when there is none
+     * @return what it means
+     */
+    @NonNull static Outcome outcomeOf(int status, @Nullable JSONObject reply) {
+        if (status == 409 || status == 429) {
+            return Outcome.PUT_OFF;
         }
-        return -1;
+        if (status == 413) {
+            // a chunk that is too large for the server, or for a proxy before it, will be too large again
+            return Outcome.REFUSED;
+        }
+        if (!isOfTheServer(status, reply)) {
+            return Outcome.NO_ANSWER;
+        }
+        if (status >= 400) {
+            return Outcome.REFUSED;
+        }
+        return status >= 200 && status < 300 ? Outcome.DELIVERED : Outcome.NO_ANSWER;
+    }
+
+    /**
+     * How long a recording waits that the server put off.
+     *
+     * @param reply the JSON object the server answered with, or null when there is none
+     * @return the time the server asked for, in seconds
+     */
+    static long putOffSeconds(@Nullable JSONObject reply) {
+        double retryAfter = reply != null ? reply.optDouble("retry_after", 0) : 0;
+        return retryAfter > 0 ? Math.max(1, Math.min(RETRY_MAX_SECONDS, Math.round(retryAfter))) : RETRY_PUT_OFF_SECONDS;
     }
 
     /**
@@ -172,7 +208,7 @@ final class SessionReplayUploader {
 
         execute(new Runnable() {
             @Override public void run() {
-                if (isRemoving.get()) {
+                if (isRemoving.get() || refused.contains(job.recordingId)) {
                     return;
                 }
                 job.deviceId = currentIdOf(job.deviceId);
@@ -464,11 +500,6 @@ final class SessionReplayUploader {
         }
     }
 
-    /** Goes on with the waiting chunks after the given seconds */
-    private void retryAfter(long seconds) {
-        retryAfterMs(seconds * 1000);
-    }
-
     /**
      * Goes on with the waiting chunks after the given time, instead of a send that waits already.
      *
@@ -558,36 +589,39 @@ final class SessionReplayUploader {
     }
 
     /**
-     * Acts on what the server answered to a chunk: waits to send it again, puts off its recording, drops a refused recording, or forgets the sent chunk.
+     * Acts on the answer to a chunk: forgets the chunk that arrived, puts off its recording or drops it, or waits for the
+     * server, twice as long as the last time until it answers.
      *
      * @return true when the next chunk can be sent now
      */
     private boolean onAnswer(@NonNull Job job, int chunkBytes, @NonNull ServerAnswer answer) {
         JSONObject reply = jsonOf(answer);
-        long delay = retryDelaySeconds(answer.status, reply);
-        if (delay > 0) {
-            host.log().d("[SessionReplayUploader] recording chunk will be sent again, sequence: [" + job.sequence + "], statusCode: [" + answer.status + "], retryInSeconds: [" + delay + "]");
-            if (answer.status == 409 || answer.status == 429) {
-                // only this recording has to wait
-                putOffUntilMs.put(job.recordingId, System.currentTimeMillis() + delay * 1000);
-                return true;
-            }
-            retryAfter(delay);
-            return false;
+        if (isOfTheServer(answer.status, reply)) {
+            noAnswerSeconds = 0;
         }
 
-        if (delay < 0) {
-            String reason = reply != null ? reply.optString("error", "") : "";
-            host.log().w("[SessionReplayUploader] the server refused the recording, its waiting chunks are dropped, statusCode: [" + answer.status + "], reason: [" + reason + "]");
-            forgetRecording(job.recordingId);
-        } else {
-            host.log().d("[SessionReplayUploader] recording chunk sent, sequence: [" + job.sequence + "], bytes: [" + chunkBytes + "]");
-            int index = jobs.indexOf(job);
-            if (index >= 0) {
-                forgetJob(index);
-            }
+        switch (outcomeOf(answer.status, reply)) {
+            case DELIVERED:
+                host.log().d("[SessionReplayUploader] recording chunk sent, sequence: [" + job.sequence + "], bytes: [" + chunkBytes + "]");
+                forgetJob(jobs.indexOf(job));
+                return true;
+            case PUT_OFF:
+                long delay = putOffSeconds(reply);
+                host.log().d("[SessionReplayUploader] the server puts the recording off, sequence: [" + job.sequence + "], statusCode: [" + answer.status + "], retryInSeconds: [" + delay + "]");
+                putOffUntilMs.put(job.recordingId, System.currentTimeMillis() + delay * 1000);
+                return true;
+            case REFUSED:
+                String reason = reply != null ? reply.optString("error", reply.optString("result")) : "";
+                host.log().w("[SessionReplayUploader] the server refused the recording, its chunks are dropped, statusCode: [" + answer.status + "], reason: [" + reason + "]");
+                refused.add(job.recordingId);
+                forgetRecording(job.recordingId);
+                return true;
+            default:
+                noAnswerSeconds = noAnswerSeconds == 0 ? RETRY_NO_ANSWER_SECONDS : Math.min(RETRY_MAX_SECONDS, noAnswerSeconds * 2);
+                host.log().d("[SessionReplayUploader] the server did not answer, statusCode: [" + answer.status + "], retryInSeconds: [" + noAnswerSeconds + "]");
+                retryAfterMs(noAnswerSeconds * 1000);
+                return false;
         }
-        return true;
     }
 
     /**
