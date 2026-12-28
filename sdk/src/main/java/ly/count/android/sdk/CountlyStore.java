@@ -1048,9 +1048,8 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
 
     @Override
     public void recordEventsToEventQueue(@NonNull List<Event> events) {
-        for (Event event : events) {
-            L.d("[CountlyStore] recordEventsToEventQueue, key[" + event.key + "], segmentation[" + event.segmentation + "], timestamp[" + event.timestamp + "], eventID[" + event.id + "], currentViewId[" + event.cvid + "]");
-        }
+        // without what is in them, because they can hold prompts and answers
+        L.d("[CountlyStore] recordEventsToEventQueue, event count:[" + events.size() + "]");
         addEvents(events);
     }
 
