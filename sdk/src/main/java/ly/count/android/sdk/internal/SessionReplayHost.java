@@ -118,7 +118,7 @@ public interface SessionReplayHost {
     /**
      * Whether the SDK may send to the server now.
      *
-     * @return false while networking is turned off
+     * @return false while networking is turned off and in the offline (temporary ID) mode
      */
     boolean isNetworkingAllowed();
 

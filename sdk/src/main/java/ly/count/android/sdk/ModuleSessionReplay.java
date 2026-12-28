@@ -278,7 +278,7 @@ final class ModuleSessionReplay extends ModuleBase {
         }
 
         @Override public boolean isNetworkingAllowed() {
-            return configProvider.getNetworkingEnabled();
+            return configProvider.getNetworkingEnabled() && !deviceIdProvider.isTemporaryIdEnabled();
         }
 
         @Override public int socketTag() {

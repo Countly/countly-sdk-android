@@ -368,6 +368,26 @@ public class SessionReplayCoreTests {
         }
     }
 
+    /** What is recorded waits in the offline (temporary ID) mode and may be sent when it ends */
+    @Test
+    public void offlineMode_holdsBackWhatIsRecorded() {
+        RecordingHooks hooks = new RecordingHooks();
+        Countly countly = new Countly();
+        try {
+            countly.init(new CountlyConfig(context, "appkey", "http://test.count.ly").setDeviceId("1234").setLoggingEnabled(true).setSessionReplayHooks(hooks));
+            SessionReplayHost host = hooks.hosts.get(0);
+            Assert.assertTrue(host.isNetworkingAllowed());
+
+            countly.deviceId().enableTemporaryIdMode();
+            Assert.assertFalse(host.isNetworkingAllowed());
+
+            countly.deviceId().setID("5678");
+            Assert.assertTrue(host.isNetworkingAllowed());
+        } finally {
+            countly.halt();
+        }
+    }
+
     /**
      * The keys of the events the request queue carries, oldest first.
      *
