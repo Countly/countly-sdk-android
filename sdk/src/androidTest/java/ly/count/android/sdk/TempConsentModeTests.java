@@ -41,6 +41,10 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import ly.count.android.sdk.ai.AiInteraction;
+import ly.count.android.sdk.ai.AiPromptInfo;
+import ly.count.android.sdk.ai.AiRating;
+import ly.count.android.sdk.ai.AiStatus;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -472,6 +476,43 @@ public class TempConsentModeTests {
         checkNoWordOfTheVisit("stored", device);
         checkNoWord("stored", device, "not_packed_yet", "gold", "after_the_no");
         checkFiles();
+    }
+
+    /** AI calls wait like any other event: a yes sends those made before it, and the one that is still open then. */
+    @Test
+    public void giveAll_sendsTheAiCallsOfBefore() throws InterruptedException, JSONException {
+        start(config());
+        AiInteractionTimer open = recordAiCalls();
+        settle();
+        checkNothingLeft();
+        checkNoWord("stored", stored().toString(), "_llm_", "gpt-4o");
+
+        giveAll();
+        Assert.assertNotNull(open.end(null, AiStatus.SUCCESS));
+        sendRecorded();
+
+        List<String> models = new ArrayList<>();
+        for (Map<String, String> request : server.queued) {
+            for (JSONObject event : request.containsKey("events") ? eventsIn(request) : Collections.<JSONObject>emptyList()) {
+                models.add(event.getString("key") + " " + event.getJSONObject("segmentation").getString("model"));
+            }
+        }
+        check("AI events", Arrays.asList("[CLY]_llm_interaction gpt-4o", "[CLY]_llm_interaction_feedback gpt-4o", "[CLY]_llm_interaction gpt-4o-mini"), models);
+    }
+
+    /** A no deletes the AI calls made before it, and a call that is still open then is not recorded when it ends. */
+    @Test
+    public void removeAll_deletesTheAiCalls() throws InterruptedException {
+        start(config());
+        AiInteractionTimer open = recordAiCalls();
+        settle();
+
+        removeAll();
+        Assert.assertNull(open.end(null, AiStatus.SUCCESS));
+        sendRecorded();
+
+        checkSent("consent refused", "location erased");
+        checkNoWord("stored", stored().toString(), "_llm_", "gpt-4o");
     }
 
     /**
@@ -1933,6 +1974,18 @@ public class TempConsentModeTests {
         countly.location().setLocation("TR", "Izmir", null, null);
         countly.apm().startTrace("shop_trace");
         countly.apm().endTrace("shop_trace", null);
+    }
+
+    /**
+     * Records a model call and its rating, and starts another call.
+     *
+     * @return the timer of the call that is still open
+     */
+    private AiInteractionTimer recordAiCalls() {
+        AiPromptInfo info = countly.ai().recordInteraction(new AiInteraction().setModel("gpt-4o").setStatus(AiStatus.SUCCESS));
+        Assert.assertNotNull(info);
+        countly.ai().recordFeedback(info, AiRating.THUMBS_UP);
+        return countly.ai().startInteraction("gpt-4o-mini", null);
     }
 
     /** The requests, the counted calls and log codes, and the stored keys of a run with a visit, for a comparison of two runs. */
