@@ -192,7 +192,7 @@ public class Utils {
      * Used in countlyStore
      */
     static String joinCountlyStore(@NonNull final List<String> collection, @NonNull final String delimiter) {
-        int targetCapacity = collection.size() == 0 ? 0 : collection.size() * collection.get(0).length();
+        int targetCapacity = collection.isEmpty() ? 0 : collection.size() * collection.get(0).length();
         final StringBuilder builder = new StringBuilder(targetCapacity);
 
         int i = 0;
@@ -332,7 +332,7 @@ public class Utils {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         try {
             byte[] buffer = new byte[1024];
-            int len = 0;
+            int len;
             while ((len = stream.read(buffer)) != -1) {
                 bytes.write(buffer, 0, len);
             }
@@ -369,7 +369,7 @@ public class Utils {
 
             if (sbRes.length() > 0) {
                 //if it's not empty then there has been a previous line
-                sbRes.append("\n");
+                sbRes.append('\n');
             }
 
             sbRes.append(streamLine);

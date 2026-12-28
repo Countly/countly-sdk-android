@@ -23,7 +23,6 @@ package ly.count.android.sdk;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
-import android.app.Application;
 import android.content.Context;
 import android.content.res.Configuration;
 import android.util.Log;
@@ -293,9 +292,6 @@ public class Countly {
 
     //overrides
     boolean isHttpPostForced = false;//when true, all data sent to the server will be sent using HTTP POST
-
-    //push related
-    private boolean addMetadataToPushIntents = false;// a flag that indicates if metadata should be added to push notification intents
 
     //internal flags
     boolean calledAtLeastOnceOnStart = false;//flag for if the onStart function has been called at least once
@@ -637,11 +633,9 @@ public class Countly {
         }
 
         //minimum delay of 1 second
-        if (timerDelay < 1) {
-            timerDelay = 1;
-        }
+        long delay = Math.max(timerDelay, 1);
 
-        timerFuture = service.scheduleWithFixedDelay(this::onTimer, timerDelay, timerDelay, TimeUnit.SECONDS);
+        timerFuture = service.scheduleWithFixedDelay(this::onTimer, delay, delay, TimeUnit.SECONDS);
     }
 
     /**
@@ -1146,7 +1140,6 @@ public class Countly {
 
             if (config.pushIntentAddMetadata) {
                 L.d("[Init] Enabling push intent metadata");
-                addMetadataToPushIntents = config.pushIntentAddMetadata;
             }
 
             //resolved value, not the config's - see the drop-age comment above

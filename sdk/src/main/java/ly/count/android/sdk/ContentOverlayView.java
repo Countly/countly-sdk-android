@@ -280,7 +280,9 @@ class ContentOverlayView extends FrameLayout {
         @Override
         public void onActivityStopped(@NonNull Activity a) {
             ContentOverlayView overlay = resolveOrCleanup(a);
-            if (overlay == null) return;
+            if (overlay == null) {
+                return;
+            }
             if (a == overlay.currentHostActivity && overlay.isAddedToWindow && a.isFinishing()) {
                 Log.d(Countly.TAG, "[ContentOverlayView] onActivityStopped, host activity is finishing, removing from window");
                 overlay.removeFromWindow();
@@ -293,7 +295,9 @@ class ContentOverlayView extends FrameLayout {
         @Override
         public void onActivityDestroyed(@NonNull Activity a) {
             ContentOverlayView overlay = resolveOrCleanup(a);
-            if (overlay == null) return;
+            if (overlay == null) {
+                return;
+            }
             if (a == overlay.currentHostActivity) {
                 if (overlay.isAddedToWindow) {
                     Log.d(Countly.TAG, "[ContentOverlayView] onActivityDestroyed, host activity destroyed, removing from window");
@@ -866,7 +870,8 @@ class ContentOverlayView extends FrameLayout {
 
         TransparentActivityConfig currentConfig = getCurrentConfig();
         float density = activity.getResources().getDisplayMetrics().density;
-        int widthPx, heightPx;
+        int widthPx;
+        int heightPx;
 
         if (currentConfig.useSafeArea) {
             SafeAreaDimensions safeArea = SafeAreaCalculator.calculateSafeAreaDimensions(activity, cly.L);
@@ -911,7 +916,7 @@ class ContentOverlayView extends FrameLayout {
                     eventAction(query);
                     break;
                 case "link":
-                    linkAction(query, view);
+                    linkAction(query);
                     break;
                 case "resize_me":
                     resizeMeAction(query);
@@ -1070,7 +1075,7 @@ class ContentOverlayView extends FrameLayout {
         startActivityFromOverlay(intent);
     }
 
-    private boolean linkAction(Map<String, Object> query, WebView view) {
+    private boolean linkAction(Map<String, Object> query) {
         Log.i(Countly.TAG, "[ContentOverlayView] linkAction, link action detected");
         if (!query.containsKey("link")) {
             return false;

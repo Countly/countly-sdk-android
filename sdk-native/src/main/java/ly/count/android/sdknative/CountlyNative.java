@@ -8,7 +8,7 @@ public class CountlyNative {
     private static final String TAG = "Countly";
     private static String countlyNativeCrashFolderPath;
 
-    static boolean loadBreakpadSuccess = false;
+    static boolean loadBreakpadSuccess;
 
     static {
         try {
@@ -39,8 +39,8 @@ public class CountlyNative {
         countlyNativeCrashFolderPath = basePath + File.separator + countlyFolderName + File.separator + countlyNativeCrashFolderName;
 
         File folder = new File(countlyNativeCrashFolderPath);
-        if (!folder.exists()) {
-            boolean res = folder.mkdirs();
+        if (!folder.exists() && !folder.mkdirs()) {
+            Log.w(TAG, "The folder for native crash dumps could not be created.");
         }
         if (loadBreakpadSuccess) {
             return init(countlyNativeCrashFolderPath) > 0;

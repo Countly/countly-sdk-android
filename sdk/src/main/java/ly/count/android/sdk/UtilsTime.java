@@ -97,7 +97,7 @@ public class UtilsTime {
 
         private long lastClockMs = 0;
         private long lastUniqueMs = 0;
-        final long addition = 0;
+        static final long addition = 0;
 
         long currentTimeMillis() {
             return System.currentTimeMillis() + addition;

@@ -11,7 +11,7 @@ public class ModuleLocation extends ModuleBase {
     String locationCity = null;
     String locationGpsCoordinates = null;
     String locationIpAddress = null;
-    Location locationInterface = null;
+    Location locationInterface;
     //whether the server's settings allowed the location the last time, apart from the choice of the app
     private boolean allowedByServer;
 
@@ -88,9 +88,8 @@ public class ModuleLocation extends ModuleBase {
             //send as a separate request if either begin session was already send and we missed our first opportunity
             //or if consent for sessions is not given and our only option to send this is as a separate request
             requestQueueProvider.sendLocation(locationDisabled, locationCountryCode, locationCity, locationGpsCoordinates, locationIpAddress);
-        } else {
-            //will be sent a part of begin session
         }
+        //otherwise it will be sent a part of begin session
     }
 
     private void keepLocation(@Nullable String countryCode, @Nullable String city, @Nullable String gpsCoordinates, @Nullable String ipAddress) {

@@ -77,7 +77,7 @@ abstract class UploadNativeSymbolsTask extends DefaultTask {
 
     List<File> objects = []
     libsDir.traverse(type: FileType.FILES, nameFilter: ~/.*\.so$/) { objects << it }
-    if (objects.isEmpty()) {
+    if (!objects) {
       throw new GradleException("${name}: no .so files under ${libsDir}, nothing to upload.")
     }
     objects.sort()
@@ -100,7 +100,7 @@ abstract class UploadNativeSymbolsTask extends DefaultTask {
   }
 
   private void requireSetting(Property<String> property, String settingName) {
-    if (!property.isPresent() || property.get().trim().isEmpty()) {
+    if (!property.getOrNull()?.trim()) {
       throw new GradleException("${name}: countly { ${settingName} } is not set. Both server and app_key are needed to upload symbols.")
     }
   }

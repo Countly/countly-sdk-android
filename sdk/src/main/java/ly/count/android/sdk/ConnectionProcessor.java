@@ -116,30 +116,30 @@ public class ConnectionProcessor implements Runnable {
 
         long approximateDateSize = 0L;
         String urlStr = getServerURL() + urlEndpoint;
+        String requestBody = requestData;
 
         if (usingHttpPost) {
             // for binary images, checksum will be calculated without url encoded value of the requestData
             // because they sent as form-data and server calculates it that way
             if (!hasPicturePath) {
                 String checksum = UtilsNetworking.sha256Hash(requestData + requestInfoProvider_.getRequestSalt(), L);
-                requestData += "&checksum256=" + checksum;
+                requestBody = requestData + "&checksum256=" + checksum;
                 L.v("[ConnectionProcessor] The following checksum was added:[" + checksum + "]");
-                approximateDateSize += requestData.length(); // add request data to the estimated data size
+                approximateDateSize += requestBody.length(); // add request data to the estimated data size
             }
         } else {
-            urlStr += "?" + requestData;
             String checksum = UtilsNetworking.sha256Hash(requestData + requestInfoProvider_.getRequestSalt(), L);
-            urlStr += "&checksum256=" + checksum;
+            urlStr = urlStr + "?" + requestData + "&checksum256=" + checksum;
             L.v("[ConnectionProcessor] The following checksum was added:[" + checksum + "]");
         }
 
         byte[] compressedBody = new byte[0];
         if (usingHttpPost && !hasPicturePath && canCarryCompressionMarker(urlStr) && configProvider_.getRequestCompressionEnabled()) {
-            compressedBody = UtilsNetworking.gzipRequestBody(requestData, L);
+            compressedBody = UtilsNetworking.gzipRequestBody(requestBody, L);
             if (compressedBody.length > 0) {
                 urlStr = urlStr.concat("?").concat(REQUEST_COMPRESSION_MARKER);
-                approximateDateSize += compressedBody.length - requestData.length();
-                L.d("[ConnectionProcessor] The request body is sent gzip-compressed, [" + requestData.length() + "] -> [" + compressedBody.length + "] bytes");
+                approximateDateSize += compressedBody.length - requestBody.length();
+                L.d("[ConnectionProcessor] The request body is sent gzip-compressed, [" + requestBody.length() + "] -> [" + compressedBody.length + "] bytes");
             }
         }
         approximateDateSize += urlStr.length();
@@ -216,7 +216,7 @@ public class ConnectionProcessor implements Runnable {
                     os.close();
                 } else {
                     BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(os, charset));
-                    writer.write(requestData);
+                    writer.write(requestBody);
                     writer.flush();
                     writer.close();
                     os.close();
@@ -322,7 +322,9 @@ public class ConnectionProcessor implements Runnable {
         try {
             for (int i = 0; ; i++) {
                 String key = conn.getHeaderFieldKey(i);
-                if (key == null) break;
+                if (key == null) {
+                    break;
+                }
                 String value = conn.getHeaderField(i);
                 approxSize += key.getBytes(StandardCharsets.US_ASCII).length + value.getBytes(StandardCharsets.US_ASCII).length + 2L;
             }
@@ -569,7 +571,7 @@ public class ConnectionProcessor implements Runnable {
                     // initialize and open connection
                     conn = urlConnectionForServerRequest(requestData, customEndpoint);
                     long setupServerRequestTime = UtilsTime.getNanoTime() - pccTsStartGetURLConnection;
-                    L.d("[ConnectionProcessor] run, TIMING Setup server request took:[" + setupServerRequestTime / 1000000.0d + "] ms");
+                    L.d("[ConnectionProcessor] run, TIMING Setup server request took:[" + setupServerRequestTime / 1_000_000.0d + "] ms");
 
                     if (pcc != null) {
                         pcc.TrackCounterTimeNs("ConnectionProcessorRun_07_SetupServerRequest", setupServerRequestTime);
@@ -606,7 +608,7 @@ public class ConnectionProcessor implements Runnable {
                     }
 
                     long readingStreamTime = UtilsTime.getNanoTime() - pccTsReadingStream;
-                    L.d("[Connection Processor] code:[" + responseCode + "], response:[" + responseString + "], response size:[" + responseString.length() + " B], request: " + requestData + ", url: " + getServerURL() + ", Reading stream took:[" + readingStreamTime / 1000000.0d + "] ms");
+                    L.d("[Connection Processor] code:[" + responseCode + "], response:[" + responseString + "], response size:[" + responseString.length() + " B], request: " + requestData + ", url: " + getServerURL() + ", Reading stream took:[" + readingStreamTime / 1_000_000.0d + "] ms");
 
                     if (pcc != null) {
                         pcc.TrackCounterTimeNs("ConnectionProcessorRun_13_ReadingStream", readingStreamTime);
@@ -729,7 +731,7 @@ public class ConnectionProcessor implements Runnable {
                     }
                 }
                 long handlingResponseTime = UtilsTime.getNanoTime() - pccTsStartHandlingResponse;
-                L.d("[ConnectionProcessor] run, TIMING Handling response took:[" + handlingResponseTime / 1000000.0d + "] ms");
+                L.d("[ConnectionProcessor] run, TIMING Handling response took:[" + handlingResponseTime / 1_000_000.0d + "] ms");
                 if (pcc != null) {
                     pcc.TrackCounterTimeNs("ConnectionProcessorRun_09_HandlingResponse", handlingResponseTime);
                 }
@@ -759,7 +761,7 @@ public class ConnectionProcessor implements Runnable {
         }
         L.setOwnTransportWork(false);
         long wholeQueueTime = UtilsTime.getNanoTime() - wholeQueueStart;
-        L.v("[ConnectionProcessor] run, TIMING Whole queue took:[" + wholeQueueTime / 1000000.0d + "] ms");
+        L.v("[ConnectionProcessor] run, TIMING Whole queue took:[" + wholeQueueTime / 1_000_000.0d + "] ms");
     }
 
     /**
@@ -792,16 +794,12 @@ public class ConnectionProcessor implements Runnable {
         long responseTimeSeconds = responseTimeMillis / 1_000_000_000L;
         boolean result = false;
 
-        if (responseTimeSeconds >= configProvider_.getBOMAcceptedTimeoutSeconds()) {
-            // FLAG 1
-            if (storedRequestCount <= storageProvider_.getMaxRequestQueueSize() * configProvider_.getBOMRQPercentage()) {
-                // FLAG 2
-                if (!Utils.isRequestTooOld(requestData, configProvider_.getBOMRequestAge(), "[ConnectionProcessor] backoff", L)) {
-                    // FLAG 3
-                    result = true;
-                    healthTracker.logBackoffRequest();
-                }
-            }
+        // FLAG 1: a slow answer, FLAG 2: a queue that is not too full, FLAG 3: a request that is not too old
+        if (responseTimeSeconds >= configProvider_.getBOMAcceptedTimeoutSeconds()
+            && storedRequestCount <= storageProvider_.getMaxRequestQueueSize() * configProvider_.getBOMRQPercentage()
+            && !Utils.isRequestTooOld(requestData, configProvider_.getBOMRequestAge(), "[ConnectionProcessor] backoff", L)) {
+            result = true;
+            healthTracker.logBackoffRequest();
         }
 
         if (!result) {

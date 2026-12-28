@@ -66,6 +66,7 @@ class Event {
     long monotonicStartMs; // start of a timed event on UtilsTime.monotonicTimeMs(), not serialized
 
     Event() {
+        super();
     }
 
     Event(@NonNull String key, long timestamp, int hour, int dow) {

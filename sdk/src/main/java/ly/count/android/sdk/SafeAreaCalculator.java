@@ -20,7 +20,7 @@ import androidx.annotation.NonNull;
  * Utility class to calculate safe area dimensions for webview display
  * Takes into account cutout, status bar, and navigation bar
  */
-class SafeAreaCalculator {
+final class SafeAreaCalculator {
 
     private static final int DEFAULT_BUTTON_NAV_BAR_HEIGHT_DP = 48;
     private static final int DEFAULT_GESTURE_NAV_BAR_HEIGHT_DP = 24;
@@ -177,7 +177,7 @@ class SafeAreaCalculator {
         int rightInset = 0;
         int statusBarInset = 0;
         int cutoutInset = 0;
-        int navBarInset = 0;
+        int navBarInset;
 
         boolean statusBarVisible = windowInsets.isVisible(WindowInsets.Type.statusBars());
         boolean navBarVisible = windowInsets.isVisible(WindowInsets.Type.navigationBars());
@@ -254,7 +254,6 @@ class SafeAreaCalculator {
         int leftOffset = 0;
         if (!isPortrait) {
             Insets navBarInsets = navBarVisible ? windowInsets.getInsets(WindowInsets.Type.navigationBars()) : Insets.NONE;
-            Insets cutoutInsets = cutoutVisible ? windowInsets.getInsets(WindowInsets.Type.displayCutout()) : Insets.NONE;
 
             if (navBarInsets.left > 0) {
                 leftOffset = navBarInsets.left;
@@ -284,8 +283,8 @@ class SafeAreaCalculator {
         int leftInset = 0;
         int rightInset = 0;
         int cutoutInset = 0;
-        int statusBarInset = 0;
-        int navBarInset = 0;
+        int statusBarInset;
+        int navBarInset;
 
         DisplayCutout cutout = UtilsDevice.cutout;
         boolean hasCutout = (cutout != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P);

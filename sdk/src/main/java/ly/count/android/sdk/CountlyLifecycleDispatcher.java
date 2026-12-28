@@ -40,7 +40,7 @@ import java.util.concurrent.TimeUnit;
  * (idempotently) from {@code Countly.init} so an app that removed the provider from its manifest still
  * gets lifecycle events.
  */
-class CountlyLifecycleDispatcher implements Application.ActivityLifecycleCallbacks, ComponentCallbacks {
+final class CountlyLifecycleDispatcher implements Application.ActivityLifecycleCallbacks, ComponentCallbacks {
 
     private static final CountlyLifecycleDispatcher instance = new CountlyLifecycleDispatcher();
 
