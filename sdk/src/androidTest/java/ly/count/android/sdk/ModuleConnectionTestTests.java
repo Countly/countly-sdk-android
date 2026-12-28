@@ -4,7 +4,11 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import java.io.IOException;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -28,8 +32,8 @@ import org.junit.runner.RunWith;
 
 /**
  * Connection test battery: the server arms one device through a bare {@code ct} flag on the live server
- * config response, the SDK probes every endpoint it depends on with parameterless GETs, grades them, and
- * queues a single {@code ct_results} report.
+ * config response, the SDK probes every endpoint it depends on without an app key or a device ID, grades them,
+ * and queues a single {@code ct_results} report.
  * <p>
  * Probes hit a real {@link MockWebServer} so the transport (no redirect following, no custom headers,
  * timeouts, path prefix handling) is exercised for real. The {@code sc} response itself is injected through
@@ -302,10 +306,10 @@ public class ModuleConnectionTestTests {
     // ================ Full flow ================
 
     /**
-     * Healthy server behind a path prefix. The armed flag on the live sc response runs all twelve rows,
-     * every probe is a parameterless GET resolved against the prefixed URL with no custom headers, the
-     * report is one dedicated request with the SDK identity, rows are in table order, and the flag never
-     * reaches the cached server config.
+     * Healthy server behind a path prefix. The armed flag on the live sc response runs all twelve rows. Every
+     * probe goes to the prefixed URL: the API rows as form POSTs without a query and with the custom headers, the
+     * pages and files as GETs without them. The report is one dedicated request with the SDK identity, rows are
+     * in table order, and the flag never reaches the cached server config.
      */
     @Test
     public void armed_healthyServer_reportsAllRowsReachable() throws Exception {
@@ -339,40 +343,47 @@ public class ModuleConnectionTestTests {
         assertRow(rows.get("feedback-assets"), true, 200, null, 2);
         assertRow(rows.get("content-page"), true, 200, null, null);
 
-        // bare GETs, prefixed and marked; the SDK's own endpoints carry its custom headers, WebView pages and assets none
-        Assert.assertEquals(PROBES, recorded.probes.size());
-        List<String> probedPaths = new ArrayList<>();
+        // API rows are form POSTs like the SDK's own requests, pages and files are the GETs a WebView makes
+        List<String> apiProbes = new ArrayList<>();
+        List<String> webViewProbes = new ArrayList<>();
         for (RecordedRequest probe : recorded.probes) {
-            Assert.assertEquals("GET", probe.getMethod());
             String path = probe.getPath();
+            String body = probe.getBody().readUtf8();
             Assert.assertNotNull(path);
-            Assert.assertTrue(path, path.startsWith(PREFIX + "/"));
-            Assert.assertTrue(path, path.contains("ct=1"));
-            Assert.assertTrue(path, path.contains("_="));
-            Assert.assertFalse(path, path.contains("app_key"));
-            Assert.assertFalse(path, path.contains("device_id"));
+            Assert.assertFalse(path + " " + body, (path + body).contains("app_key"));
+            Assert.assertFalse(path + " " + body, (path + body).contains("device_id"));
             if (isWebViewPath(pathOnly(probe))) {
+                Assert.assertEquals(path, "GET", probe.getMethod());
+                Assert.assertTrue(path, path.matches("[^?]+\\?ct=1&_=\\d+"));
+                Assert.assertEquals(path, "", body);
                 Assert.assertNull(path, probe.getHeader("X-Countly-Test"));
+                webViewProbes.add(pathOnly(probe));
             } else {
+                Assert.assertEquals(path, "POST", probe.getMethod());
+                Assert.assertEquals(path, "application/x-www-form-urlencoded", probe.getHeader("Content-Type"));
                 Assert.assertEquals(path, "yes", probe.getHeader("X-Countly-Test"));
-            }
-            Assert.assertEquals(0, probe.getBodySize());
-            probedPaths.add(pathOnly(probe));
-        }
-        for (ModuleConnectionTest.ProbeRow row : ModuleConnectionTest.ROWS) {
-            for (String p : row.paths) {
-                String expected = PREFIX + (p.contains("?") ? p.substring(0, p.indexOf('?')) : p);
-                Assert.assertTrue(expected, probedPaths.contains(expected));
+                apiProbes.add(path + " " + body);
             }
         }
-        // method selectors survive as routing details
-        boolean sawRc = false;
-        for (RecordedRequest probe : recorded.probes) {
-            if (probe.getPath() != null && probe.getPath().contains("/o/sdk?method=rc&")) {
-                sawRc = true;
-            }
-        }
-        Assert.assertTrue(sawRc);
+        Assert.assertEquals(Arrays.asList(
+            PREFIX + "/o/ping ct=1",
+            PREFIX + "/i ct=1",
+            PREFIX + "/o/sdk method=rc&ct=1",
+            PREFIX + "/o/sdk method=ab_fetch_variants&ct=1",
+            PREFIX + "/o/sdk method=feedback&ct=1",
+            PREFIX + "/o/surveys/nps/widget ct=1",
+            PREFIX + "/o/surveys/survey/widget ct=1",
+            PREFIX + "/o/feedback/widget ct=1",
+            PREFIX + "/o/surveys/rating/widget ct=1",
+            PREFIX + "/i/feedback/inputs ct=1",
+            PREFIX + "/o/sdk/content ct=1"), apiProbes);
+        Assert.assertEquals(Arrays.asList(
+            PREFIX + "/feedback/nps",
+            PREFIX + "/feedback/survey",
+            PREFIX + "/feedback/rating",
+            PREFIX + "/surveys/images/ct-probe.png",
+            PREFIX + "/star-rating/images/ct-probe.png",
+            PREFIX + "/_external/content/"), webViewProbes);
 
         // the report is its own request with the normal identity params and the custom header
         RecordedRequest reportRequest = null;
@@ -677,6 +688,51 @@ public class ModuleConnectionTestTests {
     }
 
     /**
+     * Opening the body stream of a POST connects, so it can stall like the answer can. The probe still ends at its
+     * total budget and is reported as a timeout.
+     */
+    @Test
+    public void probe_stalledBodyStreamIsCutAtTheTotalBudget() throws Exception {
+        countly = initWithoutBattery("appKeyCt", "deviceCt");
+        ConnectionProcessor cp = countly.connectionQueue_.createConnectionProcessor();
+        cp.connectionFactory = StalledConnection::new;
+
+        ModuleConnectionTest.ProbeOutcome outcome = new ModuleConnectionTest.HttpProbeTransport().probe(prefixedUrl() + "/i", "ct=1", 300, cp);
+
+        Assert.assertEquals(0, outcome.status);
+        Assert.assertEquals("timeout", outcome.failure);
+        Assert.assertTrue("took " + outcome.ms + " ms", outcome.ms >= 300 && outcome.ms < 8000);
+    }
+
+    /** A connection whose body stream does not open until the connection is cut. */
+    private static class StalledConnection extends HttpURLConnection {
+        private final CountDownLatch cut = new CountDownLatch(1);
+
+        StalledConnection(URL url) {
+            super(url);
+        }
+
+        @Override public OutputStream getOutputStream() throws IOException {
+            try {
+                cut.await(10, TimeUnit.SECONDS);
+            } catch (InterruptedException ignored) {
+            }
+            throw new IOException("the connection was cut");
+        }
+
+        @Override public void disconnect() {
+            cut.countDown();
+        }
+
+        @Override public boolean usingProxy() {
+            return false;
+        }
+
+        @Override public void connect() {
+        }
+    }
+
+    /**
      * Server unreachable: every probed row is a transport error with status 0, the sc row still carries its
      * measurement, and the report is queued (it cannot be sent, so it stays in the request queue).
      */
@@ -772,7 +828,7 @@ public class ModuleConnectionTestTests {
             this.status = status;
         }
 
-        @Override public @NonNull ModuleConnectionTest.ProbeOutcome probe(@NonNull String url, int timeoutMs, @Nullable ConnectionProcessor cp) {
+        @Override public @NonNull ModuleConnectionTest.ProbeOutcome probe(@NonNull String url, @Nullable String formBody, int timeoutMs, @Nullable ConnectionProcessor cp) {
             probes.incrementAndGet();
             firstProbeStarted.countDown();
             try {
@@ -877,7 +933,7 @@ public class ModuleConnectionTestTests {
         module.batteryCapExtraMs = 0;
         // cap = 17 * 20 + 0 = 340 ms against ~120 ms probes: the first two rows always start, twelve never fit
         module.transport = new ModuleConnectionTest.ProbeTransport() {
-            @Override public @NonNull ModuleConnectionTest.ProbeOutcome probe(@NonNull String url, int timeoutMs, @Nullable ConnectionProcessor cp) {
+            @Override public @NonNull ModuleConnectionTest.ProbeOutcome probe(@NonNull String url, @Nullable String formBody, int timeoutMs, @Nullable ConnectionProcessor cp) {
                 try {
                     Thread.sleep(120);
                 } catch (InterruptedException ignored) {
@@ -1065,21 +1121,20 @@ public class ModuleConnectionTestTests {
         }
     }
 
-    /** URL resolution keeps the path prefix, tolerates trailing slashes, and joins the query correctly. */
+    /** URL resolution keeps the path prefix, tolerates trailing slashes, and leaves the parameters to the caller. */
     @Test
     public void buildProbeUrl_resolvesAgainstConfiguredUrl() {
-        String plain = ModuleConnectionTest.buildProbeUrl("https://x.com", "/o/ping");
-        Assert.assertTrue(plain, plain.startsWith("https://x.com/o/ping?ct=1&_="));
+        Assert.assertEquals("https://x.com/o/ping", ModuleConnectionTest.buildProbeUrl("https://x.com", "/o/ping"));
+        Assert.assertEquals("https://x.com/countly/o/ping", ModuleConnectionTest.buildProbeUrl("https://x.com/countly/", "/o/ping"));
+        Assert.assertEquals("https://x.com/countly/o/ping", ModuleConnectionTest.buildProbeUrl("https://x.com/countly//", "o/ping"));
+        Assert.assertEquals("https://x.com/o/sdk", ModuleConnectionTest.buildProbeUrl("https://x.com", "/o/sdk?method=rc"));
+    }
 
-        String prefixed = ModuleConnectionTest.buildProbeUrl("https://x.com/countly/", "/o/ping");
-        Assert.assertTrue(prefixed, prefixed.startsWith("https://x.com/countly/o/ping?ct=1&_="));
-
-        String doubleSlash = ModuleConnectionTest.buildProbeUrl("https://x.com/countly//", "o/ping");
-        Assert.assertTrue(doubleSlash, doubleSlash.startsWith("https://x.com/countly/o/ping?ct=1&_="));
-
-        String withQuery = ModuleConnectionTest.buildProbeUrl("https://x.com", "/o/sdk?method=rc");
-        Assert.assertTrue(withQuery, withQuery.startsWith("https://x.com/o/sdk?method=rc&ct=1&_="));
-        Assert.assertEquals(1, withQuery.length() - withQuery.replace("?", "").length());
+    /** A probe carries the parameter its path names and the marker, nothing else. */
+    @Test
+    public void buildProbeParameters_keepsTheNamedParameterAndAddsTheMarker() {
+        Assert.assertEquals("ct=1", ModuleConnectionTest.buildProbeParameters("/o/ping"));
+        Assert.assertEquals("method=rc&ct=1", ModuleConnectionTest.buildProbeParameters("/o/sdk?method=rc"));
     }
 
     /** The armed flag is read once and removed, for every JSON shape the server might use. */
@@ -1177,7 +1232,7 @@ public class ModuleConnectionTestTests {
         countly = initWithoutBattery("appKeyCt", "deviceCt");
         ModuleConnectionTest module = countly.moduleConnectionTest;
         module.transport = new ModuleConnectionTest.ProbeTransport() {
-            @Override public @NonNull ModuleConnectionTest.ProbeOutcome probe(@NonNull String url, int timeoutMs, @Nullable ConnectionProcessor cp) {
+            @Override public @NonNull ModuleConnectionTest.ProbeOutcome probe(@NonNull String url, @Nullable String formBody, int timeoutMs, @Nullable ConnectionProcessor cp) {
                 ModuleConnectionTest.ProbeOutcome outcome = new ModuleConnectionTest.ProbeOutcome();
                 outcome.status = 400;
                 outcome.ms = 2;

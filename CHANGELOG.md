@@ -42,6 +42,7 @@
 * Mitigated an issue where the star rating dialog brought back the status and navigation bars over a full screen activity.
 * Mitigated an issue where the dialog of a push with a picture left out the push's text in landscape orientation.
 * Mitigated an issue where "disableSDKLoggingInProduction()" did not turn off the logging that the app had turned on with "setLoggingEnabled".
+* Mitigated an issue where the SDK connection test reached the SDK's own endpoints with GET only, so a network that blocks POST requests was reported as reachable.
 
 ## 26.8.1
 * Added content triggers. While the content zone is entered, an event, view, session, user property, handled exception or consent change that starts a journey or campaign with content now requests that content immediately. Turn them off with "disableAutoContentTriggers()" on the content config.

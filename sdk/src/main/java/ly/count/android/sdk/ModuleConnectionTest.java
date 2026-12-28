@@ -4,6 +4,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.SocketTimeoutException;
 import java.net.URL;
@@ -20,8 +21,9 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
- * Server armed connection test: a top level 'ct' on a live server config response runs one probe battery of
- * parameterless GETs and queues one 'ct_results' report. Nothing about it is persisted.
+ * Server armed connection test: a top level 'ct' on a live server config response runs one probe battery and queues
+ * one 'ct_results' report. The SDK's own endpoints are probed with POST, like its requests, the pages and files a
+ * WebView loads with GET. No probe carries an app key or a device ID, and nothing about the test is persisted.
  */
 class ModuleConnectionTest extends ModuleBase {
     static final String keyResults = "ct_results";
@@ -106,11 +108,12 @@ class ModuleConnectionTest extends ModuleBase {
     /** Issues one probe. Package-private so tests can swap the network out. */
     interface ProbeTransport {
         /**
+         * @param formBody the form encoded parameters to POST, null to send a GET
          * @param timeoutMs the most the whole request may take, connecting and reading included
          * @param cp supplies the instance's SSL socket factory and custom headers; null for the rows a WebView loads,
          * and when the queue is mocked
          */
-        @NonNull ProbeOutcome probe(@NonNull String url, int timeoutMs, @Nullable ConnectionProcessor cp);
+        @NonNull ProbeOutcome probe(@NonNull String url, @Nullable String formBody, int timeoutMs, @Nullable ConnectionProcessor cp);
     }
 
     final AtomicBoolean batteryRunning = new AtomicBoolean(false);
@@ -286,11 +289,17 @@ class ModuleConnectionTest extends ModuleBase {
         ConnectionProcessor rowCp = row.loadedByWebView ? null : cp;
         for (int i = 0; i < row.paths.length; i++) {
             String url = buildProbeUrl(serverUrl, row.paths[i]);
-            ProbeOutcome outcome = transport.probe(url, perRequestTimeoutMs, rowCp);
+            String formBody = null;
+            if (row.loadedByWebView) {
+                url += "?" + buildProbeParameters(row.paths[i]) + "&_=" + System.currentTimeMillis();
+            } else {
+                formBody = buildProbeParameters(row.paths[i]);
+            }
+            ProbeOutcome outcome = transport.probe(url, formBody, perRequestTimeoutMs, rowCp);
             result.ms += outcome.ms;
 
             String failure = grade(outcome, row.requiresSuccessStatus);
-            L.v("[ModuleConnectionTest] probeRow, [" + row.feature + "] " + url + " -> status[" + outcome.status + "] ms[" + outcome.ms + "] failure[" + failure + "]");
+            L.v("[ModuleConnectionTest] probeRow, [" + row.feature + "] " + url + " body[" + formBody + "] -> status[" + outcome.status + "] ms[" + outcome.ms + "] failure[" + failure + "]");
 
             if (i == 0) {
                 //the row reports the first status observed, unless a failing path overrides it below
@@ -329,15 +338,32 @@ class ModuleConnectionTest extends ModuleBase {
         return "HTTP " + status;
     }
 
-    /** Resolves a path against the configured URL (path prefix included) and appends the marker and cache buster. */
+    /**
+     * Resolves a path against the configured URL, path prefix included.
+     *
+     * @param serverUrl the configured server URL
+     * @param path a path of {@link #ROWS}, its query is left out, see {@link #buildProbeParameters(String)}
+     * @return the URL without a query
+     */
     @NonNull static String buildProbeUrl(@NonNull String serverUrl, @NonNull String path) {
         String base = serverUrl;
         while (base.endsWith("/")) {
             base = base.substring(0, base.length() - 1);
         }
-        String joined = path.startsWith("/") ? base + path : base + "/" + path;
-        String separator = joined.contains("?") ? "&" : "?";
-        return joined + separator + "ct=1&_=" + System.currentTimeMillis();
+        int query = path.indexOf('?');
+        String pathOnly = query < 0 ? path : path.substring(0, query);
+        return pathOnly.startsWith("/") ? base + pathOnly : base + "/" + pathOnly;
+    }
+
+    /**
+     * Builds the parameters of a probe: those its path names, then the marker.
+     *
+     * @param path a path of {@link #ROWS}
+     * @return the parameters, form encoded
+     */
+    @NonNull static String buildProbeParameters(@NonNull String path) {
+        int query = path.indexOf('?');
+        return query < 0 ? "ct=1" : path.substring(query + 1) + "&ct=1";
     }
 
     @NonNull String buildReport(@NonNull List<ResultRow> rows) {
@@ -400,7 +426,10 @@ class ModuleConnectionTest extends ModuleBase {
         return value.getBytes(StandardCharsets.UTF_8).length;
     }
 
-    /** Default transport, a bare GET built by {@link ConnectionProcessor#urlConnectionForProbe}. */
+    /**
+     * Default transport, a form POST or a bare GET. The probes of the SDK's own endpoints are built by
+     * {@link ConnectionProcessor#urlConnectionForProbe}.
+     */
     static class HttpProbeTransport implements ProbeTransport {
         //the body is read to its end so 'ms' covers the whole response, but a page can be large and only the status
         //matters, so the read stops here
@@ -423,7 +452,7 @@ class ModuleConnectionTest extends ModuleBase {
         }
 
         @Override
-        public @NonNull ProbeOutcome probe(@NonNull String url, int timeoutMs, @Nullable ConnectionProcessor cp) {
+        public @NonNull ProbeOutcome probe(@NonNull String url, @Nullable String formBody, int timeoutMs, @Nullable ConnectionProcessor cp) {
             ProbeOutcome outcome = new ProbeOutcome();
             long start = System.nanoTime();
             HttpURLConnection connection = null;
@@ -441,6 +470,11 @@ class ModuleConnectionTest extends ModuleBase {
                     connection.setConnectTimeout(timeoutMs);
                     connection.setReadTimeout(timeoutMs);
                 }
+                if (formBody != null) {
+                    connection.setRequestMethod("POST");
+                    connection.setDoOutput(true);
+                    connection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
+                }
 
                 final HttpURLConnection timedConnection = connection;
                 deadline = deadlines.schedule(() -> {
@@ -448,6 +482,10 @@ class ModuleConnectionTest extends ModuleBase {
                     timedConnection.disconnect();
                 }, timeoutMs, TimeUnit.MILLISECONDS);
 
+                if (formBody != null) {
+                    //opening the body stream already connects, so it has to happen under the deadline
+                    writeBody(connection, formBody);
+                }
                 outcome.status = connection.getResponseCode();
                 drain(connection);
             } catch (SocketTimeoutException e) {
@@ -467,6 +505,19 @@ class ModuleConnectionTest extends ModuleBase {
                 outcome.ms = (System.nanoTime() - start) / 1_000_000L;
             }
             return outcome;
+        }
+
+        /**
+         * Sends the form parameters of a POST probe.
+         *
+         * @param connection the connection, set up for output
+         * @param formBody the form encoded parameters
+         * @throws IOException if the server cannot be reached or the connection is cut
+         */
+        private static void writeBody(@NonNull HttpURLConnection connection, @NonNull String formBody) throws IOException {
+            try (OutputStream stream = connection.getOutputStream()) {
+                stream.write(formBody.getBytes(StandardCharsets.UTF_8));
+            }
         }
 
         /** Reads the body, up to {@link #MAX_DRAIN_BYTES}, and discards it. */
