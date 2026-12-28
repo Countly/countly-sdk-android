@@ -2,7 +2,9 @@ package ly.count.android.sdk.sessionreplay;
 
 import android.app.Activity;
 import android.os.Build;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.Window;
 import android.view.inspector.WindowInspector;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -270,7 +272,7 @@ public final class CountlySessionReplay {
             // an SDK started after the screen was opened hears of its activity before this library starts
             Activity activity = resumedActivity != null ? resumedActivity.get() : null;
             if (activity != null) {
-                started.onActivityResumed(activity);
+                started.onActivityResumed();
             } else {
                 started.ensureCapture();
             }
@@ -280,7 +282,7 @@ public final class CountlySessionReplay {
             resumedActivity = new WeakReference<>(activity);
             SessionReplayController current = controller.get();
             if (current != null) {
-                current.onActivityResumed(activity);
+                current.onActivityResumed();
             }
         }
 
@@ -301,6 +303,11 @@ public final class CountlySessionReplay {
             if (resumedActivity != null && resumedActivity.get() == activity) {
                 resumedActivity = null;
             }
+        }
+
+        @Override public boolean onTouch(@NonNull MotionEvent event, @NonNull Window window) {
+            SessionReplayController current = controller.get();
+            return current != null && current.onTouch(event, window);
         }
 
         @Override public void onConsentChanged(boolean given) {

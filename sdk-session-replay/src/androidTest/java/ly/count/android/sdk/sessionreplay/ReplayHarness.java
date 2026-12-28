@@ -64,15 +64,16 @@ final class ReplayHarness {
     }
 
     /**
-     * Makes a controller that records the test activity and tells it the activity is shown.
+     * Makes a controller that records the test activity, gets its touches and is told the activity is shown.
      *
      * @param host the host it uses
      * @return the controller
      */
     SessionReplayController start(@NonNull final FakeHost host) throws Exception {
         final SessionReplayController controller = new SessionReplayController(activity, host, new Screens(), host.directory, false);
+        activity.controller = controller;
         onMain(() -> {
-            controller.onActivityResumed(activity);
+            controller.onActivityResumed();
             controller.ensureCapture();
             return null;
         });

@@ -124,6 +124,19 @@ public class ModuleEvents extends ModuleBase implements EventProvider {
     }
 
     /**
+     * Tells Session Replay about a recorded event
+     *
+     * @param key the key of the event
+     * @param segmentation the segmentation it was recorded with
+     */
+    private void notifySessionReplay(@NonNull String key, @Nullable Map<String, Object> segmentation) {
+        ModuleSessionReplay sessionReplayModule = sibling(_cly.moduleSessionReplay);
+        if (sessionReplayModule != null) {
+            sessionReplayModule.onEventRecorded(key, segmentation);
+        }
+    }
+
+    /**
      * @param key the key of an internal event, one of {@link #internalEventConsents}
      * @return true when any consent the event is recorded under is given
      */
@@ -336,6 +349,7 @@ public class ModuleEvents extends ModuleBase implements EventProvider {
                     eventQueueProvider.recordEventToEventQueue(key, eventSegmentation, eventCount, sum, eventDuration, timestamp, hour, dow, eventId, pvid, cvid, null);
                     sendEventsIfNeededWhenPossible(false);
                     notifyContentTrigger(ContentTriggers.Trigger.event(key, false));
+                    notifySessionReplay(key, eventSegmentation);
                 }
                 break;
             default:
@@ -374,10 +388,7 @@ public class ModuleEvents extends ModuleBase implements EventProvider {
                     previousEventName = keyTruncated;
                     sendEventsIfNeededWhenPossible(false);
                     notifyContentTrigger(ContentTriggers.Trigger.event(key, !key.startsWith("[CLY]_")));
-                    ModuleSessionReplay sessionReplayModule = sibling(_cly.moduleSessionReplay);
-                    if (sessionReplayModule != null) {
-                        sessionReplayModule.onEventRecorded(key, eventSegmentation);
-                    }
+                    notifySessionReplay(key, eventSegmentation);
                 }
                 break;
         }

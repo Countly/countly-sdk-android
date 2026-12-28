@@ -2,6 +2,8 @@ package ly.count.android.sdk;
 
 import android.app.Activity;
 import android.content.Context;
+import android.view.MotionEvent;
+import android.view.Window;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -96,12 +98,15 @@ public class SessionReplayCoreTests {
         }
     }
 
-    /** Hooks that keep the hosts each start hands them */
-    private static final class RecordingHooks implements SessionReplayHooks {
+    /** Hooks that keep what the SDK tells them, and ask for rage clicks when a test says so */
+    static final class RecordingHooks implements SessionReplayHooks {
         final List<SessionReplayHost> hosts = new ArrayList<>();
         final List<String> merges = new ArrayList<>();
         final List<Boolean> changesWithoutMerge = new ArrayList<>();
         final List<Boolean> consents = new ArrayList<>();
+        final List<Integer> touches = new ArrayList<>();
+        final List<Map<String, Object>> clicks = new ArrayList<>();
+        boolean asksForRageClicks;
 
         @Override public void onStart(@NonNull SessionReplayHost host) {
             hosts.add(host);
@@ -114,6 +119,11 @@ public class SessionReplayCoreTests {
         }
 
         @Override public void onActivityDestroyed(@NonNull Activity activity) {
+        }
+
+        @Override public boolean onTouch(@NonNull MotionEvent event, @NonNull Window window) {
+            touches.add(event.getActionMasked());
+            return asksForRageClicks;
         }
 
         @Override public void onConsentChanged(boolean given) {
@@ -132,6 +142,9 @@ public class SessionReplayCoreTests {
         }
 
         @Override public void onEventRecorded(@NonNull String key, @Nullable Map<String, Object> segmentation) {
+            if ("[CLY]_action".equals(key)) {
+                clicks.add(segmentation);
+            }
         }
 
         @Override public void onViewStarted(@NonNull String viewName) {
@@ -412,11 +425,11 @@ public class SessionReplayCoreTests {
     }
 
     /**
-     * The segmentation of a tap a study records.
+     * The segmentation of a click event.
      *
      * @return a click at one point of the screen
      */
-    private static Map<String, Object> studyTap() {
+    private static Map<String, Object> aClick() {
         Map<String, Object> segmentation = new HashMap<>();
         segmentation.put("type", "click");
         segmentation.put("x", 10);
@@ -424,79 +437,24 @@ public class SessionReplayCoreTests {
         return segmentation;
     }
 
-    /** The taps of a study are clicks, so they need the clicks consent besides the session-replay consent */
+    /** A click event needs the clicks or scrolls consent, also with Session Replay, which hears of the ones that are recorded */
     @Test
-    public void studyTaps_needTheClicksConsentToo() throws JSONException {
+    public void clickEvents_keepTheirConsentAndReachTheLibrary() throws JSONException {
         RecordingHooks hooks = new RecordingHooks();
         Countly countly = new Countly();
         try {
             countly.init(new CountlyConfig(context, "appkey", "http://test.count.ly").setDeviceId("1234").setLoggingEnabled(true).setSessionReplayHooks(hooks)
                 .setRequiresConsent(true).setConsentEnabled(new String[] { Countly.CountlyFeatureNames.sessionReplay }).setEventQueueSizeToSend(1));
-            SessionReplayHost host = hooks.hosts.get(0);
 
-            host.recordEvent("[CLY]_action", studyTap(), System.currentTimeMillis());
+            countly.moduleEvents.recordEventInternal("[CLY]_action", aClick(), 1, 0, 0, null, null);
             Assert.assertEquals(0, countly.countlyStore.getEventQueueSize());
             Assert.assertEquals(Collections.emptyList(), eventKeysInRequests(countly));
-
-            // control: the recording's own event needs no clicks consent
-            host.recordEvent("[CLY]_recording_start", new HashMap<String, Object>(), System.currentTimeMillis());
-            Assert.assertEquals(Collections.singletonList("[CLY]_recording_start"), eventKeysInRequests(countly));
+            Assert.assertEquals(Collections.emptyList(), hooks.clicks);
 
             countly.consent().giveConsent(new String[] { Countly.CountlyFeatureNames.clicks });
-            host.recordEvent("[CLY]_action", studyTap(), System.currentTimeMillis());
-            Assert.assertEquals(Arrays.asList("[CLY]_recording_start", "[CLY]_action"), eventKeysInRequests(countly));
-        } finally {
-            countly.halt();
-        }
-    }
-
-    /** Without required consent a study's taps are sent */
-    @Test
-    public void consentNotRequired_studyTapsAreSent() throws JSONException {
-        RecordingHooks hooks = new RecordingHooks();
-        Countly countly = new Countly();
-        try {
-            countly.init(new CountlyConfig(context, "appkey", "http://test.count.ly").setDeviceId("1234").setLoggingEnabled(true).setSessionReplayHooks(hooks)
-                .setEventQueueSizeToSend(1));
-            hooks.hosts.get(0).recordEvent("[CLY]_action", studyTap(), System.currentTimeMillis());
+            countly.moduleEvents.recordEventInternal("[CLY]_action", aClick(), 1, 0, 0, null, null);
             Assert.assertEquals(Collections.singletonList("[CLY]_action"), eventKeysInRequests(countly));
-        } finally {
-            countly.halt();
-        }
-    }
-
-    /** The clicks consent alone sends no tap of a study */
-    @Test
-    public void studyTaps_clicksConsentAloneSendsNone() throws JSONException {
-        RecordingHooks hooks = new RecordingHooks();
-        Countly countly = new Countly();
-        try {
-            countly.init(new CountlyConfig(context, "appkey", "http://test.count.ly").setDeviceId("1234").setLoggingEnabled(true).setSessionReplayHooks(hooks)
-                .setRequiresConsent(true).setConsentEnabled(new String[] { Countly.CountlyFeatureNames.clicks }).setEventQueueSizeToSend(1));
-
-            hooks.hosts.get(0).recordEvent("[CLY]_action", studyTap(), System.currentTimeMillis());
-            Assert.assertEquals(0, countly.countlyStore.getEventQueueSize());
-            Assert.assertEquals(Collections.emptyList(), eventKeysInRequests(countly));
-        } finally {
-            countly.halt();
-        }
-    }
-
-    /** An action event the app or the SDK records outside recording keeps needing the clicks or scrolls consent */
-    @Test
-    public void actionEvents_outsideRecording_keepTheClicksConsent() throws JSONException {
-        Countly countly = new Countly();
-        try {
-            countly.init(new CountlyConfig(context, "appkey", "http://test.count.ly").setDeviceId("1234").setLoggingEnabled(true).setSessionReplayHooks(new RecordingHooks())
-                .setRequiresConsent(true).setConsentEnabled(new String[] { Countly.CountlyFeatureNames.sessionReplay }).setEventQueueSizeToSend(1));
-
-            countly.moduleEvents.recordEventInternal("[CLY]_action", studyTap(), 1, 0, 0, null, null);
-            Assert.assertEquals(0, countly.countlyStore.getEventQueueSize());
-            Assert.assertEquals(Collections.emptyList(), eventKeysInRequests(countly));
-
-            countly.consent().giveConsent(new String[] { Countly.CountlyFeatureNames.clicks });
-            countly.moduleEvents.recordEventInternal("[CLY]_action", studyTap(), 1, 0, 0, null, null);
-            Assert.assertEquals(Collections.singletonList("[CLY]_action"), eventKeysInRequests(countly));
+            Assert.assertEquals(Collections.singletonList(aClick()), hooks.clicks);
         } finally {
             countly.halt();
         }

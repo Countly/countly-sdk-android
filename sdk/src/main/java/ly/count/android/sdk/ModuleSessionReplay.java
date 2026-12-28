@@ -2,6 +2,8 @@ package ly.count.android.sdk;
 
 import android.app.Activity;
 import android.content.Context;
+import android.view.MotionEvent;
+import android.view.Window;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import java.io.File;
@@ -86,6 +88,17 @@ final class ModuleSessionReplay extends ModuleBase {
         }
     }
 
+    /**
+     * Tells the library of a touch in the window of an activity.
+     *
+     * @param event the touch
+     * @param window the window
+     * @return true when the library asks for the rage clicks, false also without the library
+     */
+    boolean onTouch(@NonNull MotionEvent event, @NonNull Window window) {
+        return hooks != null && hooks.onTouch(event, window);
+    }
+
     @Override
     void onConsentChanged(@NonNull final List<String> consentChangeDelta, final boolean newConsent, @NonNull final ModuleConsent.ConsentChangeSource changeSource) {
         if (hooks != null && consentChangeDelta.contains(Countly.CountlyFeatureNames.sessionReplay)) {
@@ -120,7 +133,7 @@ final class ModuleSessionReplay extends ModuleBase {
     }
 
     /**
-     * Tells the library of an event the app recorded.
+     * Tells the library of an event the app recorded, or of a click event of the SDK.
      *
      * @param key the key as the app gave it
      * @param segmentation its segmentation, or null
@@ -202,10 +215,6 @@ final class ModuleSessionReplay extends ModuleBase {
 
         @Override public void recordEvent(@NonNull String key, @NonNull Map<String, Object> segmentation, long timestampMs) {
             if (!isLive() || !consentProvider.getConsent(Countly.CountlyFeatureNames.sessionReplay)) {
-                return;
-            }
-            // the taps a study records are clicks, which have a consent of their own
-            if (ModuleEvents.ACTION_EVENT_KEY.equals(key) && !consentProvider.getConsent(Countly.CountlyFeatureNames.clicks)) {
                 return;
             }
 

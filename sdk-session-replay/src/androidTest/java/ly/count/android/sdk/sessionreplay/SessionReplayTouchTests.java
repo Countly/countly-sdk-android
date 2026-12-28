@@ -1,92 +1,101 @@
 package ly.count.android.sdk.sessionreplay;
 
-import android.view.Window;
 import android.widget.Button;
+import androidx.annotation.NonNull;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
-import java.lang.reflect.Proxy;
+import java.lang.reflect.Field;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import org.json.JSONArray;
+import org.json.JSONObject;
 import org.junit.After;
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
-/** How Session Replay follows the touches of the app's windows */
+/** What a recorder does with the touches the SDK hands it: it keeps where the finger is, and asks for rage clicks */
 @RunWith(AndroidJUnit4.class)
 public class SessionReplayTouchTests {
+    private static final List<Integer> A_TAP = Arrays.asList(SessionReplayTouches.POINTER_TOUCH_START, SessionReplayTouches.POINTER_TOUCH_END);
     private ReplayHarness harness;
-    private FakeHost first;
-    private FakeHost second;
+    private FakeHost host;
+    private SessionReplayController controller;
 
     @Before
-    public void setUp() throws Exception {
+    public void setUp() {
         harness = new ReplayHarness();
-        first = new FakeHost();
-        first.settings = ReplayHarness.studySettings();
-        second = new FakeHost();
-        second.settings = ReplayHarness.studySettings();
+        host = new FakeHost();
     }
 
     @After
     public void tearDown() {
+        if (controller != null) {
+            controller.shutdown(true);
+        }
         harness.finish();
-        TestFiles.deleteRecursively(first.directory);
-        TestFiles.deleteRecursively(second.directory);
+        TestFiles.deleteRecursively(host.directory);
     }
 
     /**
-     * Puts a button on the test activity.
+     * Taps a button with the given settings.
      *
-     * @return the button
+     * @param settings the settings of the server
+     * @param rageClicksAreAskedFor whether the SDK is to look for rage clicks with this tap
+     * @param pointer what the current chunk then has of the finger
      */
-    private Button showButton() throws Exception {
-        Button button = harness.onMain(() -> {
-            Button made = new Button(harness.activity);
-            made.setText("Pay");
-            return made;
-        });
+    private void assertTap(@NonNull JSONObject settings, boolean rageClicksAreAskedFor, @NonNull List<Integer> pointer) throws Exception {
+        Button button = harness.onMain(() -> new Button(harness.activity));
         harness.show(button);
-        return button;
+        host.settings = settings;
+        controller = harness.start(host);
+        harness.tap(button);
+
+        Assert.assertEquals(Arrays.asList(rageClicksAreAskedFor, rageClicksAreAskedFor), harness.activity.rageClicksAskedFor);
+        Assert.assertEquals(pointer, pointerKinds());
+        Assert.assertTrue("a tap is no event of the recorder", host.eventsWithKey("[CLY]_action").isEmpty());
     }
 
-    /** The touches of a window are followed through a callback class of the library, not a dynamic proxy */
-    @Test
-    public void touches_areFollowedWithoutADynamicProxy() throws Exception {
-        SessionReplayController controller = harness.start(first);
-        try {
-            Window.Callback callback = harness.onMain(() -> harness.activity.getWindow().getCallback());
-            Assert.assertFalse("the window callback is not a dynamic proxy", Proxy.isProxyClass(callback.getClass()));
-        } finally {
-            controller.shutdown(true);
-        }
+    /** What the finger did in the current chunk, or nothing when the screen is not recorded */
+    @NonNull private List<Integer> pointerKinds() throws Exception {
+        Field field = SessionReplayController.class.getDeclaredField("currentChunk");
+        field.setAccessible(true);
+        return harness.onMain(() -> {
+            List<Integer> kinds = new ArrayList<>();
+            SessionReplayOpenChunk chunk = (SessionReplayOpenChunk) field.get(controller);
+            JSONArray track = chunk != null ? chunk.pointer : new JSONArray();
+            for (int index = 0; index < track.length(); index++) {
+                kinds.add(track.getJSONArray(index).getInt(3));
+            }
+            return kinds;
+        });
     }
 
-    /** Control: a tap during a study that collects interactions is recorded as an action */
+    /** While the screen is kept for a trigger, its rage clicks belong to what a recording shows */
     @Test
-    public void control_aTapIsRecorded() throws Exception {
-        SessionReplayController controller = harness.start(first);
-        try {
-            harness.tap(showButton());
-            ReplayHarness.waitUntil("a tap of the first run", () -> !first.eventsWithKey("[CLY]_action").isEmpty());
-        } finally {
-            controller.shutdown(true);
-        }
+    public void aRecordedScreen_asksForRageClicks() throws Exception {
+        assertTap(new JSONObject().put("rec", true).put("rec_sr", 1), true, A_TAP);
     }
 
-    /** After a run ends, the next run gets the taps of the window the ended run was watching */
+    /** While nothing is recorded, no touch is kept and no rage click is asked for */
     @Test
-    public void nextRun_getsTheTapsOfAWindowAnEndedRunWatched() throws Exception {
-        Button button = showButton();
-        SessionReplayController ended = harness.start(first);
-        ended.shutdown(true);
-        harness.instrumentation.waitForIdleSync();
+    public void aScreenThatIsNotRecorded_asksForNothing() throws Exception {
+        assertTap(new JSONObject().put("rec", false), false, Collections.emptyList());
+    }
 
-        SessionReplayController next = harness.start(second);
-        try {
-            harness.tap(button);
-            ReplayHarness.waitUntil("a tap of the next run", () -> !second.eventsWithKey("[CLY]_action").isEmpty());
-            Assert.assertTrue("the ended run records nothing", first.eventsWithKey("[CLY]_action").isEmpty());
-        } finally {
-            next.shutdown(true);
-        }
+    /** A study that collects interactions asks for rage clicks */
+    @Test
+    public void aStudyOfInteractions_asksForRageClicks() throws Exception {
+        assertTap(ReplayHarness.studySettings().put("rec", false), true, A_TAP);
+    }
+
+    /** A study that does not collect them shows the touches, and asks for no rage click */
+    @Test
+    public void aStudyWithoutInteractions_asksForNoRageClicks() throws Exception {
+        JSONObject settings = ReplayHarness.studySettings().put("rec", false);
+        settings.getJSONObject("rec_st").put("ia", false);
+        assertTap(settings, false, A_TAP);
     }
 }

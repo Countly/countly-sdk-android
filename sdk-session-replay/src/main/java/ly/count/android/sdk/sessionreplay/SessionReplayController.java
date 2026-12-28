@@ -1,12 +1,10 @@
 package ly.count.android.sdk.sessionreplay;
 
-import android.app.Activity;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Message;
 import android.view.MotionEvent;
-import android.view.View;
 import android.view.Window;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -37,7 +35,6 @@ import org.json.JSONObject;
  */
 final class SessionReplayController {
     static final String EVENT_RECORDING_START = "[CLY]_recording_start";
-    static final String EVENT_ACTION = "[CLY]_action";
 
     static final String TRIGGER_CRASH = "crash";
     static final String TRIGGER_EVENT = "event";
@@ -99,20 +96,7 @@ final class SessionReplayController {
         @Override public void onPointer(float x, float y, int kind, long timestamp) {
             addToCurrentChunk(currentChunk == null ? null : currentChunk.pointer, timestamp, Math.round(x), Math.round(y), kind);
         }
-
-        @Override public void onTap(float x, float y, @Nullable View target, long timestamp) {
-            recordTap(x, y, target, timestamp);
-        }
     });
-    private final WindowTouchCallback.TouchListener touchListener = new WindowTouchCallback.TouchListener() {
-        @Override public void onTouch(@NonNull MotionEvent event, @NonNull Window window) {
-            try {
-                handleTouch(event, window);
-            } catch (RuntimeException e) {
-                host.log().w("[SessionReplayController] a touch could not be read");
-            }
-        }
-    };
 
     private final Runnable captureTick = new Runnable() {
         @Override public void run() {
@@ -313,7 +297,6 @@ final class SessionReplayController {
             @Override public void run() {
                 isShutDown = true;
                 stopCapture();
-                touches.unwatchAll(touchListener);
                 handler.removeCallbacksAndMessages(null);
                 if (removeChunks) {
                     dayCount.forget();
@@ -324,11 +307,10 @@ final class SessionReplayController {
         });
     }
 
-    void onActivityResumed(@NonNull final Activity activity) {
+    void onActivityResumed() {
         runOnMain(new Runnable() {
             @Override public void run() {
                 isForeground = true;
-                watchTouches(activity.getWindow());
                 applyCaptureState();
             }
         });
@@ -505,7 +487,6 @@ final class SessionReplayController {
         studyRecording = null;
         keptChunks.clear();
         dropWaiting();
-        touches.forgetTaps();
         host.setRecordingStream(null);
     }
 
@@ -829,50 +810,41 @@ final class SessionReplayController {
 
     // Touches
 
-    /** Follows the touches a window gets */
-    private void watchTouches(@Nullable Window window) {
-        if (!touches.watch(window, touchListener)) {
-            host.log().w("[SessionReplayController] the touches of a window can not be followed");
+    /**
+     * Follows a touch the SDK got from a window of the app. Main thread only.
+     *
+     * @param event the touch
+     * @param window the window
+     * @return true when the SDK should look for rage clicks with it, as what the user does is recorded
+     */
+    boolean onTouch(@NonNull MotionEvent event, @NonNull Window window) {
+        try {
+            return handleTouch(event, window);
+        } catch (RuntimeException e) {
+            host.log().w("[SessionReplayController] a touch could not be read");
+            return false;
         }
     }
 
-    /** Adds a touch to the pointer track and records a tap, and starts again a study recording that ended idle */
-    private void handleTouch(@NonNull MotionEvent event, @Nullable Window window) {
+    /** Adds a touch to the pointer track, and starts again a study recording that ended idle */
+    private boolean handleTouch(@NonNull MotionEvent event, @NonNull Window window) {
         if (studyEndedIdle) {
             // a study recording that ended while the user was idle starts again with the next touch
             studyEndedIdle = false;
             applyCaptureState();
         }
         if (!capturing.get()) {
-            return;
+            return false;
         }
         long now = System.currentTimeMillis();
         lastActivity = now;
         followHiddenScreens();
         if (recorder != null && recorder.hides == SessionReplayHiddenScreens.ALL) {
             // where a finger goes can tell what the screen shows
-            return;
+            return false;
         }
         touches.follow(event, window, context.getResources().getDisplayMetrics().density, now);
-    }
-
-    /** Records a tap as an event while a study that collects interactions is recording */
-    private void recordTap(float x, float y, @Nullable View view, long timestamp) {
-        SessionReplayRecording recording = studyRecording;
-        if (recording == null || !recording.collectsTaps()) {
-            return;
-        }
-
-        Map<String, Object> segmentation = SessionReplayTouches.tapSegmentation(x, y, SessionReplayScreen.describe(context), screens.currentViewName());
-        if (view != null) {
-            SessionReplayTouches.describeTarget(segmentation, view, recorder);
-        }
-        host.recordEvent(EVENT_ACTION, new HashMap<>(segmentation), timestamp);
-
-        // several fast taps on one spot are reported once more, as a sign that nothing seemed to happen
-        if (touches.isRageTap(x, y, timestamp)) {
-            segmentation.put("type", "rage_click");
-            host.recordEvent(EVENT_ACTION, segmentation, timestamp);
-        }
+        SessionReplayRecording study = studyRecording;
+        return !touches.isTouchHidden() && (bufferWanted.get() || study != null && study.collectsInteractions());
     }
 }

@@ -24,17 +24,13 @@ import org.junit.runner.RunWith;
 /** Touches where the app hides what is on the screen are not recorded, as where they are can tell what is hidden */
 @RunWith(AndroidJUnit4.class)
 public class SessionReplayHiddenTouchTests {
-    private static final List<String> A_TAP = Arrays.asList("start", "end", "tap");
+    private static final List<String> A_TAP = Arrays.asList("start", "end");
     private static final List<String> NOTHING = Collections.emptyList();
 
     private final List<String> told = new ArrayList<>();
     private final SessionReplayTouches touches = new SessionReplayTouches(new SessionReplayTouches.Listener() {
         @Override public void onPointer(float x, float y, int kind, long timestamp) {
             told.add(kind == SessionReplayTouches.POINTER_TOUCH_START ? "start" : kind == SessionReplayTouches.POINTER_TOUCH_MOVE ? "move" : "end");
-        }
-
-        @Override public void onTap(float x, float y, @Nullable View target, long timestamp) {
-            told.add("tap");
         }
     });
     private ReplayHarness harness;
@@ -175,9 +171,9 @@ public class SessionReplayHiddenTouchTests {
         Assert.assertEquals(NOTHING, told);
     }
 
-    /** A study records no action for a tap on a hidden view, and one for a tap beside it */
+    /** No rage click is asked for on a hidden view, and one is beside it */
     @Test
-    public void aStudy_getsNoActionForAHiddenTap() throws Exception {
+    public void rageClicks_areNotAskedForOnAHiddenView() throws Exception {
         FakeHost host = new FakeHost();
         host.settings = ReplayHarness.studySettings();
         SessionReplayMarks.setMasked(pad, true);
@@ -185,9 +181,7 @@ public class SessionReplayHiddenTouchTests {
         try {
             harness.tap(key);
             harness.tap(other);
-            ReplayHarness.waitUntil("the tap beside the hidden view", () -> !host.eventsWithKey("[CLY]_action").isEmpty());
-            Assert.assertEquals(1, host.eventsWithKey("[CLY]_action").size());
-            Assert.assertEquals("Help", host.eventsWithKey("[CLY]_action").get(0).segmentation.get("txt"));
+            Assert.assertEquals(Arrays.asList(false, false, true, true), harness.activity.rageClicksAskedFor);
         } finally {
             controller.shutdown(true);
             TestFiles.deleteRecursively(host.directory);
@@ -301,7 +295,7 @@ public class SessionReplayHiddenTouchTests {
 
     @SuppressWarnings("unchecked") @NonNull private List<Object> nodeOfKey(@NonNull SessionReplayRecorder recorder) throws Exception {
         for (List<Object> node : (List<List<Object>>) read(recorder)) {
-            if (node.get(SessionReplayRecorder.NODE_ID).equals(recorder.nodeIdForView(key))) {
+            if (node.get(SessionReplayRecorder.NODE_ID).equals(recorder.nodeIdForObject(key))) {
                 return node;
             }
         }

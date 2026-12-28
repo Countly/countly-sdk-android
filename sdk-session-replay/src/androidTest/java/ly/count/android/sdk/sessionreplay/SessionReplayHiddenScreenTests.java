@@ -170,7 +170,7 @@ public class SessionReplayHiddenScreenTests {
         Assert.assertEquals(SessionReplayHiddenScreens.NOTHING, screens.follow(rules, Collections.singletonList("Home"), 2100));
     }
 
-    /** A hidden screen is one box, also when it was drawn before the app named it, and touches on it are not recorded */
+    /** A hidden screen is one box, also when it was drawn before the app named it, and no rage click is asked for on it */
     @Test
     public void aScreenThatIsNotRecorded_leavesNothingOfWhatItShows() throws Exception {
         show("Welcome home");
@@ -187,7 +187,7 @@ public class SessionReplayHiddenScreenTests {
         Assert.assertFalse(recorded, recorded.contains("4242"));
         Assert.assertTrue("what came before stays", recorded.contains("Welcome home"));
         Assert.assertTrue("a box in its place", recorded.contains(", null, " + SessionReplayRecorder.FLAG_HIDDEN_SCREEN + "]"));
-        Assert.assertTrue(host.eventsWithKey("[CLY]_action").isEmpty());
+        Assert.assertEquals(Arrays.asList(false, false), harness.activity.rageClicksAskedFor);
 
         show("Back home");
         name("Home");
@@ -195,7 +195,7 @@ public class SessionReplayHiddenScreenTests {
         Assert.assertTrue(recorded().contains("Back home"));
     }
 
-    /** On a screen whose texts are hidden the layout stays, and a tap says no label */
+    /** On a screen whose texts are hidden the layout stays, and rage clicks are asked for */
     @Test
     public void aScreenWithHiddenTexts_keepsItsLayout() throws Exception {
         harness.viewName = "AccountOrders";
@@ -203,8 +203,7 @@ public class SessionReplayHiddenScreenTests {
         controller = harness.start(host);
         Thread.sleep(600);
         harness.tap(order);
-        ReplayHarness.waitUntil("the tap", () -> !host.eventsWithKey("[CLY]_action").isEmpty());
-        Assert.assertNull(host.eventsWithKey("[CLY]_action").get(0).segmentation.get("txt"));
+        Assert.assertEquals(Arrays.asList(true, true), harness.activity.rageClicksAskedFor);
         String recorded = recorded();
         Assert.assertFalse(recorded.contains("12500"));
         Assert.assertTrue(recorded.contains("***** *****"));

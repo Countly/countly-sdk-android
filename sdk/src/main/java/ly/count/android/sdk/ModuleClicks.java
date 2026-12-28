@@ -16,14 +16,16 @@ import java.util.WeakHashMap;
 
 /**
  * Finds rage clicks, taps on one spot of the screen in quick succession, when
- * {@link CountlyConfig#enableRageClickTracking()} asked for it. It follows the touches in the windows of the app's
- * activities and records each rage click as a "[CLY]_action" event of the type "rage_click".
+ * {@link CountlyConfig#enableRageClickTracking()} asked for it, or while Session Replay does. It follows the touches in the
+ * windows of the app's activities, tells Session Replay of them, and records each rage click as a "[CLY]_action" event of
+ * the type "rage_click".
  */
 class ModuleClicks extends ModuleBase {
     static final String TYPE_RAGE_CLICK = "rage_click";
     static final int MAX_PER_VIEW = 10;
 
     private final boolean rageClicksEnabled;
+    private final boolean followsTouches;
     private final RageClickDetector detector = new RageClickDetector();
     //the fields below are used on the main thread only
     private final Map<Window, Boolean> followedWindows = new WeakHashMap<>();
@@ -37,6 +39,7 @@ class ModuleClicks extends ModuleBase {
         super(cly, config);
         L.v("[ModuleClicks] Initialising");
         rageClicksEnabled = config.rageClickTrackingEnabled;
+        followsTouches = rageClicksEnabled || config.sessionReplayHooks != null;
         if (rageClicksEnabled) {
             L.d("[ModuleClicks] Rage clicks will be recorded");
         }
@@ -66,7 +69,7 @@ class ModuleClicks extends ModuleBase {
      * @param activity the activity, or null when the app reported none
      */
     private void followWindowOf(@Nullable final Activity activity) {
-        if (!rageClicksEnabled || activity == null) {
+        if (!followsTouches || activity == null) {
             return;
         }
         if (Looper.myLooper() != Looper.getMainLooper()) {
@@ -97,6 +100,12 @@ class ModuleClicks extends ModuleBase {
      */
     private void onTouch(@NonNull Window window, @NonNull MotionEvent event) {
         if (instanceStopped.get()) {
+            return;
+        }
+        ModuleSessionReplay sessionReplayModule = sibling(_cly.moduleSessionReplay);
+        boolean isAskedFor = sessionReplayModule != null && sessionReplayModule.onTouch(event, window);
+        if (!rageClicksEnabled && !isAskedFor) {
+            canBeTap = false;
             return;
         }
         int action = event.getActionMasked();

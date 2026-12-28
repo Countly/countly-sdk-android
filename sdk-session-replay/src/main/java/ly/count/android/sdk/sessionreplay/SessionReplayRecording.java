@@ -114,8 +114,8 @@ final class SessionReplayRecording {
         return null;
     }
 
-    /** Whether a study recording sends the taps of the user as events */
-    boolean collectsTaps() {
+    /** Whether the study collects interactions, so that rage clicks are looked for */
+    boolean collectsInteractions() {
         return studyAnswer != null && studyAnswer.optBoolean("ia", false);
     }
 

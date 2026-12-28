@@ -23,7 +23,6 @@ import org.junit.runner.RunWith;
 public class SessionReplaySensitiveTextTests {
     private ReplayHarness harness;
     private final FakeHost host = new FakeHost();
-    private SessionReplayController controller;
 
     @Before
     public void setUp() {
@@ -32,9 +31,6 @@ public class SessionReplaySensitiveTextTests {
 
     @After
     public void tearDown() {
-        if (controller != null) {
-            controller.shutdown(true);
-        }
         harness.finish();
         TestFiles.deleteRecursively(host.directory);
     }
@@ -96,13 +92,6 @@ public class SessionReplaySensitiveTextTests {
         recorder.hides = SessionReplayHiddenScreens.TEXT;
         String ruled = harness.onMain(() -> recorder.captureFrame(Collections.singletonList(screen.getRootView()), true, 3).toString());
         Assert.assertFalse(ruled, ruled.contains("way") || ruled.contains("whole"));
-
-        host.settings.remove("rec_part");
-        controller = harness.start(host);
-        Thread.sleep(600);
-        harness.tap(buy);
-        ReplayHarness.waitUntil("the tap", () -> !host.eventsWithKey("[CLY]_action").isEmpty());
-        Assert.assertEquals("Conti*** ** *******", host.eventsWithKey("[CLY]_action").get(0).segmentation.get("txt"));
     }
 
     /** The examples every SDK that records shares */
@@ -186,15 +175,12 @@ public class SessionReplaySensitiveTextTests {
         Assert.assertTrue(shown.length() > 200);
     }
 
-    /** What a recording and a tap say of a screen, by the privacy setting and by a rule of the screen */
+    /** What a recording says of a screen, by the privacy setting and by a rule of the screen */
     @Test
     public void aScreen_showsOnlyWhatItWas() throws Exception {
         List<JSONObject> ways = Arrays.asList(ReplayHarness.studySettings().put("rec_mask", "sensitive"),
             ReplayHarness.studySettings().put("rec_scr", new JSONArray("[{\"v\":\"Order*\",\"m\":\"sensitive\"}]")));
         for (JSONObject way : ways) {
-            FakeHost started = new FakeHost();
-            started.settings = way;
-            harness.viewName = "OrderDone";
             Button call = harness.onMain(() -> {
                 Button made = new Button(harness.activity);
                 made.setAllCaps(false);
@@ -230,14 +216,6 @@ public class SessionReplaySensitiveTextTests {
             Assert.assertTrue(shown, shown.contains("Call [phone]"));
             Assert.assertTrue(shown, shown.contains("[card]"));
             Assert.assertFalse(shown, shown.contains("@") || shown.contains("1111"));
-
-            controller = harness.start(started);
-            Thread.sleep(600);
-            harness.tap(call);
-            ReplayHarness.waitUntil("the tap", () -> !started.eventsWithKey("[CLY]_action").isEmpty());
-            Assert.assertEquals("Call [phone]", started.eventsWithKey("[CLY]_action").get(0).segmentation.get("txt"));
-            controller.shutdown(true);
-            TestFiles.deleteRecursively(started.directory);
         }
     }
 
@@ -306,13 +284,6 @@ public class SessionReplaySensitiveTextTests {
         replay.unshowView(prices);
         String again = harness.onMain(() -> recorder.captureFrame(Collections.singletonList(screen.getRootView()), true, 3).toString());
         Assert.assertFalse(again, again.contains("prices") || again.contains("Buy"));
-        replay.showView(prices);
-
-        controller = harness.start(host);
-        Thread.sleep(600);
-        harness.tap(buy);
-        ReplayHarness.waitUntil("the tap", () -> !host.eventsWithKey("[CLY]_action").isEmpty());
-        Assert.assertEquals("Buy now", host.eventsWithKey("[CLY]_action").get(0).segmentation.get("txt"));
     }
 
     @Test

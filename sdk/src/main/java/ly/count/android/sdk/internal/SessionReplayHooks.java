@@ -1,6 +1,8 @@
 package ly.count.android.sdk.internal;
 
 import android.app.Activity;
+import android.view.MotionEvent;
+import android.view.Window;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.RestrictTo;
@@ -42,6 +44,15 @@ public interface SessionReplayHooks {
     void onActivityDestroyed(@NonNull Activity activity);
 
     /**
+     * The window of an activity got a touch, which the app gets after this call. Called on the main thread.
+     *
+     * @param event the touch, which is not to be changed or kept
+     * @param window the window
+     * @return true when the SDK should look for rage clicks with this touch, also in an app that did not turn that on
+     */
+    boolean onTouch(@NonNull MotionEvent event, @NonNull Window window);
+
+    /**
      * The "session-replay" consent was given or withdrawn.
      *
      * @param given true when it was given
@@ -68,7 +79,7 @@ public interface SessionReplayHooks {
     void onDeviceIdMerged(@NonNull String oldDeviceId, @NonNull String newDeviceId);
 
     /**
-     * The app recorded an event.
+     * An event was recorded: one of the app, or a click event of the SDK, "[CLY]_action", such as a rage click.
      *
      * @param key the key as the app gave it, before it is cut to the key length limit
      * @param segmentation its segmentation, or null when it has none
