@@ -9,8 +9,8 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
+import java.io.ByteArrayOutputStream;
 import java.net.HttpURLConnection;
-import java.net.URL;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import ly.count.android.sdk.internal.DeviceIdentity;
+import ly.count.android.sdk.internal.RequestFile;
 import ly.count.android.sdk.internal.SessionReplayHooks;
 import ly.count.android.sdk.internal.SessionReplayHost;
 import org.json.JSONArray;
@@ -232,41 +233,27 @@ public class SessionReplayCoreTests {
         }
     }
 
-    /** The query string the host of an SDK started with the given salt gives back for "app_key=a%26b&seq=0" */
-    private String signedQuery(@Nullable String salt) {
-        RecordingHooks hooks = new RecordingHooks();
-        CountlyConfig config = new CountlyConfig(context, "appkey", "http://test.count.ly").setDeviceId("1234").setLoggingEnabled(true).setSessionReplayHooks(hooks);
-        if (salt != null) {
-            config.setParameterTamperingProtectionSalt(salt);
-        }
-        Countly countly = new Countly();
-        try {
-            countly.init(config);
-            return hooks.hosts.get(0).signedQuery("app_key=a%26b&seq=0");
-        } finally {
-            countly.halt();
-        }
+    /** Has the host send a file for another user than the one of now, and says whether it did, whatever the answer was */
+    private static boolean sendsAFile(@NonNull SessionReplayHost host) {
+        return host.sendFile("/recording", new DeviceIdentity("user-before", DeviceIdType.OPEN_UDID), Collections.singletonMap("rid", "r1"),
+            new RequestFile("part", "part.gz", "application/gzip", new byte[] { 1 })) != null;
     }
 
-    /** With a salt the host adds SHA-256 of the query string and the salt; without one it changes nothing */
+    /** A recording is sent as the SDK's own requests are, for the user it was given for: through the connection factory of the app and with its headers */
     @Test
-    public void host_signsAQueryWithTheSalt() {
-        Assert.assertEquals("app_key=a%26b&seq=0&checksum256=67771e5c8321be24931cc2be3b1ef8dae0818f522a7ea1c24bebfcf9ab6e6211", signedQuery("secret"));
-        Assert.assertEquals("app_key=a%26b&seq=0", signedQuery(null));
-        Assert.assertEquals("app_key=a%26b&seq=0", signedQuery(""));
-    }
-
-    /** A recording is sent as the SDK's own requests are: through the connection factory of the app and with its headers */
-    @Test
-    public void host_opensAConnectionAsTheAppAskedFor() throws Exception {
+    public void host_sendsAFileAsTheAppAskedFor() throws Exception {
         RecordingHooks hooks = new RecordingHooks();
         HttpURLConnection connection = Mockito.mock(HttpURLConnection.class);
+        ByteArrayOutputStream form = new ByteArrayOutputStream();
+        Mockito.when(connection.getOutputStream()).thenReturn(form);
         Countly countly = new Countly();
         try {
             countly.init(TestUtils.createBaseConfig().setSessionReplayHooks(hooks).addCustomNetworkRequestHeaders(Collections.singletonMap("X-App", "1"))
                 .setConnectionFactory(url -> "/recording".equals(url.getPath()) ? connection : (HttpURLConnection) url.openConnection()));
-            Assert.assertSame(connection, hooks.hosts.get(0).openConnection(new URL("http://test.count.ly/recording")));
+            Assert.assertTrue(sendsAFile(hooks.hosts.get(0)));
             Mockito.verify(connection).addRequestProperty("X-App", "1");
+            String sent = form.toString("UTF-8").replace("\r\n\r\n", "=");
+            Assert.assertTrue(sent, sent.contains("name=\"device_id\"=user-before\r\n") && sent.contains("name=\"t\"=1\r\n") && sent.contains("name=\"rid\"=r1\r\n"));
         } finally {
             countly.halt();
         }
@@ -277,7 +264,8 @@ public class SessionReplayCoreTests {
     public void hostOfAHaltedStart_doesNotReachTheNextStart() {
         RecordingHooks hooks = new RecordingHooks();
         CountlyConfig config = new CountlyConfig(context, "appkey", "http://test.count.ly").setDeviceId("1234").setLoggingEnabled(true)
-            .setRequiresConsent(true).setConsentEnabled(new String[] { Countly.CountlyFeatureNames.sessionReplay }).setSessionReplayHooks(hooks);
+            .setRequiresConsent(true).setConsentEnabled(new String[] { Countly.CountlyFeatureNames.sessionReplay }).setSessionReplayHooks(hooks)
+            .setConnectionFactory(url -> Mockito.mock(HttpURLConnection.class));
         Countly countly = new Countly();
         try {
             countly.init(config);
@@ -291,11 +279,11 @@ public class SessionReplayCoreTests {
             halted.setRecordingStream(null);
             Assert.assertEquals("stream-of-the-next-start", countly.connectionQueue_.recordingStreamId.get());
             Assert.assertFalse("a halted host may not record", halted.isRecordingAllowed());
-            Assert.assertFalse("a halted host may not send", halted.isNetworkingAllowed());
+            Assert.assertFalse("a halted host may not send", sendsAFile(halted));
 
             // control: the current host does reach the SDK
             Assert.assertTrue(current.isRecordingAllowed());
-            Assert.assertTrue(current.isNetworkingAllowed());
+            Assert.assertTrue(sendsAFile(current));
             current.setRecordingStream(null);
             Assert.assertNull(countly.connectionQueue_.recordingStreamId.get());
         } finally {
@@ -523,15 +511,16 @@ public class SessionReplayCoreTests {
         RecordingHooks hooks = new RecordingHooks();
         Countly countly = new Countly();
         try {
-            countly.init(new CountlyConfig(context, "appkey", "http://test.count.ly").setDeviceId("1234").setLoggingEnabled(true).setSessionReplayHooks(hooks));
+            countly.init(new CountlyConfig(context, "appkey", "http://test.count.ly").setDeviceId("1234").setLoggingEnabled(true).setSessionReplayHooks(hooks)
+                .setConnectionFactory(url -> Mockito.mock(HttpURLConnection.class)));
             SessionReplayHost host = hooks.hosts.get(0);
-            Assert.assertTrue(host.isNetworkingAllowed());
+            Assert.assertTrue(sendsAFile(host));
 
             countly.deviceId().enableTemporaryIdMode();
-            Assert.assertFalse(host.isNetworkingAllowed());
+            Assert.assertFalse(sendsAFile(host));
 
             countly.deviceId().setID("5678");
-            Assert.assertTrue(host.isNetworkingAllowed());
+            Assert.assertTrue(sendsAFile(host));
         } finally {
             countly.halt();
         }

@@ -850,15 +850,6 @@ public class ConnectionProcessor implements Runnable {
         return result;
     }
 
-    /** The query string with the checksum of the tampering protection salt, or as it is when there is no salt. */
-    @NonNull String signedQuery(@NonNull String query) {
-        String salt = requestInfoProvider_.getRequestSalt();
-        if (salt == null || salt.isEmpty()) {
-            return query;
-        }
-        return query + "&" + ModuleRequestQueue.CHECKSUM_256_KEY + "=" + UtilsNetworking.sha256Hash(query + salt, L);
-    }
-
     String getServerURL() {
         BaseInfoProvider provider = baseInfoProvider;
         return provider == null ? serverURL_ : provider.getServerURL();
@@ -890,24 +881,6 @@ public class ConnectionProcessor implements Runnable {
         conn.setReadTimeout(timeoutMs);
         conn.setDoInput(true);
         conn.setDoOutput(false);
-
-        addCustomRequestHeaders(conn);
-
-        return conn;
-    }
-
-    /**
-     * Opens a connection for a part of a recording, which the request queue does not carry, with the TLS settings, the
-     * timeouts and the custom headers of the SDK's own requests
-     */
-    @NonNull HttpURLConnection urlConnectionForRecording(@NonNull URL url) throws IOException {
-        HttpURLConnection conn = (HttpURLConnection) openConnection(url);
-        applySslSocketFactory(conn);
-
-        conn.setConnectTimeout(configProvider_.getRequestTimeoutDurationMillis());
-        conn.setReadTimeout(configProvider_.getRequestTimeoutDurationMillis());
-        conn.setUseCaches(false);
-        conn.setDoInput(true);
 
         addCustomRequestHeaders(conn);
 

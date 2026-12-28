@@ -1,43 +1,36 @@
 package ly.count.android.sdk.sessionreplay;
 
-import android.net.TrafficStats;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
-import java.net.URLEncoder;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import ly.count.android.sdk.DeviceIdType;
 import ly.count.android.sdk.internal.DeviceIdentity;
+import ly.count.android.sdk.internal.RequestFile;
+import ly.count.android.sdk.internal.ServerAnswer;
 import ly.count.android.sdk.internal.SessionReplayHost;
 import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
- * Sends recording chunks to the server one by one, in the order they were made. A chunk waits in a file until it is
+ * Has the SDK send recording chunks to the server one by one, in the order they were made. A chunk waits in a file until it is
  * sent, so chunks that were not sent before the app closed are sent by the next start. A recording the server puts off
  * waits on its own, while the others go on.
  */
 final class SessionReplayUploader {
-    static final String ENDPOINT_CHUNK = "/v2/session-replays/chunk";
+    static final String ENDPOINT_CHUNK = "/i/session-replays/chunk";
     static final int MAX_JOBS = 400;
     static final long RETRY_NOT_READY_SECONDS = 10;
     static final long RETRY_NETWORK_ERROR_SECONDS = 30;
@@ -46,9 +39,6 @@ final class SessionReplayUploader {
     static final long MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000;
 
     private static final String JOB_FILE_EXTENSION = ".srjob";
-    private static final int MAX_REPLY_BYTES = 65_536;
-    private static final String UTF_8 = "UTF-8";
-    private static final String CRLF = "\r\n";
 
     private final File directory;
     private final SessionReplayHost host;
@@ -68,9 +58,6 @@ final class SessionReplayUploader {
     // set at once by a stop that removes the chunks, so that a chunk still queued is not stored either
     private final AtomicBoolean isRemoving = new AtomicBoolean(false);
     private final AtomicReference<ScheduledFuture<?>> pendingRetry = new AtomicReference<>();
-    // the connection of the chunk that is being sent, and how many times sending was cancelled, read by the thread that cancels
-    private final AtomicReference<HttpURLConnection> sending = new AtomicReference<>();
-    private final AtomicInteger cancelCount = new AtomicInteger();
 
     /** A chunk that waits to be sent; the chunk itself stays in its file */
     private static final class Job {
@@ -269,7 +256,7 @@ final class SessionReplayUploader {
     }
 
     /**
-     * Stops sending and takes no more chunks.
+     * Stops sending and takes no more chunks. One that is being sent still arrives.
      *
      * @param removeChunks true to delete the chunks that wait, also from disk; false to leave them on disk for the
      * uploader of the next start
@@ -278,7 +265,6 @@ final class SessionReplayUploader {
         isStopped.set(true);
         if (removeChunks) {
             isRemoving.set(true);
-            cancelSending();
         }
         cancelRetry(pendingRetry.getAndSet(null));
         execute(new Runnable() {
@@ -301,15 +287,6 @@ final class SessionReplayUploader {
         }
     }
 
-    /** Ends the connection of the chunk that is being sent, whose answer is then not waited for. Can be called from any thread. */
-    private void cancelSending() {
-        cancelCount.incrementAndGet();
-        HttpURLConnection connection = sending.get();
-        if (connection != null) {
-            connection.disconnect();
-        }
-    }
-
     /** Runs work on the upload thread, unless the uploader was shut down */
     private void execute(@NonNull Runnable work) {
         try {
@@ -320,6 +297,19 @@ final class SessionReplayUploader {
     }
 
     // Storage
+
+    /**
+     * Deletes the files of the chunks that wait at once, also while the thread of the uploader still waits for an answer, so
+     * that the next start does not find them. For a background thread, with a stop that removes the chunks.
+     */
+    void deleteFiles() {
+        File[] files = directory.listFiles();
+        for (File file : files != null ? files : new File[0]) {
+            if (file.getName().endsWith(JOB_FILE_EXTENSION)) {
+                SessionReplayChunkFiles.delete(file);
+            }
+        }
+    }
 
     /** Reads the chunks waiting on disk from an earlier run, oldest first */
     private void restoreJobs() {
@@ -547,12 +537,6 @@ final class SessionReplayUploader {
             return;
         }
 
-        DeviceIdentity deviceId = job.deviceId != null ? job.deviceId : host.deviceId();
-        if (!isReadyToSend(deviceId)) {
-            retryAfterMs(notReadyDelayMs);
-            return;
-        }
-
         byte[] chunk = SessionReplayChunkFiles.readChunk(job.file);
         if (chunk.length == 0) {
             forgetJob(jobs.indexOf(job));
@@ -561,7 +545,13 @@ final class SessionReplayUploader {
             return;
         }
 
-        if (onAnswer(job, chunk.length, send(job, chunk, deviceId.id))) {
+        ServerAnswer answer = send(job, chunk);
+        if (answer == null) {
+            // the SDK may send nothing now
+            retryAfterMs(notReadyDelayMs);
+            return;
+        }
+        if (onAnswer(job, chunk.length, answer)) {
             isSending = false;
             sendNext();
         }
@@ -572,8 +562,9 @@ final class SessionReplayUploader {
      *
      * @return true when the next chunk can be sent now
      */
-    private boolean onAnswer(@NonNull Job job, int chunkBytes, @NonNull Answer answer) {
-        long delay = retryDelaySeconds(answer.status, answer.reply);
+    private boolean onAnswer(@NonNull Job job, int chunkBytes, @NonNull ServerAnswer answer) {
+        JSONObject reply = jsonOf(answer);
+        long delay = retryDelaySeconds(answer.status, reply);
         if (delay > 0) {
             host.log().d("[SessionReplayUploader] recording chunk will be sent again, sequence: [" + job.sequence + "], statusCode: [" + answer.status + "], retryInSeconds: [" + delay + "]");
             if (answer.status == 409 || answer.status == 429) {
@@ -586,7 +577,7 @@ final class SessionReplayUploader {
         }
 
         if (delay < 0) {
-            String reason = answer.reply != null ? answer.reply.optString("error", "") : "";
+            String reason = reply != null ? reply.optString("error", "") : "";
             host.log().w("[SessionReplayUploader] the server refused the recording, its waiting chunks are dropped, statusCode: [" + answer.status + "], reason: [" + reason + "]");
             forgetRecording(job.recordingId);
         } else {
@@ -599,93 +590,33 @@ final class SessionReplayUploader {
         return true;
     }
 
-    /** Whether the SDK can send a chunk of the given user now: it knows the server and may send to it */
-    private boolean isReadyToSend(@Nullable DeviceIdentity deviceId) {
-        return !isEmpty(host.serverUrl()) && !isEmpty(host.appKey()) && deviceId != null && host.isNetworkingAllowed();
-    }
-
-    /** What the server answered to a chunk: its status, 0 when there was no answer, and its JSON */
-    private static final class Answer {
-        final int status;
-        @Nullable final JSONObject reply;
-
-        Answer(int status, @Nullable JSONObject reply) {
-            this.status = status;
-            this.reply = reply;
+    /**
+     * Has the SDK send one chunk, and waits for the answer of the server.
+     *
+     * @return the answer, or null when the SDK may send nothing now
+     */
+    @Nullable private ServerAnswer send(@NonNull Job job, @NonNull byte[] chunk) {
+        DeviceIdentity deviceId = job.deviceId != null ? job.deviceId : host.deviceId();
+        if (deviceId == null) {
+            return null;
         }
-    }
-
-    /** Sends one chunk and waits for the answer of the server */
-    @NonNull private Answer send(@NonNull Job job, @NonNull byte[] chunk, @NonNull String deviceId) {
-        HttpURLConnection connection = null;
-        final int cancelCountAtStart = cancelCount.get();
-        int previousSocketTag = TrafficStats.getThreadStatsTag();
-        TrafficStats.setThreadStatsTag(host.socketTag());
-        try {
-            String query = "app_key=" + encode(host.appKey()) + "&device_id=" + encode(deviceId) + "&rid=" + encode(job.recordingId) + "&stream=" + encode(job.stream)
-                + "&seq=" + job.sequence + "&final=" + (job.isFinal ? 1 : 0) + "&ct0=" + job.chunkStart + "&ct1=" + job.chunkEnd + "&t=" + System.currentTimeMillis();
-            connection = host.openConnection(new URL(host.serverUrl() + ENDPOINT_CHUNK + "?" + host.signedQuery(query)));
-            sending.set(connection);
-            if (cancelCountAtStart != cancelCount.get()) {
-                return new Answer(0, null);
-            }
-
-            String boundary = "cly" + UUID.randomUUID().toString().replace("-", "");
-            ByteArrayOutputStream body = new ByteArrayOutputStream(chunk.length + job.meta.length() + 512);
-            body.write(("--" + boundary + CRLF + "Content-Disposition: form-data; name=\"meta\"" + CRLF + CRLF).getBytes(UTF_8));
-            body.write(job.meta.getBytes(UTF_8));
-            body.write((CRLF + "--" + boundary + CRLF + "Content-Disposition: form-data; name=\"chunk\"; filename=\"chunk.gz\"" + CRLF + "Content-Type: application/gzip" + CRLF + CRLF).getBytes(UTF_8));
-            body.write(chunk);
-            body.write((CRLF + "--" + boundary + "--" + CRLF).getBytes(UTF_8));
-
-            connection.setRequestMethod("POST");
-            connection.setDoOutput(true);
-            connection.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);
-            connection.setFixedLengthStreamingMode(body.size());
-            try (OutputStream output = connection.getOutputStream()) {
-                body.writeTo(output);
-                output.flush();
-            }
-
-            int status = connection.getResponseCode();
-            return new Answer(status, readReply(connection, status));
-        } catch (Exception e) {
-            return new Answer(0, null);
-        } finally {
-            TrafficStats.setThreadStatsTag(previousSocketTag);
-            sending.set(null);
-            if (connection != null) {
-                connection.disconnect();
-            }
-        }
+        Map<String, String> fields = new LinkedHashMap<>();
+        fields.put("rid", job.recordingId);
+        fields.put("stream", job.stream);
+        fields.put("seq", String.valueOf(job.sequence));
+        fields.put("final", job.isFinal ? "1" : "0");
+        fields.put("ct0", String.valueOf(job.chunkStart));
+        fields.put("ct1", String.valueOf(job.chunkEnd));
+        fields.put("meta", job.meta);
+        return host.sendFile(ENDPOINT_CHUNK, deviceId, fields, new RequestFile("chunk", "chunk.gz", "application/gzip", chunk));
     }
 
     /** The JSON the server answered with, or null when there is none */
-    @Nullable private static JSONObject readReply(@NonNull HttpURLConnection connection, int status) {
-        try (InputStream input = status >= 400 ? connection.getErrorStream() : connection.getInputStream()) {
-            if (input == null) {
-                return null;
-            }
-            ByteArrayOutputStream text = new ByteArrayOutputStream();
-            byte[] buffer = new byte[1024];
-            int read = input.read(buffer);
-            while (read != -1 && text.size() < MAX_REPLY_BYTES) {
-                text.write(buffer, 0, read);
-                read = input.read(buffer);
-            }
-            return new JSONObject(text.toString(UTF_8));
-        } catch (Exception e) {
+    @Nullable private static JSONObject jsonOf(@NonNull ServerAnswer answer) {
+        try {
+            return new JSONObject(answer.text);
+        } catch (JSONException e) {
             return null;
         }
-    }
-
-    /** Whether a text is missing or empty */
-    private static boolean isEmpty(@Nullable String value) {
-        return value == null || value.isEmpty();
-    }
-
-    /** A value encoded for a URL */
-    @NonNull private static String encode(@NonNull String value) throws IOException {
-        return URLEncoder.encode(value, UTF_8);
     }
 }

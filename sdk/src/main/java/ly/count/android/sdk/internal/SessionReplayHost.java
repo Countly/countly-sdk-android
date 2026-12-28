@@ -5,9 +5,6 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.RestrictTo;
 import java.io.File;
-import java.io.IOException;
-import java.net.HttpURLConnection;
-import java.net.URL;
 import java.util.Map;
 import ly.count.android.sdk.ModuleLog;
 import org.json.JSONObject;
@@ -87,13 +84,6 @@ public interface SessionReplayHost {
     @NonNull JSONObject recordingInfo();
 
     /**
-     * The URL of the server the SDK sends to.
-     *
-     * @return the URL, or null when there is none
-     */
-    @Nullable String serverUrl();
-
-    /**
      * The app key the SDK sends with.
      *
      * @return the app key, or null when there is none
@@ -108,38 +98,17 @@ public interface SessionReplayHost {
     @Nullable DeviceIdentity deviceId();
 
     /**
-     * Whether the SDK may send to the server now.
+     * Sends a file with some fields as a request of the SDK, and waits for the answer: not for the main thread. The
+     * parameters every request has come before the fields and are made at each call.
      *
-     * @return false while networking is turned off and in the offline (temporary ID) mode
+     * @param endpoint the path on the server
+     * @param deviceId the device ID the request is filed under
+     * @param fields the fields, in the order they are sent in
+     * @param file the file
+     * @return the answer, with the status 0 when none came, or null when the SDK may send nothing now: networking is turned
+     * off, the offline (temporary ID) mode is on, or the SDK halted
      */
-    boolean isNetworkingAllowed();
-
-    /**
-     * The tag the SDK puts on the sockets of its own requests, so that the traffic counts as the SDK's and StrictMode
-     * reports no untagged socket.
-     *
-     * @return the tag for TrafficStats
-     */
-    int socketTag();
-
-    /**
-     * Opens a connection to the server as the SDK does for its own requests: with its TLS settings, its timeouts and
-     * its custom headers. Nothing is sent yet.
-     *
-     * @param url where to connect
-     * @return the connection
-     * @throws IOException when it can not be opened
-     */
-    @NonNull HttpURLConnection openConnection(@NonNull URL url) throws IOException;
-
-    /**
-     * Signs the query string of a request as the SDK does its own when it was given a salt for parameter tampering
-     * protection.
-     *
-     * @param query the url encoded query string
-     * @return the query string with its checksum, or as it was given when there is no salt
-     */
-    @NonNull String signedQuery(@NonNull String query);
+    @Nullable ServerAnswer sendFile(@NonNull String endpoint, @NonNull DeviceIdentity deviceId, @NonNull Map<String, String> fields, @NonNull RequestFile file);
 
     /**
      * The folder the library keeps its files in, separate for each SDK instance.

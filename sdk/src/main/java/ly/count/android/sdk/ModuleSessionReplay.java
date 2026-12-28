@@ -8,13 +8,12 @@ import android.view.Window;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import java.io.File;
-import java.io.IOException;
-import java.net.HttpURLConnection;
-import java.net.URL;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import ly.count.android.sdk.internal.DeviceIdentity;
+import ly.count.android.sdk.internal.RequestFile;
+import ly.count.android.sdk.internal.ServerAnswer;
 import ly.count.android.sdk.internal.SessionReplayHooks;
 import ly.count.android.sdk.internal.SessionReplayHost;
 import org.json.JSONException;
@@ -283,10 +282,6 @@ final class ModuleSessionReplay extends ModuleBase {
             return info;
         }
 
-        @Override @Nullable public String serverUrl() {
-            return baseInfoProvider.getServerURL();
-        }
-
         @Override @Nullable public String appKey() {
             return baseInfoProvider.getAppKey();
         }
@@ -297,20 +292,8 @@ final class ModuleSessionReplay extends ModuleBase {
             return isOfAUser ? new DeviceIdentity(current.id, current.type) : null;
         }
 
-        @Override public boolean isNetworkingAllowed() {
-            return isLive() && configProvider.getNetworkingEnabled() && !deviceIdProvider.isTemporaryIdEnabled();
-        }
-
-        @Override public int socketTag() {
-            return UtilsNetworking.SOCKET_TAG;
-        }
-
-        @Override @NonNull public HttpURLConnection openConnection(@NonNull URL url) throws IOException {
-            return requestQueueProvider.createConnectionProcessor().urlConnectionForRecording(url);
-        }
-
-        @Override @NonNull public String signedQuery(@NonNull String query) {
-            return requestQueueProvider.createConnectionProcessor().signedQuery(query);
+        @Override @Nullable public ServerAnswer sendFile(@NonNull String endpoint, @NonNull DeviceIdentity deviceId, @NonNull Map<String, String> fields, @NonNull RequestFile file) {
+            return requestQueueProvider.sendFile(endpoint, new DeviceId.Snapshot(deviceId.id, deviceId.type), fields, file);
         }
 
         @Override @NonNull public File storageDirectory() {

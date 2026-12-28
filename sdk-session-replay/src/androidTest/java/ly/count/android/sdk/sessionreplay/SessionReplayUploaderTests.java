@@ -1,13 +1,8 @@
 package ly.count.android.sdk.sessionreplay;
 
-import android.os.Build;
-import android.os.StrictMode;
-import android.os.strictmode.UntaggedSocketViolation;
-import android.os.strictmode.Violation;
 import androidx.annotation.NonNull;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import java.io.File;
-import java.net.Socket;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -15,12 +10,11 @@ import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
-import okhttp3.mockwebserver.MockResponse;
-import okhttp3.mockwebserver.MockWebServer;
+import ly.count.android.sdk.DeviceIdType;
+import ly.count.android.sdk.internal.DeviceIdentity;
 import org.json.JSONObject;
 import org.junit.After;
 import org.junit.Assert;
-import org.junit.Assume;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -28,6 +22,9 @@ import org.junit.runner.RunWith;
 /** How the uploader sends, keeps and drops recording chunks */
 @RunWith(AndroidJUnit4.class)
 public class SessionReplayUploaderTests {
+    /** A device ID of another type than the one the host has now */
+    private static final DeviceIdentity RECORDED = new DeviceIdentity("device-recorded", DeviceIdType.OPEN_UDID);
+
     private FakeHost host;
     private File queue;
 
@@ -49,18 +46,29 @@ public class SessionReplayUploaderTests {
 
     /** Adds a chunk of the given recording */
     private static void addChunk(SessionReplayUploader uploader, String recordingId, int sequence) {
-        uploader.addChunk(new byte[] { 1, 2, 3 }, FakeHost.given("device-recorded"), recordingId, "s1", sequence, false, 10L, 20L, "{}");
+        uploader.addChunk(new byte[] { 1, 2, 3 }, RECORDED, recordingId, "s1", sequence, false, 10L, 20L, "{}");
     }
 
-    /** The values of a field in the URLs of the chunks that were sent, oldest first */
+    /** The values of a field of the chunks that were sent, oldest first */
     private List<String> sentValues(String field) {
         List<String> values = new ArrayList<>();
-        synchronized (host.sentUrls) {
-            for (String url : host.sentUrls) {
-                values.add(url.replaceAll(".*&" + field + "=([^&]*).*", "$1"));
+        synchronized (host.sentRequests) {
+            for (FakeHost.SentRequest request : host.sentRequests) {
+                values.add(request.fields.get(field));
             }
         }
         return values;
+    }
+
+    /** The device IDs the chunks were sent under, each with its type, oldest first */
+    private List<String> sentDeviceIds() {
+        List<String> ids = new ArrayList<>();
+        synchronized (host.sentRequests) {
+            for (FakeHost.SentRequest request : host.sentRequests) {
+                ids.add(request.deviceId.id + " " + request.deviceId.type);
+            }
+        }
+        return ids;
     }
 
     /** A stop while a chunk is being sent lets that send finish, deletes that chunk and sends nothing else */
@@ -123,19 +131,22 @@ public class SessionReplayUploaderTests {
         uploader.stop(true);
     }
 
-    /** A chunk is sent with the query string the SDK signed, which holds every field of the chunk */
+    /** The SDK gets a chunk with every field the server needs, in their order, and as a file with a name and a type */
     @Test
-    public void send_usesTheQueryTheSdkSigned() throws Exception {
-        host.querySuffix = "&checksum256=signed";
+    public void send_givesTheSdkEveryFieldOfTheChunk() throws Exception {
         SessionReplayUploader uploader = new SessionReplayUploader(queue, host, SessionReplayUploader.newExecutor(), 0);
-        addChunk(uploader, 0);
+        uploader.addChunk(new byte[] { 1, 2, 3 }, RECORDED, "r1", "s1", 4, true, 10L, 20L, "{\"kind\":\"study\"}");
         Assert.assertTrue("the chunk is sent", host.sent.await(5, TimeUnit.SECONDS));
         uploader.stop(true);
 
-        synchronized (host.sentUrls) {
-            String url = host.sentUrls.get(0);
-            Assert.assertTrue(url, url.matches(".*\\?app_key=key&device_id=device-recorded&rid=r1&stream=s1&seq=0&final=0&ct0=10&ct1=20&t=\\d+&checksum256=signed"));
+        synchronized (host.sentRequests) {
+            FakeHost.SentRequest request = host.sentRequests.get(0);
+            Assert.assertEquals("/i/session-replays/chunk", request.endpoint);
+            Assert.assertEquals("{rid=r1, stream=s1, seq=4, final=1, ct0=10, ct1=20, meta={\"kind\":\"study\"}}", request.fields.toString());
+            Assert.assertEquals("chunk chunk.gz application/gzip", request.file.field + " " + request.file.name + " " + request.file.contentType);
+            Assert.assertArrayEquals(new byte[] { 1, 2, 3 }, request.file.content);
         }
+        Assert.assertEquals(Collections.singletonList("device-recorded OPEN_UDID"), sentDeviceIds());
     }
 
     /** Control: without a stop every chunk is sent and none is left on disk */
@@ -192,6 +203,7 @@ public class SessionReplayUploaderTests {
         SessionReplayUploader uploader = new SessionReplayUploader(queue, host, SessionReplayUploader.newExecutor(), 0);
         try {
             Assert.assertTrue("the chunk is sent", host.sent.await(5, TimeUnit.SECONDS));
+            Assert.assertEquals("with the type it was recorded under", Collections.singletonList("device-recorded OPEN_UDID"), sentDeviceIds());
         } finally {
             uploader.stop(true);
         }
@@ -231,7 +243,7 @@ public class SessionReplayUploaderTests {
 
             host.networking = true;
             Assert.assertTrue("both chunks are sent", host.sent.await(5, TimeUnit.SECONDS));
-            Assert.assertEquals(Arrays.asList("device-third", "device-third"), sentValues("device_id"));
+            Assert.assertEquals(Arrays.asList("device-third DEVELOPER_SUPPLIED", "device-third DEVELOPER_SUPPLIED"), sentDeviceIds());
         } finally {
             uploader.stop(true);
         }
@@ -253,9 +265,9 @@ public class SessionReplayUploaderTests {
         SessionReplayUploader uploader = new SessionReplayUploader(queue, host, SessionReplayUploader.newExecutor(), 0);
         try {
             Assert.assertTrue("the chunk is sent", host.sent.await(5, TimeUnit.SECONDS));
-            Assert.assertEquals(Arrays.asList("device-second"), sentValues("device_id"));
-            synchronized (host.sentUrls) {
-                Assert.assertTrue(host.sentBodies.get(0).contains("\u0001\u0002\u0003"));
+            Assert.assertEquals(Arrays.asList("device-second DEVELOPER_SUPPLIED"), sentDeviceIds());
+            synchronized (host.sentRequests) {
+                Assert.assertArrayEquals(new byte[] { 1, 2, 3 }, host.sentRequests.get(0).file.content);
             }
         } finally {
             uploader.stop(true);
@@ -319,69 +331,5 @@ public class SessionReplayUploaderTests {
         JSONObject header = new JSONObject().put("rid", recordingId).put("stream", "s1").put("seq", 0).put("meta", "{}").put("created", created)
             .put("device_id", "device-recorded").put("device_id_type", "OPEN_UDID");
         Assert.assertTrue(SessionReplayChunkFiles.write(new File(queue, recordingId + ".srjob"), header, new byte[] { 1, 2, 3 }));
-    }
-
-    /** Untagged socket violations StrictMode reported from the uploader's code */
-    private static List<Violation> untaggedSocketsOfTheLibrary(List<Violation> violations) {
-        List<Violation> found = new ArrayList<>();
-        synchronized (violations) {
-            for (Violation violation : violations) {
-                if (!(violation instanceof UntaggedSocketViolation)) {
-                    continue;
-                }
-                for (StackTraceElement frame : violation.getStackTrace()) {
-                    String className = frame.getClassName();
-                    if (className.equals(SessionReplayUploader.class.getName()) || className.startsWith(SessionReplayUploader.class.getName() + "$")) {
-                        found.add(violation);
-                        break;
-                    }
-                }
-            }
-        }
-        return found;
-    }
-
-    /** A chunk is sent on a socket tagged as the SDK tags its own, so StrictMode's untagged socket check stays quiet */
-    @Test
-    public void send_tagsItsSocket() throws Exception {
-        Assume.assumeTrue("StrictMode reports to a listener from Android 9", Build.VERSION.SDK_INT >= Build.VERSION_CODES.P);
-        final List<Violation> violations = new ArrayList<>();
-        StrictMode.VmPolicy before = StrictMode.getVmPolicy();
-        MockWebServer server = new MockWebServer();
-        // a pooled socket would be reused without a new connect, which hides an untagged one
-        server.enqueue(new MockResponse().setResponseCode(200).addHeader("Connection", "close").setBody("{}"));
-        server.enqueue(new MockResponse().setResponseCode(200).addHeader("Connection", "close").setBody("{}"));
-        server.start();
-        try {
-            StrictMode.setVmPolicy(new StrictMode.VmPolicy.Builder().detectUntaggedSockets().penaltyListener(Runnable::run, violation -> {
-                synchronized (violations) {
-                    violations.add(violation);
-                }
-            }).build());
-
-            // control: a socket opened without a tag is reported
-            try (Socket socket = new Socket(server.getHostName(), server.getPort())) {
-                Assert.assertTrue(socket.isConnected());
-            }
-            long deadline = System.currentTimeMillis() + 5000;
-            while (violations.isEmpty() && System.currentTimeMillis() < deadline) {
-                Thread.yield();
-            }
-            Assert.assertFalse("the control socket is reported", violations.isEmpty());
-
-            host.realConnections = true;
-            host.serverUrl = server.url("/").toString().replaceAll("/$", "");
-            ScheduledExecutorService executor = SessionReplayUploader.newExecutor();
-            SessionReplayUploader uploader = new SessionReplayUploader(queue, host, executor, 0);
-            addChunk(uploader, 0);
-            Assert.assertNotNull("the chunk reached the server", server.takeRequest(5, TimeUnit.SECONDS));
-            uploader.stop(false);
-            Assert.assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
-
-            Assert.assertEquals("no untagged socket of the uploader", 0, untaggedSocketsOfTheLibrary(violations).size());
-        } finally {
-            StrictMode.setVmPolicy(before);
-            server.shutdown();
-        }
     }
 }

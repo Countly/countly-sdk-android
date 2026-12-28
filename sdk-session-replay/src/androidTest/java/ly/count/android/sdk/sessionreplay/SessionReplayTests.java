@@ -721,14 +721,14 @@ public class SessionReplayTests {
         uploader.addChunk(new byte[] { 1, 2, 3 }, FakeHost.given("device-recorded"), "rec1", "stream1", 4, true, 10L, 20L, "{\"kind\":\"study\"}");
 
         Assert.assertTrue(host.sent.await(5, TimeUnit.SECONDS));
-        synchronized (host.sentUrls) {
-            String url = host.sentUrls.get(0);
-            Assert.assertTrue(url, url.contains("device_id=device-recorded"));
-            Assert.assertTrue(url, url.contains("rid=rec1"));
-            Assert.assertTrue(url, url.contains("seq=4"));
-            Assert.assertTrue(url, url.contains("final=1"));
-            Assert.assertTrue(url, url.contains("/v2/session-replays/chunk"));
-            Assert.assertTrue(host.sentBodies.get(0).contains("{\"kind\":\"study\"}"));
+        synchronized (host.sentRequests) {
+            FakeHost.SentRequest request = host.sentRequests.get(0);
+            Assert.assertEquals("device-recorded", request.deviceId.id);
+            Assert.assertEquals("rec1", request.fields.get("rid"));
+            Assert.assertEquals("4", request.fields.get("seq"));
+            Assert.assertEquals("1", request.fields.get("final"));
+            Assert.assertEquals("/i/session-replays/chunk", request.endpoint);
+            Assert.assertEquals("{\"kind\":\"study\"}", request.fields.get("meta"));
         }
         awaitIdle(uploader);
         Assert.assertEquals(0, srjobCount(directory));
@@ -743,8 +743,8 @@ public class SessionReplayTests {
         uploader.addChunk(new byte[] { 1 }, null, "rec1", "stream1", 0, false, 10L, 20L, "{}");
 
         Assert.assertTrue(host.sent.await(5, TimeUnit.SECONDS));
-        synchronized (host.sentUrls) {
-            Assert.assertTrue(host.sentUrls.get(0), host.sentUrls.get(0).contains("device_id=device-now"));
+        synchronized (host.sentRequests) {
+            Assert.assertEquals("device-now", host.sentRequests.get(0).deviceId.id);
         }
         uploader.stop(true);
     }
@@ -783,8 +783,8 @@ public class SessionReplayTests {
         FakeHost online = new FakeHost();
         SessionReplayUploader second = new SessionReplayUploader(new File(directory, "queue"), online, SessionReplayUploader.newExecutor(), 0);
         Assert.assertTrue(online.sent.await(5, TimeUnit.SECONDS));
-        synchronized (online.sentUrls) {
-            Assert.assertTrue(online.sentUrls.get(0), online.sentUrls.get(0).contains("device_id=device-1"));
+        synchronized (online.sentRequests) {
+            Assert.assertEquals("device-1", online.sentRequests.get(0).deviceId.id);
         }
         awaitIdle(second);
         Assert.assertEquals(0, srjobCount(directory));
@@ -811,22 +811,30 @@ public class SessionReplayTests {
         Assert.assertEquals(0, srjobCount(directory));
     }
 
+    /** A halt deletes the waiting chunks at once, also while the server still has to answer to one, so that the next start sends none of them */
     @Test
-    public void uploader_stoppedWithRemovalCancelsTheChunkBeingSentAndDeletesTheWaitingOnes() throws Exception {
-        FakeHost host = new FakeHost();
-        host.hold = new CountDownLatch(1);
-        SessionReplayUploader uploader = new SessionReplayUploader(new File(directory, "queue"), host, SessionReplayUploader.newExecutor(), 0);
-        uploader.addChunk(new byte[] { 1 }, FakeHost.given("device-1"), "rec1", "stream1", 0, false, 10L, 20L, "{}");
-        uploader.addChunk(new byte[] { 2 }, FakeHost.given("device-1"), "rec1", "stream1", 1, true, 20L, 30L, "{}");
-        Assert.assertTrue(host.started.await(5, TimeUnit.SECONDS));
+    public void halt_deletesTheWaitingChunksWhileOneIsBeingSent() throws Exception {
+        FakeHost offline = new FakeHost(directory);
+        offline.networking = false;
+        SessionReplayUploader earlier = new SessionReplayUploader(new File(directory, "queue"), offline, SessionReplayUploader.newExecutor(), 0);
+        earlier.addChunk(new byte[] { 1 }, FakeHost.given("device-1"), "rec1", "stream1", 0, false, 10L, 20L, "{}");
+        earlier.addChunk(new byte[] { 2 }, FakeHost.given("device-1"), "rec1", "stream1", 1, true, 20L, 30L, "{}");
+        awaitIdle(earlier);
+        earlier.stop(false);
+        Assert.assertEquals(2, srjobCount(directory));
 
-        uploader.stop(true);
-        awaitIdle(uploader);
-        Assert.assertTrue(host.cancelled);
+        FakeHost host = new FakeHost(directory);
+        host.hold = new CountDownLatch(1);
+        SessionReplayController controller = new SessionReplayController(context, host, new FakeScreens(), directory);
+        Assert.assertTrue(host.started.await(SessionReplayUploader.RETRY_NOT_READY_SECONDS + 5, TimeUnit.SECONDS));
+        shutdownOnMain(controller, true);
+        Assert.assertEquals("the first one still waits for its answer", 0, host.sentCount());
         Assert.assertEquals(0, srjobCount(directory));
-        synchronized (host.sentUrls) {
-            Assert.assertEquals(0, host.sentUrls.size());
-        }
+
+        host.hold.countDown();
+        Thread.sleep(300);
+        Assert.assertEquals("only the one that was on its way arrives", 1, host.attemptCount());
+        Assert.assertEquals(0, srjobCount(directory));
     }
 
     @Test
@@ -850,9 +858,7 @@ public class SessionReplayTests {
         awaitIdle(uploader);
         awaitIdle(uploader);
         Assert.assertEquals(0, srjobCount(directory));
-        synchronized (host.sentUrls) {
-            Assert.assertEquals(1, host.sentUrls.size());
-        }
+        Assert.assertEquals(1, host.sentCount());
         uploader.stop(true);
     }
 
@@ -920,10 +926,9 @@ public class SessionReplayTests {
             }
 
             Map<Integer, String> deviceBySequence = new HashMap<>();
-            synchronized (host.sentUrls) {
-                for (String url : host.sentUrls) {
-                    android.net.Uri uri = android.net.Uri.parse(url);
-                    deviceBySequence.put(Integer.parseInt(uri.getQueryParameter("seq")), uri.getQueryParameter("device_id"));
+            synchronized (host.sentRequests) {
+                for (FakeHost.SentRequest request : host.sentRequests) {
+                    deviceBySequence.put(Integer.parseInt(request.fields.get("seq")), request.deviceId.id);
                 }
             }
             int last = deviceBySequence.size() - 1;
@@ -955,9 +960,9 @@ public class SessionReplayTests {
             Assert.assertNotNull(host.currentStream());
             Assert.assertNotEquals(streamBefore.get(), host.currentStream());
         }, true);
-        synchronized (sentThrough.sentUrls) {
-            for (String url : sentThrough.sentUrls) {
-                Assert.assertTrue(url, url.contains("&stream=" + streamBefore.get() + "&"));
+        synchronized (sentThrough.sentRequests) {
+            for (FakeHost.SentRequest request : sentThrough.sentRequests) {
+                Assert.assertEquals(streamBefore.get(), request.fields.get("stream"));
             }
         }
     }
@@ -1074,9 +1079,9 @@ public class SessionReplayTests {
                 Assert.assertTrue("the final chunk is not sent", System.currentTimeMillis() < deadline);
                 Thread.sleep(100);
             }
-            synchronized (host.sentUrls) {
-                for (String url : host.sentUrls) {
-                    Assert.assertTrue(url, url.contains("device_id=user-before&rid=" + recording + "&"));
+            synchronized (host.sentRequests) {
+                for (FakeHost.SentRequest request : host.sentRequests) {
+                    Assert.assertEquals("user-before " + recording, request.deviceId.id + " " + request.fields.get("rid"));
                 }
             }
             return host;
@@ -1091,9 +1096,9 @@ public class SessionReplayTests {
 
     /** Whether a chunk that ends its recording was sent */
     private static boolean hasSentTheFinalChunk(@NonNull FakeHost host) {
-        synchronized (host.sentUrls) {
-            for (String url : host.sentUrls) {
-                if (url.contains("&final=1")) {
+        synchronized (host.sentRequests) {
+            for (FakeHost.SentRequest request : host.sentRequests) {
+                if ("1".equals(request.fields.get("final"))) {
                     return true;
                 }
             }
@@ -1135,8 +1140,8 @@ public class SessionReplayTests {
             }));
             controller = harness.start(host);
             Assert.assertTrue(host.sent.await(SessionReplayUploader.RETRY_NOT_READY_SECONDS * 1000 + SessionReplayController.KEYFRAME_INTERVAL_MS + 7000, TimeUnit.MILLISECONDS));
-            synchronized (host.sentUrls) {
-                return android.net.Uri.parse(host.sentUrls.get(0)).getQueryParameter("final");
+            synchronized (host.sentRequests) {
+                return host.sentRequests.get(0).fields.get("final");
             }
         } finally {
             if (controller != null) {

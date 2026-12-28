@@ -166,7 +166,7 @@ final class SessionReplaySender {
     }
 
     /** Runs work on the pack thread, unless recording was shut down */
-    private void onPackThread(@NonNull Runnable work) {
+    void onPackThread(@NonNull Runnable work) {
         try {
             packThread.execute(work);
         } catch (RuntimeException ignored) {

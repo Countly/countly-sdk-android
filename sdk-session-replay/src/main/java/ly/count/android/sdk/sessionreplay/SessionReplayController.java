@@ -303,6 +303,7 @@ final class SessionReplayController {
                 handler.removeCallbacksAndMessages(null);
                 if (removeChunks) {
                     dayCount.forget();
+                    sender.onPackThread(uploader::deleteFiles);
                 }
                 packExecutor.shutdown();
                 uploader.stop(removeChunks);
