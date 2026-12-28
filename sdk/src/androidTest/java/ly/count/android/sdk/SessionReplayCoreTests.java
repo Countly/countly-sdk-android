@@ -14,6 +14,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 import ly.count.android.sdk.internal.SessionReplayHooks;
 import ly.count.android.sdk.internal.SessionReplayHost;
 import org.json.JSONArray;
@@ -23,6 +24,7 @@ import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.mockito.Mockito;
 
 /** What the SDK itself does for Session Replay: the consent, the settings and the hooks the library registers */
 @RunWith(AndroidJUnit4.class)
@@ -70,6 +72,45 @@ public class SessionReplayCoreTests {
             Assert.assertFalse(text.getJSONObject("c").has("rec_scr"));
         } finally {
             countly.halt();
+        }
+    }
+
+    /**
+     * Recording settings are handed to the library. In an app without it they are no change that other modules act on, and
+     * the next user does not ask for settings of their own
+     */
+    @Test
+    public void serverSettings_doNothingWithoutTheLibrary() throws Exception {
+        for (RecordingHooks hooks : new RecordingHooks[] { null, new RecordingHooks() }) {
+            Countly countly = new Countly();
+            AtomicInteger requests = new AtomicInteger();
+            AtomicInteger changes = new AtomicInteger();
+            CountlyConfig config = TestUtils.createBaseConfig().disableHealthCheck().setSessionReplayHooks(hooks);
+            config.immediateRequestGenerator = Mockito.mock(ImmediateRequestGenerator.class);
+            Mockito.when(config.immediateRequestGenerator.CreateImmediateRequestMaker()).thenAnswer(call -> {
+                requests.incrementAndGet();
+                return ModuleConfigurationTests.createIRGForSpecificResponse("{\"v\":2,\"t\":1,\"c\":{\"rec\":true,\"rec_st\":{\"id\":\"study\"}}}").CreateImmediateRequestMaker();
+            });
+            config.testModuleListener = new ModuleBase(countly, config) {
+                @Override void onSdkConfigurationChanged(@NonNull CountlyConfig changed) {
+                    changes.incrementAndGet();
+                }
+
+                @Override void halt() {
+                }
+            };
+            try {
+                countly.init(config);
+                countly.moduleConfiguration.fetchConfigFromServer(countly.config_);
+                Assert.assertEquals(hooks != null, countly.moduleConfiguration.sessionReplaySettings.get() != null);
+                Assert.assertEquals(hooks != null ? 1 : 0, changes.get());
+
+                int before = requests.get();
+                countly.deviceId().changeWithoutMerge("next user");
+                Assert.assertEquals(hooks != null ? 1 : 0, requests.get() - before);
+            } finally {
+                countly.halt();
+            }
         }
     }
 

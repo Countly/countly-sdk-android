@@ -23,7 +23,7 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
 
     JSONObject latestRetrievedConfigurationFull = null;
     JSONObject latestRetrievedConfiguration = null;
-    /** The Session Replay settings of the behavior settings in use, null when they have none */
+    /** The Session Replay settings of the behavior settings in use, null when they have none or without the library */
     final AtomicReference<JSONObject> sessionReplaySettings = new AtomicReference<>(null);
 
     //config keys
@@ -398,7 +398,7 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
 
         currentVContentTriggers.set(autoContentTriggersDisabled || latestRetrievedConfigurationFull == null ? null : ContentTriggers.parse(latestRetrievedConfigurationFull.opt(keyRContentTriggers), L));
 
-        boolean sessionReplaySettingsChanged = updateSessionReplaySettings();
+        boolean sessionReplaySettingsChanged = clyConfig.sessionReplayHooks != null && updateSessionReplaySettings();
 
         if (latestRetrievedConfiguration == null) {
             if (sessionReplaySettingsChanged) {
