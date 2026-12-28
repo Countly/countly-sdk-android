@@ -828,7 +828,10 @@ public class ConnectionProcessor implements Runnable {
         return url.openConnection();
     }
 
-    /** Bare GET for a connection test probe: this instance's SSL factory and headers, no cache, redirects not followed. */
+    /**
+     * Bare connection for a connection test probe, a GET until the caller gives it a body: this instance's SSL factory
+     * and headers, no cache, redirects not followed.
+     */
     synchronized @NonNull HttpURLConnection urlConnectionForProbe(@NonNull String url, int timeoutMs) throws IOException {
         HttpURLConnection conn = (HttpURLConnection) openConnection(new URL(url));
         applySslSocketFactory(conn);
