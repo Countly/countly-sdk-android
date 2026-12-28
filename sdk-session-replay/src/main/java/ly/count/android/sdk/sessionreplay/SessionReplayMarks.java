@@ -4,18 +4,11 @@ import android.os.Build;
 import android.text.InputType;
 import android.text.method.PasswordTransformationMethod;
 import android.view.View;
-import android.view.ViewGroup;
-import android.view.ViewParent;
-import android.widget.EditText;
 import android.widget.TextView;
 import androidx.annotation.NonNull;
-import androidx.annotation.Nullable;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.WeakHashMap;
-import ly.count.android.sdk.sessionreplay.internal.ContentReaders;
 
 /** The views the app marked as masked, blocked or shown, and the views whose content a recording never shows */
 final class SessionReplayMarks {
@@ -24,8 +17,6 @@ final class SessionReplayMarks {
     static final int MARK_SHOWN = 4;
     private static final int MARKS_THAT_HIDE = MARK_MASKED | MARK_BLOCKED;
     private static final Map<View, Integer> marks = new WeakHashMap<>();
-    /** How many views a label check looks at inside a view before it treats the view as one that hides something */
-    private static final int MAX_LABEL_CHECK_VIEWS = 300;
 
     /** Holds only static methods */
     private SessionReplayMarks() {
@@ -73,64 +64,6 @@ final class SessionReplayMarks {
     /** Whether the app masked or blocked a view */
     static boolean isHidden(@NonNull View view) {
         return (marksOf(view) & MARKS_THAT_HIDE) != 0;
-    }
-
-    /** Whether a view or one above it is marked to have its text shown where every text is masked */
-    static boolean isViewShown(@Nullable View view) {
-        View current = view;
-        while (current != null) {
-            if ((marksOf(current) & MARK_SHOWN) != 0) {
-                return true;
-            }
-            ViewParent parent = current.getParent();
-            current = parent instanceof View ? (View) parent : null;
-        }
-        return false;
-    }
-
-    /** Whether a view or one above it is masked or blocked, so that nothing it says may be recorded */
-    static boolean isViewMasked(@Nullable View view) {
-        View current = view;
-        while (current != null) {
-            if (isHidden(current)) {
-                return true;
-            }
-            ViewParent parent = current.getParent();
-            current = parent instanceof View ? (View) parent : null;
-        }
-        return false;
-    }
-
-    /**
-     * Whether a view or one inside it is masked, blocked or a field, so that a label of the view, such as its content
-     * description, could say what the recording hides. A view with more views inside than are checked counts as one.
-     *
-     * @param view the view whose label would be recorded
-     * @return true when its label may not be recorded
-     */
-    static boolean holdsHiddenContent(@NonNull View view) {
-        List<View> waiting = new ArrayList<>();
-        waiting.add(view);
-        for (int checked = 1; !waiting.isEmpty(); checked++) {
-            if (checked > MAX_LABEL_CHECK_VIEWS) {
-                return true;
-            }
-            View current = waiting.remove(waiting.size() - 1);
-            if (isHidden(current) || current instanceof EditText || (current instanceof TextView && isSecretField((TextView) current))
-                || ContentReaders.readerFor(current.getClass()) != null) {
-                return true;
-            }
-            if (current instanceof ViewGroup) {
-                ViewGroup group = (ViewGroup) current;
-                for (int index = 0; index < group.getChildCount(); index++) {
-                    View child = group.getChildAt(index);
-                    if (child != null) {
-                        waiting.add(child);
-                    }
-                }
-            }
-        }
-        return false;
     }
 
     /** What a field is for, by its input type and what it tells autofill: "email", "phone", "card", or an empty string */

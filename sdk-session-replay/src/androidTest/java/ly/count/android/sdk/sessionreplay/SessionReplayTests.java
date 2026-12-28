@@ -592,8 +592,8 @@ public class SessionReplayTests {
         });
         final List<View> roots = Collections.singletonList((View) screen);
         Assert.assertFalse(callOnMain(() -> recorder.captureFrame(roots, true, 1000L)).isEmpty());
-        final int cardId = recorder.nodeIdForView(card);
-        final int titleId = recorder.nodeIdForView(card.getChildAt(0));
+        final int cardId = recorder.nodeIdForObject(card);
+        final int titleId = recorder.nodeIdForObject(card.getChildAt(0));
 
         // a view added over the others is drawn last, which a change says by itself
         callOnMain(() -> {
@@ -616,8 +616,8 @@ public class SessionReplayTests {
         Assert.assertEquals(0, under.get(1));
         Assert.assertTrue(((List<?>) under.get(5)).contains(cardId));
         List<Integer> ids = idsOf(under.get(4));
-        Assert.assertTrue(ids.contains(recorder.nodeIdForView(backdrop)));
-        Assert.assertTrue(ids.indexOf(recorder.nodeIdForView(backdrop)) < ids.indexOf(cardId));
+        Assert.assertTrue(ids.contains(recorder.nodeIdForObject(backdrop)));
+        Assert.assertTrue(ids.indexOf(recorder.nodeIdForObject(backdrop)) < ids.indexOf(cardId));
         Assert.assertTrue(ids.contains(titleId));
 
         // a view added under views it does not overlap changes nothing that is seen
@@ -695,27 +695,6 @@ public class SessionReplayTests {
             field.setAutofillHints(hint);
             return field;
         });
-    }
-
-    @Test
-    public void isViewMasked_isTrueForAViewInsideAMarkedOne() throws Exception {
-        final FrameLayout outer = callOnMain(() -> new FrameLayout(context));
-        final TextView inner = callOnMain(() -> {
-            TextView view = new TextView(context);
-            outer.addView(view);
-            return view;
-        });
-        Assert.assertFalse(SessionReplayMarks.isViewMasked(inner));
-        callOnMain(() -> {
-            SessionReplayMarks.setMasked(outer, true);
-            return null;
-        });
-        Assert.assertTrue(SessionReplayMarks.isViewMasked(inner));
-        callOnMain(() -> {
-            SessionReplayMarks.setMasked(outer, false);
-            return null;
-        });
-        Assert.assertFalse(SessionReplayMarks.isViewMasked(inner));
     }
 
     // Sending

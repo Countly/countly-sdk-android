@@ -251,13 +251,6 @@ public class SessionReplayContentReaderTests {
         Assert.assertTrue(second.get().isEmpty());
     }
 
-    /** The label of a view another toolkit draws is never a tap's text, as it may say what is hidden inside */
-    @Test
-    public void viewOfAReader_holdsHiddenContent() {
-        Assert.assertTrue(SessionReplayMarks.holdsHiddenContent(foreign));
-        Assert.assertFalse(SessionReplayMarks.holdsHiddenContent(new View(context)));
-    }
-
     /** Tells the view's window that it drew, as the system does after each frame */
     private void draw() {
         InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> foreign.getViewTreeObserver().dispatchOnDraw());

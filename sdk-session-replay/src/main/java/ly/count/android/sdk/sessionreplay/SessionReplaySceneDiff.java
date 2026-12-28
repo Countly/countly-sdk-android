@@ -20,16 +20,6 @@ final class SessionReplaySceneDiff {
     /** The nodes in the order a player draws them in: as the last whole scene had them, with nodes sent since drawn last */
     private List<Integer> shownOrder;
 
-    /**
-     * Whether a node was in the scene sent last.
-     *
-     * @param id the ID of the node
-     * @return true when the player has it
-     */
-    boolean wasSent(int id) {
-        return lastScene != null && lastScene.containsKey(id);
-    }
-
     /** The scene sent last, by the IDs of its nodes, or an empty one */
     @NonNull Map<Integer, List<Object>> sentScene() {
         return lastScene != null ? lastScene : Collections.<Integer, List<Object>>emptyMap();
