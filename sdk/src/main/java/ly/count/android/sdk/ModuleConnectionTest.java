@@ -288,13 +288,10 @@ class ModuleConnectionTest extends ModuleBase {
 
         ConnectionProcessor rowCp = row.loadedByWebView ? null : cp;
         for (int i = 0; i < row.paths.length; i++) {
-            String url = buildProbeUrl(serverUrl, row.paths[i]);
-            String formBody = null;
-            if (row.loadedByWebView) {
-                url += "?" + buildProbeParameters(row.paths[i]) + "&_=" + System.currentTimeMillis();
-            } else {
-                formBody = buildProbeParameters(row.paths[i]);
-            }
+            String endpoint = buildProbeUrl(serverUrl, row.paths[i]);
+            String parameters = buildProbeParameters(row.paths[i]);
+            String url = row.loadedByWebView ? endpoint + "?" + parameters + "&_=" + System.currentTimeMillis() : endpoint;
+            String formBody = row.loadedByWebView ? null : parameters;
             ProbeOutcome outcome = transport.probe(url, formBody, perRequestTimeoutMs, rowCp);
             result.ms += outcome.ms;
 
