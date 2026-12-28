@@ -42,6 +42,8 @@ import java.util.concurrent.atomic.AtomicReference;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLSocketFactory;
 import javax.net.ssl.TrustManager;
+import ly.count.android.sdk.internal.RequestFile;
+import ly.count.android.sdk.internal.ServerAnswer;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -871,20 +873,44 @@ class ConnectionQueue implements RequestQueueProvider {
 
     @NonNull
     String prepareCommonRequestDataShort(@NonNull UtilsTime.Instant instant, @NonNull DeviceId.Snapshot filedUnder) {
+        return prepareBaseRequestData(instant, filedUnder) + recordingStreamParameter();
+    }
+
+    /** The parameters of every request, also of one that is no part of the stream recorded now */
+    @NonNull
+    private String prepareBaseRequestData(@NonNull UtilsTime.Instant instant, @NonNull DeviceId.Snapshot filedUnder) {
         return "app_key=" + UtilsNetworking.urlEncodeString(baseInfoProvider.getAppKey())
             + "&device_id=" + UtilsNetworking.urlEncodeString(filedUnder.id)
             + "&timestamp=" + instant.timestampMs
             + "&sdk_version=" + cly.COUNTLY_SDK_VERSION_STRING
             + "&sdk_name=" + cly.COUNTLY_SDK_NAME
             + "&av=" + UtilsNetworking.urlEncodeString(deviceInfo.getAppVersionWithOverride(context_, metricOverride))
-            + "&t=" + filedUnder.type.requestValue
-            + recordingStreamParameter();
+            + "&t=" + filedUnder.type.requestValue;
     }
 
     /** Requests created while the screen is recorded carry the stream that is recorded */
     @NonNull private String recordingStreamParameter() {
         String stream = recordingStreamId.get();
         return stream == null || stream.isEmpty() ? "" : "&rsid=" + UtilsNetworking.urlEncodeString(stream);
+    }
+
+    @Override
+    @Nullable public ServerAnswer sendFile(@NonNull String endpoint, @NonNull DeviceId.Snapshot filedUnder, @NonNull Map<String, String> fields, @NonNull RequestFile file) {
+        if (!checkInternalState()) {
+            return null;
+        }
+        if (!configProvider.getNetworkingEnabled() || deviceIdProvider_.isTemporaryIdEnabled()) {
+            L.d("[ConnectionQueue] sendFile, nothing is sent now, networking is off or the device ID is a temporary one, endpoint:[" + endpoint + "]");
+            return null;
+        }
+
+        UtilsTime.Instant instant = UtilsTime.getCurrentInstant();
+        StringBuilder data = new StringBuilder(prepareBaseRequestData(instant, filedUnder)).append(localTimeParams(instant))
+            .append("&rr=").append(storageProvider.getRequests().length);
+        for (Map.Entry<String, String> field : fields.entrySet()) {
+            data.append('&').append(field.getKey()).append('=').append(UtilsNetworking.urlEncodeString(field.getValue()));
+        }
+        return createConnectionProcessor().sendFile(data.toString(), endpoint, file);
     }
 
     private String prepareLocationData(boolean locationDisabled, String locationCountryCode, String locationCity, String locationGpsCoordinates, String locationIpAddress) {

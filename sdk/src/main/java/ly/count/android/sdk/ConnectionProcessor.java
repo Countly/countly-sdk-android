@@ -39,6 +39,8 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.SSLSocketFactory;
+import ly.count.android.sdk.internal.RequestFile;
+import ly.count.android.sdk.internal.ServerAnswer;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -175,34 +177,7 @@ public class ConnectionProcessor implements Runnable {
         L.v("[ConnectionProcessor] Has picturePath [" + hasPicturePath + "]");
 
         if (hasPicturePath) {
-            String boundary = Long.toHexString(System.currentTimeMillis());// Just generate some unique random value as the boundary
-            conn.setDoOutput(true);
-            conn.setRequestMethod("POST");
-            conn.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);// Line separator required by multipart/form-data.
-
-            OutputStream output = conn.getOutputStream(); // setup streams for form-data writing
-            PrintWriter writer = new PrintWriter(new OutputStreamWriter(output, charset), true);
-
-            String[] params = requestData.split("&"); // split request data by key value pairs
-            for (String key : params) {
-                String[] kv = key.split("=");
-                approximateDateSize += 4 + boundary.length(); // 4 is the length of the static parts of the entry
-
-                String param = kv[0];
-                String value = UtilsNetworking.urlDecodeString(kv[1]);
-                if (param.equals(ModuleUserProfile.PICTURE_PATH_KEY)) {
-                    approximateDateSize += addFileMultipart(output, writer, value, boundary);
-                }
-
-                approximateDateSize += addTextMultipart(writer, param, value, boundary);
-            }
-
-            approximateDateSize += 4 + boundary.length(); // 4 is the length of the static parts of the entry
-            approximateDateSize += addTextMultipart(writer, "checksum256", UtilsNetworking.sha256Hash(UtilsNetworking.urlDecodeString(requestData) + requestInfoProvider_.getRequestSalt(), L), boundary);
-
-            // End of multipart/form-data.
-            writer.append("--").append(boundary).append("--").append(CRLF).flush();
-            approximateDateSize += 6 + boundary.length(); // 6 is the length of the static parts of the entry
+            approximateDateSize += writeMultipart(conn, requestData, null);
         } else {
             if (usingHttpPost) {
                 conn.setDoOutput(true);
@@ -341,6 +316,59 @@ public class ConnectionProcessor implements Runnable {
     }
 
     /**
+     * Writes a request as a form: each parameter as a text field, the file a picture path names before that parameter,
+     * then the checksum and the given file.
+     *
+     * @param conn the connection the form is written to
+     * @param requestData the url encoded parameters
+     * @param file the file that ends the form, or null for a request with a picture path. With a file there is a checksum
+     * only when the SDK has a salt.
+     * @return the approximate size of the form
+     * @throws IOException if there is an error while writing the form
+     */
+    private long writeMultipart(@NonNull HttpURLConnection conn, @NonNull String requestData, @Nullable RequestFile file) throws IOException {
+        String boundary = Long.toHexString(System.currentTimeMillis());// Just generate some unique random value as the boundary
+        conn.setDoOutput(true);
+        conn.setRequestMethod("POST");
+        conn.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);// Line separator required by multipart/form-data.
+        long approximateSize = 0;
+
+        OutputStream output = conn.getOutputStream(); // setup streams for form-data writing
+        PrintWriter writer = new PrintWriter(new OutputStreamWriter(output, charset), true);
+
+        String[] params = requestData.split("&"); // split request data by key value pairs
+        for (String key : params) {
+            String[] kv = key.split("=", 2);
+            approximateSize += 4 + boundary.length(); // 4 is the length of the static parts of the entry
+
+            String param = kv[0];
+            String value = UtilsNetworking.urlDecodeString(kv[1]);
+            if (param.equals(ModuleUserProfile.PICTURE_PATH_KEY)) {
+                approximateSize += addFileMultipart(output, writer, value, boundary);
+            }
+
+            approximateSize += addTextMultipart(writer, param, value, boundary);
+        }
+
+        String salt = requestInfoProvider_.getRequestSalt();
+        if (file == null || Utils.isNotNullOrEmpty(salt)) {
+            approximateSize += 4 + boundary.length(); // 4 is the length of the static parts of the entry
+            approximateSize += addTextMultipart(writer, ModuleRequestQueue.CHECKSUM_256_KEY, UtilsNetworking.sha256Hash(UtilsNetworking.urlDecodeString(requestData) + salt, L), boundary);
+        }
+        if (file != null) {
+            startFileMultipart(writer, file.field, file.name, file.contentType, boundary);
+            output.write(file.content);
+            output.flush();
+            writer.append(CRLF).flush();
+            approximateSize += file.content.length;
+        }
+
+        // End of multipart/form-data.
+        writer.append("--").append(boundary).append("--").append(CRLF).flush();
+        return approximateSize + 6 + boundary.length(); // 6 is the length of the static parts of the entry
+    }
+
+    /**
      * Return the size of the text multipart entry
      *
      * @param writer to write to
@@ -368,14 +396,11 @@ public class ConnectionProcessor implements Runnable {
         if (Utils.isNullOrEmpty(filePath)) {
             return 0;
         }
-        writer.append("--").append(boundary).append(CRLF);
         File file = new File(filePath);
         String contentType = URLConnection.guessContentTypeFromName(file.getName());
         int approximateDataSize = 0;
 
-        writer.append("Content-Disposition: form-data; name=\"file\"; filename=\"").append(file.getName()).append("\"").append(CRLF);
-        writer.append("Content-Type: ").append(contentType).append(CRLF);
-        writer.append(CRLF).flush();
+        startFileMultipart(writer, "file", file.getName(), contentType, boundary);
         try (FileInputStream fileInputStream = new FileInputStream(file)) {
             // write file to the buffer and stream
             byte[] buffer = new byte[1024];
@@ -395,6 +420,22 @@ public class ConnectionProcessor implements Runnable {
         output.flush();
         writer.append(CRLF).flush();
         return 82 + boundary.length() + approximateDataSize + file.getName().length() + contentType.length(); // 78 is the length of the static parts of the entry
+    }
+
+    /**
+     * Writes what comes before the content of a file in a form.
+     *
+     * @param writer to write to
+     * @param field the name of the entry
+     * @param fileName the name of the file
+     * @param contentType what the file is
+     * @param boundary what separates the entries
+     */
+    private static void startFileMultipart(PrintWriter writer, final String field, final String fileName, final String contentType, final String boundary) {
+        writer.append("--").append(boundary).append(CRLF);
+        writer.append("Content-Disposition: form-data; name=\"").append(field).append("\"; filename=\"").append(fileName).append("\"").append(CRLF);
+        writer.append("Content-Type: ").append(contentType).append(CRLF);
+        writer.append(CRLF).flush();
     }
 
     /**
@@ -871,6 +912,47 @@ public class ConnectionProcessor implements Runnable {
         addCustomRequestHeaders(conn);
 
         return conn;
+    }
+
+    /**
+     * Sends a file with the parameters before it as a form, and waits for the answer. The connection is made and set up as
+     * the one of every other request.
+     *
+     * @param requestData the url encoded parameters
+     * @param endpoint the path on the server
+     * @param file the file
+     * @return the answer, with the status 0 when none came
+     */
+    @NonNull ServerAnswer sendFile(@NonNull String requestData, @NonNull String endpoint, @NonNull RequestFile file) {
+        int previousSocketTag = UtilsNetworking.tagSocketsOfThread();
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) openConnection(new URL(getServerURL() + endpoint));
+            applySslSocketFactory(conn);
+            conn.setConnectTimeout(configProvider_.getRequestTimeoutDurationMillis());
+            conn.setReadTimeout(configProvider_.getRequestTimeoutDurationMillis());
+            conn.setUseCaches(false);
+            conn.setDoInput(true);
+            addCustomRequestHeaders(conn);
+
+            writeMultipart(conn, requestData, file);
+            conn.connect();
+
+            int status = conn.getResponseCode();
+            try (InputStream answer = status >= 400 ? conn.getErrorStream() : conn.getInputStream()) {
+                String text = answer != null ? Utils.inputStreamToString(answer, L) : "";
+                L.d("[ConnectionProcessor] sendFile, code:[" + status + "], response:[" + text + "], endpoint:[" + endpoint + "]");
+                return new ServerAnswer(status, text);
+            }
+        } catch (IOException | RuntimeException e) {
+            L.d("[ConnectionProcessor] sendFile, no answer came, endpoint:[" + endpoint + "], error:[" + e + "]");
+            return new ServerAnswer(0, "");
+        } finally {
+            if (conn != null) {
+                conn.disconnect();
+            }
+            UtilsNetworking.restoreSocketTag(previousSocketTag);
+        }
     }
 
     /**

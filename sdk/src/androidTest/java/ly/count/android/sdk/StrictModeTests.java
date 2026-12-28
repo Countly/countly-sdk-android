@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import ly.count.android.sdk.internal.RequestFile;
 import okhttp3.mockwebserver.Dispatcher;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
@@ -84,7 +85,7 @@ public class StrictModeTests {
     }
 
     /**
-     * Immediate and preflight requests run on a thread that already carries a socket tag, or none,
+     * Immediate, preflight and file requests run on a thread that already carries a socket tag, or none,
      * leave the thread with that same tag afterwards, and their own sockets are still tagged while
      * they run.
      */
@@ -94,20 +95,24 @@ public class StrictModeTests {
         server = startServer();
         Countly countly = new Countly().init(configFor(server));
         ConnectionProcessor cp = countly.connectionQueue_.createConnectionProcessor();
+        RequestFile file = new RequestFile("part", "part.gz", "application/gzip", new byte[] { 1 });
         recorder = StrictModeRecorder.startVm("UntaggedSocketViolation", () -> openUntaggedSocket(server));
 
         TrafficStats.clearThreadStatsTag();
         new ImmediateRequestMaker().doInBackground("app_key=" + TestUtils.commonAppKey + "&hc=untagged", null, cp, false, true, null, new ModuleLog());
         new PreflightRequestMaker().doInBackground(server.url("/preflight-untagged").toString(), null, cp, false, true, null, new ModuleLog());
+        cp.sendFile("a=1", "/file-untagged", file);
         Assert.assertEquals(-1, TrafficStats.getThreadStatsTag());
 
         TrafficStats.setThreadStatsTag(APP_SOCKET_TAG);
         new ImmediateRequestMaker().doInBackground("app_key=" + TestUtils.commonAppKey + "&hc=tagged", null, cp, false, true, null, new ModuleLog());
         new PreflightRequestMaker().doInBackground(server.url("/preflight-tagged").toString(), null, cp, false, true, null, new ModuleLog());
+        cp.sendFile("a=1", "/file-tagged", file);
         Assert.assertEquals(APP_SOCKET_TAG, TrafficStats.getThreadStatsTag());
 
-        List<String> received = takeRequestsUntil(server, 5_000, "hc=untagged", "preflight-untagged", "hc=tagged", "preflight-tagged");
-        Assert.assertTrue("requests not received: " + received, allSeen(received, "hc=untagged", "preflight-untagged", "hc=tagged", "preflight-tagged"));
+        String[] requests = { "hc=untagged", "preflight-untagged", "file-untagged", "hc=tagged", "preflight-tagged", "file-tagged" };
+        List<String> received = takeRequestsUntil(server, 5_000, requests);
+        Assert.assertTrue("requests not received: " + received, allSeen(received, requests));
         List<String> sdkViolations = recorder.violationsThrough("ly.count.android.sdk.");
         Assert.assertTrue("untagged SDK sockets: " + sdkViolations, sdkViolations.isEmpty());
     }

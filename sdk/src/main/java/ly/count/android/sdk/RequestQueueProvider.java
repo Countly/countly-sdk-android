@@ -3,6 +3,8 @@ package ly.count.android.sdk;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import java.util.Map;
+import ly.count.android.sdk.internal.RequestFile;
+import ly.count.android.sdk.internal.ServerAnswer;
 
 interface RequestQueueProvider {
     void beginSession(boolean locationDisabled, @Nullable String locationCountryCode, @Nullable String locationCity, @Nullable String locationGpsCoordinates, @Nullable String locationIpAddress, @NonNull String preparedMetrics);
@@ -61,6 +63,19 @@ interface RequestQueueProvider {
     void sendDirectRequest(@NonNull final Map<String, String> requestData);
 
     void sendMetricsRequest(@NonNull String preparedMetrics);
+
+    /**
+     * Sends a file with some fields at once, as a request outside the queue, and waits for the answer. The common parameters
+     * are made at each call, so a file that is sent again carries the time of that attempt.
+     *
+     * @param endpoint the path on the server
+     * @param filedUnder the device ID the request is filed under and its type
+     * @param fields the fields that follow the common parameters, in the order they are sent in
+     * @param file the file
+     * @return the answer, with the status 0 when none came, or null when nothing may be sent now: networking is off, the
+     * device ID is a temporary one, or the SDK halted
+     */
+    @Nullable ServerAnswer sendFile(@NonNull String endpoint, @NonNull DeviceId.Snapshot filedUnder, @NonNull Map<String, String> fields, @NonNull RequestFile file);
 
     /**
      * Queues the connection test report as its own request.
