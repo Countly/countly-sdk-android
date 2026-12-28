@@ -26,6 +26,30 @@ final class SessionReplaySceneDiff {
     }
 
     /**
+     * The texts of some nodes and of what is in them.
+     *
+     * @param ids nodes of the scene sent last, to which those in them are added
+     * @return the texts in the order they are drawn, joined by a space
+     */
+    @NonNull String textsOf(@NonNull Set<Integer> ids) {
+        if (ids.isEmpty()) {
+            return "";
+        }
+        StringBuilder texts = new StringBuilder();
+        for (Integer id : lastOrder) {
+            List<Object> node = lastScene.get(id);
+            if (ids.contains((Integer) node.get(SessionReplayRecorder.NODE_PARENT))) {
+                ids.add(id);
+            }
+            Object text = ids.contains(id) ? node.get(SessionReplayRecorder.NODE_TEXT) : null;
+            if (text != null) {
+                texts.append(texts.length() > 0 ? " " : "").append(text);
+            }
+        }
+        return texts.toString();
+    }
+
+    /**
      * The frame of a scene.
      *
      * @param scene the nodes read, in the order they are drawn

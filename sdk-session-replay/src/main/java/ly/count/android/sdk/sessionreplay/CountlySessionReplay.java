@@ -310,6 +310,13 @@ public final class CountlySessionReplay {
             return current != null && current.onTouch(event, window);
         }
 
+        @Override public void onTap(@NonNull View element, @NonNull Map<String, Object> segmentation, long timestampMs) {
+            SessionReplayController current = controller.get();
+            if (current != null) {
+                current.onTap(element, segmentation, timestampMs);
+            }
+        }
+
         @Override public void onConsentChanged(boolean given) {
             SessionReplayController current = controller.get();
             if (current != null) {

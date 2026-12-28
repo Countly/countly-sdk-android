@@ -53,7 +53,7 @@ public class SessionReplayTouchTests {
         controller = harness.start(host);
         harness.tap(button);
 
-        Assert.assertEquals(Arrays.asList(rageClicksAreAskedFor, rageClicksAreAskedFor), harness.activity.rageClicksAskedFor);
+        Assert.assertEquals(Arrays.asList(rageClicksAreAskedFor, rageClicksAreAskedFor), harness.activity.tapsAskedFor);
         Assert.assertEquals(pointer, pointerKinds());
         Assert.assertTrue("a tap is no event of the recorder", host.eventsWithKey("[CLY]_action").isEmpty());
     }

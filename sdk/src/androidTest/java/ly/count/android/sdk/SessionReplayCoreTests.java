@@ -3,6 +3,7 @@ package ly.count.android.sdk;
 import android.app.Activity;
 import android.content.Context;
 import android.view.MotionEvent;
+import android.view.View;
 import android.view.Window;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -143,15 +144,20 @@ public class SessionReplayCoreTests {
         }
     }
 
-    /** Hooks that keep what the SDK tells them, and ask for rage clicks when a test says so */
+    /** Hooks that keep what the SDK tells them, and ask for taps and rage clicks when a test says so */
     static final class RecordingHooks implements SessionReplayHooks {
         final List<SessionReplayHost> hosts = new ArrayList<>();
         final List<String> merges = new ArrayList<>();
         final List<Boolean> changesWithoutMerge = new ArrayList<>();
         final List<Boolean> consents = new ArrayList<>();
         final List<Integer> touches = new ArrayList<>();
+        final List<View> tapped = new ArrayList<>();
+        final List<Map<String, Object>> taps = new ArrayList<>();
+        final List<Long> tapTimes = new ArrayList<>();
         final List<Map<String, Object>> clicks = new ArrayList<>();
-        boolean asksForRageClicks;
+        boolean asksForTaps;
+        // called while the library hears of a tap
+        Runnable atTap = () -> { };
 
         @Override public void onStart(@NonNull SessionReplayHost host) {
             hosts.add(host);
@@ -168,7 +174,14 @@ public class SessionReplayCoreTests {
 
         @Override public boolean onTouch(@NonNull MotionEvent event, @NonNull Window window) {
             touches.add(event.getActionMasked());
-            return asksForRageClicks;
+            return asksForTaps;
+        }
+
+        @Override public void onTap(@NonNull View element, @NonNull Map<String, Object> segmentation, long timestampMs) {
+            tapped.add(element);
+            taps.add(segmentation);
+            tapTimes.add(timestampMs);
+            atTap.run();
         }
 
         @Override public void onConsentChanged(boolean given) {

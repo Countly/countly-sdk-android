@@ -11,6 +11,7 @@
 * SDK behavior settings can ask to record only the start or the end of each text.
 * Recording is off until the SDK behavior settings of the server turn it on.
 * Recording needs the "session-replay" consent when consent is required.
+* The taps in a recording are sent as events, with the words the recording shows on what was tapped.
 * Rage clicks are recorded while the screen is, also without `enableRageClickTracking()`, and need the "clicks" consent.
 * Recordings are sent with the checksum of the parameter tampering protection when the SDK is given a salt.
 * React Native screens are recorded with the look of their texts, their borders and round corners, and their modals.

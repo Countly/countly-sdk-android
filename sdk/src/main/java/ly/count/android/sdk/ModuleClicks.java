@@ -17,8 +17,8 @@ import java.util.WeakHashMap;
 /**
  * Finds rage clicks, taps on one spot of the screen in quick succession, when
  * {@link CountlyConfig#enableRageClickTracking()} asked for it, or while Session Replay does. It follows the touches in the
- * windows of the app's activities, tells Session Replay of them, and records each rage click as a "[CLY]_action" event of
- * the type "rage_click".
+ * windows of the app's activities, tells Session Replay of them and of the taps it asks for, and records each rage click as
+ * a "[CLY]_action" event of the type "rage_click".
  */
 class ModuleClicks extends ModuleBase {
     static final String TYPE_RAGE_CLICK = "rage_click";
@@ -30,6 +30,8 @@ class ModuleClicks extends ModuleBase {
     //the fields below are used on the main thread only
     private final Map<Window, Boolean> followedWindows = new WeakHashMap<>();
     private boolean canBeTap;
+    //whether Session Replay asked for the touch from its start on
+    private boolean isAskedFor;
     private float downX;
     private float downY;
     private String countedViewId = "";
@@ -102,13 +104,14 @@ class ModuleClicks extends ModuleBase {
         if (instanceStopped.get()) {
             return;
         }
+        int action = event.getActionMasked();
         ModuleSessionReplay sessionReplayModule = sibling(_cly.moduleSessionReplay);
-        boolean isAskedFor = sessionReplayModule != null && sessionReplayModule.onTouch(event, window);
+        boolean isAskedForNow = sessionReplayModule != null && sessionReplayModule.onTouch(event, window);
+        isAskedFor = isAskedForNow && (isAskedFor || action == MotionEvent.ACTION_DOWN);
         if (!rageClicksEnabled && !isAskedFor) {
             canBeTap = false;
             return;
         }
-        int action = event.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN) {
             canBeTap = true;
             downX = event.getX();
@@ -121,25 +124,25 @@ class ModuleClicks extends ModuleBase {
         boolean isShort = event.getEventTime() - event.getDownTime() < ViewConfiguration.getLongPressTimeout();
         canBeTap = canBeTap && isOneFinger && isInPlace && isShort;
         if (canBeTap && action == MotionEvent.ACTION_UP) {
-            onTap(window, event);
+            onTap(window, event, isAskedFor ? sessionReplayModule : null);
         }
     }
 
     /**
-     * Adds a tap to the row of taps it continues, and records the row when it became a rage click
+     * Tells Session Replay of a tap it asked for, adds the tap to the row of taps it continues, and records the row when it
+     * became a rage click
      *
      * @param window the window that was tapped
      * @param event the touch event that ended the tap
+     * @param asking Session Replay when it asked for the tap, or null
      */
-    private void onTap(@NonNull Window window, @NonNull MotionEvent event) {
-        if (!consentProvider.getConsent(Countly.CountlyFeatureNames.clicks)) {
+    private void onTap(@NonNull Window window, @NonNull MotionEvent event, @Nullable ModuleSessionReplay asking) {
+        boolean hasConsent = consentProvider.getConsent(Countly.CountlyFeatureNames.clicks);
+        if (!hasConsent && asking == null) {
             return;
         }
         View decorView = window.getDecorView();
         View touched = TouchedView.find(decorView, event.getX(), event.getY());
-        if (TouchedView.isIgnored(touched)) {
-            return;
-        }
         ModuleViews viewsModule = sibling(_cly.moduleViews);
         String viewName = viewsModule == null || viewsModule.currentViewName == null ? "" : viewsModule.currentViewName;
         String viewId = viewsModule == null ? "" : viewsModule.getCurrentViewId();
@@ -150,11 +153,31 @@ class ModuleClicks extends ModuleBase {
         decorView.getLocationInWindow(shift);
         float x = (event.getX() + shift[0]) / density;
         float y = (event.getY() + shift[1]) / density;
+        int width = Math.round(decorView.getWidth() / density);
+        int height = Math.round(decorView.getHeight() / density);
+        RageClickDetector.Tap tap = new RageClickDetector.Tap(event.getEventTime(), timestampMs, x, y, viewName, viewId, TouchedView.nameOf(touched));
 
-        RageClickDetector.Tap first = detector.add(new RageClickDetector.Tap(event.getEventTime(), timestampMs, x, y, viewName, viewId, TouchedView.nameOf(touched)));
-        if (first != null) {
-            recordRageClick(first, Math.round(decorView.getWidth() / density), Math.round(decorView.getHeight() / density));
+        if (asking != null) {
+            asking.onTap(touched, segmentationOf(tap, width, height), timestampMs);
         }
+        RageClickDetector.Tap first = !hasConsent || TouchedView.isIgnored(touched) ? null : detector.add(tap);
+        if (first != null) {
+            recordRageClick(first, width, height);
+        }
+    }
+
+    /** Where a tap was, on what screen, and the name of the element, as a click event tells it */
+    @NonNull private static Map<String, Object> segmentationOf(@NonNull RageClickDetector.Tap tap, int width, int height) {
+        Map<String, Object> segmentation = new HashMap<>();
+        segmentation.put("x", Math.round(tap.x));
+        segmentation.put("y", Math.round(tap.y));
+        segmentation.put("width", width);
+        segmentation.put("height", height);
+        if (!tap.viewName.isEmpty()) {
+            segmentation.put("view", tap.viewName);
+        }
+        segmentation.put("sel", tap.element);
+        return segmentation;
     }
 
     /**
@@ -176,16 +199,8 @@ class ModuleClicks extends ModuleBase {
         }
         countInView++;
 
-        Map<String, Object> segmentation = new HashMap<>();
+        Map<String, Object> segmentation = segmentationOf(first, width, height);
         segmentation.put("type", TYPE_RAGE_CLICK);
-        segmentation.put("x", Math.round(first.x));
-        segmentation.put("y", Math.round(first.y));
-        segmentation.put("width", width);
-        segmentation.put("height", height);
-        if (!first.viewName.isEmpty()) {
-            segmentation.put("view", first.viewName);
-        }
-        segmentation.put("sel", first.element);
         L.i("[ModuleClicks] recordRageClick, element:[" + first.element + "]");
         eventProvider.recordEventInternal(ModuleEvents.ACTION_EVENT_KEY, segmentation, 1, 0, 0, UtilsTime.Instant.get(first.timestampMs), null);
     }

@@ -181,7 +181,7 @@ public class SessionReplayHiddenTouchTests {
         try {
             harness.tap(key);
             harness.tap(other);
-            Assert.assertEquals(Arrays.asList(false, false, true, true), harness.activity.rageClicksAskedFor);
+            Assert.assertEquals(Arrays.asList(false, false, true, true), harness.activity.tapsAskedFor);
         } finally {
             controller.shutdown(true);
             TestFiles.deleteRecursively(host.directory);

@@ -114,3 +114,6 @@ screen is one box. It needs Compose UI 1.0.0 or newer and raises no app's Compos
   `sdk-session-replay-compose` is added.
 - A window that sets `FLAG_SECURE` is recorded as one empty box, without the touches in it.
 - Touches outside of what is hidden, and the rage clicks the SDK finds there, which need the `clicks` consent.
+- Taps there while a Behaviour study that collects interactions or a triggered recording records: the place, the name of the
+  tapped view and the words on it as the recording shows them. Taps in dialogs, menus and other windows over an activity
+  are not recorded, and those in a Jetpack Compose screen have no words.

@@ -2,6 +2,7 @@ package ly.count.android.sdk.internal;
 
 import android.app.Activity;
 import android.view.MotionEvent;
+import android.view.View;
 import android.view.Window;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -48,9 +49,20 @@ public interface SessionReplayHooks {
      *
      * @param event the touch, which is not to be changed or kept
      * @param window the window
-     * @return true when the SDK should look for rage clicks with this touch, also in an app that did not turn that on
+     * @return true when the SDK should find the tap this touch can be, for {@link #onTap(View, Map, long)} and for rage
+     * clicks, also in an app that did not turn those on
      */
     boolean onTouch(@NonNull MotionEvent event, @NonNull Window window);
+
+    /**
+     * The user tapped a view, with a touch {@link #onTouch(MotionEvent, Window)} asked for from its start to its end. The
+     * app gets the tap after this call. Called on the main thread.
+     *
+     * @param element the view that was meant: the one that reacts to the tap, or the topmost one when none does
+     * @param segmentation the tap as a click event tells it: "x", "y", "width", "height", "view" and "sel"
+     * @param timestampMs when it happened, in milliseconds since the epoch
+     */
+    void onTap(@NonNull View element, @NonNull Map<String, Object> segmentation, long timestampMs);
 
     /**
      * The "session-replay" consent was given or withdrawn.

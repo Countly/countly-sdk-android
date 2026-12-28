@@ -3,6 +3,7 @@ package ly.count.android.sdk;
 import android.app.Activity;
 import android.content.Context;
 import android.view.MotionEvent;
+import android.view.View;
 import android.view.Window;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -93,10 +94,17 @@ final class ModuleSessionReplay extends ModuleBase {
      *
      * @param event the touch
      * @param window the window
-     * @return true when the library asks for the rage clicks, false also without the library
+     * @return true when the library asks for the tap and the rage clicks, false also without the library
      */
     boolean onTouch(@NonNull MotionEvent event, @NonNull Window window) {
         return hooks != null && hooks.onTouch(event, window);
+    }
+
+    /** Tells the library of a tap, see {@link SessionReplayHooks#onTap(View, Map, long)}. */
+    void onTap(@NonNull View element, @NonNull Map<String, Object> segmentation, long timestampMs) {
+        if (hooks != null) {
+            hooks.onTap(element, segmentation, timestampMs);
+        }
     }
 
     @Override

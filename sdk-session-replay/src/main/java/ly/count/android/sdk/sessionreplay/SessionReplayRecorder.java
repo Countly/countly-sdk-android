@@ -253,6 +253,11 @@ final class SessionReplayRecorder {
         return taken;
     }
 
+    /** The words on a tapped view as the recording shows them, or null when it shows none */
+    @Nullable String wordsOn(@NonNull View view) {
+        return SessionReplayWords.on(view, ids, sceneDiff);
+    }
+
     /** The node ID of a view or other object, the same one every frame */
     int nodeIdForObject(@NonNull Object object) {
         Integer id = ids.get(object);
