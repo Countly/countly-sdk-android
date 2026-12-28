@@ -127,12 +127,13 @@ public class UtilsAiTests {
     }
 
     /**
-     * A model name with many prefixes is read at once.
+     * A model name with many prefixes is read at once, however long it is: it can come from a user of the app or from a model
+     * server.
      */
     @Test(timeout = 60_000)
     public void aNameWithManyPrefixes_isReadAtOnce() {
-        Assert.assertEquals("gpt-4o", UtilsAi.normalizeModelKey(repeat("us.", 200_000) + "gpt-4o"));
-        Assert.assertEquals("gpt-4o", UtilsAi.normalizeModelKey(repeat("arn:x/", 100_000) + "gpt-4o"));
+        Assert.assertEquals("gpt-4o", UtilsAi.normalizeModelKey(repeat("us.", 1_000_000) + "gpt-4o"));
+        Assert.assertEquals("gpt-4o", UtilsAi.normalizeModelKey(repeat("arn:x/", 500_000) + "gpt-4o"));
     }
 
     /**

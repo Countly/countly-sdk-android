@@ -59,7 +59,6 @@ final class UtilsAi {
     private static final Pattern IPV6_UNIQUE_LOCAL = Pattern.compile("^f[cd][0-9a-f]{2}:");
     private static final Pattern IPV6_LINK_LOCAL = Pattern.compile("^fe[89ab][0-9a-f]:");
     private static final Pattern SCHEME = Pattern.compile("^[A-Za-z][A-Za-z0-9+.\\-]*$");
-    private static final Pattern MODEL_ID_SEPARATOR = Pattern.compile("[./]");
     private static final Pattern VERSION_SUFFIX = Pattern.compile("-v\\d+:\\d+$");
     private static final Pattern TAG_SUFFIX = Pattern.compile(":\\d+$");
     private static final String[] INPUT_PARTS = { "cache_read", "cache_write", "input_audio", "input_image" };
@@ -213,16 +212,19 @@ final class UtilsAi {
      */
     static @NonNull String normalizeModelKey(@NonNull String model) {
         String key = model.trim().toLowerCase(Locale.ROOT);
-        Matcher separator = MODEL_ID_SEPARATOR.matcher(key);
         int start = 0;
         while (true) {
             if (key.startsWith("arn:", start)) {
                 start = Math.max(start, key.lastIndexOf('/') + 1);
             }
-            if (!separator.find(start) || !MODEL_ID_PREFIXES.contains(key.substring(start, separator.start()))) {
+            int end = start;
+            while (end < key.length() && key.charAt(end) != '.' && key.charAt(end) != '/') {
+                end++;
+            }
+            if (end == key.length() || !MODEL_ID_PREFIXES.contains(key.substring(start, end))) {
                 break;
             }
-            start = separator.end();
+            start = end + 1;
         }
         key = VERSION_SUFFIX.matcher(key.substring(start)).replaceFirst("");
         return TAG_SUFFIX.matcher(key).replaceFirst("");
