@@ -76,6 +76,22 @@ public class SessionReplayCoreTests {
         }
     }
 
+    /** An answer without settings, such as the one of a proxy, changes nothing: a recording goes on */
+    @Test
+    public void serverSettings_stayWhenAnAnswerHasNone() {
+        RecordingHooks hooks = new RecordingHooks();
+        Countly countly = new Countly();
+        CountlyConfig config = TestUtils.createBaseConfig().disableHealthCheck().setSDKBehaviorSettings("{\"v\":2,\"t\":1,\"c\":{\"rec\":true}}").setSessionReplayHooks(hooks);
+        config.immediateRequestGenerator = ModuleConfigurationTests.createIRGForSpecificResponse("{\"result\":\"Success\"}");
+        try {
+            countly.init(config);
+            countly.moduleConfiguration.fetchConfigFromServer(countly.config_);
+            Assert.assertEquals("{\"rec\":true}", String.valueOf(hooks.hosts.get(0).behaviorSettings()));
+        } finally {
+            countly.halt();
+        }
+    }
+
     /** The screens to hide more of reach the library, and a value that is no list does not */
     @Test
     public void serverSettings_theHiddenScreensAreKept() throws Exception {

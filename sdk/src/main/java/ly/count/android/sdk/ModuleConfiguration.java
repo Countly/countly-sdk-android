@@ -400,17 +400,12 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
 
         currentVContentTriggers.set(autoContentTriggersDisabled || latestRetrievedConfigurationFull == null ? null : ContentTriggers.parse(latestRetrievedConfigurationFull.opt(keyRContentTriggers), L));
 
-        boolean sessionReplaySettingsChanged = hasSessionReplay && updateSessionReplaySettings();
-
         if (latestRetrievedConfiguration == null) {
-            if (sessionReplaySettingsChanged) {
-                _cly.onSdkConfigurationChanged(clyConfig);
-            }
             return;
         }
 
         StringBuilder sb = new StringBuilder();
-        if (sessionReplaySettingsChanged) {
+        if (hasSessionReplay && updateSessionReplaySettings()) {
             sb.append(keyRRecording).append(',');
         }
 
@@ -471,20 +466,17 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
      */
     private boolean updateSessionReplaySettings() {
         JSONObject settings = null;
-        JSONObject configuration = latestRetrievedConfiguration;
-        if (configuration != null) {
-            Iterator<String> keys = configuration.keys();
-            while (keys.hasNext()) {
-                String key = keys.next();
-                if (keyRRecording.equals(key) || key.startsWith(RECORDING_KEY_PREFIX)) {
-                    if (settings == null) {
-                        settings = new JSONObject();
-                    }
-                    try {
-                        settings.put(key, configuration.opt(key));
-                    } catch (JSONException ignored) {
-                        // a key that can not be copied is left out
-                    }
+        Iterator<String> keys = latestRetrievedConfiguration.keys();
+        while (keys.hasNext()) {
+            String key = keys.next();
+            if (keyRRecording.equals(key) || key.startsWith(RECORDING_KEY_PREFIX)) {
+                if (settings == null) {
+                    settings = new JSONObject();
+                }
+                try {
+                    settings.put(key, latestRetrievedConfiguration.opt(key));
+                } catch (JSONException ignored) {
+                    // a key that can not be copied is left out
                 }
             }
         }
