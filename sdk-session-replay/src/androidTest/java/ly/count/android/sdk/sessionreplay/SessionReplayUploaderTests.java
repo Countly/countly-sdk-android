@@ -362,18 +362,24 @@ public class SessionReplayUploaderTests {
         List<ServerAnswer> answers = Arrays.asList(new ServerAnswer(0, ""), new ServerAnswer(500, FakeHost.TAKEN.text), new ServerAnswer(503, "{\"retry_after\":5}"), new ServerAnswer(502, "<html>"),
             new ServerAnswer(200, "<html>sign in</html>"), new ServerAnswer(200, "[]"), new ServerAnswer(404, "{\"error\":\"no such page\"}"), new ServerAnswer(302, ""), new ServerAnswer(0, ""));
         ImpatientExecutor executor = new ImpatientExecutor();
-        stopAfter(11, uploaderOf(executor, answers, "r1", "r2"), executor);
-        Assert.assertEquals(Arrays.asList(30L, 60L, 120L, 240L, 480L, 960L, 1920L, 3600L, 3600L), executor.waits);
-        Assert.assertEquals("the other recording waits too, and each has its turn", Arrays.asList("r1", "r2", "r1", "r2", "r1", "r2", "r1", "r2", "r1", "r2", "r1"), sentValues("rid"));
+        stopAfter(10, uploaderOf(executor, answers, "r1", "r2"), executor);
+        Assert.assertEquals(Arrays.asList(30L, 60L, 120L, 240L, 480L, 960L, 1920L, 3600L, 3600L), executor.waits.subList(0, 9));
+        Assert.assertEquals("the other recording waits too, and each has its turn", Arrays.asList("r1", "r2", "r1", "r2", "r1", "r2", "r1", "r2", "r1", "r2"), sentValues("rid"));
     }
 
-    /** Recordings that something before the server does not let through, such as a firewall, go after the others, and are tried again */
+    /**
+     * Recordings that something before the server does not let through, such as a firewall, let the others go first. Once the
+     * server answers for another one they wait on their own, as after an answer that puts them off
+     */
     @Test
     public void blockedRecordings_doNotHoldTheOthers() throws Exception {
         ServerAnswer page = new ServerAnswer(403, "<html>");
         ImpatientExecutor executor = new ImpatientExecutor();
-        stopAfter(5, uploaderOf(executor, Arrays.asList(page, page), "r1", "r2", "r3"), executor);
-        Assert.assertEquals(Arrays.asList("r1", "r2", "r3", "r1", "r2"), sentValues("rid"));
+        SessionReplayUploader uploader = uploaderOf(executor, Arrays.asList(page, page), "r1", "r2", "r3");
+        ReplayHarness.waitUntil("the blocked ones wait", () -> executor.waits.size() >= 3);
+        stopAfter(3, uploader, executor);
+        Assert.assertEquals(Arrays.asList("r1", "r2", "r3"), sentValues("rid"));
+        Assert.assertEquals(Arrays.asList(30L, 60L, 60L), executor.waits.subList(0, 3));
     }
 
     /** Any answer of the server itself ends the longer waits; one of a proxy before it does not, also when the next chunk is another one */

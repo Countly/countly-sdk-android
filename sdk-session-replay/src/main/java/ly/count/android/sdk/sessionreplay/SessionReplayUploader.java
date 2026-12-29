@@ -618,8 +618,12 @@ final class SessionReplayUploader {
         JSONObject reply = jsonOf(answer);
         if (isOfTheServer(answer.status, reply)) {
             noAnswerSeconds = 0;
+            // the server is there, so something holds back only the recordings that got no answer
+            for (String recordingId : unanswered) {
+                putOff(recordingId, null);
+            }
+            unanswered.clear();
         }
-        unanswered.remove(job.recordingId);
 
         switch (outcomeOf(answer.status, reply)) {
             case DELIVERED:
@@ -628,11 +632,8 @@ final class SessionReplayUploader {
                 lastPutOffSeconds.remove(job.recordingId);
                 return true;
             case PUT_OFF:
-                Long lastDelay = lastPutOffSeconds.get(job.recordingId);
-                long delay = putOffSeconds(reply, lastDelay != null ? lastDelay : 0);
-                lastPutOffSeconds.put(job.recordingId, delay);
+                long delay = putOff(job.recordingId, reply);
                 host.log().d("[SessionReplayUploader] the server puts the recording off, sequence: [" + job.sequence + "], statusCode: [" + answer.status + "], retryInSeconds: [" + delay + "]");
-                putOffUntilMs.put(job.recordingId, System.currentTimeMillis() + delay * 1000);
                 return true;
             case REFUSED:
                 String reason = reply != null ? reply.optString("error", reply.optString("result")) : "";
@@ -647,6 +648,20 @@ final class SessionReplayUploader {
                 retryAfterMs(noAnswerSeconds * 1000);
                 return false;
         }
+    }
+
+    /**
+     * Lets a recording wait on its own while the others go on, for longer each time until a chunk of it arrives.
+     *
+     * @param reply the JSON object the server answered with, or null when there is none
+     * @return how long it waits, in seconds
+     */
+    private long putOff(@NonNull String recordingId, @Nullable JSONObject reply) {
+        Long lastSeconds = lastPutOffSeconds.get(recordingId);
+        long seconds = putOffSeconds(reply, lastSeconds != null ? lastSeconds : 0);
+        lastPutOffSeconds.put(recordingId, seconds);
+        putOffUntilMs.put(recordingId, System.currentTimeMillis() + seconds * 1000);
+        return seconds;
     }
 
     /**
