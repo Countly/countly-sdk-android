@@ -18,7 +18,7 @@ import org.junit.Assert;
 /** Runs a recorder controller on a real activity, with a fake host */
 final class ReplayHarness {
     final Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
-    final ReplayTestActivity activity;
+    ReplayTestActivity activity;
     /** The name of the screen shown, as the app gives it */
     volatile String viewName = "TestScreen";
     /** The options of the app, by the keys of the server, or null for none */
@@ -98,6 +98,20 @@ final class ReplayHarness {
             activity.content.addView(view);
             return null;
         });
+        instrumentation.waitForIdleSync();
+    }
+
+    /** Has the system create the test activity again, as it does when the screen is turned. It is empty then */
+    void recreate() throws Exception {
+        Instrumentation.ActivityMonitor monitor = instrumentation.addMonitor(ReplayTestActivity.class.getName(), null, false);
+        onMain(() -> {
+            activity.recreate();
+            return null;
+        });
+        ReplayTestActivity created = (ReplayTestActivity) monitor.waitForActivityWithTimeout(5000);
+        instrumentation.removeMonitor(monitor);
+        Assert.assertNotNull("the activity is created again", created);
+        activity = created;
         instrumentation.waitForIdleSync();
     }
 

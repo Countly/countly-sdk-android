@@ -4,6 +4,7 @@ import android.os.SystemClock;
 import android.view.MotionEvent;
 import android.view.View;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -12,6 +13,7 @@ import java.io.ByteArrayInputStream;
 import java.io.InputStreamReader;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -26,6 +28,7 @@ import okhttp3.mockwebserver.Dispatcher;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
 import okhttp3.mockwebserver.RecordedRequest;
+import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.After;
 import org.junit.Assert;
@@ -263,6 +266,58 @@ public class SessionReplayStartTests {
             Assert.assertEquals(4, taps);
             Assert.assertTrue(sent, sent.contains("\"type\":\"rage_click\""));
             Assert.assertTrue(sent, sent.contains("&rsid=s"));
+        }
+    }
+
+    /** The clicks of a recording in a request, each as the event tells it */
+    @NonNull private static List<JSONObject> clicksIn(@NonNull RecordedRequest request) throws Exception {
+        List<JSONObject> clicks = new ArrayList<>();
+        for (String parameter : (request.getPath() + "&" + request.getBody().readUtf8()).split("[?&]")) {
+            JSONArray events = parameter.startsWith("events=") ? new JSONArray(URLDecoder.decode(parameter.substring(7), "UTF-8")) : new JSONArray();
+            for (int index = 0; index < events.length(); index++) {
+                if ("[CLY]_recording_click".equals(events.getJSONObject(index).getString("key"))) {
+                    clicks.add(events.getJSONObject(index).getJSONObject("segmentation"));
+                }
+            }
+        }
+        return clicks;
+    }
+
+    /** A tap after the screen was created again, as when it is turned, is recorded once, with its place and the words that show now */
+    @Test
+    public void aTapAfterTheScreenWasCreatedAgain_isRecordedOnce() throws Exception {
+        showButton("Pay now");
+        try (MockWebServer server = takingServer()) {
+            // with the application the SDK follows the activities itself
+            Assert.assertNotNull(recordingWith(config("{\"rec\":true,\"rec_a\":60}").setApplication(harness.activity.getApplication())));
+            harness.recreate();
+            Button button = harness.onMain(() -> {
+                Button made = new Button(harness.activity);
+                made.setAllCaps(false);
+                made.setText("Confirm");
+                FrameLayout.LayoutParams place = new FrameLayout.LayoutParams(400, 200);
+                place.leftMargin = 100;
+                place.topMargin = 500;
+                made.setLayoutParams(place);
+                return made;
+            });
+            harness.show(button);
+            Thread.sleep(2 * SessionReplayController.CAPTURE_INTERVAL_MS);
+            harness.tap(button);
+
+            List<JSONObject> clicks = new ArrayList<>();
+            for (RecordedRequest request = server.takeRequest(10, TimeUnit.SECONDS); request != null; request = server.takeRequest(3, TimeUnit.SECONDS)) {
+                clicks.addAll(clicksIn(request));
+            }
+            Assert.assertEquals(clicks.toString(), 1, clicks.size());
+            JSONObject click = clicks.get(0);
+            View screen = harness.activity.getWindow().getDecorView();
+            int[] corner = new int[2];
+            button.getLocationInWindow(corner);
+            float density = screen.getResources().getDisplayMetrics().density;
+            Assert.assertEquals(Math.round((corner[0] + 200) / density) + " " + Math.round((corner[1] + 100) / density), click.getInt("x") + " " + click.getInt("y"));
+            Assert.assertEquals(Math.round(screen.getWidth() / density) + " " + Math.round(screen.getHeight() / density), click.getInt("width") + " " + click.getInt("height"));
+            Assert.assertEquals("Confirm", click.getString("txt"));
         }
     }
 
