@@ -121,7 +121,8 @@ public class SessionReplayTests {
         Assert.assertEquals(10, settings.maxPerDay);
         Assert.assertTrue(settings.crashFatal);
         Assert.assertTrue(settings.crashNonfatal);
-        Assert.assertTrue(settings.maskAllText);
+        Assert.assertFalse(settings.maskAllText);
+        Assert.assertTrue(settings.maskSensitiveText);
         Assert.assertNull(settings.study);
     }
 
@@ -150,7 +151,7 @@ public class SessionReplayTests {
         SessionReplaySettings settings = SessionReplaySettings.resolve(server, null, 0);
         Assert.assertEquals(40, settings.window);
         Assert.assertEquals(0, settings.events.length());
-        Assert.assertTrue(settings.maskAllText);
+        Assert.assertFalse(settings.maskAllText);
         Assert.assertNull(settings.study);
     }
 
@@ -682,14 +683,16 @@ public class SessionReplayTests {
         Assert.assertFalse(SessionReplayMarks.isSecretField(fields[2]));
     }
 
-    /** A masking level that is missing or that this version does not know masks every text, and only the three that show some do not */
+    /** A masking level this version does not know masks every text, and a missing one or what is no level hides what is sensitive */
     @Test
     public void unknownMaskingLevel_masksEveryText() throws Exception {
-        for (Object level : new Object[] { "strict", "a level to come", "", "none", 5, true, JSONObject.NULL }) {
-            Assert.assertEquals(level.toString(), SessionReplayHiddenScreens.TEXT, SessionReplaySettings.resolve(new JSONObject().put("rec_mask", level), null, 1000L).hidesEverywhere());
+        for (String level : new String[] { "strict", "a level to come", "", "none" }) {
+            Assert.assertEquals(level, SessionReplayHiddenScreens.TEXT, SessionReplaySettings.resolve(new JSONObject().put("rec_mask", level), null, 1000L).hidesEverywhere());
         }
-        Assert.assertEquals("settings without one", SessionReplayHiddenScreens.TEXT, SessionReplaySettings.resolve(new JSONObject(), null, 1000L).hidesEverywhere());
-        Assert.assertEquals("no settings", SessionReplayHiddenScreens.TEXT, SessionReplaySettings.resolve(null, null, 1000L).hidesEverywhere());
+        for (Object level : new Object[] { null, 5, true, JSONObject.NULL }) {
+            Assert.assertEquals(String.valueOf(level), SessionReplayHiddenScreens.SENSITIVE, SessionReplaySettings.resolve(new JSONObject().put("rec_mask", level), null, 1000L).hidesEverywhere());
+        }
+        Assert.assertEquals("no settings", SessionReplayHiddenScreens.SENSITIVE, SessionReplaySettings.resolve(null, null, 1000L).hidesEverywhere());
         Assert.assertEquals(SessionReplayHiddenScreens.NOTHING, SessionReplaySettings.resolve(new JSONObject().put("rec_mask", "inputs"), null, 1000L).hidesEverywhere());
         Assert.assertEquals(SessionReplayHiddenScreens.SENSITIVE, SessionReplaySettings.resolve(new JSONObject().put("rec_mask", "sensitive"), null, 1000L).hidesEverywhere());
         Assert.assertEquals(SessionReplayHiddenScreens.PART, SessionReplaySettings.resolve(new JSONObject().put("rec_mask", "partial"), null, 1000L).hidesEverywhere());

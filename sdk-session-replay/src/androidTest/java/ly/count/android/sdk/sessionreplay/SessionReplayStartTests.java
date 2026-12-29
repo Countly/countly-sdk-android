@@ -181,11 +181,11 @@ public class SessionReplayStartTests {
 
     /**
      * A part of a recording goes to the server as a request of the SDK, with nothing in the URL: the parameters of every request,
-     * then those of the part, the checksum and the part, in which every text is hidden, as the settings do not show any
+     * then those of the part, the checksum and the part, in which only what is sensitive is hidden, as no level is set
      */
     @Test
     public void aRecording_isSentAsARequestOfTheSdk() throws Exception {
-        showButton("Order 12500");
+        showButton("Order 12500 for jane@example.com");
         salt = "salt";
         try (MockWebServer server = takingServer()) {
             long before = System.currentTimeMillis();
@@ -205,11 +205,11 @@ public class SessionReplayStartTests {
             Assert.assertTrue(Long.parseLong(sent.get("ct0")) >= before && Long.parseLong(sent.get("ct1")) <= Long.parseLong(sent.get("timestamp")));
             JSONObject meta = new JSONObject(sent.get("meta"));
             Assert.assertEquals("triggered", meta.getString("kind"));
-            Assert.assertEquals("{\"values\":{\"rec_mask\":\"strict\",\"rec_scr\":[]}}", meta.getString("settings"));
+            Assert.assertEquals("{\"values\":{\"rec_mask\":\"sensitive\",\"rec_scr\":[]}}", meta.getString("settings"));
 
             String part = new BufferedReader(new InputStreamReader(new GZIPInputStream(new ByteArrayInputStream(sent.get("chunk").getBytes(StandardCharsets.ISO_8859_1))), StandardCharsets.UTF_8)).readLine();
-            Assert.assertTrue(part, part.contains("***** *****"));
-            Assert.assertFalse(part, part.contains("Order 12500"));
+            Assert.assertTrue(part, part.contains("Order 12500 for [email]"));
+            Assert.assertFalse(part, part.contains("jane"));
         }
     }
 

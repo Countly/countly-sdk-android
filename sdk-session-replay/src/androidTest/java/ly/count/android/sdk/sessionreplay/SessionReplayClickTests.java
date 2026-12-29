@@ -327,12 +327,21 @@ public class SessionReplayClickTests {
         Assert.assertNull("typed", wordsOn(card.getChildAt(4), new JSONObject().put("rec_mask", "inputs")));
     }
 
-    /** Without a masking level from the server a tap is recorded without words, but not on a view the app shows */
+    /** Without a masking level a tap has the words on what was tapped, but for what is sensitive in them */
     @Test
-    public void withoutAMaskingLevel_aTapHasWordsOnlyOnAShownView() throws Exception {
+    public void withoutAMaskingLevel_aTapHasItsWords() throws Exception {
         JSONObject settings = onlyAStudy();
         settings.remove("rec_mask");
         start(settings);
+        tap("Pay now");
+        tap("Write to jane@example.com");
+        Assert.assertEquals(Arrays.<Object>asList("Pay now", "Write to [email]"), clicks());
+    }
+
+    /** Where every text is hidden a tap is recorded without words, but not on a view the app shows */
+    @Test
+    public void whereEveryTextIsHidden_aTapHasWordsOnlyOnAShownView() throws Exception {
+        start(onlyAStudy().put("rec_mask", "strict"));
         Button button = tap("Pay now");
         harness.onMain(() -> {
             CountlySessionReplay.sharedInstance().showView(button);

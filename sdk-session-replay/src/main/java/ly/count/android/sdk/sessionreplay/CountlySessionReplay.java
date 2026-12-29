@@ -27,8 +27,8 @@ import ly.count.android.sdk.internal.SessionReplayHost;
  * trigger fires.
  * <p>
  * Enable it on the config of the SDK instance before that instance is initialised. It records once a
- * {@link SessionReplayConfig} or the SDK behavior settings of the server turn it on, and hides every text until one of them
- * shows it. When consent is required, recording needs the "session-replay" consent.
+ * {@link SessionReplayConfig} or the SDK behavior settings of the server turn it on. What a user types is never recorded, and
+ * they can hide more or less of the other texts. When consent is required, recording needs the "session-replay" consent.
  */
 public final class CountlySessionReplay {
     private static final Object INSTANCES_LOCK = new Object();

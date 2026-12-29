@@ -209,11 +209,23 @@ public class SessionReplayHiddenScreenTests {
         Assert.assertTrue(recorded.contains("***** *****"));
     }
 
-    /** While the settings name no masking level every text is hidden, but not that of a view the app shows */
+    /** While no masking level is named texts show, but for what is sensitive in them */
     @Test
-    public void withoutAMaskingLevel_everyTextIsHidden_butWhatTheAppShows() throws Exception {
+    public void withoutAMaskingLevel_onlyWhatIsSensitiveIsHidden() throws Exception {
         host.settings = ReplayHarness.studySettings();
         host.settings.remove("rec_mask");
+        show("Order 12500 for jane@example.com");
+        controller = harness.start(host);
+        Thread.sleep(600);
+        String recorded = recorded();
+        Assert.assertTrue(recorded, recorded.contains("Order 12500 for [email]"));
+        Assert.assertFalse(recorded, recorded.contains("jane"));
+    }
+
+    /** At the level that hides every text, that of a view the app shows is not hidden */
+    @Test
+    public void atTheStrictLevel_everyTextIsHidden_butWhatTheAppShows() throws Exception {
+        host.settings = ReplayHarness.studySettings().put("rec_mask", "strict");
         Button button = show("Order 12500");
         controller = harness.start(host);
         Thread.sleep(600);

@@ -35,12 +35,11 @@ Box(modifier = Modifier.size(64.dp).then(countlyBlock())) {   // an empty box, n
 }
 ```
 
-`maskView()` and `blockView()` on the view that holds the Compose screen hide the whole screen's texts or the whole
-screen in the same way.
+`maskView()` and `blockView()` on the view that holds the Compose screen, and text masking, hide the whole screen's
+texts or the whole screen in the same way.
 
-Where every text is hidden, as it is until the SDK behavior settings of the server show it, `Modifier.then(countlyShow())`
-records the texts of a composable and of what is in it, as `showView()` does for views. What a user types and what is
-masked or blocked stay hidden.
+Where every text is masked, `Modifier.then(countlyShow())` records the texts of a composable and of what is in it, as
+`showView()` does for views. What a user types and what is masked or blocked stay hidden.
 
 A touch that starts on a composable hidden with either is not recorded. Block a keypad of your own as a
 whole: masking hides its texts, but not that a key gets smaller while it is pressed.
@@ -50,7 +49,7 @@ whole: masking hides its texts, but not that a key gets smaller while it is pres
 Compose keeps a description of each screen for accessibility services and tests, its semantics tree, and the library
 reads it through public API only:
 
-- Texts, where they are drawn, with their size and weight, as placeholders where they are hidden.
+- Texts, where they are drawn, with their size and weight, recorded unless masked.
 - Text fields as fields: what is typed is never read, only how many characters it has, and a password field always
   shows the same number of `*`. Their labels and placeholders are texts.
 - Buttons and other elements that react to a click, checkboxes, switches and radio buttons with whether they are on,

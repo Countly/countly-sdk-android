@@ -46,7 +46,7 @@ CountlyConfig config = new CountlyConfig(application, COUNTLY_APP_KEY, COUNTLY_S
 
 SessionReplayConfig replayConfig = new SessionReplayConfig()
     .enableRecording()
-    .setMaskingLevel(SessionReplayConfig.MaskingLevel.SENSITIVE);
+    .setMaskingLevel(SessionReplayConfig.MaskingLevel.STRICT);
 CountlySessionReplay.sharedInstance().enable(config, replayConfig);
 
 Countly.sharedInstance().init(config);
@@ -58,7 +58,7 @@ also when it turns recording off. A value that is not valid is ignored with a wa
 | Option | What it sets | Default |
 |---|---|---|
 | `enableRecording()` | Keeps the last seconds of the screen and sends them when a trigger fires. A Behaviour study records without it. | off |
-| `setMaskingLevel(level)` | What is hidden of the texts | `STRICT` |
+| `setMaskingLevel(level)` | What is hidden of the texts | `SENSITIVE` |
 | `setShownPart(part)` | The part of a text that shows at the level `PARTIAL`: `START` or `END` | `START` |
 | `maskScreen(screen, level)`, `blockScreen(screen)` | The screens to hide more of, at most 50 | none |
 | `setSampleRate(share)` | The share of the devices that keep the last seconds, from 0 to 1 | 1 |
@@ -72,9 +72,9 @@ also when it turns recording off. A value that is not valid is ignored with a wa
 The masking levels, from the one that hides the least:
 
 - `INPUTS` hides what a user types.
-- `SENSITIVE` also hides an email, a card number, an IBAN or a phone number, which is recorded only as what it is, such as
-  `[email]`. Names, addresses, balances and other personal data are not found, so hide the views or name the screens that
-  show them.
+- `SENSITIVE`, the default, also hides an email, a card number, an IBAN or a phone number, which is recorded only as what
+  it is, such as `[email]`. Names, addresses, balances and other personal data are not found, so hide the views or name the
+  screens that show them.
 - `PARTIAL` shows only the start or the end of each text: at most a third of it and ten characters, no digits, and nothing
   of a text under six characters. The first letters of a name on its own show, so it hides less than masking every text.
 - `STRICT` hides every text: it becomes one `*` per character, and only its place and its length are recorded. A level of
@@ -132,8 +132,7 @@ screen is one box. It needs Compose UI 1.0.0 or newer and raises no app's Compos
 - What is typed into a text field is never read: a field is recorded with one `*` per character, a password, a PIN
   or a one-time code with a fixed number of `*`. A one-time code field is known by its autofill hint, such as
   `smsOTPCode`, on Android 8.0 and later.
-- Text of labels and buttons is recorded as the masking level says, and as placeholders when the view is masked with
-  `maskView()`.
+- Text of labels and buttons is recorded unless the masking level hides it or the view is masked with `maskView()`.
 - Content drawn by something other than views is recorded as a box of its size: web views, maps, video, camera
   previews, `SurfaceView` and `TextureView`, Flutter screens, pictures and icons, and Jetpack Compose screens unless
   `sdk-session-replay-compose` is added.

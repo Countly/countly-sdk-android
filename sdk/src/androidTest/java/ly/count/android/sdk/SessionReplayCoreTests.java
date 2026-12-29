@@ -62,15 +62,15 @@ public class SessionReplayCoreTests {
         }
     }
 
-    /** What the server set in an earlier run is there when the library starts, as it hides every text without a masking level */
+    /** What the server set in an earlier run is there when the library starts, so that it does not record more than that until the server answers */
     @Test
     public void serverSettings_ofAnEarlierRunAreThereAtTheStart() {
-        TestUtils.getCountlyStore().setServerConfig("{\"v\":1,\"t\":1,\"c\":{\"rec_mask\":\"inputs\"}}");
+        TestUtils.getCountlyStore().setServerConfig("{\"v\":1,\"t\":1,\"c\":{\"rec_mask\":\"strict\"}}");
         RecordingHooks hooks = new RecordingHooks();
         Countly countly = new Countly();
         try {
             countly.init(new CountlyConfig(context, "appkey", "http://test.count.ly").setDeviceId("1234").setLoggingEnabled(true).setSessionReplayHooks(hooks));
-            Assert.assertEquals(Collections.singletonList("{\"rec_mask\":\"inputs\"}"), hooks.settingsAtStart);
+            Assert.assertEquals(Collections.singletonList("{\"rec_mask\":\"strict\"}"), hooks.settingsAtStart);
         } finally {
             countly.halt();
         }

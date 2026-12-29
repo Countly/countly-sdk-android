@@ -51,7 +51,7 @@ public class SessionReplayConfig {
     }
 
     /**
-     * Sets what is hidden of the texts on every screen. The default is {@link MaskingLevel#STRICT}.
+     * Sets what is hidden of the texts on every screen. The default is {@link MaskingLevel#SENSITIVE}.
      *
      * @param level the level
      * @return this config, to chain calls

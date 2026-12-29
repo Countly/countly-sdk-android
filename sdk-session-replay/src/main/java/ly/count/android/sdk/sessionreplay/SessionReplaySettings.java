@@ -26,13 +26,13 @@ final class SessionReplaySettings {
     boolean crashNonfatal = true;
     @NonNull JSONArray events = new JSONArray();
     @NonNull JSONArray views = new JSONArray();
-    /** Every text is hidden until the settings show it, or a part of it */
-    boolean maskAllText = true;
+    boolean maskAllText;
     /** Only the start of every text shows, or its end */
     boolean maskTextPart;
     /** Where a part of a text shows, for the app or on a screen, it is the end */
     boolean showsEnd;
-    boolean maskSensitiveText;
+    /** An email, a card number, an IBAN or a phone number is recorded as what it is, until the settings ask for more or less */
+    boolean maskSensitiveText = true;
     @NonNull List<SessionReplayHiddenScreens.Rule> hiddenScreens = Collections.emptyList();
     @Nullable JSONObject study;
 
