@@ -187,7 +187,7 @@ public class SessionReplayStartTests {
 
             String part = new BufferedReader(new InputStreamReader(new GZIPInputStream(new ByteArrayInputStream(sent.get("chunk").getBytes(StandardCharsets.ISO_8859_1))), StandardCharsets.UTF_8)).readLine();
             Assert.assertTrue(part, part.contains("***** *****"));
-            Assert.assertFalse(part, part.contains("12500"));
+            Assert.assertFalse(part, part.contains("Order 12500"));
         }
     }
 

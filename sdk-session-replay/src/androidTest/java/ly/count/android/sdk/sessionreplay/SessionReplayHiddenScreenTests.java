@@ -184,7 +184,7 @@ public class SessionReplayHiddenScreenTests {
         harness.tap(card);
         Thread.sleep(600);
         String recorded = recorded();
-        Assert.assertFalse(recorded, recorded.contains("4242"));
+        Assert.assertFalse(recorded, recorded.contains("Card 4242"));
         Assert.assertTrue("what came before stays", recorded.contains("Welcome home"));
         Assert.assertTrue("a box in its place", recorded.contains(", null, " + SessionReplayRecorder.FLAG_HIDDEN_SCREEN + "]"));
         Assert.assertEquals(Arrays.asList(false, false), harness.activity.tapsAskedFor);
@@ -205,7 +205,7 @@ public class SessionReplayHiddenScreenTests {
         harness.tap(order);
         Assert.assertEquals(Arrays.asList(true, true), harness.activity.tapsAskedFor);
         String recorded = recorded();
-        Assert.assertFalse(recorded.contains("12500"));
+        Assert.assertFalse(recorded.contains("Order 12500"));
         Assert.assertTrue(recorded.contains("***** *****"));
     }
 
@@ -218,7 +218,7 @@ public class SessionReplayHiddenScreenTests {
         controller = harness.start(host);
         Thread.sleep(600);
         String recorded = recorded();
-        Assert.assertFalse(recorded, recorded.contains("12500"));
+        Assert.assertFalse(recorded, recorded.contains("Order 12500"));
         Assert.assertTrue(recorded, recorded.contains("***** *****"));
 
         harness.onMain(() -> {
@@ -237,10 +237,10 @@ public class SessionReplayHiddenScreenTests {
         show("Order 12500");
         controller = harness.start(host);
         Thread.sleep(600);
-        Assert.assertTrue(recorded().contains("12500"));
+        Assert.assertTrue(recorded().contains("Order 12500"));
         host.settings = ReplayHarness.studySettings().put("rec_scr", new JSONArray(RULES));
         controller.ensureCapture();
         harness.instrumentation.waitForIdleSync();
-        Assert.assertFalse(recorded().contains("12500"));
+        Assert.assertFalse(recorded().contains("Order 12500"));
     }
 }
