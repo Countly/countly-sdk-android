@@ -308,7 +308,7 @@ public class SessionReplayClickTests {
     /** The words the recorder finds on a view of the screen, which it reads under the settings */
     @Nullable private String wordsOn(@NonNull View view, @NonNull JSONObject settings) throws Exception {
         SessionReplayRecorder recorder = new SessionReplayRecorder();
-        recorder.followTextSettings(SessionReplaySettings.resolve(settings, 0));
+        recorder.followTextSettings(SessionReplaySettings.resolve(settings, null, 0));
         return harness.onMain(() -> {
             recorder.captureFrame(Collections.singletonList(harness.activity.getWindow().getDecorView()), true, 1000L);
             return recorder.wordsOn(view);

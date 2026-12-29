@@ -25,7 +25,7 @@ final class SessionReplayHiddenScreens {
     static final int ALL = 4;
     /** A screen can be drawn this much before or after the app names it */
     static final long CHANGE_MS = 1000;
-    private static final int MAX_RULES = 50;
+    static final int MAX_RULES = 50;
     /** What a rule can hide, as the server names it, each at the place of its value above */
     private static final List<String> LEVELS = Arrays.asList("", "sensitive", "partial", "text", "all");
 

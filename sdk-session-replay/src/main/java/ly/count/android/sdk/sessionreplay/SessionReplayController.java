@@ -59,6 +59,8 @@ final class SessionReplayController {
     private final SessionReplayUploader uploader;
     private final Handler handler;
     private final ExecutorService packExecutor;
+    // the options of the app, by the keys of the settings of the server
+    @Nullable private final JSONObject options;
     private final SessionReplayDayCount dayCount;
     private final SessionReplaySender sender;
 
@@ -120,10 +122,11 @@ final class SessionReplayController {
         }
     };
 
-    SessionReplayController(@NonNull Context context, @NonNull SessionReplayHost host, @NonNull ScreenSource screens, @NonNull File directory) {
+    SessionReplayController(@NonNull Context context, @NonNull SessionReplayHost host, @NonNull ScreenSource screens, @NonNull File directory, @Nullable JSONObject options) {
         this.context = context.getApplicationContext() != null ? context.getApplicationContext() : context;
         this.host = host;
         this.screens = screens;
+        this.options = options;
         this.handler = new GuardedHandler();
         this.packExecutor = Executors.newSingleThreadExecutor(work -> {
             Thread thread = new Thread(work, "CountlySessionReplayPack");
@@ -362,7 +365,7 @@ final class SessionReplayController {
             return;
         }
 
-        currentSettings.set(SessionReplaySettings.resolve(host.behaviorSettings(), System.currentTimeMillis()));
+        currentSettings.set(SessionReplaySettings.resolve(host.behaviorSettings(), options, System.currentTimeMillis()));
 
         DeviceIdentity deviceId = deviceIdToRecord();
         if (deviceId == null) {

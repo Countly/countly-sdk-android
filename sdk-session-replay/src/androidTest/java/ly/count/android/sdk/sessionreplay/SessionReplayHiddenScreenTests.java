@@ -234,11 +234,11 @@ public class SessionReplayHiddenScreenTests {
     public void whatIsHidden_isToldInTheWordsOfTheServer() throws Exception {
         for (String level : new String[] { "inputs", "sensitive", "strict", "a level to come" }) {
             String told = level.contains(" ") ? "strict" : level;
-            Assert.assertEquals("{\"values\":{\"rec_mask\":\"" + told + "\",\"rec_scr\":[]}}", SessionReplaySettings.resolve(new JSONObject().put("rec_mask", level), 1).told().toString());
+            Assert.assertEquals("{\"values\":{\"rec_mask\":\"" + told + "\",\"rec_scr\":[]}}", SessionReplaySettings.resolve(new JSONObject().put("rec_mask", level), null, 1).told().toString());
         }
         JSONObject partial = new JSONObject().put("rec_mask", "partial").put("rec_part", "end").put("rec_scr", new JSONArray(RULES));
         String rules = "[{\"v\":\"Account*\",\"m\":\"text\"},{\"v\":\"AccountCard\",\"m\":\"all\"},{\"v\":\"Pin\",\"m\":\"all\"}]";
-        Assert.assertEquals("{\"values\":{\"rec_mask\":\"partial\",\"rec_scr\":" + rules + ",\"rec_part\":\"end\"}}", SessionReplaySettings.resolve(partial, 1).told().toString());
+        Assert.assertEquals("{\"values\":{\"rec_mask\":\"partial\",\"rec_scr\":" + rules + ",\"rec_part\":\"end\"}}", SessionReplaySettings.resolve(partial, null, 1).told().toString());
     }
 
     /** The masking levels the open recordings tell the server: the triggered one, then the one of the study */

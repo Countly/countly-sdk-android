@@ -2,7 +2,7 @@
 
 Session Replay for the [Countly Android SDK](https://github.com/Countly/countly-sdk-android). It records what the
 screens of an app show as boxes, colors and text, never as pictures of the screen, together with touches, and sends a
-recording for a Behaviour study or when a trigger set in the SDK behavior settings fires.
+recording for a Behaviour study or when a trigger fires.
 
 It is a separate library, so an app that does not record its screens carries none of this code. The core SDK works the
 same without it.
@@ -12,7 +12,7 @@ same without it.
 - Android 5.0 (API level 21) or newer. Before Android 10 only the window of the activity is read, so dialogs are not
   recorded there.
 - The Countly Android SDK `ly.count.android:sdk`, which comes in as a dependency.
-- A Countly server whose SDK behavior settings turn recording on. Until then nothing is recorded.
+- A Countly server with Session Replay.
 - The `session-replay` consent, when the app requires consent.
 
 ## Installation
@@ -37,33 +37,56 @@ dependencies {
 
 ## Usage
 
-Enable it on the config before the SDK is initialised, and ask for its consent with the others:
+Enable it on the config before the SDK is initialised, with the options you need, and ask for its consent with the others:
 
 ```java
 CountlyConfig config = new CountlyConfig(application, COUNTLY_APP_KEY, COUNTLY_SERVER_URL)
     .setRequiresConsent(true)
     .setConsentEnabled(new String[] { Countly.CountlyFeatureNames.sessionReplay /* and the others the app asks for */ });
 
-CountlySessionReplay.sharedInstance().enable(config);
+SessionReplayConfig replayConfig = new SessionReplayConfig()
+    .enableRecording()
+    .setMaskingLevel(SessionReplayConfig.MaskingLevel.SENSITIVE);
+CountlySessionReplay.sharedInstance().enable(config, replayConfig);
 
 Countly.sharedInstance().init(config);
 ```
 
-What is recorded and when is decided by the SDK behavior settings on the server: the share of devices that record, the
-seconds kept before and after a trigger, the triggers, the daily limit and the masking level.
+The SDK behavior settings on the server have a setting for each option. What is set there is used in place of the option,
+also when it turns recording off. A value that is not valid is ignored with a warning in the log.
 
-Every text is hidden until the masking level shows it: it becomes one `*` per character, and only its place and its
-length are recorded.
+| Option | What it sets | Default |
+|---|---|---|
+| `enableRecording()` | Keeps the last seconds of the screen and sends them when a trigger fires. A Behaviour study records without it. | off |
+| `setMaskingLevel(level)` | What is hidden of the texts | `STRICT` |
+| `setShownPart(part)` | The part of a text that shows at the level `PARTIAL`: `START` or `END` | `START` |
+| `maskScreen(screen, level)`, `blockScreen(screen)` | The screens to hide more of, at most 50 | none |
+| `setSampleRate(share)` | The share of the devices that keep the last seconds, from 0 to 1 | 1 |
+| `setSecondsBeforeTrigger(seconds)`, `setSecondsAfterTrigger(seconds)` | The seconds a recording has from before its trigger, 5 to 600, and after it, 0 to 600 | 40, 10 |
+| `setMaxDuration(seconds)` | The longest time after a trigger, 10 to 3600 seconds | 300 |
+| `setMaxBytes(bytes)` | The size of a recording before it is compressed, 100000 to 50000000 bytes | 2000000 |
+| `setMaxPerDay(recordings)` | The recordings a device makes in a day for its triggers, 1 to 1000 | 10 |
+| `setTriggerCrashes(fatal, nonfatal)` | Whether unhandled and handled errors are triggers | both |
+| `setTriggerEvents(keys)`, `setTriggerViews(names)` | The events and the views that are triggers | none |
 
-The settings can also name screens to hide more of: all their texts, or the whole screen, which is then recorded as one
-empty box without touches. A screen goes by the name of its view, or of its activity when views are not tracked, so name the views that show something private.
+The masking levels, from the one that hides the least:
 
-They can also ask to hide only sensitive texts, for the whole app or for a screen: an email, a card number, an IBAN or a phone
-number is then recorded only as what it is, such as `[email]`. Names, addresses, balances and other personal data are not
-found, so hide the views or name the screens that show them.
+- `INPUTS` hides what a user types.
+- `SENSITIVE` also hides an email, a card number, an IBAN or a phone number, which is recorded only as what it is, such as
+  `[email]`. Names, addresses, balances and other personal data are not found, so hide the views or name the screens that
+  show them.
+- `PARTIAL` shows only the start or the end of each text: at most a third of it and ten characters, no digits, and nothing
+  of a text under six characters. The first letters of a name on its own show, so it hides less than masking every text.
+- `STRICT` hides every text: it becomes one `*` per character, and only its place and its length are recorded. A level of
+  the server that this version does not know does the same.
 
-Or they can show only the start or the end of each text: at most a third of it and ten characters, no digits, and nothing
-of a text under six characters. The first letters of a name on its own show, so it hides less than masking every text.
+A screen can have a level of its own that hides more, or be blocked: it is then recorded as one empty box without touches.
+It goes by the name of its view, or of its activity when views are not tracked, so name the views that show something
+private. A `*` in the name stands for any text:
+
+```java
+replayConfig.maskScreen("Account*", SessionReplayConfig.MaskingLevel.STRICT).blockScreen("Pin");
+```
 
 Hide what a view shows:
 
@@ -79,7 +102,7 @@ Where every text is hidden, show the parts that say nothing private:
 replay.showView(priceListView);    // its texts, and those of the views in it, are recorded
 ```
 
-What a user types, what is masked or blocked, and the screens the settings name stay hidden there, and an email, a card
+What a user types, what is masked or blocked, and the screens that hide more stay hidden there, and an email, a card
 number, an IBAN or a phone number is recorded only as what it is. `unshowView()` takes it back. The mark stays on the view:
 for a list row that is used again for other content, set or take it back each time the row is filled.
 
@@ -109,8 +132,8 @@ screen is one box. It needs Compose UI 1.0.0 or newer and raises no app's Compos
 - What is typed into a text field is never read: a field is recorded with one `*` per character, a password, a PIN
   or a one-time code with a fixed number of `*`. A one-time code field is known by its autofill hint, such as
   `smsOTPCode`, on Android 8.0 and later.
-- Text of labels and buttons is recorded as placeholders, unless the SDK behavior settings or `showView()` show it, and
-  always when the view is masked with `maskView()`.
+- Text of labels and buttons is recorded as the masking level says, and as placeholders when the view is masked with
+  `maskView()`.
 - Content drawn by something other than views is recorded as a box of its size: web views, maps, video, camera
   previews, `SurfaceView` and `TextureView`, Flutter screens, pictures and icons, and Jetpack Compose screens unless
   `sdk-session-replay-compose` is added.

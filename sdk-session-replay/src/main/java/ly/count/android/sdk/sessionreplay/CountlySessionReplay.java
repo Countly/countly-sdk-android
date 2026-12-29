@@ -24,11 +24,11 @@ import ly.count.android.sdk.internal.SessionReplayHost;
 /**
  * Session Replay for the Countly Android SDK: records what the screens of the app show as boxes, colors and text,
  * never as pictures of the screen, together with touches, and sends a recording for a Behaviour study or when a
- * trigger set in the SDK behavior settings fires.
+ * trigger fires.
  * <p>
- * Enable it on the config of the SDK instance before that instance is initialised. It records once the SDK behavior
- * settings of the server turn it on, and hides every text until they show it. When consent is required, recording needs
- * the "session-replay" consent.
+ * Enable it on the config of the SDK instance before that instance is initialised. It records once a
+ * {@link SessionReplayConfig} or the SDK behavior settings of the server turn it on, and hides every text until one of them
+ * shows it. When consent is required, recording needs the "session-replay" consent.
  */
 public final class CountlySessionReplay {
     private static final Object INSTANCES_LOCK = new Object();
@@ -36,6 +36,7 @@ public final class CountlySessionReplay {
     private static CountlySessionReplay defaultInstance;
 
     private final Hooks hooks = new Hooks();
+    private final AtomicReference<SessionReplayConfig> config = new AtomicReference<>(new SessionReplayConfig());
 
     /** Holds only static methods */
     private CountlySessionReplay() {
@@ -76,17 +77,30 @@ public final class CountlySessionReplay {
     }
 
     /**
-     * Enables Session Replay for the SDK instance the config starts. Call it before the instance is initialised; the
-     * screens are recorded once the instance started and the server turned recording on.
+     * Enables Session Replay for the SDK instance the config starts, with the default settings.
      *
      * @param countlyConfig the config the SDK instance is initialised with
      */
     public void enable(@Nullable CountlyConfig countlyConfig) {
-        log().i("[SessionReplay] Calling 'enable'");
+        enable(countlyConfig, new SessionReplayConfig());
+    }
+
+    /**
+     * Enables Session Replay for the SDK instance the config starts. Call it before the instance is initialised; the
+     * screens are recorded once the instance started and recording is turned on, here or by the server.
+     *
+     * @param countlyConfig the config the SDK instance is initialised with
+     * @param replayConfig how Session Replay records; null for the defaults. It is read by this call, so what is set on it
+     * later has no effect
+     */
+    public void enable(@Nullable CountlyConfig countlyConfig, @Nullable SessionReplayConfig replayConfig) {
+        SessionReplayConfig given = replayConfig != null ? replayConfig.copy() : new SessionReplayConfig();
+        log().i("[SessionReplay] Calling 'enable', options: [" + given.options + "]");
         if (countlyConfig == null) {
             log().w("[SessionReplay] enable, omitting the call, the config is null");
             return;
         }
+        config.set(given);
         countlyConfig.setSessionReplayHooks(hooks);
     }
 
@@ -118,7 +132,7 @@ public final class CountlySessionReplay {
     }
 
     /**
-     * Sends the last seconds of the screen as a recording, as a trigger set in the SDK behavior settings would.
+     * Sends the last seconds of the screen as a recording, as a trigger would.
      *
      * @param reason a short name for why the recording is sent, shown with it on the dashboard
      * @return the ID of the recording, or null when nothing is recorded now or the daily limit is reached
@@ -157,7 +171,7 @@ public final class CountlySessionReplay {
 
     /**
      * Records the text of a view and of the views inside it where every text is masked. What a user types, what is masked
-     * or blocked, and the screens the SDK behavior settings name stay hidden, and an email, a card number, an IBAN or a
+     * or blocked, and the screens that are named to hide more stay hidden, and an email, a card number, an IBAN or a
      * phone number is recorded only as what it is.
      *
      * @param view the view to show. A null view is ignored with a warning.
@@ -244,7 +258,12 @@ public final class CountlySessionReplay {
 
         @Override public void onStart(@NonNull SessionReplayHost startedHost) {
             host.set(startedHost);
-            SessionReplayController started = new SessionReplayController(startedHost.context(), startedHost, this, startedHost.storageDirectory());
+            SessionReplayConfig given = config.get();
+            // the SDK did not log yet when the options were set
+            for (String warning : given.warnings) {
+                startedHost.log().w("[SessionReplay] " + warning);
+            }
+            SessionReplayController started = new SessionReplayController(startedHost.context(), startedHost, this, startedHost.storageDirectory(), given.options);
             controller.set(started);
             // an SDK started after the screen was opened hears of its activity before this library starts
             Activity activity = resumedActivity != null ? resumedActivity.get() : null;

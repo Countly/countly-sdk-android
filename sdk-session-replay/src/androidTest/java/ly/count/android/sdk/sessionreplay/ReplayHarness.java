@@ -6,6 +6,7 @@ import android.os.SystemClock;
 import android.view.MotionEvent;
 import android.view.View;
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.test.platform.app.InstrumentationRegistry;
 import java.util.Collections;
 import java.util.List;
@@ -20,6 +21,8 @@ final class ReplayHarness {
     final ReplayTestActivity activity;
     /** The name of the screen shown, as the app gives it */
     volatile String viewName = "TestScreen";
+    /** The options of the app, by the keys of the server, or null for none */
+    @Nullable JSONObject options;
 
     ReplayHarness() {
         Intent intent = new Intent(instrumentation.getTargetContext(), ReplayTestActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -74,7 +77,7 @@ final class ReplayHarness {
      * @return the controller
      */
     SessionReplayController start(@NonNull final FakeHost host) throws Exception {
-        final SessionReplayController controller = new SessionReplayController(activity, host, new Screens(), host.directory);
+        final SessionReplayController controller = new SessionReplayController(activity, host, new Screens(), host.directory, options);
         activity.controller = controller;
         onMain(() -> {
             controller.onActivityResumed();

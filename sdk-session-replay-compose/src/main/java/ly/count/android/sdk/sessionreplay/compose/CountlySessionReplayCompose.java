@@ -27,7 +27,7 @@ public final class CountlySessionReplayCompose {
 
     /**
      * Records the texts of a composable and of everything inside it where every text is masked. What a user types, what is
-     * masked or blocked, and the screens the SDK behavior settings name stay hidden, and an email, a card number, an IBAN
+     * masked or blocked, and the screens that are named to hide more stay hidden, and an email, a card number, an IBAN
      * or a phone number is recorded only as what it is.
      *
      * @return the modifier to add to the composable's modifier

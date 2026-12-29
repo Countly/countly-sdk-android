@@ -1,16 +1,17 @@
 ## XX.XX.XX
 * First release, together with the Android SDK XX.XX.XX, added as the [README](README.md) shows.
 * Added Session Replay, which records the screens of the app as boxes, colors and text, never as pictures, together with the touches.
-* Every text is hidden in recordings until the SDK behavior settings of the server show it.
+* Recording is off until `enableRecording()` or the SDK behavior settings of the server turn it on.
+* Added `SessionReplayConfig` to set in the app what is recorded and when. An SDK behavior setting of the server is used in place of its option.
+* Every text is hidden in recordings until `setMaskingLevel` or the SDK behavior settings of the server show it.
 * Added `maskView` and `blockView` to hide the text of a view, or a whole view, in recordings.
 * Added `showView` to record the texts of a view where every text is masked.
 * Typed text is recorded as one placeholder per character, and a password, a PIN or a one-time code always as the same number of them.
 * Touches that start on a masked or blocked view, or in a window that sets "FLAG_SECURE", are not recorded.
 * What is masked keeps the look it was first recorded with, so that a masked keypad does not tell which key is pressed.
-* On the screens the SDK behavior settings name, every text is hidden, or nothing is recorded but an empty box.
-* SDK behavior settings can ask to record an email, a card number, an IBAN or a phone number only as what it is, such as "[email]".
-* SDK behavior settings can ask to record only the start or the end of each text.
-* Recording is off until the SDK behavior settings of the server turn it on.
+* Added `maskScreen` and `blockScreen` to hide more of the texts on a screen, or to record only an empty box of it.
+* An email, a card number, an IBAN or a phone number can be recorded only as what it is, such as "[email]".
+* Only the start or the end of each text can be recorded.
 * Recording needs the "session-replay" consent when consent is required.
 * The taps in a recording are sent as events, with the words the recording shows on what was tapped.
 * Rage clicks are recorded while the screen is, also without `enableRageClickTracking()`, and need the "clicks" consent.

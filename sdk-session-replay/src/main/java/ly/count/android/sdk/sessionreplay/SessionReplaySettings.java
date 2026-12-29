@@ -10,7 +10,7 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-/** The settings recording follows: the defaults with what the server sent on top. Recording is off until the server turns it on. */
+/** The settings recording follows: the defaults, with the options of the app on top, and what the server sent on top of both */
 final class SessionReplaySettings {
     /** The masking levels as the server names them, each at the place of what it hides everywhere */
     private static final String[] MASKING_LEVELS = { "inputs", "sensitive", "partial", "strict" };
@@ -26,7 +26,7 @@ final class SessionReplaySettings {
     boolean crashNonfatal = true;
     @NonNull JSONArray events = new JSONArray();
     @NonNull JSONArray views = new JSONArray();
-    /** Every text is hidden until the settings of the server show it, or a part of it */
+    /** Every text is hidden until the settings show it, or a part of it */
     boolean maskAllText = true;
     /** Only the start of every text shows, or its end */
     boolean maskTextPart;
@@ -36,8 +36,8 @@ final class SessionReplaySettings {
     @NonNull List<SessionReplayHiddenScreens.Rule> hiddenScreens = Collections.emptyList();
     @Nullable JSONObject study;
 
-    /** Whether a masking level masks every text: "strict" does, and so do a missing one and one this version does not know */
-    private static boolean masksAllText(@Nullable Object level) {
+    /** Whether a masking level masks every text: "strict" does, and so does one this version does not know, as it may ask for that */
+    private static boolean masksAllText(@NonNull Object level) {
         return !"inputs".equals(level) && !"sensitive".equals(level) && !"partial".equals(level);
     }
 
@@ -111,9 +111,17 @@ final class SessionReplaySettings {
         return hides >= hidesEverywhere() && !showsOther && SessionReplayHiddenScreens.hideAsMuchAs(rules, hiddenScreens);
     }
 
-    /** The settings that apply now: the defaults, with what the behavior settings give in their place */
-    @NonNull static SessionReplaySettings resolve(@Nullable JSONObject behaviorSettings, long now) {
-        SessionReplaySettings settings = new SessionReplaySettings();
+    /**
+     * The settings that apply now: the defaults, with the options of the app in their place, and with what the behavior
+     * settings give in place of both. A value that is not valid counts as missing.
+     *
+     * @param behaviorSettings the settings the server gave, or null when it gave none
+     * @param options the options of the app, by the same keys, or null for none
+     * @param now the time, in milliseconds
+     * @return the settings
+     */
+    @NonNull static SessionReplaySettings resolve(@Nullable JSONObject behaviorSettings, @Nullable JSONObject options, long now) {
+        SessionReplaySettings settings = options != null ? resolve(options, null, now) : new SessionReplaySettings();
         if (behaviorSettings == null) {
             return settings;
         }
@@ -136,18 +144,31 @@ final class SessionReplaySettings {
         if (views != null) {
             settings.views = views;
         }
-        Object level = behaviorSettings.opt("rec_mask");
-        settings.maskSensitiveText = "sensitive".equals(level);
-        settings.maskTextPart = "partial".equals(level);
-        settings.showsEnd = "end".equals(behaviorSettings.opt("rec_part"));
-        settings.maskAllText = masksAllText(level);
-        settings.hiddenScreens = SessionReplayHiddenScreens.rulesOf(behaviorSettings.optJSONArray("rec_scr"));
+        settings.hideAsIn(behaviorSettings);
 
         JSONObject study = behaviorSettings.optJSONObject("rec_st");
         if (study != null && study.opt("id") instanceof String && study.opt("until") instanceof Number && study.optLong("until") > now) {
             settings.study = study;
         }
         return settings;
+    }
+
+    /** Follows what a source of settings says of what is hidden. What it does not say stays as it is */
+    private void hideAsIn(@NonNull JSONObject source) {
+        Object level = source.opt("rec_mask");
+        if (level instanceof String) {
+            maskSensitiveText = "sensitive".equals(level);
+            maskTextPart = "partial".equals(level);
+            maskAllText = masksAllText(level);
+        }
+        Object part = source.opt("rec_part");
+        if ("start".equals(part) || "end".equals(part)) {
+            showsEnd = "end".equals(part);
+        }
+        JSONArray screens = source.optJSONArray("rec_scr");
+        if (screens != null) {
+            hiddenScreens = SessionReplayHiddenScreens.rulesOf(screens);
+        }
     }
 
     /** A number of the behavior settings, or the fallback when it is missing or not a number */

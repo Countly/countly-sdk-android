@@ -12,12 +12,16 @@ import java.io.ByteArrayInputStream;
 import java.io.InputStreamReader;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.zip.GZIPInputStream;
 import ly.count.android.sdk.Countly;
 import ly.count.android.sdk.CountlyConfig;
+import ly.count.android.sdk.ModuleLog;
 import okhttp3.mockwebserver.Dispatcher;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
@@ -36,6 +40,7 @@ public class SessionReplayStartTests {
     private ReplayHarness harness;
     private String serverUrl = "http://127.0.0.1:1";
     @Nullable private String salt;
+    private final SessionReplayConfig options = new SessionReplayConfig();
 
     @Before
     public void setUp() {
@@ -44,31 +49,46 @@ public class SessionReplayStartTests {
 
     @After
     public void tearDown() throws Exception {
+        tearDownSdk();
+        harness.finish();
+    }
+
+    /** Ends the SDK, and forgets what it stored */
+    private void tearDownSdk() throws Exception {
         harness.onMain(() -> {
             Countly.instance(INSTANCE).halt();
             return null;
         });
-        harness.finish();
     }
 
     /**
-     * Starts the SDK with Session Replay while the screen is shown.
+     * A config of the SDK with Session Replay and its options.
      *
-     * @param behaviorSettings the settings the server gave, "c" of its answer
-     * @return the ID of a recording made then, or null when nothing is recorded
+     * @param behaviorSettings the settings the server gave, "c" of its answer, or null when it gave none
+     * @return the config
      */
-    @Nullable private String recordingWith(@NonNull String behaviorSettings) throws Exception {
-        CountlySessionReplay replay = CountlySessionReplay.instance(INSTANCE);
+    @NonNull private CountlyConfig config(@Nullable String behaviorSettings) {
         CountlyConfig config = new CountlyConfig(harness.activity, "appkey", serverUrl).setDeviceId("1234").setEventQueueSizeToSend(1)
             .setRequiresConsent(true).setConsentEnabled(new String[] { Countly.CountlyFeatureNames.sessionReplay, Countly.CountlyFeatureNames.clicks })
-            .setSDKBehaviorSettings("{\"v\":2,\"t\":1,\"c\":" + behaviorSettings + "}")
+            .setSDKBehaviorSettings(behaviorSettings != null ? "{\"v\":2,\"t\":1,\"c\":" + behaviorSettings + "}" : null)
             .setInitialActivity(harness.activity).setParameterTamperingProtectionSalt(salt);
-        replay.enable(config);
+        CountlySessionReplay.instance(INSTANCE).enable(config, options);
+        return config;
+    }
 
+    /**
+     * Starts the SDK while the screen is shown.
+     *
+     * @return the ID of a recording made then, or null when nothing is recorded
+     */
+    @Nullable private String recordingWith(@NonNull CountlyConfig config) throws Exception {
         Countly.instance(INSTANCE).init(config);
         harness.instrumentation.waitForIdleSync();
+        return harness.onMain(() -> CountlySessionReplay.instance(INSTANCE).sendRecording("reason"));
+    }
 
-        return harness.onMain(() -> replay.sendRecording("reason"));
+    @Nullable private String recordingWith(@Nullable String behaviorSettings) throws Exception {
+        return recordingWith(config(behaviorSettings));
     }
 
     /** An app that starts the SDK when its screen is already shown, as React Native apps do, is recorded from the start */
@@ -219,5 +239,30 @@ public class SessionReplayStartTests {
     @Test
     public void withoutTheServerTurningItOn_nothingIsRecorded() throws Exception {
         Assert.assertNull(recordingWith("{\"tracking\":true}"));
+    }
+
+    /** An app that turns recording on in its code is recorded without the server, but not when the server turned it off */
+    @Test
+    public void withTheAppTurningItOn_itIsRecordedUnlessTheServerTurnedItOff() throws Exception {
+        options.enableRecording();
+        for (String behaviorSettings : new String[] { null, "{\"tracking\":true}", "{\"rec\":false}" }) {
+            Assert.assertEquals(behaviorSettings, behaviorSettings == null || !behaviorSettings.contains("rec"), recordingWith(behaviorSettings) != null);
+            tearDownSdk();
+        }
+    }
+
+    /** The options are read when Session Replay is enabled, and what was wrong with them is told once, in the log of the SDK that starts */
+    @Test
+    public void options_areReadOnceAndTheWrongOnesToldInTheLog() throws Exception {
+        options.setSampleRate(7);
+        List<String> warnings = new CopyOnWriteArrayList<>();
+        CountlyConfig config = config(null).setLogListener((message, level) -> {
+            if (level == ModuleLog.LogLevel.Warning && message.startsWith("[SessionReplay]")) {
+                warnings.add(message);
+            }
+        });
+        options.enableRecording().setSampleRate(8);
+        Assert.assertNull("turned on too late", recordingWith(config));
+        Assert.assertEquals(Collections.singletonList("[SessionReplay] setSampleRate, omitting the call, the value has to be from 0 to 1, value: [7.0]"), warnings);
     }
 }

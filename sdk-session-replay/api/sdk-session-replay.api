@@ -9,6 +9,7 @@ public final class ly.count.android.sdk.sessionreplay.CountlySessionReplay {
   public static ly.count.android.sdk.sessionreplay.CountlySessionReplay sharedInstance();
   public void blockView(android.view.View);
   public void enable(ly.count.android.sdk.CountlyConfig);
+  public void enable(ly.count.android.sdk.CountlyConfig, ly.count.android.sdk.sessionreplay.SessionReplayConfig);
   public void maskView(android.view.View);
   public void showView(android.view.View);
   public void start();
@@ -16,4 +17,38 @@ public final class ly.count.android.sdk.sessionreplay.CountlySessionReplay {
   public void unblockView(android.view.View);
   public void unmaskView(android.view.View);
   public void unshowView(android.view.View);
+}
+
+public class ly.count.android.sdk.sessionreplay.SessionReplayConfig {
+  public ly.count.android.sdk.sessionreplay.SessionReplayConfig();
+  public synchronized ly.count.android.sdk.sessionreplay.SessionReplayConfig blockScreen(java.lang.String);
+  public synchronized ly.count.android.sdk.sessionreplay.SessionReplayConfig enableRecording();
+  public synchronized ly.count.android.sdk.sessionreplay.SessionReplayConfig maskScreen(java.lang.String, ly.count.android.sdk.sessionreplay.SessionReplayConfig$MaskingLevel);
+  public synchronized ly.count.android.sdk.sessionreplay.SessionReplayConfig setMaskingLevel(ly.count.android.sdk.sessionreplay.SessionReplayConfig$MaskingLevel);
+  public synchronized ly.count.android.sdk.sessionreplay.SessionReplayConfig setMaxBytes(int);
+  public synchronized ly.count.android.sdk.sessionreplay.SessionReplayConfig setMaxDuration(int);
+  public synchronized ly.count.android.sdk.sessionreplay.SessionReplayConfig setMaxPerDay(int);
+  public synchronized ly.count.android.sdk.sessionreplay.SessionReplayConfig setSampleRate(double);
+  public synchronized ly.count.android.sdk.sessionreplay.SessionReplayConfig setSecondsAfterTrigger(int);
+  public synchronized ly.count.android.sdk.sessionreplay.SessionReplayConfig setSecondsBeforeTrigger(int);
+  public synchronized ly.count.android.sdk.sessionreplay.SessionReplayConfig setShownPart(ly.count.android.sdk.sessionreplay.SessionReplayConfig$ShownPart);
+  public synchronized ly.count.android.sdk.sessionreplay.SessionReplayConfig setTriggerCrashes(boolean, boolean);
+  public synchronized ly.count.android.sdk.sessionreplay.SessionReplayConfig setTriggerEvents(java.util.List<java.lang.String>);
+  public synchronized ly.count.android.sdk.sessionreplay.SessionReplayConfig setTriggerViews(java.util.List<java.lang.String>);
+}
+
+public final class ly.count.android.sdk.sessionreplay.SessionReplayConfig$MaskingLevel extends java.lang.Enum<ly.count.android.sdk.sessionreplay.SessionReplayConfig$MaskingLevel> {
+  public static final ly.count.android.sdk.sessionreplay.SessionReplayConfig$MaskingLevel INPUTS;
+  public static final ly.count.android.sdk.sessionreplay.SessionReplayConfig$MaskingLevel PARTIAL;
+  public static final ly.count.android.sdk.sessionreplay.SessionReplayConfig$MaskingLevel SENSITIVE;
+  public static final ly.count.android.sdk.sessionreplay.SessionReplayConfig$MaskingLevel STRICT;
+  public static ly.count.android.sdk.sessionreplay.SessionReplayConfig$MaskingLevel valueOf(java.lang.String);
+  public static ly.count.android.sdk.sessionreplay.SessionReplayConfig$MaskingLevel[] values();
+}
+
+public final class ly.count.android.sdk.sessionreplay.SessionReplayConfig$ShownPart extends java.lang.Enum<ly.count.android.sdk.sessionreplay.SessionReplayConfig$ShownPart> {
+  public static final ly.count.android.sdk.sessionreplay.SessionReplayConfig$ShownPart END;
+  public static final ly.count.android.sdk.sessionreplay.SessionReplayConfig$ShownPart START;
+  public static ly.count.android.sdk.sessionreplay.SessionReplayConfig$ShownPart valueOf(java.lang.String);
+  public static ly.count.android.sdk.sessionreplay.SessionReplayConfig$ShownPart[] values();
 }
