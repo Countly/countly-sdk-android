@@ -241,45 +241,52 @@ public class SessionReplayHiddenScreenTests {
         Assert.assertTrue(recorded().contains("Order 12500"));
     }
 
+    /** What a recording made with settings of the server tells of what it hides */
+    @NonNull private static String toldHiding(@NonNull JSONObject settings) throws Exception {
+        JSONObject told = SessionReplaySettings.resolve(settings, null, 1).told(0).getJSONObject("values");
+        return told.get("rec_mask") + " " + told.get("rec_part") + " " + told.get("rec_scr");
+    }
+
     /** What is hidden is told in the words of the server, also for a level this version does not know */
     @Test
     public void whatIsHidden_isToldInTheWordsOfTheServer() throws Exception {
         for (String level : new String[] { "inputs", "sensitive", "strict", "a level to come" }) {
-            String told = level.contains(" ") ? "strict" : level;
-            Assert.assertEquals("{\"values\":{\"rec_mask\":\"" + told + "\",\"rec_scr\":[]}}", SessionReplaySettings.resolve(new JSONObject().put("rec_mask", level), null, 1).told().toString());
+            Assert.assertEquals((level.contains(" ") ? "strict" : level) + " start []", toldHiding(new JSONObject().put("rec_mask", level)));
         }
         JSONObject partial = new JSONObject().put("rec_mask", "partial").put("rec_part", "end").put("rec_scr", new JSONArray(RULES));
-        String rules = "[{\"v\":\"Account*\",\"m\":\"text\"},{\"v\":\"AccountCard\",\"m\":\"all\"},{\"v\":\"Pin\",\"m\":\"all\"}]";
-        Assert.assertEquals("{\"values\":{\"rec_mask\":\"partial\",\"rec_scr\":" + rules + ",\"rec_part\":\"end\"}}", SessionReplaySettings.resolve(partial, null, 1).told().toString());
+        JSONArray rules = new JSONArray("[{\"v\":\"Account*\",\"m\":\"text\"},{\"v\":\"AccountCard\",\"m\":\"all\"},{\"v\":\"Pin\",\"m\":\"all\"}]");
+        Assert.assertEquals("partial end " + rules, toldHiding(partial));
     }
 
-    /** The masking levels the open recordings tell the server: the triggered one, then the one of the study */
+    /** The masking levels the open recordings tell the server, each with the seconds before a trigger: the triggered one, then the one of the study */
     @NonNull private List<String> toldLevels() throws Exception {
         return harness.onMain(() -> {
             SessionReplayRecording triggered = ((SessionReplayKeptChunks) field(controller, "keptChunks")).openRecordings().get(0);
             SessionReplayRecording study = field(controller, "studyRecording");
             List<String> levels = new ArrayList<>();
             for (SessionReplayRecording recording : Arrays.asList(triggered, study)) {
-                levels.add(recording.settings.getJSONObject("values").getString("rec_mask"));
+                JSONObject told = recording.settings.getJSONObject("values");
+                levels.add(told.get("rec_mask") + " " + told.get("rec_w"));
             }
             return levels;
         });
     }
 
-    /** A recording tells what was hidden when it started, and more once more is hidden, as what it held until then is dropped */
+    /** A recording tells the settings it started with, and those that hide more once they do, as what it held until then is dropped */
     @Test
     public void aRecording_tellsWhatItHides() throws Exception {
         host.settings = ReplayHarness.studySettings();
         show("Order 12500");
         controller = harness.start(host);
         Assert.assertNotNull(harness.onMain(() -> controller.sendRecording("reason")));
-        Assert.assertEquals(Arrays.asList("inputs", "inputs"), toldLevels());
+        Assert.assertEquals(Arrays.asList("inputs 40", "inputs 40"), toldLevels());
 
-        for (String level : new String[] { "sensitive", "inputs" }) {
-            host.settings = ReplayHarness.studySettings().put("rec_mask", level);
+        String[][] steps = { { "inputs", "20", "inputs 40" }, { "sensitive", "30", "sensitive 30" }, { "inputs", "20", "sensitive 30" } };
+        for (String[] step : steps) {
+            host.settings = ReplayHarness.studySettings().put("rec_mask", step[0]).put("rec_w", Integer.parseInt(step[1]));
             controller.ensureCapture();
             harness.instrumentation.waitForIdleSync();
-            Assert.assertEquals("the settings ask for " + level, Arrays.asList("sensitive", "sensitive"), toldLevels());
+            Assert.assertEquals("the settings are " + step[0] + " and " + step[1], Arrays.asList(step[2], step[2]), toldLevels());
         }
     }
 

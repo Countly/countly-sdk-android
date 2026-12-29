@@ -190,11 +190,7 @@ public class SessionReplayStartTests {
         try (MockWebServer server = takingServer()) {
             long before = System.currentTimeMillis();
             String recording = recordingWith("{\"rec\":true,\"rec_a\":1}");
-            RecordedRequest request = server.takeRequest(10, TimeUnit.SECONDS);
-            while (request != null && !request.getPath().startsWith("/i/session-replays/")) {
-                request = server.takeRequest(SessionReplayUploader.RETRY_NOT_READY_SECONDS + 10, TimeUnit.SECONDS);
-            }
-            Assert.assertNotNull("the recording is sent", request);
+            RecordedRequest request = nextPart(server);
             Assert.assertEquals("POST /i/session-replays/chunk HTTP/1.1", request.getRequestLine());
 
             Map<String, String> sent = formOf(request);
@@ -203,14 +199,49 @@ public class SessionReplayStartTests {
             Assert.assertEquals(recording + " 0", sent.get("rid") + " " + sent.get("seq"));
             Assert.assertTrue(sent.get("stream"), sent.get("stream").startsWith("s"));
             Assert.assertTrue(Long.parseLong(sent.get("ct0")) >= before && Long.parseLong(sent.get("ct1")) <= Long.parseLong(sent.get("timestamp")));
-            JSONObject meta = new JSONObject(sent.get("meta"));
-            Assert.assertEquals("triggered", meta.getString("kind"));
-            Assert.assertEquals("{\"values\":{\"rec_mask\":\"sensitive\",\"rec_scr\":[]}}", meta.getString("settings"));
+            Assert.assertEquals("triggered", new JSONObject(sent.get("meta")).getString("kind"));
 
             String part = new BufferedReader(new InputStreamReader(new GZIPInputStream(new ByteArrayInputStream(sent.get("chunk").getBytes(StandardCharsets.ISO_8859_1))), StandardCharsets.UTF_8)).readLine();
             Assert.assertTrue(part, part.contains("Order 12500 for [email]"));
             Assert.assertFalse(part, part.contains("jane"));
         }
+    }
+
+    /** The next part of a recording the server got */
+    @NonNull private static RecordedRequest nextPart(@NonNull MockWebServer server) throws Exception {
+        RecordedRequest request;
+        do {
+            request = server.takeRequest(SessionReplayUploader.RETRY_NOT_READY_SECONDS + 10, TimeUnit.SECONDS);
+            Assert.assertNotNull("the recording is sent", request);
+        } while (!request.getPath().startsWith("/i/session-replays/"));
+        return request;
+    }
+
+    /** What a recording says it was made with, once it is sent */
+    @NonNull private String toldWith(@Nullable String behaviorSettings) throws Exception {
+        try (MockWebServer server = takingServer()) {
+            Assert.assertNotNull(recordingWith(behaviorSettings));
+            return new JSONObject(formOf(nextPart(server)).get("meta")).get("settings").toString();
+        } finally {
+            tearDownSdk();
+        }
+    }
+
+    /**
+     * Each part of a recording names every setting it was made with: the options of the app, in their place what the server
+     * set and the SDK found valid, and then also when the server gave that
+     */
+    @Test
+    public void aRecording_namesTheSettingsItWasMadeWith() throws Exception {
+        options.enableRecording().setMaskingLevel(SessionReplayConfig.MaskingLevel.PARTIAL).blockScreen("Pin").setSampleRate(1).setSecondsBeforeTrigger(20).setSecondsAfterTrigger(1).setMaxPerDay(3)
+            .setTriggerCrashes(true, false).setTriggerEvents(Collections.singletonList("buy"));
+        String withOptions = "{\"values\":{\"rec\":true,\"rec_mask\":\"partial\",\"rec_part\":\"start\",\"rec_scr\":[{\"v\":\"Pin\",\"m\":\"all\"}],\"rec_sr\":100,\"rec_w\":20,\"rec_a\":1,\"rec_md\":300,\"rec_mb\":2000000,\"rec_pd\":3,"
+            + "\"rec_tcf\":true,\"rec_tcn\":false,\"rec_te\":[\"buy\"],\"rec_tv\":[]}}";
+        Assert.assertEquals(new JSONObject(withOptions).toString(), toldWith(null));
+
+        String withTheServer = "{\"at\":1,\"values\":{\"rec\":true,\"rec_mask\":\"strict\",\"rec_part\":\"start\",\"rec_scr\":[],\"rec_sr\":100,\"rec_w\":20,\"rec_a\":1,\"rec_md\":60,\"rec_mb\":2000000,\"rec_pd\":3,"
+            + "\"rec_tcf\":true,\"rec_tcn\":true,\"rec_te\":[\"buy\"],\"rec_tv\":[]}}";
+        Assert.assertEquals(new JSONObject(withTheServer).toString(), toldWith("{\"rec_mask\":\"strict\",\"rec_scr\":[],\"rec_w\":4,\"rec_md\":60,\"rec_pd\":1001,\"rec_tcn\":true,\"rec_te\":\"sell\"}"));
     }
 
     /** Taps and a rage click while the screen is recorded are events, in requests that name what is recorded */

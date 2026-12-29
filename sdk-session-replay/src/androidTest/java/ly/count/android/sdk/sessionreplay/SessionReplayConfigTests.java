@@ -186,6 +186,46 @@ public class SessionReplayConfigTests {
         Assert.assertEquals(1, copy.warnings.size());
     }
 
+    /** Fails unless a recording tells exactly these settings, given in the order they are told in */
+    private static void assertTold(@NonNull String expected, @Nullable JSONObject server, @NonNull SessionReplayConfig config, long at) throws Exception {
+        Assert.assertEquals(new JSONObject(expected).toString(), SessionReplaySettings.resolve(server, config.options, 0).told(at).toString());
+    }
+
+    /** A recording tells every setting in force, wherever it is from, the share in percent, and when the server gave its settings */
+    @Test
+    public void everySettingInForce_isTold() throws Exception {
+        assertTold("{\"values\":{\"rec\":false,\"rec_mask\":\"sensitive\",\"rec_part\":\"start\",\"rec_scr\":[],\"rec_sr\":100,\"rec_w\":40,\"rec_a\":10,\"rec_md\":300,\"rec_mb\":2000000,\"rec_pd\":10,"
+            + "\"rec_tcf\":true,\"rec_tcn\":true,\"rec_te\":[],\"rec_tv\":[]}}", null, new SessionReplayConfig(), 0);
+
+        SessionReplayConfig config = new SessionReplayConfig().enableRecording().setMaskingLevel(MaskingLevel.PARTIAL).setShownPart(ShownPart.END).maskScreen("Account*", MaskingLevel.STRICT).blockScreen("Pin")
+            .setSampleRate(0.995).setSecondsBeforeTrigger(20).setSecondsAfterTrigger(5).setMaxDuration(60).setMaxBytes(500_000).setMaxPerDay(3).setTriggerCrashes(true, false)
+            .setTriggerEvents(Arrays.asList("buy", "pay")).setTriggerViews(Collections.singletonList("Cart"));
+        assertTold("{\"values\":{\"rec\":true,\"rec_mask\":\"partial\",\"rec_part\":\"end\",\"rec_scr\":[{\"v\":\"Account*\",\"m\":\"text\"},{\"v\":\"Pin\",\"m\":\"all\"}],\"rec_sr\":99.5,\"rec_w\":20,\"rec_a\":5,\"rec_md\":60,\"rec_mb\":500000,\"rec_pd\":3,"
+            + "\"rec_tcf\":true,\"rec_tcn\":false,\"rec_te\":[\"buy\",\"pay\"],\"rec_tv\":[\"Cart\"]}}", null, config, 0);
+
+        JSONObject server = new JSONObject("{\"rec_mask\":\"inputs\",\"rec_sr\":0.5,\"rec_w\":30,\"rec_te\":[{\"key\":\"sell\",\"sg\":{\"amount\":1}},7,\"sold\"]}");
+        assertTold("{\"at\":1681808287464,\"values\":{\"rec\":true,\"rec_mask\":\"inputs\",\"rec_part\":\"end\",\"rec_scr\":[{\"v\":\"Account*\",\"m\":\"text\"},{\"v\":\"Pin\",\"m\":\"all\"}],\"rec_sr\":50,\"rec_w\":30,\"rec_a\":5,\"rec_md\":60,\"rec_mb\":500000,\"rec_pd\":3,"
+            + "\"rec_tcf\":true,\"rec_tcn\":false,\"rec_te\":[\"sell\",\"sold\"],\"rec_tv\":[\"Cart\"]}}", server, config, 1681808287464L);
+    }
+
+    /** The server takes lists of fifty names of 256 characters, and no settings at all with a longer one */
+    @Test
+    public void longLists_areToldAsFarAsTheServerTakesThem() throws Exception {
+        StringBuilder name = new StringBuilder();
+        for (int length = 0; length < 255; length++) {
+            name.append('a');
+        }
+        List<String> names = new ArrayList<>(Collections.nCopies(60, name + "\uD83D\uDE00 and more"));
+        SessionReplayConfig config = new SessionReplayConfig().setTriggerEvents(names).setTriggerViews(names).blockScreen(names.get(0));
+        JSONObject told = SessionReplaySettings.resolve(null, config.options, 0).told(0).getJSONObject("values");
+        for (String key : new String[] { "rec_te", "rec_tv" }) {
+            Assert.assertEquals(50, told.getJSONArray(key).length());
+            Assert.assertEquals(name.toString(), told.getJSONArray(key).getString(49));
+        }
+        Assert.assertEquals(name.toString(), told.getJSONArray("rec_scr").getJSONObject(0).getString("v"));
+        Assert.assertEquals("all of them are in force", 60, SessionReplaySettings.resolve(null, config.options, 0).events.length());
+    }
+
     /** An app that turns recording on is recorded until the server turns it off, and again when the server says nothing of it any more */
     @Test
     public void recordingTurnedOnByTheApp_followsTheServer() throws Exception {

@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -25,6 +26,8 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
     JSONObject latestRetrievedConfiguration = null;
     /** The Session Replay settings of the behavior settings in use, null when they have none or without the library */
     final AtomicReference<JSONObject> sessionReplaySettings = new AtomicReference<>(null);
+    /** The timestamp of the behavior settings in use, 0 when there are none or without the library */
+    final AtomicLong sessionReplaySettingsTime = new AtomicLong();
 
     //config keys
     final static String keyRTracking = "tracking";
@@ -481,6 +484,7 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
             }
         }
 
+        sessionReplaySettingsTime.set(latestRetrievedConfigurationFull.optLong(keyRTimestamp));
         JSONObject before = sessionReplaySettings.getAndSet(settings);
         String beforeText = before == null ? "" : before.toString();
         String afterText = settings == null ? "" : settings.toString();

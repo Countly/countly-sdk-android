@@ -28,7 +28,7 @@ final class SessionReplayRecording {
     long studyMaxDurationSeconds;
     long studyIdleSeconds;
     @Nullable JSONObject trigger;
-    /** What is hidden in it, as {@link SessionReplaySettings#told()} says it */
+    /** The settings it is made with, as {@link SessionReplaySettings#told(long)} says them */
     @Nullable JSONObject settings;
     long t0;
     int sequence;

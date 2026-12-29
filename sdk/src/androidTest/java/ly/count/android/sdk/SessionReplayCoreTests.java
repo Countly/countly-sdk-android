@@ -18,6 +18,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import ly.count.android.sdk.internal.DeviceIdentity;
 import ly.count.android.sdk.internal.RequestFile;
 import ly.count.android.sdk.internal.SessionReplayHooks;
@@ -87,6 +88,44 @@ public class SessionReplayCoreTests {
             countly.init(config);
             countly.moduleConfiguration.fetchConfigFromServer(countly.config_);
             Assert.assertEquals("{\"rec\":true}", String.valueOf(hooks.hosts.get(0).behaviorSettings()));
+        } finally {
+            countly.halt();
+        }
+    }
+
+    /**
+     * The library hears when the server gave the settings in use, also when an answer changes nothing else, which is no change
+     * that other modules act on. An answer without settings leaves the time as it is
+     */
+    @Test
+    public void serverSettings_comeWithTheirTime() {
+        RecordingHooks hooks = new RecordingHooks();
+        Countly countly = new Countly();
+        CountlyConfig config = TestUtils.createBaseConfig().disableHealthCheck().setSessionReplayHooks(hooks);
+        AtomicReference<String> answer = new AtomicReference<>("{\"result\":\"Success\"}");
+        AtomicInteger changes = new AtomicInteger();
+        config.immediateRequestGenerator = Mockito.mock(ImmediateRequestGenerator.class);
+        Mockito.when(config.immediateRequestGenerator.CreateImmediateRequestMaker()).thenAnswer(call -> ModuleConfigurationTests.createIRGForSpecificResponse(answer.get()).CreateImmediateRequestMaker());
+        config.testModuleListener = new ModuleBase(countly, config) {
+            @Override void onSdkConfigurationChanged(@NonNull CountlyConfig changed) {
+                changes.incrementAndGet();
+            }
+
+            @Override void halt() {
+            }
+        };
+        try {
+            countly.init(config);
+            Assert.assertEquals(0, hooks.hosts.get(0).behaviorSettingsTime());
+            for (long time : new long[] { 1681808287464L, 1681808297464L }) {
+                answer.set("{\"v\":2,\"t\":" + time + ",\"c\":{\"rec\":true}}");
+                countly.moduleConfiguration.fetchConfigFromServer(countly.config_);
+                Assert.assertEquals(time, hooks.hosts.get(0).behaviorSettingsTime());
+                Assert.assertEquals("only the first one", 1, changes.get());
+            }
+            answer.set("{\"result\":\"Success\"}");
+            countly.moduleConfiguration.fetchConfigFromServer(countly.config_);
+            Assert.assertEquals(1681808297464L, hooks.hosts.get(0).behaviorSettingsTime());
         } finally {
             countly.halt();
         }

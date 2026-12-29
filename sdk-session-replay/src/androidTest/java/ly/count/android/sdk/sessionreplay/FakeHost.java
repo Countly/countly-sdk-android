@@ -71,6 +71,7 @@ class FakeHost implements SessionReplayHost {
     volatile boolean consent = true;
     volatile boolean recordingAllowed = true;
     @Nullable volatile JSONObject settings;
+    volatile long settingsTime;
     volatile String viewName = "";
     volatile CountDownLatch sent = new CountDownLatch(1);
     // when set, a send waits for it before it is answered
@@ -162,6 +163,10 @@ class FakeHost implements SessionReplayHost {
 
     @Nullable @Override public JSONObject behaviorSettings() {
         return settings;
+    }
+
+    @Override public long behaviorSettingsTime() {
+        return settingsTime;
     }
 
     @NonNull @Override public String currentViewName() {

@@ -14,6 +14,9 @@ import org.json.JSONObject;
 final class SessionReplaySettings {
     /** The masking levels as the server names them, each at the place of what it hides everywhere */
     private static final String[] MASKING_LEVELS = { "inputs", "sensitive", "partial", "strict" };
+    /** The server takes lists of this many names, each up to this long */
+    private static final int MOST_NAMES = 50;
+    private static final int MAX_NAME_LENGTH = 256;
 
     boolean enabled;
     double sampleRate = 1;
@@ -75,25 +78,44 @@ final class SessionReplaySettings {
     }
 
     /**
-     * What these settings hide, by the keys of the server. It is sent with a recording, whose lists then name no screen
-     * and no element by a text the recording hides.
+     * All of these settings, by the keys and with the values they have on the server, where a share is in percent. They are
+     * sent with a recording: the server shows what it was made with, and names no screen and no element by a text it hides.
+     *
+     * @param at when the server gave the settings in use, in milliseconds, or 0 when it gave none
+     * @return the settings
      */
-    @NonNull JSONObject told() {
+    @NonNull JSONObject told(long at) {
         JSONObject told = new JSONObject();
         try {
+            if (at > 0) {
+                told.put("at", at);
+            }
             JSONArray screens = new JSONArray();
             for (SessionReplayHiddenScreens.Rule rule : hiddenScreens) {
-                screens.put(new JSONObject().put("v", rule.pattern).put("m", SessionReplayHiddenScreens.levelOf(rule)));
+                screens.put(new JSONObject().put("v", SessionReplayTexts.cutTo(rule.pattern, MAX_NAME_LENGTH)).put("m", SessionReplayHiddenScreens.levelOf(rule)));
             }
-            JSONObject values = new JSONObject().put("rec_mask", MASKING_LEVELS[hidesEverywhere()]).put("rec_scr", screens);
-            if (showsParts()) {
-                values.put("rec_part", showsEnd ? "end" : "start");
-            }
-            told.put("values", values);
+            told.put("values", new JSONObject().put("rec", enabled)
+                .put("rec_mask", MASKING_LEVELS[hidesEverywhere()]).put("rec_part", showsEnd ? "end" : "start").put("rec_scr", screens)
+                .put("rec_sr", Math.round(sampleRate * 10_000) / 100.0).put("rec_w", window).put("rec_a", after)
+                .put("rec_md", maxDuration).put("rec_mb", maxBytes).put("rec_pd", maxPerDay)
+                .put("rec_tcf", crashFatal).put("rec_tcn", crashNonfatal).put("rec_te", namesOf(events)).put("rec_tv", namesOf(views)));
         } catch (JSONException ignored) {
-            // a text always goes in
+            // a text or a number always goes in
         }
         return told;
+    }
+
+    /** The names in a list of triggers, without the conditions one can have */
+    @NonNull private static JSONArray namesOf(@NonNull JSONArray triggers) {
+        JSONArray names = new JSONArray();
+        for (int index = 0; index < triggers.length() && names.length() < MOST_NAMES; index++) {
+            JSONObject withConditions = triggers.optJSONObject(index);
+            Object name = withConditions != null ? withConditions.opt("key") : triggers.opt(index);
+            if (name instanceof String) {
+                names.put(SessionReplayTexts.cutTo((String) name, MAX_NAME_LENGTH));
+            }
+        }
+        return names;
     }
 
     /** Whether a chunk was made with all hidden that these settings hide */

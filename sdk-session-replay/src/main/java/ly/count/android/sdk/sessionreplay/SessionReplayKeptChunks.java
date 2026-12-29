@@ -83,7 +83,7 @@ final class SessionReplayKeptChunks {
      * Drops every frame read so far, as more is hidden from now on: the chunks kept and those of the open recordings,
      * which stay open.
      *
-     * @param settings what is hidden from now on
+     * @param settings the settings the open recordings are made with from now on
      */
     void dropFrames(@NonNull JSONObject settings) {
         kept.clear();

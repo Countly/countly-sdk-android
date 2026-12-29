@@ -215,6 +215,11 @@ final class ModuleSessionReplay extends ModuleBase {
             return configurationModule != null ? configurationModule.sessionReplaySettings.get() : null;
         }
 
+        @Override public long behaviorSettingsTime() {
+            ModuleConfiguration configurationModule = _cly.moduleConfiguration;
+            return configurationModule != null ? configurationModule.sessionReplaySettingsTime.get() : 0;
+        }
+
         @Override @NonNull public String currentViewName() {
             ModuleViews viewsModule = _cly.moduleViews;
             String name = viewsModule != null ? viewsModule.currentViewName : null;

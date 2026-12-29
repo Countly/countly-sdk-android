@@ -38,6 +38,13 @@ public interface SessionReplayHost {
     @Nullable JSONObject behaviorSettings();
 
     /**
+     * When the server gave the SDK behavior settings in use, the "t" of its answer.
+     *
+     * @return the time in milliseconds since the epoch, or 0 when no answer is in use
+     */
+    long behaviorSettingsTime();
+
+    /**
      * The name of the view the user is on, as the app gave it.
      *
      * @return the name, or an empty string when no view was started

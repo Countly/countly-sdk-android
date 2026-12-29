@@ -440,7 +440,7 @@ final class SessionReplayController {
      */
     private void dropFramesWithUnmaskedText() {
         host.log().d("[SessionReplayController] more is hidden from now on, the frames read before are dropped, keptChunkCount: [" + keptChunks.keptCount() + "], openRecordingCount: [" + keptChunks.openCount() + "]");
-        JSONObject told = settings().told();
+        JSONObject told = settings().told(host.behaviorSettingsTime());
         keptChunks.dropFrames(told);
         if (studyRecording != null) {
             studyRecording.settings = told;
@@ -692,7 +692,7 @@ final class SessionReplayController {
     /** Starts a study recording with the limits the study gives */
     private void startStudyRecording(@NonNull JSONObject study) {
         SessionReplayRecording recording = SessionReplayRecording.study(study, stream, currentChunk != null ? currentChunk.t0 : System.currentTimeMillis(), host);
-        recording.settings = settings().told();
+        recording.settings = settings().told(host.behaviorSettingsTime());
         studyRecording = recording;
         host.log().d("[SessionReplayController] a study recording starts, study: [" + recording.studyId + "], recording: [" + recording.id + "]");
         recordStartOfRecording(recording);
@@ -740,7 +740,7 @@ final class SessionReplayController {
 
         long now = System.currentTimeMillis();
         final SessionReplayRecording recording = SessionReplayRecording.triggered(recordingId != null ? recordingId : SessionReplayRules.randomId("r"), stream, type, key, now);
-        recording.settings = settings().told();
+        recording.settings = settings().told(host.behaviorSettingsTime());
         int keptCount = keptChunks.keptCount();
         keptChunks.open(recording, now);
         host.log().d("[SessionReplayController] a recording was triggered, trigger: [" + type + "], recording: [" + recording.id + "], keptChunkCount: [" + keptCount + "]");
