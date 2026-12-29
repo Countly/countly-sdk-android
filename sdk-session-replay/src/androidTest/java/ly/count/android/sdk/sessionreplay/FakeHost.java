@@ -214,16 +214,15 @@ class FakeHost implements SessionReplayHost {
                 // the send goes on
             }
         }
+        String only = statusOnlyFor;
+        ServerAnswer next = only == null || only.equals(fields.get("rid")) ? answers.poll() : TAKEN;
+        ServerAnswer answer = next != null ? next : new ServerAnswer(status, reply);
         synchronized (sentRequests) {
             sentRequests.add(new SentRequest(endpoint, id, fields, file));
         }
+        // a test that waited for this send changes what the next one is answered
         sent.countDown();
-        String only = statusOnlyFor;
-        if (only != null && !only.equals(fields.get("rid"))) {
-            return TAKEN;
-        }
-        ServerAnswer next = answers.poll();
-        return next != null ? next : new ServerAnswer(status, reply);
+        return answer;
     }
 
     @NonNull @Override public File storageDirectory() {
