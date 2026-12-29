@@ -128,7 +128,7 @@ public class SessionReplayStartTests {
     public void aTapThatSignsOut_belongsToTheUserWhoMadeIt() throws Exception {
         Button button = showButton("Sign out");
         try (MockWebServer server = takingServer()) {
-            Assert.assertNotNull(recordingWith("{\"rec\":true,\"rec_mask\":\"none\"}"));
+            Assert.assertNotNull(recordingWith("{\"rec\":true,\"rec_mask\":\"inputs\"}"));
             harness.onMain(() -> {
                 button.setOnClickListener(view -> Countly.instance(INSTANCE).deviceId().changeWithoutMerge("next user"));
                 return null;

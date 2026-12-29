@@ -35,7 +35,7 @@ final class SessionReplaySettings {
 
     /** Whether a masking level masks every text: "strict" does, and so do a missing one and one this version does not know */
     private static boolean masksAllText(@Nullable Object level) {
-        return !"inputs".equals(level) && !"none".equals(level) && !"sensitive".equals(level) && !"partial".equals(level);
+        return !"inputs".equals(level) && !"sensitive".equals(level) && !"partial".equals(level);
     }
 
     /** What is hidden of the texts of every screen, one of the values of {@link SessionReplayHiddenScreens} */

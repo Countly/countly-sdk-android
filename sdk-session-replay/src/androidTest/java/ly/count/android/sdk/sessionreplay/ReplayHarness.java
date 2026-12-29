@@ -35,7 +35,7 @@ final class ReplayHarness {
      */
     static JSONObject studySettings() throws Exception {
         JSONObject study = new JSONObject().put("id", "study1").put("until", System.currentTimeMillis() + 3_600_000L).put("ia", true);
-        return new JSONObject().put("rec", true).put("rec_sr", 1).put("rec_mask", "none").put("rec_st", study);
+        return new JSONObject().put("rec", true).put("rec_sr", 1).put("rec_mask", "inputs").put("rec_st", study);
     }
 
     /** Whether no window can be read, as while one is opened */

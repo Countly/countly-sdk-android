@@ -682,17 +682,15 @@ public class SessionReplayTests {
         Assert.assertFalse(SessionReplayMarks.isSecretField(fields[2]));
     }
 
-    /** A masking level that is missing or that this version does not know masks every text, and only the four that show some do not */
+    /** A masking level that is missing or that this version does not know masks every text, and only the three that show some do not */
     @Test
     public void unknownMaskingLevel_masksEveryText() throws Exception {
-        for (Object level : new Object[] { "strict", "a level to come", "", "None", 5, true, JSONObject.NULL }) {
+        for (Object level : new Object[] { "strict", "a level to come", "", "none", 5, true, JSONObject.NULL }) {
             Assert.assertEquals(level.toString(), SessionReplayHiddenScreens.TEXT, SessionReplaySettings.resolve(new JSONObject().put("rec_mask", level), 1000L).hidesEverywhere());
         }
         Assert.assertEquals("settings without one", SessionReplayHiddenScreens.TEXT, SessionReplaySettings.resolve(new JSONObject(), 1000L).hidesEverywhere());
         Assert.assertEquals("no settings", SessionReplayHiddenScreens.TEXT, SessionReplaySettings.resolve(null, 1000L).hidesEverywhere());
-        for (String level : new String[] { "inputs", "none" }) {
-            Assert.assertEquals(level, SessionReplayHiddenScreens.NOTHING, SessionReplaySettings.resolve(new JSONObject().put("rec_mask", level), 1000L).hidesEverywhere());
-        }
+        Assert.assertEquals(SessionReplayHiddenScreens.NOTHING, SessionReplaySettings.resolve(new JSONObject().put("rec_mask", "inputs"), 1000L).hidesEverywhere());
         Assert.assertEquals(SessionReplayHiddenScreens.SENSITIVE, SessionReplaySettings.resolve(new JSONObject().put("rec_mask", "sensitive"), 1000L).hidesEverywhere());
         Assert.assertEquals(SessionReplayHiddenScreens.PART, SessionReplaySettings.resolve(new JSONObject().put("rec_mask", "partial"), 1000L).hidesEverywhere());
     }
@@ -1226,7 +1224,7 @@ public class SessionReplayTests {
     public void strictMaskingFromTheServer_dropsTheFramesReadBefore() throws Exception {
         final ReplayHarness harness = new ReplayHarness();
         final FakeHost host = new FakeHost();
-        host.settings = new JSONObject().put("rec", true).put("rec_sr", 1).put("rec_a", 60).put("rec_mask", "none");
+        host.settings = new JSONObject().put("rec", true).put("rec_sr", 1).put("rec_a", 60).put("rec_mask", "inputs");
         SessionReplayController controller = null;
         try {
             harness.show(harness.onMain(() -> {

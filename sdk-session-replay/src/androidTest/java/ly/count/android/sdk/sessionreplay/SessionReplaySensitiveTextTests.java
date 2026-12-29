@@ -289,7 +289,7 @@ public class SessionReplaySensitiveTextTests {
     @Test
     public void hidingMoreFromNowOn_saysSo() throws Exception {
         SessionReplayRecorder recorder = new SessionReplayRecorder();
-        SessionReplaySettings open = SessionReplaySettings.resolve(new JSONObject().put("rec_mask", "none"), 0);
+        SessionReplaySettings open = SessionReplaySettings.resolve(new JSONObject().put("rec_mask", "inputs"), 0);
         SessionReplaySettings sensitive = SessionReplaySettings.resolve(new JSONObject().put("rec_mask", "sensitive"), 0);
         SessionReplaySettings strict = SessionReplaySettings.resolve(new JSONObject().put("rec_mask", "strict"), 0);
         Assert.assertFalse(recorder.followTextSettings(open));
