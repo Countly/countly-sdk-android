@@ -364,9 +364,16 @@ public class SessionReplayUploaderTests {
         ImpatientExecutor executor = new ImpatientExecutor();
         stopAfter(11, uploaderOf(executor, answers, "r1", "r2"), executor);
         Assert.assertEquals(Arrays.asList(30L, 60L, 120L, 240L, 480L, 960L, 1920L, 3600L, 3600L), executor.waits);
-        List<String> sent = new ArrayList<>(Collections.nCopies(10, "r1"));
-        sent.add("r2");
-        Assert.assertEquals("the other recording waits too", sent, sentValues("rid"));
+        Assert.assertEquals("the other recording waits too, and each has its turn", Arrays.asList("r1", "r2", "r1", "r2", "r1", "r2", "r1", "r2", "r1", "r2", "r1"), sentValues("rid"));
+    }
+
+    /** Recordings that something before the server does not let through, such as a firewall, go after the others, and are tried again */
+    @Test
+    public void blockedRecordings_doNotHoldTheOthers() throws Exception {
+        ServerAnswer page = new ServerAnswer(403, "<html>");
+        ImpatientExecutor executor = new ImpatientExecutor();
+        stopAfter(5, uploaderOf(executor, Arrays.asList(page, page), "r1", "r2", "r3"), executor);
+        Assert.assertEquals(Arrays.asList("r1", "r2", "r3", "r1", "r2"), sentValues("rid"));
     }
 
     /** Any answer of the server itself ends the longer waits; one of a proxy before it does not, also when the next chunk is another one */
@@ -383,7 +390,7 @@ public class SessionReplayUploaderTests {
                 ImpatientExecutor executor = new ImpatientExecutor();
                 stopAfter(5, uploaderOf(executor, Arrays.asList(none, none, new ServerAnswer(status, text), none), "r1", "r2"), executor);
                 Assert.assertEquals(status + " " + text, Arrays.asList(30L, 60L, isOfTheServer ? 30L : 120L), executor.waits.subList(0, 3));
-                Assert.assertEquals(Arrays.asList("r1", "r1", "r1", "r2", "r2"), sentValues("rid"));
+                Assert.assertEquals(Arrays.asList("r1", "r2", "r1", "r2", "r2"), sentValues("rid"));
             }
         }
     }

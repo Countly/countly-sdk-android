@@ -55,6 +55,8 @@ final class SessionReplayUploader {
     private final Set<String> refused = new HashSet<>();
     // how long the last wait for the server was, 0 since it answered
     private long noAnswerSeconds;
+    // the recordings that got no answer the last time, which go after the others
+    private final Set<String> unanswered = new HashSet<>();
     // the device IDs merged into another one in this run, for chunks recorded before the merge that come after it
     private final Map<String, DeviceIdentity> mergedInto = new HashMap<>();
     private final long notReadyDelayMs;
@@ -533,7 +535,10 @@ final class SessionReplayUploader {
         }
     }
 
-    /** The first waiting chunk of this app whose recording the server did not put off, or null when every one waits */
+    /**
+     * The first waiting chunk of this app whose recording the server did not put off, or null when every one waits. A
+     * recording that got no answer goes after the others, as what stands before the server can hold back only that one.
+     */
     @Nullable private Job nextJob() {
         long now = System.currentTimeMillis();
         for (Iterator<Long> until = putOffUntilMs.values().iterator(); until.hasNext(); ) {
@@ -541,12 +546,21 @@ final class SessionReplayUploader {
                 until.remove();
             }
         }
+        Job unansweredJob = null;
         for (Job job : jobs) {
-            if (!putOffUntilMs.containsKey(job.recordingId) && isOfThisApp(job)) {
+            if (putOffUntilMs.containsKey(job.recordingId) || !isOfThisApp(job)) {
+                continue;
+            }
+            if (!unanswered.contains(job.recordingId)) {
                 return job;
             }
+            if (unansweredJob == null) {
+                unansweredJob = job;
+            }
         }
-        return null;
+        // each of them had its turn
+        unanswered.clear();
+        return unansweredJob;
     }
 
     /** Sends the first chunk that can go when the SDK is ready, and goes on with the next one */
@@ -605,6 +619,7 @@ final class SessionReplayUploader {
         if (isOfTheServer(answer.status, reply)) {
             noAnswerSeconds = 0;
         }
+        unanswered.remove(job.recordingId);
 
         switch (outcomeOf(answer.status, reply)) {
             case DELIVERED:
@@ -626,6 +641,7 @@ final class SessionReplayUploader {
                 forgetRecording(job.recordingId);
                 return true;
             default:
+                unanswered.add(job.recordingId);
                 noAnswerSeconds = noAnswerSeconds == 0 ? RETRY_NO_ANSWER_SECONDS : Math.min(RETRY_MAX_SECONDS, noAnswerSeconds * 2);
                 host.log().d("[SessionReplayUploader] the server did not answer, statusCode: [" + answer.status + "], retryInSeconds: [" + noAnswerSeconds + "]");
                 retryAfterMs(noAnswerSeconds * 1000);
