@@ -3,6 +3,7 @@ package ly.count.android.sdk.sessionreplay;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -25,6 +26,8 @@ final class SessionReplayHiddenScreens {
     /** A screen can be drawn this much before or after the app names it */
     static final long CHANGE_MS = 1000;
     private static final int MAX_RULES = 50;
+    /** What a rule can hide, as the server names it, each at the place of its value above */
+    private static final List<String> LEVELS = Arrays.asList("", "sensitive", "partial", "text", "all");
 
     /** What is hidden on the screens a pattern names */
     static final class Rule {
@@ -41,7 +44,13 @@ final class SessionReplayHiddenScreens {
     private long lessSince = -1;
 
     private static int hidesOf(@Nullable Object level) {
-        return "sensitive".equals(level) ? SENSITIVE : "partial".equals(level) ? PART : "text".equals(level) ? TEXT : ALL;
+        int hides = LEVELS.indexOf(level);
+        return hides > NOTHING ? hides : ALL;
+    }
+
+    /** What a rule hides, as the server names it */
+    @NonNull static String levelOf(@NonNull Rule rule) {
+        return LEVELS.get(rule.hides);
     }
 
     /**

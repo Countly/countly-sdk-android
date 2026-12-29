@@ -183,7 +183,9 @@ public class SessionReplayStartTests {
             Assert.assertEquals(recording + " 0", sent.get("rid") + " " + sent.get("seq"));
             Assert.assertTrue(sent.get("stream"), sent.get("stream").startsWith("s"));
             Assert.assertTrue(Long.parseLong(sent.get("ct0")) >= before && Long.parseLong(sent.get("ct1")) <= Long.parseLong(sent.get("timestamp")));
-            Assert.assertEquals("triggered", new JSONObject(sent.get("meta")).getString("kind"));
+            JSONObject meta = new JSONObject(sent.get("meta"));
+            Assert.assertEquals("triggered", meta.getString("kind"));
+            Assert.assertEquals("{\"values\":{\"rec_mask\":\"strict\",\"rec_scr\":[]}}", meta.getString("settings"));
 
             String part = new BufferedReader(new InputStreamReader(new GZIPInputStream(new ByteArrayInputStream(sent.get("chunk").getBytes(StandardCharsets.ISO_8859_1))), StandardCharsets.UTF_8)).readLine();
             Assert.assertTrue(part, part.contains("***** *****"));

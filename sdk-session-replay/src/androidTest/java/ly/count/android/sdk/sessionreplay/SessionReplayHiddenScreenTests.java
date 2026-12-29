@@ -229,6 +229,48 @@ public class SessionReplayHiddenScreenTests {
         Assert.assertTrue(recorded().contains("Order 12500"));
     }
 
+    /** What is hidden is told in the words of the server, also for a level this version does not know */
+    @Test
+    public void whatIsHidden_isToldInTheWordsOfTheServer() throws Exception {
+        for (String level : new String[] { "inputs", "sensitive", "strict", "a level to come" }) {
+            String told = level.contains(" ") ? "strict" : level;
+            Assert.assertEquals("{\"values\":{\"rec_mask\":\"" + told + "\",\"rec_scr\":[]}}", SessionReplaySettings.resolve(new JSONObject().put("rec_mask", level), 1).told().toString());
+        }
+        JSONObject partial = new JSONObject().put("rec_mask", "partial").put("rec_part", "end").put("rec_scr", new JSONArray(RULES));
+        String rules = "[{\"v\":\"Account*\",\"m\":\"text\"},{\"v\":\"AccountCard\",\"m\":\"all\"},{\"v\":\"Pin\",\"m\":\"all\"}]";
+        Assert.assertEquals("{\"values\":{\"rec_mask\":\"partial\",\"rec_scr\":" + rules + ",\"rec_part\":\"end\"}}", SessionReplaySettings.resolve(partial, 1).told().toString());
+    }
+
+    /** The masking levels the open recordings tell the server: the triggered one, then the one of the study */
+    @NonNull private List<String> toldLevels() throws Exception {
+        return harness.onMain(() -> {
+            SessionReplayRecording triggered = ((SessionReplayKeptChunks) field(controller, "keptChunks")).openRecordings().get(0);
+            SessionReplayRecording study = field(controller, "studyRecording");
+            List<String> levels = new ArrayList<>();
+            for (SessionReplayRecording recording : Arrays.asList(triggered, study)) {
+                levels.add(recording.settings.getJSONObject("values").getString("rec_mask"));
+            }
+            return levels;
+        });
+    }
+
+    /** A recording tells what was hidden when it started, and more once more is hidden, as what it held until then is dropped */
+    @Test
+    public void aRecording_tellsWhatItHides() throws Exception {
+        host.settings = ReplayHarness.studySettings();
+        show("Order 12500");
+        controller = harness.start(host);
+        Assert.assertNotNull(harness.onMain(() -> controller.sendRecording("reason")));
+        Assert.assertEquals(Arrays.asList("inputs", "inputs"), toldLevels());
+
+        for (String level : new String[] { "sensitive", "inputs" }) {
+            host.settings = ReplayHarness.studySettings().put("rec_mask", level);
+            controller.ensureCapture();
+            harness.instrumentation.waitForIdleSync();
+            Assert.assertEquals("the settings ask for " + level, Arrays.asList("sensitive", "sensitive"), toldLevels());
+        }
+    }
+
     /** Rules that arrive while recording drop what was read without them */
     @Test
     public void rulesThatArriveLater_dropWhatWasReadBefore() throws Exception {

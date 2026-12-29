@@ -12,6 +12,9 @@ import org.json.JSONObject;
 
 /** The settings recording follows: the defaults with what the server sent on top. Recording is off until the server turns it on. */
 final class SessionReplaySettings {
+    /** The masking levels as the server names them, each at the place of what it hides everywhere */
+    private static final String[] MASKING_LEVELS = { "inputs", "sensitive", "partial", "strict" };
+
     boolean enabled;
     double sampleRate = 1;
     long window = 40;
@@ -69,6 +72,28 @@ final class SessionReplaySettings {
             // a number or a text always goes in
         }
         return privacy;
+    }
+
+    /**
+     * What these settings hide, by the keys of the server. It is sent with a recording, whose lists then name no screen
+     * and no element by a text the recording hides.
+     */
+    @NonNull JSONObject told() {
+        JSONObject told = new JSONObject();
+        try {
+            JSONArray screens = new JSONArray();
+            for (SessionReplayHiddenScreens.Rule rule : hiddenScreens) {
+                screens.put(new JSONObject().put("v", rule.pattern).put("m", SessionReplayHiddenScreens.levelOf(rule)));
+            }
+            JSONObject values = new JSONObject().put("rec_mask", MASKING_LEVELS[hidesEverywhere()]).put("rec_scr", screens);
+            if (showsParts()) {
+                values.put("rec_part", showsEnd ? "end" : "start");
+            }
+            told.put("values", values);
+        } catch (JSONException ignored) {
+            // a text always goes in
+        }
+        return told;
     }
 
     /** Whether a chunk was made with all hidden that these settings hide */

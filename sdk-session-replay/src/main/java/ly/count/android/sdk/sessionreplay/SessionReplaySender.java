@@ -135,6 +135,7 @@ final class SessionReplaySender {
             meta.put("recorder", SessionReplayChunk.recorderInfo());
             meta.put("platform", PLATFORM);
             meta.put("screen", screen);
+            meta.put("settings", recording.settings);
             if (recording.studyId != null) {
                 meta.put("study", recording.studyId);
             }

@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import org.json.JSONObject;
 
 /** The chunks kept for a trigger, and the triggered recordings that are still open. Main thread only. */
 final class SessionReplayKeptChunks {
@@ -78,11 +79,17 @@ final class SessionReplayKeptChunks {
         return chunks;
     }
 
-    /** Drops every frame read so far: the chunks kept and those of the open recordings, which stay open */
-    void dropFrames() {
+    /**
+     * Drops every frame read so far, as more is hidden from now on: the chunks kept and those of the open recordings,
+     * which stay open.
+     *
+     * @param settings what is hidden from now on
+     */
+    void dropFrames(@NonNull JSONObject settings) {
         kept.clear();
         for (SessionReplayRecording recording : triggeredRecordings) {
             recording.chunks.clear();
+            recording.settings = settings;
         }
     }
 
