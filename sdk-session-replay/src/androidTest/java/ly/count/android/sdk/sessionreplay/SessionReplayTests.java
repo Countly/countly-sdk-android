@@ -214,19 +214,17 @@ public class SessionReplayTests {
         }
     }
 
-    /** Only a JSON object with "result" is an answer of the server, but a chunk that is too large is for whoever says so */
+    /** Only a status that says it went well with a JSON object with "result" ends the wait of a chunk, and only 409 and 429 put off its recording */
     @Test
     public void outcomeOf_followsWhatTheServerAnswered() throws Exception {
         JSONObject ofTheServer = new JSONObject("{\"result\":\"text\"}");
         assertOutcome(SessionReplayUploader.Outcome.DELIVERED, ofTheServer, 200, 201);
-        assertOutcome(SessionReplayUploader.Outcome.REFUSED, ofTheServer, 400, 401, 403, 404, 413);
+        for (JSONObject reply : new JSONObject[] { new JSONObject("{\"error\":\"text\"}"), null }) {
+            assertOutcome(SessionReplayUploader.Outcome.NO_ANSWER, reply, 0, 200, 204);
+        }
         for (JSONObject reply : new JSONObject[] { ofTheServer, new JSONObject("{\"error\":\"text\"}"), null }) {
             assertOutcome(SessionReplayUploader.Outcome.PUT_OFF, reply, 409, 429);
-            assertOutcome(SessionReplayUploader.Outcome.REFUSED, reply, 413);
-            assertOutcome(SessionReplayUploader.Outcome.NO_ANSWER, reply, 500, 502, 503, 504);
-        }
-        for (JSONObject reply : new JSONObject[] { new JSONObject("{\"error\":\"text\"}"), null }) {
-            assertOutcome(SessionReplayUploader.Outcome.NO_ANSWER, reply, 0, 200, 204, 302, 400, 401, 403, 404);
+            assertOutcome(SessionReplayUploader.Outcome.NO_ANSWER, reply, 302, 400, 401, 403, 404, 413, 500, 502, 503, 504);
         }
     }
 
@@ -859,32 +857,6 @@ public class SessionReplayTests {
         Thread.sleep(300);
         Assert.assertEquals("only the one that was on its way arrives", 1, host.attemptCount());
         Assert.assertEquals(0, srjobCount(directory));
-    }
-
-    @Test
-    public void uploader_dropsTheWaitingChunksOfARecordingTheServerRefused() throws Exception {
-        // two chunks of one recording wait on disk from an earlier run
-        FakeHost offline = new FakeHost();
-        offline.networking = false;
-        SessionReplayUploader first = new SessionReplayUploader(new File(directory, "queue"), offline, SessionReplayUploader.newExecutor(), 0);
-        first.addChunk(new byte[] { 1 }, FakeHost.given("device-1"), "rec1", "stream1", 0, false, 10L, 20L, "{}");
-        first.addChunk(new byte[] { 2 }, FakeHost.given("device-1"), "rec1", "stream1", 1, true, 20L, 30L, "{}");
-        awaitIdle(first);
-        first.stop(false);
-        awaitIdle(first);
-        Assert.assertEquals(2, srjobCount(directory));
-
-        // the server refuses the first one, so the second is not sent
-        FakeHost host = new FakeHost();
-        host.status = 403;
-        host.reply = "{\"result\":\"no\"}";
-        SessionReplayUploader uploader = new SessionReplayUploader(new File(directory, "queue"), host, SessionReplayUploader.newExecutor(), 0);
-        Assert.assertTrue(host.sent.await(5, TimeUnit.SECONDS));
-        awaitIdle(uploader);
-        awaitIdle(uploader);
-        Assert.assertEquals(0, srjobCount(directory));
-        Assert.assertEquals(1, host.sentCount());
-        uploader.stop(true);
     }
 
     // The recording ID

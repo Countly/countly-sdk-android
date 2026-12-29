@@ -28,9 +28,9 @@ import org.json.JSONObject;
 
 /**
  * Has the SDK send recording chunks to the server one by one, in the order they were made. A chunk waits in a file until
- * it is sent, so chunks that were not sent before the app closed are sent by the next start. A recording the server puts
- * off waits on its own, for longer each time, while the others go on. While the server does not answer nothing is sent,
- * also for longer each time.
+ * the server is done with it, so chunks that were not sent before the app closed are sent by the next start. A recording the
+ * server puts off waits on its own, for longer each time, while the others go on. After any other answer, or none, nothing is
+ * sent for a while, also for longer each time.
  */
 final class SessionReplayUploader {
     static final String ENDPOINT_CHUNK = "/i/session-replays/chunk";
@@ -51,8 +51,6 @@ final class SessionReplayUploader {
     private final Map<String, Long> putOffUntilMs = new HashMap<>();
     // how many seconds the last wait of each of them was, until a chunk of it arrives
     private final Map<String, Long> lastPutOffSeconds = new HashMap<>();
-    // the recordings the server refused in this run, for chunks of them that come later
-    private final Set<String> refused = new HashSet<>();
     // how long the last wait for the server was, 0 since it answered
     private long noAnswerSeconds;
     // the recordings that got no answer the last time, which go after the others
@@ -72,13 +70,11 @@ final class SessionReplayUploader {
 
     /** What an answer means for the chunk that was sent */
     enum Outcome {
-        /** The server has the chunk */
+        /** The server is done with the chunk: it has it, or does not need it */
         DELIVERED,
         /** The recording of the chunk waits, the others go on */
         PUT_OFF,
-        /** The recording is dropped, with every chunk of it */
-        REFUSED,
-        /** The server did not answer: nothing is sent for a while */
+        /** Any other answer, or none: the chunk stays, and nothing is sent for a while */
         NO_ANSWER
     }
 
@@ -137,13 +133,9 @@ final class SessionReplayUploader {
         return executor;
     }
 
-    /** Whether an answer is one of the server itself, and not of a proxy or a login page before it or of a server that is down */
-    private static boolean isOfTheServer(int status, @Nullable JSONObject reply) {
-        return status < 500 && reply != null && reply.has("result");
-    }
-
     /**
-     * What an answer means for the chunk that was sent.
+     * What an answer means for the chunk that was sent. Only a JSON object with "result" and a status that says it went well
+     * is the server's word that it is done with the chunk. A page of a proxy, a login page or an error is not.
      *
      * @param status the HTTP status, 0 when no answer came
      * @param reply the JSON object the server answered with, or null when there is none
@@ -153,17 +145,7 @@ final class SessionReplayUploader {
         if (status == 409 || status == 429) {
             return Outcome.PUT_OFF;
         }
-        if (status == 413) {
-            // a chunk that is too large for the server, or for a proxy before it, will be too large again
-            return Outcome.REFUSED;
-        }
-        if (!isOfTheServer(status, reply)) {
-            return Outcome.NO_ANSWER;
-        }
-        if (status >= 400) {
-            return Outcome.REFUSED;
-        }
-        return status >= 200 && status < 300 ? Outcome.DELIVERED : Outcome.NO_ANSWER;
+        return status >= 200 && status < 300 && reply != null && reply.has("result") ? Outcome.DELIVERED : Outcome.NO_ANSWER;
     }
 
     /**
@@ -215,7 +197,7 @@ final class SessionReplayUploader {
 
         execute(new Runnable() {
             @Override public void run() {
-                if (isRemoving.get() || refused.contains(job.recordingId)) {
+                if (isRemoving.get()) {
                     return;
                 }
                 job.deviceId = currentIdOf(job.deviceId);
@@ -473,17 +455,6 @@ final class SessionReplayUploader {
         jobs.remove(index);
     }
 
-    /** Drops every waiting chunk of a recording */
-    private void forgetRecording(@NonNull String recordingId) {
-        for (int index = jobs.size() - 1; index >= 0; index--) {
-            if (jobs.get(index).recordingId.equals(recordingId)) {
-                forgetJob(index);
-            }
-        }
-        putOffUntilMs.remove(recordingId);
-        lastPutOffSeconds.remove(recordingId);
-    }
-
     /** Drops the chunks that waited for too long */
     private void forgetOldJobs() {
         long oldest = System.currentTimeMillis() - MAX_AGE_MS;
@@ -609,14 +580,15 @@ final class SessionReplayUploader {
     }
 
     /**
-     * Acts on the answer to a chunk: forgets the chunk that arrived, puts off its recording or drops it, or waits for the
-     * server. Each wait is at least twice as long as the one before it.
+     * Acts on the answer to a chunk: forgets a chunk the server is done with, puts off its recording, or waits before
+     * anything is sent. Each wait is at least twice as long as the one before it.
      *
      * @return true when the next chunk can be sent now
      */
     private boolean onAnswer(@NonNull Job job, int chunkBytes, @NonNull ServerAnswer answer) {
         JSONObject reply = jsonOf(answer);
-        if (isOfTheServer(answer.status, reply)) {
+        Outcome outcome = outcomeOf(answer.status, reply);
+        if (outcome != Outcome.NO_ANSWER) {
             noAnswerSeconds = 0;
             // the server is there, so something holds back only the recordings that got no answer
             for (String recordingId : unanswered) {
@@ -625,7 +597,7 @@ final class SessionReplayUploader {
             unanswered.clear();
         }
 
-        switch (outcomeOf(answer.status, reply)) {
+        switch (outcome) {
             case DELIVERED:
                 host.log().d("[SessionReplayUploader] recording chunk sent, sequence: [" + job.sequence + "], bytes: [" + chunkBytes + "]");
                 forgetJob(jobs.indexOf(job));
@@ -635,16 +607,10 @@ final class SessionReplayUploader {
                 long delay = putOff(job.recordingId, reply);
                 host.log().d("[SessionReplayUploader] the server puts the recording off, sequence: [" + job.sequence + "], statusCode: [" + answer.status + "], retryInSeconds: [" + delay + "]");
                 return true;
-            case REFUSED:
-                String reason = reply != null ? reply.optString("error", reply.optString("result")) : "";
-                host.log().w("[SessionReplayUploader] the server refused the recording, its chunks are dropped, statusCode: [" + answer.status + "], reason: [" + reason + "]");
-                refused.add(job.recordingId);
-                forgetRecording(job.recordingId);
-                return true;
             default:
                 unanswered.add(job.recordingId);
                 noAnswerSeconds = noAnswerSeconds == 0 ? RETRY_NO_ANSWER_SECONDS : Math.min(RETRY_MAX_SECONDS, noAnswerSeconds * 2);
-                host.log().d("[SessionReplayUploader] the server did not answer, statusCode: [" + answer.status + "], retryInSeconds: [" + noAnswerSeconds + "]");
+                host.log().d("[SessionReplayUploader] the server did not take a recording chunk, nothing is sent for now, sequence: [" + job.sequence + "], statusCode: [" + answer.status + "], retryInSeconds: [" + noAnswerSeconds + "]");
                 retryAfterMs(noAnswerSeconds * 1000);
                 return false;
         }

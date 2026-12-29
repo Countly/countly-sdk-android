@@ -2,7 +2,9 @@ package ly.count.android.sdk.sessionreplay;
 
 import androidx.annotation.NonNull;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
 import java.io.File;
+import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -13,9 +15,19 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import ly.count.android.sdk.Countly;
+import ly.count.android.sdk.CountlyConfig;
 import ly.count.android.sdk.DeviceIdType;
 import ly.count.android.sdk.internal.DeviceIdentity;
 import ly.count.android.sdk.internal.ServerAnswer;
+import ly.count.android.sdk.internal.SessionReplayHooks;
+import ly.count.android.sdk.internal.SessionReplayHost;
+import okhttp3.mockwebserver.Dispatcher;
+import okhttp3.mockwebserver.MockResponse;
+import okhttp3.mockwebserver.MockWebServer;
+import okhttp3.mockwebserver.RecordedRequest;
+import okhttp3.mockwebserver.SocketPolicy;
 import org.json.JSONObject;
 import org.junit.After;
 import org.junit.Assert;
@@ -328,6 +340,11 @@ public class SessionReplayUploaderTests {
             this.isPatient = isPatient;
         }
 
+        /** The longest of the waits so far, 0 when there was none */
+        long longestWait() {
+            return waits.isEmpty() ? 0 : Collections.max(waits);
+        }
+
         @NonNull @Override public ScheduledFuture<?> schedule(@NonNull Runnable work, long delay, @NonNull TimeUnit unit) {
             if (delay > 0) {
                 waits.add(Math.round(unit.toMillis(delay) / 1000.0));
@@ -356,11 +373,11 @@ public class SessionReplayUploaderTests {
         Assert.assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
     }
 
-    /** While the server does not answer nothing is sent for a while, twice as long each time, up to an hour, and the chunk is kept */
+    /** While the server takes nothing, whatever it answers, nothing is sent for a while, twice as long each time, up to an hour, and the chunk is kept */
     @Test
     public void noAnswer_waitsTwiceAsLongEachTime() throws Exception {
         List<ServerAnswer> answers = Arrays.asList(new ServerAnswer(0, ""), new ServerAnswer(500, FakeHost.TAKEN.text), new ServerAnswer(503, "{\"retry_after\":5}"), new ServerAnswer(502, "<html>"),
-            new ServerAnswer(200, "<html>sign in</html>"), new ServerAnswer(200, "[]"), new ServerAnswer(404, "{\"error\":\"no such page\"}"), new ServerAnswer(302, ""), new ServerAnswer(0, ""));
+            new ServerAnswer(200, "<html>sign in</html>"), new ServerAnswer(200, "[]"), new ServerAnswer(400, FakeHost.TAKEN.text), new ServerAnswer(302, ""), new ServerAnswer(413, FakeHost.TAKEN.text));
         ImpatientExecutor executor = new ImpatientExecutor();
         stopAfter(10, uploaderOf(executor, answers, "r1", "r2"), executor);
         Assert.assertEquals(Arrays.asList(30L, 60L, 120L, 240L, 480L, 960L, 1920L, 3600L, 3600L), executor.waits.subList(0, 9));
@@ -382,21 +399,18 @@ public class SessionReplayUploaderTests {
         Assert.assertEquals(Arrays.asList(30L, 60L, 60L), executor.waits.subList(0, 3));
     }
 
-    /** Any answer of the server itself ends the longer waits; one of a proxy before it does not, also when the next chunk is another one */
+    /** An answer that takes a chunk or puts off its recording ends the longer waits, whoever puts it off, and no other answer does */
     @Test
-    public void anAnswerOfTheServer_endsTheLongerWaits() throws Exception {
+    public void anAnswerThatTakesOrPutsOff_endsTheLongerWaits() throws Exception {
         ServerAnswer none = new ServerAnswer(0, "");
-        for (int status : new int[] { 200, 403, 409, 413, 429 }) {
+        for (int status : new int[] { 200, 400, 403, 409, 413, 429, 500 }) {
             for (String text : new String[] { FakeHost.TAKEN.text, "<html>" }) {
-                boolean isOfTheServer = text.equals(FakeHost.TAKEN.text);
-                if (!isOfTheServer && (status == 200 || status == 403)) {
-                    // no answer at all
-                    continue;
-                }
+                boolean ends = status == 409 || status == 429 || status == 200 && text.equals(FakeHost.TAKEN.text);
                 ImpatientExecutor executor = new ImpatientExecutor();
-                stopAfter(5, uploaderOf(executor, Arrays.asList(none, none, new ServerAnswer(status, text), none), "r1", "r2"), executor);
-                Assert.assertEquals(status + " " + text, Arrays.asList(30L, 60L, isOfTheServer ? 30L : 120L), executor.waits.subList(0, 3));
-                Assert.assertEquals(Arrays.asList("r1", "r2", "r1", "r2", "r2"), sentValues("rid"));
+                List<String> order = ends ? Arrays.asList("r1", "r2", "r1", "r2", "r2") : Arrays.asList("r1", "r2", "r1", "r2", "r1", "r2");
+                stopAfter(order.size(), uploaderOf(executor, Arrays.asList(none, none, new ServerAnswer(status, text), none), "r1", "r2"), executor);
+                Assert.assertEquals(status + " " + text, Arrays.asList(30L, 60L, ends ? 30L : 120L), executor.waits.subList(0, 3));
+                Assert.assertEquals(status + " " + text, order, sentValues("rid"));
             }
         }
     }
@@ -421,22 +435,92 @@ public class SessionReplayUploaderTests {
         ReplayHarness.waitUntil("the second wait is over", () -> host.sentCount() >= 4);
         stopAfter(6, uploader, executor);
         Assert.assertEquals(Arrays.asList("r1", "r2", "r1", "r1", "r1", "r1"), sentValues("rid"));
-        Assert.assertEquals("the second of three waits is the longest one", 2L, (long) Collections.max(executor.waits));
+        Assert.assertEquals("the second of three waits is the longest one", 2, executor.longestWait());
     }
 
-    /** A refused recording goes with every chunk of it, also those that come later, and the others are sent at once */
-    @Test
-    public void refusedRecording_isDroppedAsAWhole() throws Exception {
-        for (ServerAnswer refusal : new ServerAnswer[] { new ServerAnswer(400, "{\"result\":\"App does not exist\"}"), new ServerAnswer(413, "{\"result\":\"too large\"}"), new ServerAnswer(413, "<html>") }) {
-            ImpatientExecutor executor = new ImpatientExecutor();
-            SessionReplayUploader uploader = uploaderOf(executor, Collections.singletonList(refusal), "r1", "r1", "r2");
-            ReplayHarness.waitUntil("nothing waits", () -> host.sentCount() == 2 && TestFiles.chunkCount(queue) == 0);
-            addChunk(uploader, "r1", 3);
-            addChunk(uploader, "r3", 0);
-            stopAfter(3, uploader, executor);
-            Assert.assertEquals(refusal.status + " " + refusal.text, Arrays.asList("r1", "r2", "r3"), sentValues("rid"));
-            Assert.assertEquals(Collections.emptyList(), executor.waits);
+    /** What the SDK offers the library, of an SDK that sends to a server */
+    @NonNull private static SessionReplayHost hostOf(@NonNull Countly countly, @NonNull MockWebServer server) {
+        AtomicReference<SessionReplayHost> started = new AtomicReference<>();
+        SessionReplayHooks hooks = (SessionReplayHooks) Proxy.newProxyInstance(SessionReplayHooks.class.getClassLoader(), new Class<?>[] { SessionReplayHooks.class }, (proxy, method, arguments) -> {
+            if ("onStart".equals(method.getName())) {
+                started.set((SessionReplayHost) arguments[0]);
+            }
+            return method.getReturnType() == boolean.class ? false : null;
+        });
+        countly.init(new CountlyConfig(InstrumentationRegistry.getInstrumentation().getTargetContext(), "appkey", "http://127.0.0.1:" + server.getPort()).setDeviceId("1234")
+            .enableManualSessionControl().setSessionReplayHooks(hooks));
+        return started.get();
+    }
+
+    /**
+     * Has the SDK send the chunks of two recordings to a server, which answers the first one as given and takes the others.
+     *
+     * @return what waits when the second recording comes to the server and for how many seconds nothing was sent before it, then
+     * what still waits at the end and the longest wait there was, in seconds
+     */
+    @NonNull private String afterAnswer(@NonNull MockResponse answer) throws Exception {
+        long now = System.currentTimeMillis();
+        Assert.assertTrue(queue.isDirectory() || queue.mkdirs());
+        writeChunkFile("r1", now - 2000);
+        writeChunkFile("r2", now - 1000);
+        ImpatientExecutor executor = new ImpatientExecutor();
+        AtomicReference<String> atTheSecond = new AtomicReference<>();
+        Countly countly = Countly.instance("session_replay_uploader_tests");
+        try (MockWebServer server = new MockWebServer()) {
+            server.setDispatcher(new Dispatcher() {
+                @NonNull @Override public MockResponse dispatch(@NonNull RecordedRequest request) {
+                    String form = request.getBody().readUtf8();
+                    if (form.contains("\r\n\r\nr1\r\n")) {
+                        return answer;
+                    }
+                    if (form.contains("\r\n\r\nr2\r\n")) {
+                        atTheSecond.compareAndSet(null, waitingChunks() + " after " + executor.waits);
+                    }
+                    return new MockResponse().setBody(FakeHost.TAKEN.text);
+                }
+            });
+            SessionReplayUploader uploader = new SessionReplayUploader(queue, hostOf(countly, server), executor, 0);
+            ReplayHarness.waitUntil("the second recording arrived", () -> atTheSecond.get() != null && !waitingChunks().contains("r2"));
+            ReplayHarness.waitUntil("the first one is gone or waits on its own", () -> waitingChunks().equals("[]") || executor.longestWait() > SessionReplayUploader.RETRY_NO_ANSWER_SECONDS);
+            uploader.stop(false);
+            Assert.assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
+            return atTheSecond.get() + ", then " + waitingChunks() + " for " + executor.longestWait();
+        } finally {
+            countly.halt();
+            TestFiles.deleteRecursively(queue);
         }
+    }
+
+    /** The recordings of the chunks that wait, by the names of their files */
+    @NonNull private String waitingChunks() {
+        List<String> names = new ArrayList<>();
+        for (String name : new String[] { "r1", "r2" }) {
+            if (new File(queue, name + ".srjob").exists()) {
+                names.add(name);
+            }
+        }
+        return names.toString();
+    }
+
+    /**
+     * A chunk goes only once the server says it is done with it. With 409 and 429 its recording waits on its own, a minute
+     * when no time comes with it. After anything else nothing is sent for half a minute, and then the other recording goes first
+     */
+    @Test
+    public void anAnswerOfARealServer_saysWhatWaitsAndForHowLong() throws Exception {
+        String taken = "[r2] after [], then [] for 0";
+        String waits = "[r1, r2] after [30], then [r1] for 60";
+        Object[][] answers = {
+            { 200, "{\"result\":\"Success\"}", taken }, { 200, "{\"result\":\"Success\",\"info\":\"Recording ignored: the study is paused\"}", taken }, { 201, "{\"result\":\"Success\"}", taken },
+            { 409, "{\"result\":\"User not known yet\",\"retry_after\":120}", "[r1, r2] after [], then [r1] for 120" }, { 409, "{\"result\":\"User not known yet\"}", "[r1, r2] after [], then [r1] for 60" },
+            { 429, "{\"retry_after\":300}", "[r1, r2] after [], then [r1] for 300" }, { 429, "<html>Too many requests</html>", "[r1, r2] after [], then [r1] for 60" },
+            { 200, "<html>Sign in</html>", waits }, { 200, "{}", waits }, { 200, "", waits },
+            { 400, "{\"result\":\"App does not exist\"}", waits }, { 400, "<html>", waits }, { 403, "{\"result\":\"no\"}", waits }, { 403, "<html>", waits },
+            { 413, "{\"result\":\"too large\"}", waits }, { 413, "<html>", waits }, { 500, "{\"result\":\"error\"}", waits }, { 503, "{\"retry_after\":5}", waits } };
+        for (Object[] answer : answers) {
+            Assert.assertEquals(answer[0] + " " + answer[1], answer[2], afterAnswer(new MockResponse().setResponseCode((Integer) answer[0]).setBody((String) answer[1])));
+        }
+        Assert.assertEquals("no answer", waits, afterAnswer(new MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)));
     }
 
     /** A chunk that waited for more than a week is dropped, a younger one is sent */
