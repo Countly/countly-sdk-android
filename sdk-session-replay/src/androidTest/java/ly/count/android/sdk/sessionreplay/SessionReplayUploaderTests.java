@@ -523,6 +523,58 @@ public class SessionReplayUploaderTests {
         Assert.assertEquals("no answer", waits, afterAnswer(new MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)));
     }
 
+    /** Adds a chunk of this size, and tells which chunks wait then, by the names of their files */
+    @NonNull private String waitingAfter(@NonNull SessionReplayUploader uploader, @NonNull ScheduledExecutorService executor, int sequence, long bytes) throws Exception {
+        uploader.addChunk(new byte[(int) bytes], RECORDED, "r1", "s1", sequence, false, 10L, 20L, "{}");
+        executor.submit(() -> { }).get(30, TimeUnit.SECONDS);
+        List<Integer> sequences = new ArrayList<>();
+        for (File file : queue.listFiles()) {
+            sequences.add(Integer.parseInt(file.getName().replaceAll(".*-|\\.srjob", "")));
+        }
+        Collections.sort(sequences);
+        return sequences.toString();
+    }
+
+    /** The oldest chunks go once those that wait are together larger than 20 MB, also those of an earlier run, and the newest one never does */
+    @Test
+    public void moreThanMayWaitInBytes_pushesOutTheOldest() throws Exception {
+        long quarter = SessionReplayUploader.MAX_BYTES / 4;
+        host.status = 500;
+        ScheduledExecutorService executor = SessionReplayUploader.newExecutor();
+        SessionReplayUploader uploader = new SessionReplayUploader(queue, host, executor, 0);
+        for (int sequence = 0; sequence < 3; sequence++) {
+            waitingAfter(uploader, executor, sequence, quarter);
+        }
+        Assert.assertEquals("exactly 20 MB", "[0, 1, 2, 3]", waitingAfter(uploader, executor, 3, quarter));
+        Assert.assertEquals("one byte more, while nothing is sent for half a minute", "[1, 2, 3, 4]", waitingAfter(uploader, executor, 4, 1));
+        uploader.stop(false);
+        Assert.assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
+
+        ScheduledExecutorService nextExecutor = SessionReplayUploader.newExecutor();
+        SessionReplayUploader next = new SessionReplayUploader(queue, host, nextExecutor, 0);
+        Assert.assertEquals("after a restart", "[2, 3, 4, 5]", waitingAfter(next, nextExecutor, 5, quarter));
+        Assert.assertEquals("larger on its own", "[6]", waitingAfter(next, nextExecutor, 6, SessionReplayUploader.MAX_BYTES + 1));
+        next.stop(true);
+    }
+
+    /** The oldest chunk goes once more than 400 wait, also while nothing is sent for a while */
+    @Test
+    public void moreThanMayWait_pushesOutTheOldest() throws Exception {
+        host.status = 500;
+        ScheduledExecutorService executor = SessionReplayUploader.newExecutor();
+        SessionReplayUploader uploader = new SessionReplayUploader(queue, host, executor, 0);
+        for (int sequence = 0; sequence < 399; sequence++) {
+            addChunk(uploader, sequence);
+        }
+        String waiting = waitingAfter(uploader, executor, 399, 3);
+        Assert.assertTrue(waiting, waiting.startsWith("[0, 1, ") && waiting.endsWith(", 398, 399]"));
+        waiting = waitingAfter(uploader, executor, 400, 3);
+        Assert.assertTrue(waiting, waiting.startsWith("[1, 2, ") && waiting.endsWith(", 399, 400]"));
+        Assert.assertEquals(400, TestFiles.chunkCount(queue));
+        Assert.assertEquals("one was tried", 1, host.sentCount());
+        uploader.stop(true);
+    }
+
     /** A chunk that waited for more than a week is dropped, a younger one is sent */
     @Test
     public void oldChunk_isDropped() throws Exception {

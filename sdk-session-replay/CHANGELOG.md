@@ -15,6 +15,7 @@
 * The taps in a recording are sent as events, with the words the recording shows on what was tapped.
 * Rage clicks are recorded while the screen is, also without `enableRageClickTracking()`, and need the "clicks" consent.
 * Recordings are sent with the checksum of the parameter tampering protection when the SDK is given a salt.
+* Recordings that wait to be sent take at most 20 MB on the device, and wait for at most 7 days.
 * React Native screens are recorded with the look of their texts, their borders and round corners, and their modals.
 * Web views, maps, video, camera previews, Flutter screens, pictures, icons and windows that set "FLAG_SECURE" are recorded as boxes of their size.
 * Jetpack Compose screens are recorded as one box without `ly.count.android:sdk-session-replay-compose` ([CHANGELOG](../sdk-session-replay-compose/CHANGELOG.md)).

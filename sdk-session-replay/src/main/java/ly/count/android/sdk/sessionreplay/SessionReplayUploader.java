@@ -34,7 +34,9 @@ import org.json.JSONObject;
  */
 final class SessionReplayUploader {
     static final String ENDPOINT_CHUNK = "/i/session-replays/chunk";
+    /** The oldest chunks go when more than this many wait, or when they are together larger than this */
     static final int MAX_JOBS = 400;
+    static final long MAX_BYTES = 20L * 1024 * 1024;
     static final long RETRY_NOT_READY_SECONDS = 10;
     static final long RETRY_NO_ANSWER_SECONDS = 30;
     static final long RETRY_PUT_OFF_SECONDS = 60;
@@ -92,6 +94,8 @@ final class SessionReplayUploader {
         // the app it was recorded for and what was hidden in it, or null when that is not known
         JSONObject owner;
         long created;
+        // the size of the chunk, compressed
+        long bytes;
         File file;
     }
 
@@ -192,6 +196,7 @@ final class SessionReplayUploader {
         job.meta = meta;
         job.owner = owner;
         job.created = System.currentTimeMillis();
+        job.bytes = chunk.length;
         // the chunk belongs to the user who was recorded, also when the device ID changes before it is sent
         job.deviceId = deviceId;
 
@@ -201,21 +206,12 @@ final class SessionReplayUploader {
                     return;
                 }
                 job.deviceId = currentIdOf(job.deviceId);
-                while (jobs.size() >= MAX_JOBS) {
-                    // the oldest waiting chunk makes room, unless it is the one being sent
-                    int oldest = isSending ? 1 : 0;
-                    if (oldest >= jobs.size()) {
-                        break;
-                    }
-                    host.log().w("[SessionReplayUploader] too many recording chunks are waiting, the oldest one is dropped");
-                    forgetJob(oldest);
-                }
-
                 if (!persistJob(job, chunk)) {
                     host.log().w("[SessionReplayUploader] a recording chunk could not be stored and is dropped, sequence: [" + job.sequence + "]");
                     return;
                 }
                 jobs.add(job);
+                forgetWhatIsTooMuch();
                 sendNext();
             }
         });
@@ -411,6 +407,7 @@ final class SessionReplayUploader {
         header.put("ct1", job.chunkEnd);
         header.put("meta", job.meta);
         header.put("created", job.created);
+        header.put("bytes", job.bytes);
         if (job.deviceId != null) {
             header.put("device_id", job.deviceId.id);
             header.put("device_id_type", job.deviceId.type.name());
@@ -437,6 +434,7 @@ final class SessionReplayUploader {
             job.chunkEnd = header.optLong("ct1", 0);
             job.meta = header.getString("meta");
             job.created = header.getLong("created");
+            job.bytes = header.optLong("bytes", 0);
             job.deviceId = header.has("device_id") ? new DeviceIdentity(header.getString("device_id"), DeviceIdType.valueOf(header.getString("device_id_type"))) : null;
             job.owner = header.optJSONObject("owner");
             job.file = file;
@@ -453,6 +451,19 @@ final class SessionReplayUploader {
         }
         SessionReplayChunkFiles.delete(jobs.get(index).file);
         jobs.remove(index);
+    }
+
+    /** Drops the oldest chunks while more or larger ones wait than may. The newest one stays, whatever its size. */
+    private void forgetWhatIsTooMuch() {
+        long bytes = 0;
+        for (Job job : jobs) {
+            bytes += job.bytes;
+        }
+        while (jobs.size() > 1 && (jobs.size() > MAX_JOBS || bytes > MAX_BYTES)) {
+            host.log().w("[SessionReplayUploader] too much is waiting, the oldest recording chunk is dropped, count: [" + jobs.size() + "], bytes: [" + bytes + "]");
+            bytes -= jobs.get(0).bytes;
+            forgetJob(0);
+        }
     }
 
     /** Drops the chunks that waited for too long */
