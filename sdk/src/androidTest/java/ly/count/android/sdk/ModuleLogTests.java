@@ -131,6 +131,23 @@ public class ModuleLogTests {
     }
 
     /**
+     * Production build + flag enabled: console logging the app turned on with setLoggingEnabled before init is turned
+     * off by init as well.
+     */
+    @Test
+    public void productionBuild_flagOn_loggingTurnedOnBeforeInitGoesOff() {
+        Countly countly = new Countly();
+        countly.setLoggingEnabled(true);
+        assertTrue(countly.isLoggingEnabled());
+
+        countly.init(configFor(contextWithDebuggable(false), true, false));
+
+        assertFalse("logging turned on before init must go off in production", countly.isLoggingEnabled());
+        assertFalse("the logger must not print to the console", countly.L.loggingEnabled);
+        countly.halt();
+    }
+
+    /**
      * Production build but the flag is left at its safe default: logging behaves normally,
      * proving the suppression is opt-in only and does not change existing behavior.
      */

@@ -705,6 +705,38 @@ public class ModuleFeedbackTests {
         return ref != null ? (Activity) ref.get() : null;
     }
 
+    /**
+     * The request for the data of a widget has the parameters every request has, then the ones of the widget
+     */
+    @Test
+    public void getFeedbackWidgetData_requestHasTheBaseParameters() {
+        final Map<String, String> sent = new HashMap<>();
+        CountlyConfig config = TestUtils.createBaseConfig(TestUtils.commonDeviceId);
+        config.immediateRequestGenerator = new ImmediateRequestGenerator() {
+            @Override public ImmediateRequestI CreateImmediateRequestMaker() {
+                return (requestData, customEndpoint, cp, requestShouldBeDelayed, networkingIsEnabled, callback, log) -> sent.put(customEndpoint, requestData);
+            }
+
+            @Override public ImmediateRequestI CreatePreflightRequestMaker() {
+                return CreateImmediateRequestMaker();
+            }
+        };
+        ModuleFeedback.CountlyFeedbackWidget widget = new ModuleFeedback.CountlyFeedbackWidget();
+        widget.type = ModuleFeedback.FeedbackWidgetType.nps;
+        widget.widgetId = "widget id";
+
+        new Countly().init(config).feedback().getFeedbackWidgetData(widget, (data, error) -> {
+        });
+
+        Map<String, String> request = TestUtils.splitRequest(sent.get("/o/surveys/nps/widget"));
+        TestUtils.validateRequiredParams(request);
+        Assert.assertEquals("0", request.get("t"));
+        Assert.assertEquals("widget id", request.get("widget_id"));
+        Assert.assertEquals("1", request.get("shown"));
+        Assert.assertEquals("android", request.get("platform"));
+        Assert.assertEquals(Countly.DEFAULT_APP_VERSION, request.get("app_version"));
+    }
+
     // ======== Activity reference / leak prevention tests (issue #556) ========
 
     /**

@@ -16,80 +16,37 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.RequiresApi;
 import java.util.List;
-import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
- * The callback a window hands its input to, put in front of the app's own one: it shows each touch to the listeners
- * that follow the window and passes every call on unchanged. It stays in front once put there, so that a listener can
- * come and go without the window's callbacks changing again.
+ * The callback a window hands its input to, put in front of the one it had: it shows each touch to a listener and passes
+ * every call on unchanged
  */
 final class WindowTouchCallback implements Window.Callback {
-    /** Something that follows the touches of a window */
+    /** Sees the touches of a window */
     interface TouchListener {
         /**
-         * A touch reached the window, before the app handles it.
+         * A touch reached the window, before the app handles it
          *
-         * @param event the touch
-         * @param window the window
+         * @param event the touch, which the listener must not change
          */
-        void onTouch(@NonNull MotionEvent event, @NonNull Window window);
+        void onTouch(@NonNull MotionEvent event);
     }
 
     private final Window.Callback original;
-    private final Window window;
-    private final List<TouchListener> listeners = new CopyOnWriteArrayList<>();
+    private final TouchListener listener;
 
-    /** Wraps the callback a window had */
-    private WindowTouchCallback(@NonNull Window.Callback original, @NonNull Window window) {
+    /**
+     * @param original the callback the window had, which gets every call
+     * @param listener sees each touch first
+     */
+    WindowTouchCallback(@NonNull Window.Callback original, @NonNull TouchListener listener) {
         this.original = original;
-        this.window = window;
-    }
-
-    /**
-     * Lets a listener follow the touches of a window. The window keeps one such callback, which earlier listeners
-     * share.
-     *
-     * @param window the window
-     * @param listener the listener
-     * @return false when the window has no callback to put this one in front of
-     */
-    static boolean watch(@NonNull Window window, @NonNull TouchListener listener) {
-        Window.Callback current = window.getCallback();
-        if (current == null) {
-            return false;
-        }
-        WindowTouchCallback callback;
-        if (current instanceof WindowTouchCallback) {
-            callback = (WindowTouchCallback) current;
-        } else {
-            callback = new WindowTouchCallback(current, window);
-            window.setCallback(callback);
-        }
-        if (!callback.listeners.contains(listener)) {
-            callback.listeners.add(listener);
-        }
-        return true;
-    }
-
-    /**
-     * Stops a listener following the touches of a window. The callback stays in front of the app's one and passes
-     * calls on.
-     *
-     * @param window the window
-     * @param listener the listener
-     */
-    static void unwatch(@NonNull Window window, @NonNull TouchListener listener) {
-        Window.Callback current = window.getCallback();
-        if (current instanceof WindowTouchCallback) {
-            ((WindowTouchCallback) current).listeners.remove(listener);
-        }
+        this.listener = listener;
     }
 
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
         if (event != null) {
-            for (TouchListener listener : listeners) {
-                listener.onTouch(event, window);
-            }
+            listener.onTouch(event);
         }
         return original.dispatchTouchEvent(event);
     }

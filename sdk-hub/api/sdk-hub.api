@@ -1,0 +1,115 @@
+// Public API of :sdk-hub: the public and protected classes and members of its release AAR, as javap prints them.
+// Classes in a package named internal are left out. ./gradlew :sdk-hub:apiDump writes this file, and
+// ./gradlew check fails when the AAR no longer matches it. A change here needs a line in sdk-hub/CHANGELOG.md that tells
+// integrators what changed.
+
+public final class ly.count.android.sdk.hub.CountlyHub {
+  public static ly.count.android.sdk.CountlyConfig useHub(ly.count.android.sdk.CountlyConfig, ly.count.android.sdk.hub.HubClientConfig);
+}
+
+public abstract class ly.count.android.sdk.hub.CountlyHubService extends android.app.Service {
+  protected abstract ly.count.android.sdk.hub.HubConfig onCreateHubConfig();
+  protected void dump(java.io.FileDescriptor, java.io.PrintWriter, java.lang.String[]);
+  public android.os.IBinder onBind(android.content.Intent);
+  public ly.count.android.sdk.hub.CountlyHubService();
+  public static final int UPLINK_SOCKET_TAG;
+  public void onCreate();
+  public void onDestroy();
+}
+
+public final class ly.count.android.sdk.hub.HubAllowedApp {
+  public ly.count.android.sdk.hub.HubAllowedApp(java.lang.String, java.lang.String...);
+  public synchronized ly.count.android.sdk.hub.HubAllowedApp setSigningCertificateSha256(java.lang.String);
+}
+
+public final class ly.count.android.sdk.hub.HubClientConfig {
+  public ly.count.android.sdk.hub.HubClientConfig(android.content.Context, java.lang.String);
+  public synchronized ly.count.android.sdk.hub.HubClientConfig setBindTimeoutMillis(int);
+  public synchronized ly.count.android.sdk.hub.HubClientConfig setHubSigningCertificateSha256(java.lang.String);
+}
+
+public final class ly.count.android.sdk.hub.HubConfig {
+  public ly.count.android.sdk.hub.HubConfig(java.lang.String);
+  public static final java.util.List<java.lang.String> DEFAULT_ALLOWED_PATHS;
+  public synchronized ly.count.android.sdk.hub.HubConfig allowApp(ly.count.android.sdk.hub.HubAllowedApp);
+  public synchronized ly.count.android.sdk.hub.HubConfig setAllowedPaths(java.util.Collection<java.lang.String>);
+  public synchronized ly.count.android.sdk.hub.HubConfig setLoggingEnabled(boolean);
+  public synchronized ly.count.android.sdk.hub.HubConfig setMaxQueuedBodyBytes(long);
+  public synchronized ly.count.android.sdk.hub.HubConfig setMaxQueuedRequests(int);
+  public synchronized ly.count.android.sdk.hub.HubConfig setMaxQueuedRequestsPerApp(int);
+  public synchronized ly.count.android.sdk.hub.HubConfig setMaxRequestBytes(int);
+  public synchronized ly.count.android.sdk.hub.HubConfig setMaxResponseBytes(int);
+  public synchronized ly.count.android.sdk.hub.HubConfig setSSLSocketFactory(javax.net.ssl.SSLSocketFactory);
+  public synchronized ly.count.android.sdk.hub.HubConfig setUplink(ly.count.android.sdk.hub.HubUplink);
+  public synchronized ly.count.android.sdk.hub.HubConfig setUplinkTimeoutMillis(int);
+}
+
+public final class ly.count.android.sdk.hub.HubRequest {
+  public byte[] getBody();
+  public int getBodyLength();
+  public int getTimeoutMillis();
+  public java.lang.String getHeader(java.lang.String);
+  public java.lang.String getMethod();
+  public java.lang.String getPath();
+  public java.lang.String getQuery();
+  public java.util.Map<java.lang.String, java.lang.String> getHeaders();
+  public ly.count.android.sdk.hub.HubRequest(java.lang.String, java.lang.String, java.lang.String, java.util.Map<java.lang.String, java.lang.String>, byte[], int);
+}
+
+public final class ly.count.android.sdk.hub.HubResponse {
+  public byte[] getBody();
+  public int getStatus();
+  public java.lang.String getHeader(java.lang.String);
+  public java.util.Map<java.lang.String, java.lang.String> getHeaders();
+  public ly.count.android.sdk.hub.HubResponse(int, java.util.Map<java.lang.String, java.lang.String>, byte[]);
+}
+
+public interface ly.count.android.sdk.hub.HubUplink {
+  public abstract ly.count.android.sdk.hub.HubResponse send(ly.count.android.sdk.hub.HubRequest) throws java.io.IOException;
+}
+
+public interface ly.count.android.sdk.hub.ICountlyHub extends android.os.IInterface {
+  public abstract android.os.Bundle submit(android.os.Bundle, ly.count.android.sdk.hub.IHubCallback) throws android.os.RemoteException;
+  public abstract int getProtocolVersion() throws android.os.RemoteException;
+  public static final java.lang.String DESCRIPTOR;
+}
+
+public class ly.count.android.sdk.hub.ICountlyHub$Default implements ly.count.android.sdk.hub.ICountlyHub {
+  public android.os.Bundle submit(android.os.Bundle, ly.count.android.sdk.hub.IHubCallback) throws android.os.RemoteException;
+  public android.os.IBinder asBinder();
+  public int getProtocolVersion() throws android.os.RemoteException;
+  public ly.count.android.sdk.hub.ICountlyHub$Default();
+}
+
+public abstract class ly.count.android.sdk.hub.ICountlyHub$Stub extends android.os.Binder implements ly.count.android.sdk.hub.ICountlyHub {
+  public android.os.IBinder asBinder();
+  public boolean onTransact(int, android.os.Parcel, android.os.Parcel, int) throws android.os.RemoteException;
+  public ly.count.android.sdk.hub.ICountlyHub$Stub();
+  public static ly.count.android.sdk.hub.ICountlyHub asInterface(android.os.IBinder);
+}
+
+public class ly.count.android.sdk.hub.ICountlyHub$_Parcel {
+  public ly.count.android.sdk.hub.ICountlyHub$_Parcel();
+}
+
+public interface ly.count.android.sdk.hub.IHubCallback extends android.os.IInterface {
+  public abstract void onResponse(android.os.Bundle) throws android.os.RemoteException;
+  public static final java.lang.String DESCRIPTOR;
+}
+
+public class ly.count.android.sdk.hub.IHubCallback$Default implements ly.count.android.sdk.hub.IHubCallback {
+  public android.os.IBinder asBinder();
+  public ly.count.android.sdk.hub.IHubCallback$Default();
+  public void onResponse(android.os.Bundle) throws android.os.RemoteException;
+}
+
+public abstract class ly.count.android.sdk.hub.IHubCallback$Stub extends android.os.Binder implements ly.count.android.sdk.hub.IHubCallback {
+  public android.os.IBinder asBinder();
+  public boolean onTransact(int, android.os.Parcel, android.os.Parcel, int) throws android.os.RemoteException;
+  public ly.count.android.sdk.hub.IHubCallback$Stub();
+  public static ly.count.android.sdk.hub.IHubCallback asInterface(android.os.IBinder);
+}
+
+public class ly.count.android.sdk.hub.IHubCallback$_Parcel {
+  public ly.count.android.sdk.hub.IHubCallback$_Parcel();
+}

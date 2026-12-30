@@ -33,7 +33,7 @@ env:
   # integrator inherits, so they are scanned as `published` and always block.
   # A module that applies the publish plugin without being listed here fails the report
   # step rather than being silently downgraded.
-  PUBLISHED_MODULES: ":sdk,:sdk-native,:upload-plugin"
+  PUBLISHED_MODULES: ":sdk,:sdk-native,:upload-plugin,:sdk-hub"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -63,7 +63,7 @@ jobs:
           distribution: 'corretto'
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           cache-provider: basic
 
@@ -102,7 +102,7 @@ jobs:
       # instead of adding a new one on every push.
       - name: Comment scan result on the pull request
         if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
             const fs = require('fs');
@@ -173,6 +173,8 @@ jobs:
         with:
           name: ci-report-dependency-scan
           path: ${{ runner.temp }}/ci-report-dependency-scan
+          # the CI report comment lists every fragment of the run, so a restarted scan would show up twice
+          overwrite: true
           if-no-files-found: ignore
 
       - name: Upload dependency list
@@ -212,7 +214,7 @@ jobs:
         with:
           packages: platform-tools
       - name: Submit resolved dependency graph to GitHub
-        uses: gradle/actions/dependency-submission@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        uses: gradle/actions/dependency-submission@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           # The default 'enhanced' cache is proprietary and runs under Gradle's Terms of Use; 'basic' is the MIT one.
           cache-provider: basic

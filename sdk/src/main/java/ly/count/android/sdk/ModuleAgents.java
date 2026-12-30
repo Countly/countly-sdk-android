@@ -13,7 +13,8 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import java.lang.ref.WeakReference;
 import java.util.List;
-import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.Map;
+import java.util.WeakHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import org.json.JSONException;
@@ -89,15 +90,11 @@ public class ModuleAgents extends ModuleBase {
     final AtomicBoolean injectedTouch = new AtomicBoolean(false);
     final AtomicBoolean inputWatchAllowed = new AtomicBoolean(false);
     private final AtomicBoolean halted = new AtomicBoolean(false);
-    final List<WeakReference<Window>> watchedWindows = new CopyOnWriteArrayList<>();
+    //used on the main thread only
+    private final Map<Window, Boolean> watchedWindows = new WeakHashMap<>();
     private final AtomicBoolean sessionOpenOnServer = new AtomicBoolean(false);
     private final AtomicReference<WeakReference<Activity>> resumedActivity = new AtomicReference<>(null);
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    final WindowTouchCallback.TouchListener touchListener = new WindowTouchCallback.TouchListener() {
-        @Override public void onTouch(@NonNull MotionEvent event, @NonNull Window window) {
-            onTouchEvent(event);
-        }
-    };
 
     ModuleAgents(@NonNull Countly cly, @NonNull CountlyConfig config) {
         super(cly, config);
@@ -321,78 +318,44 @@ public class ModuleAgents extends ModuleBase {
         }
         if (!allowed) {
             L.d("[ModuleAgents] updateInputWatch, the touches are no longer watched");
-            unwatchAllWindows();
             clearInjectedTouch("the touches are no longer watched");
             return;
         }
         L.d("[ModuleAgents] updateInputWatch, the touches are watched");
         WeakReference<Activity> resumed = resumedActivity.get();
-        final Activity activity = resumed != null ? resumed.get() : null;
+        Activity activity = resumed != null ? resumed.get() : null;
         if (activity != null) {
-            mainHandler.post(new Runnable() {
-                @Override public void run() {
-                    watchActivity(activity);
-                }
-            });
+            watchActivity(activity);
         }
     }
 
     /**
-     * Follows the touches of an activity's window while the watch may run. Main thread only.
+     * Follows the touches of an activity's window while the watch may run. The window keeps the callback it is given,
+     * which looks at nothing while the watch is stopped.
      *
      * @param activity the activity
      */
-    private void watchActivity(@NonNull Activity activity) {
+    private void watchActivity(@NonNull final Activity activity) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post(() -> watchActivity(activity));
+            return;
+        }
         if (!inputWatchAllowed.get() || activity.isFinishing()) {
             return;
         }
         Window window = activity.getWindow();
-        if (window == null) {
+        Window.Callback callback = window == null ? null : window.getCallback();
+        if (callback == null || watchedWindows.containsKey(window)) {
             return;
         }
-        boolean known = false;
-        for (WeakReference<Window> watched : watchedWindows) {
-            Window followed = watched.get();
-            if (followed == null) {
-                watchedWindows.remove(watched);
-            } else if (followed == window) {
-                known = true;
+        watchedWindows.put(window, true);
+        window.setCallback(new WindowTouchCallback(callback, event -> {
+            try {
+                onTouchEvent(event);
+            } catch (RuntimeException e) {
+                L.w("[ModuleAgents] onTouchEvent, a touch could not be read, " + e);
             }
-        }
-        if (WindowTouchCallback.watch(window, touchListener) && !known) {
-            watchedWindows.add(new WeakReference<>(window));
-        }
-    }
-
-    /**
-     * Stops following the touches of every window followed. The windows are changed only on the main thread, so that
-     * this never runs in the middle of {@link #watchActivity(Activity)}.
-     */
-    private void unwatchAllWindows() {
-        runOnMainThread(new Runnable() {
-            @Override public void run() {
-                for (WeakReference<Window> watched : watchedWindows) {
-                    Window window = watched.get();
-                    if (window != null) {
-                        WindowTouchCallback.unwatch(window, touchListener);
-                    }
-                }
-                watchedWindows.clear();
-            }
-        });
-    }
-
-    /**
-     * Runs work now when called on the main thread, otherwise posts it there
-     *
-     * @param work the work
-     */
-    private void runOnMainThread(@NonNull Runnable work) {
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            work.run();
-        } else {
-            mainHandler.post(work);
-        }
+        }));
     }
 
     /**
@@ -498,13 +461,6 @@ public class ModuleAgents extends ModuleBase {
         if (resumed != null && resumed.get() == activity) {
             resumedActivity.compareAndSet(resumed, null);
         }
-        Window window = activity.getWindow();
-        for (WeakReference<Window> watched : watchedWindows) {
-            Window followed = watched.get();
-            if (followed == null || followed == window) {
-                watchedWindows.remove(watched);
-            }
-        }
     }
 
     @Override
@@ -523,7 +479,6 @@ public class ModuleAgents extends ModuleBase {
     void halt() {
         halted.set(true);
         inputWatchAllowed.set(false);
-        unwatchAllWindows();
         injectedTouch.set(false);
         label.set(null);
         resumedActivity.set(null);

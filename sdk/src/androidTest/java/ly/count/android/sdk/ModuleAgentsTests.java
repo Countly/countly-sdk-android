@@ -716,7 +716,7 @@ public class ModuleAgentsTests {
         Countly countly = new Countly().init(config);
         TouchActivity activity = launchActivity();
         List<int[]> seen = new CopyOnWriteArrayList<>();
-        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> WindowTouchCallback.watch(activity.getWindow(), (event, window) -> {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> alsoWatch(activity.getWindow(), event -> {
             if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
                 seen.add(new int[] { event.getDeviceId(), event.getFlags() });
             }
@@ -813,7 +813,7 @@ public class ModuleAgentsTests {
     }
 
     /**
-     * After a halt the window keeps its callback, and the next run's watch works through it
+     * After a halt the first run counts no touch of a window it still follows, and the next run's watch works
      */
     @Test
     public void inputWatch_haltThenInit() {
@@ -822,17 +822,17 @@ public class ModuleAgentsTests {
         first.agents.setAgentBehavior(true);
         Countly firstRun = new Countly().init(first);
         TouchActivity activity = launchActivity();
-        Window.Callback watched = activity.getWindow().getCallback();
-        Assert.assertTrue(watched instanceof WindowTouchCallback);
+        Assert.assertTrue(activity.getWindow().getCallback() instanceof WindowTouchCallback);
+        ModuleAgents firstAgents = firstRun.moduleAgents;
         firstRun.halt();
 
         CountlyConfig second = config();
         second.agents.setAgentBehavior(true);
         Countly secondRun = new Countly().init(second);
         InstrumentationRegistry.getInstrumentation().waitForIdleSync();
-        Assert.assertSame(watched, activity.getWindow().getCallback());
         instrumentationTap(activity);
         Assert.assertTrue(secondRun.moduleAgents.injectedTouch.get());
+        Assert.assertFalse(firstAgents.injectedTouch.get());
     }
 
     /**
@@ -848,11 +848,21 @@ public class ModuleAgentsTests {
         Assert.assertFalse(activity.getWindow().getCallback() instanceof WindowTouchCallback);
 
         List<Integer> devices = new CopyOnWriteArrayList<>();
-        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> WindowTouchCallback.watch(activity.getWindow(), (event, window) -> devices.add(event.getDeviceId())));
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> alsoWatch(activity.getWindow(), event -> devices.add(event.getDeviceId())));
         instrumentationTap(activity);
         Assert.assertEquals(2, devices.size());
         Assert.assertTrue("an injected touch keeps the device id it was built with below Android 12", devices.get(0) >= 0);
         Assert.assertFalse(countly.moduleAgents.injectedTouch.get());
+    }
+
+    /**
+     * Puts another listener in front of a window's callback
+     *
+     * @param window the window
+     * @param listener gets the touches first
+     */
+    private static void alsoWatch(@NonNull Window window, @NonNull WindowTouchCallback.TouchListener listener) {
+        window.setCallback(new WindowTouchCallback(window.getCallback(), listener));
     }
 
     /**
@@ -1144,58 +1154,30 @@ public class ModuleAgentsTests {
     }
 
     /**
-     * The list of watched windows does not grow as activities come and go
+     * The touch watch and rage click tracking work on the same window: injected taps on one spot add "ij" and are
+     * recorded as a rage click
      */
     @Test
-    public void inputWatch_windowsListDoesNotGrow() {
+    public void inputWatch_withRageClicks_bothWork() {
         Assume.assumeTrue(Build.VERSION.SDK_INT >= ModuleAgents.INJECTED_DEVICE_ID_MIN_API);
         CountlyConfig config = config();
         config.agents.setAgentBehavior(true);
-        Countly countly = new Countly().init(config);
-        for (int i = 0; i < 6; i++) {
-            launchActivity();
-            scenario.close();
-            scenario = null;
-            waitForNoStartedActivity();
-        }
-
-        Assert.assertTrue("windows still listed: " + countly.moduleAgents.watchedWindows.size(), countly.moduleAgents.watchedWindows.size() <= 1);
-    }
-
-    /**
-     * A stop of the watch from another thread changes the windows on the main thread only, after the main thread's own
-     * work, so it can not run in the middle of watching a window
-     */
-    @Test
-    public void inputWatch_stopFromAnotherThread_runsOnMainThread() throws Exception {
-        Assume.assumeTrue(Build.VERSION.SDK_INT >= ModuleAgents.INJECTED_DEVICE_ID_MIN_API);
-        CountlyConfig config = config();
-        config.agents.setAgentBehavior(true);
-        config.setRequiresConsent(true).giveAllConsents();
+        config.enableRageClickTracking();
         Countly countly = new Countly().init(config);
         TouchActivity activity = launchActivity();
-        Assert.assertEquals(1, countly.moduleAgents.watchedWindows.size());
-
-        CountDownLatch mainBusy = new CountDownLatch(1);
-        CountDownLatch release = new CountDownLatch(1);
-        activity.runOnUiThread(() -> {
-            mainBusy.countDown();
-            try {
-                release.await(10, TimeUnit.SECONDS);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
-        });
-        try {
-            Assert.assertTrue(mainBusy.await(5, TimeUnit.SECONDS));
-            countly.consent().removeConsent(new String[] { Countly.CountlyFeatureNames.clicks });
-            Assert.assertEquals("the windows changed off the main thread", 1, countly.moduleAgents.watchedWindows.size());
-        } finally {
-            release.countDown();
+        for (int i = 0; i < 4; i++) {
+            instrumentationTap(activity);
         }
-        InstrumentationRegistry.getInstrumentation().waitForIdleSync();
-        Assert.assertEquals(0, countly.moduleAgents.watchedWindows.size());
-        Assert.assertFalse(countly.moduleAgents.inputWatchAllowed.get());
+        countly.moduleRequestQueue.sendEventsIfNeeded(true);
+
+        Assert.assertTrue(countly.moduleAgents.injectedTouch.get());
+        int rageClicks = 0;
+        for (Map<String, String> request : requestsWith("events")) {
+            if (request.get("events").contains(ModuleClicks.TYPE_RAGE_CLICK)) {
+                rageClicks++;
+            }
+        }
+        Assert.assertEquals(1, rageClicks);
     }
 
     /**

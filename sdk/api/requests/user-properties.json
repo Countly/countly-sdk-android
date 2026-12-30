@@ -1,0 +1,118 @@
+[
+  {
+    "path": "/i",
+    "params": {
+      "app_key": "parity-app-key",
+      "av": "<masked>",
+      "device_id": "parity-device-001",
+      "dow": "<masked>",
+      "hour": "<masked>",
+      "sdk_name": "java-native-android",
+      "sdk_version": "<masked>",
+      "t": "0",
+      "timestamp": "<masked>",
+      "tz": "<masked>",
+      "user_details": {
+        "custom": {
+          "city": "",
+          "colors": {
+            "$push": [
+              "red",
+              "blue"
+            ]
+          },
+          "factor": {
+            "$mul": 6
+          },
+          "first": {
+            "$setOnce": "a"
+          },
+          "highest": {
+            "$max": 9
+          },
+          "lowest": {
+            "$min": 2
+          },
+          "plan": "pro",
+          "sizes": {
+            "$pull": [
+              "small",
+              "large"
+            ]
+          },
+          "tags": {
+            "$addToSet": [
+              "new",
+              "paid"
+            ]
+          },
+          "visits": {
+            "$inc": 3
+          }
+        }
+      }
+    }
+  },
+  {
+    "path": "/i",
+    "params": {
+      "app_key": "parity-app-key",
+      "av": "<masked>",
+      "device_id": "parity-device-001",
+      "dow": "<masked>",
+      "hour": "<masked>",
+      "sdk_name": "java-native-android",
+      "sdk_version": "<masked>",
+      "t": "0",
+      "timestamp": "<masked>",
+      "tz": "<masked>",
+      "user_details": {
+        "custom": {
+          "score": 1
+        }
+      }
+    }
+  },
+  {
+    "path": "/i",
+    "params": {
+      "app_key": "parity-app-key",
+      "av": "<masked>",
+      "device_id": "parity-device-001",
+      "dow": "<masked>",
+      "hour": "<masked>",
+      "sdk_name": "java-native-android",
+      "sdk_version": "<masked>",
+      "t": "0",
+      "timestamp": "<masked>",
+      "tz": "<masked>",
+      "user_details": {
+        "custom": {
+          "score": {
+            "$inc": 1
+          }
+        }
+      }
+    }
+  },
+  {
+    "path": "/i",
+    "params": {
+      "app_key": "parity-app-key",
+      "av": "<masked>",
+      "device_id": "parity-device-001",
+      "dow": "<masked>",
+      "hour": "<masked>",
+      "sdk_name": "java-native-android",
+      "sdk_version": "<masked>",
+      "t": "0",
+      "timestamp": "<masked>",
+      "tz": "<masked>",
+      "user_details": {
+        "custom": {
+          "score": 5
+        }
+      }
+    }
+  }
+]

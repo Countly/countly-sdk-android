@@ -1,5 +1,5 @@
-// Puts Google's mirror of Maven Central ahead of every repository the build declares (plugins, buildscripts and
-// projects), so CI downloads from the mirror and only falls back to the declared repositories for what it lacks.
+// Puts Google's mirror of Maven Central ahead of every repository the build declares (plugins, buildscripts, settings
+// and projects), so CI downloads from the mirror and only falls back to the declared repositories for what it lacks.
 // Maven Central answers GitHub runners with HTTP 429 when many jobs start at once. Workflows copy this file into
 // ~/.gradle/init.d, so every Gradle call of the job uses it, a base branch worktree's too. Developer builds never see it.
 def mirrorUrl = 'https://maven-central.storage-download.googleapis.com/maven2/'
@@ -13,11 +13,21 @@ def putMirrorFirst = { RepositoryHandler repositories ->
   repositories.addFirst(mirror)
 }
 
+def projectsMayAddRepositories = true
+
 beforeSettings { settings ->
   putMirrorFirst(settings.pluginManagement.repositories)
+  putMirrorFirst(settings.dependencyResolutionManagement.repositories)
+}
+
+settingsEvaluated { settings ->
+  // The clean app of the release build sets FAIL_ON_PROJECT_REPOS, with which a repository added to a project fails it.
+  projectsMayAddRepositories = settings.dependencyResolutionManagement.repositoriesMode.get() != RepositoriesMode.FAIL_ON_PROJECT_REPOS
 }
 
 allprojects { project ->
   putMirrorFirst(project.buildscript.repositories)
-  putMirrorFirst(project.repositories)
+  if (projectsMayAddRepositories) {
+    putMirrorFirst(project.repositories)
+  }
 }

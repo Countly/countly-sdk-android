@@ -7,7 +7,8 @@ import unittest
 from pathlib import Path
 
 from plan import PlanError, plan_for_tag
-from release import SLACK_NOTES_LIMIT
+from release import DISCORD_NOTES_LIMIT, SLACK_NOTES_LIMIT
+from sources import clip_notes
 from tests.support import android_config
 
 RELEASE = Path(__file__).resolve().parents[1] / "release.py"
@@ -74,7 +75,7 @@ class ReleaseCliTest(unittest.TestCase):
         line = output.read_text(encoding="utf-8").strip()
         self.assertTrue(line.startswith("tags="), line)
         tags = json.loads(line[len("tags="):])
-        self.assertEqual([plan_for_tag(android_config(), tag).artifacts[0].key for tag in tags], ["sdk", "sdk-native", "sdk-plugin"])
+        self.assertEqual([plan_for_tag(android_config(), tag).artifacts[0].key for tag in tags], ["sdk", "sdk-native", "sdk-plugin", "sdk-hub"])
 
     def test_a_branch_without_releases_gets_the_empty_list_the_workflow_skips_on(self):
         output = self.folder / "output"
@@ -90,7 +91,7 @@ class ReleaseCliTest(unittest.TestCase):
                 result = run_cli("plan", "--tag", tag, "--target", "production", "--prerelease", prerelease, "--out", str(self.folder / "plan.json"))
                 self.assertEqual(result.returncode, code, result.stdout)
 
-    def test_notes_are_one_multiline_output_with_the_latest_changelog_section(self):
+    def test_notes_are_the_latest_changelog_section_clipped_for_each_channel(self):
         changelog = (RELEASE.parents[2] / "CHANGELOG.md").read_text(encoding="utf-8")
         tag = latest_released_heading(changelog)
         plan = self.folder / "plan.json"
@@ -100,11 +101,12 @@ class ReleaseCliTest(unittest.TestCase):
         result = run_cli("notes", "--plan", str(plan), output=str(output))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         values = read_outputs(output.read_text(encoding="utf-8"))
-        self.assertEqual(sorted(values), ["notes", "slack_notes"])
-        self.assertTrue(values["notes"].startswith("* "), values["notes"])
-        self.assertFalse([line for line in values["notes"].splitlines() if line.startswith("## ")])
+        self.assertEqual(sorted(values), ["discord_notes", "slack_notes"])
+        section = changelog.split(f"## {tag}\n", 1)[1].split("\n## ", 1)[0].strip()
+        url = f"https://github.com/Countly/countly-sdk-android/releases/tag/{tag}"
+        self.assertEqual(values, {"discord_notes": clip_notes(section, DISCORD_NOTES_LIMIT, "..."), "slack_notes": clip_notes(section, SLACK_NOTES_LIMIT, f"...\nRelease URL: {url}")})
+        self.assertLessEqual(len(values["discord_notes"]), DISCORD_NOTES_LIMIT)
         self.assertLessEqual(len(values["slack_notes"]), SLACK_NOTES_LIMIT)
-        self.assertTrue(values["slack_notes"] == values["notes"] or values["slack_notes"].endswith(f"/blob/{tag}/CHANGELOG.md"))
 
     def test_the_section_of_changes_not_released_yet_is_not_the_latest_release(self):
         changelog = "## XX.XX.XX\n* Fixed a crash.\n\n## 26.8.1\n* Added a feature.\n\n## 26.8.0\n* Fixed a leak.\n"

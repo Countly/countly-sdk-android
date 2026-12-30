@@ -4,6 +4,8 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 
 public class ModuleDeviceId extends ModuleBase implements OpenUDIDProvider, DeviceIdProvider {
@@ -63,28 +65,39 @@ public class ModuleDeviceId extends ModuleBase implements OpenUDIDProvider, Devi
     private void clearStoredDeviceId() {
         L.w("[ModuleDeviceId] clearStoredDeviceId, clearing the stored device ID, a new one will be resolved for this init");
 
-        storageProvider.setDeviceID(null);
-        storageProvider.setDeviceIDType(null);
+        storageProvider.setDeviceIDAndType(null, null);
         _cly.context_.getSharedPreferences(CountlyStore.namespacedName(PREFS_NAME, _cly.storageNamespace_), Context.MODE_PRIVATE).edit().remove(PREF_KEY).apply();
     }
 
-    void replaceTempIDWithRealIDinRQ(@NonNull String targetDeviceId) {
-        String[] storedRequests = storageProvider.getRequests();
-        String temporaryIdTag = "&device_id=" + ly.count.android.sdk.DeviceId.temporaryCountlyDeviceId;
-        String newIdTag = "&device_id=" + targetDeviceId;
+    /**
+     * Gives the requests that were recorded in temporary ID mode the real device ID and its type, as one step against
+     * the requests sent and recorded meanwhile.
+     *
+     * @param targetDeviceId the real device ID, not encoded. Stored requests hold it percent-encoded, like every other value
+     */
+    private void replaceTempIDWithRealIDinRQ(@NonNull String targetDeviceId) {
+        final String temporaryIdTag = "&device_id=" + ly.count.android.sdk.DeviceId.temporaryCountlyDeviceId;
+        final String newIdTag = "&device_id=" + UtilsNetworking.urlEncodeString(targetDeviceId);
+        final String temporaryTypeTag = "&t=" + DeviceIdType.TEMPORARY_ID.requestValue;
+        final String newTypeTag = "&t=" + deviceIdInstance.getType().requestValue;
 
-        boolean foundOne = false;
-        for (int a = 0; a < storedRequests.length; a++) {
-            if (storedRequests[a].contains(temporaryIdTag)) {
-                L.d("[ModuleDeviceId] [exitTemporaryIdMode] Found a tag to replace in: [" + storedRequests[a] + "]");
-                storedRequests[a] = storedRequests[a].replace(temporaryIdTag, newIdTag);
+        requestQueueProvider.rewriteStoredRequests(storedRequests -> {
+            boolean foundOne = false;
+            List<String> rewritten = new ArrayList<>(storedRequests.length);
+            for (String storedRequest : storedRequests) {
+                if (!storedRequest.contains(temporaryIdTag)) {
+                    rewritten.add(storedRequest);
+                    continue;
+                }
+
+                L.d("[ModuleDeviceId] [exitTemporaryIdMode] Found a tag to replace in: [" + storedRequest + "]");
                 foundOne = true;
+                String withRealId = storedRequest.replace(temporaryIdTag, newIdTag);
+                //a request that an SDK version without the type stored gets it here
+                rewritten.add(withRealId.contains(temporaryTypeTag) ? withRealId.replace(temporaryTypeTag, newTypeTag) : withRealId + newTypeTag);
             }
-        }
-
-        if (foundOne) {
-            storageProvider.replaceRequests(storedRequests);
-        }
+            return foundOne ? rewritten : null;
+        });
     }
 
     void exitTemporaryIdMode(@NonNull String deviceId) {
@@ -98,9 +111,9 @@ public class ModuleDeviceId extends ModuleBase implements OpenUDIDProvider, Devi
         //reading the field twice could return null after the check - and a module that is already gone only
         //costs its own follow-up step. Exiting temporary mode itself still happens, because the stored ID is
         //what the developer asked to change.
-        ModuleConfiguration configurationModule = _cly.moduleConfiguration;
-        ModuleRemoteConfig remoteConfigModule = _cly.moduleRemoteConfig;
-        ModuleHealthCheck healthCheckModule = _cly.moduleHealthCheck;
+        ModuleConfiguration configurationModule = sibling(_cly.moduleConfiguration);
+        ModuleRemoteConfig remoteConfigModule = sibling(_cly.moduleRemoteConfig);
+        ModuleHealthCheck healthCheckModule = sibling(_cly.moduleHealthCheck);
 
         //start by changing stored ID
         deviceIdInstance.changeToCustomId(deviceId);
@@ -116,7 +129,7 @@ public class ModuleDeviceId extends ModuleBase implements OpenUDIDProvider, Devi
         // only notifies modules when a value changes, so an unchanged (still enabled) content-zone
         // value would otherwise leave the zone torn down after exiting temporary mode. This runs only
         // here (not on a generic device ID change), so a plain changeWithoutMerge does not re-arm it.
-        ModuleContent contentModule = _cly.moduleContent;
+        ModuleContent contentModule = sibling(_cly.moduleContent);
         if (contentModule != null) {
             contentModule.resumeContentZoneAfterTemporaryIdExit();
         }
@@ -175,13 +188,21 @@ public class ModuleDeviceId extends ModuleBase implements OpenUDIDProvider, Devi
         //Every sibling module is read once into a local - reading a field twice could return null after the
         //check - and each step is skipped on its own. The device ID change itself still goes through, because
         //that is what the developer asked for; only the follow-up work a missing module owned is dropped.
-        ModuleRequestQueue requestQueueModule = _cly.moduleRequestQueue;
-        ModuleUserProfile userProfileModule = _cly.moduleUserProfile;
-        ModuleRemoteConfig remoteConfigModule = _cly.moduleRemoteConfig;
-        ModuleSessions sessionsModule = _cly.moduleSessions;
-        ModuleConsent consentModule = _cly.moduleConsent;
-        ModuleRatings ratingsModule = _cly.moduleRatings;
-        ModuleConfiguration configurationModule = _cly.moduleConfiguration;
+        ModuleViews viewsModule = sibling(_cly.moduleViews);
+        ModuleRequestQueue requestQueueModule = sibling(_cly.moduleRequestQueue);
+        ModuleUserProfile userProfileModule = sibling(_cly.moduleUserProfile);
+        ModuleRemoteConfig remoteConfigModule = sibling(_cly.moduleRemoteConfig);
+        ModuleSessions sessionsModule = sibling(_cly.moduleSessions);
+        ModuleConsent consentModule = sibling(_cly.moduleConsent);
+        ModuleRatings ratingsModule = sibling(_cly.moduleRatings);
+        ModuleConfiguration configurationModule = sibling(_cly.moduleConfiguration);
+
+        //the running views are the ones of the previous user, and their ends are flushed with the other events
+        if (viewsModule != null) {
+            viewsModule.stopAllViewsInternal(null);
+        } else {
+            L.w("[ModuleDeviceId] changeDeviceIdWithoutMerge, the views module is gone, not stopping the running views");
+        }
 
         //force flush events so that they are associated correctly
         if (requestQueueModule != null) {
@@ -237,6 +258,11 @@ public class ModuleDeviceId extends ModuleBase implements OpenUDIDProvider, Devi
             L.w("[ModuleDeviceId] changeDeviceIdWithoutMerge, the ratings module is gone, not clearing the star rating session count");
         }
         _cly.notifyDeviceIdChange(true);
+
+        //after the session of the new user began, as this is its first view
+        if (viewsModule != null) {
+            viewsModule.startViewOfShownActivity("[deviceIdChanged]");
+        }
     }
 
     /**
@@ -280,7 +306,7 @@ public class ModuleDeviceId extends ModuleBase implements OpenUDIDProvider, Devi
             // in both cases we act the same as the temporary ID requests will be updated with the final ID later
 
             //update remote config_ values after id change if automatic update is enabled
-            ModuleRemoteConfig remoteConfigModule = _cly.moduleRemoteConfig;
+            ModuleRemoteConfig remoteConfigModule = sibling(_cly.moduleRemoteConfig);
             if (remoteConfigModule != null) {
                 remoteConfigModule.clearAndDownloadAfterIdChange();
             } else {
@@ -390,7 +416,7 @@ public class ModuleDeviceId extends ModuleBase implements OpenUDIDProvider, Devi
             synchronized (_cly) {
                 L.d("[DeviceId] Calling 'changeDeviceIdWithoutMerge'");
 
-                if (!isLiveHandle("changeWithoutMerge")) {
+                if (ignoredAfterStop("[DeviceId] changeWithoutMerge")) {
                     return;
                 }
 
@@ -414,7 +440,7 @@ public class ModuleDeviceId extends ModuleBase implements OpenUDIDProvider, Devi
             synchronized (_cly) {
                 L.d("[DeviceId] Calling 'changeDeviceIdWithMerge'");
 
-                if (!isLiveHandle("changeWithMerge")) {
+                if (ignoredAfterStop("[DeviceId] changeWithMerge")) {
                     return;
                 }
 
@@ -451,7 +477,7 @@ public class ModuleDeviceId extends ModuleBase implements OpenUDIDProvider, Devi
             synchronized (_cly) {
                 L.d("[DeviceId] Calling 'setID'");
 
-                if (!isLiveHandle("setID")) {
+                if (ignoredAfterStop("[DeviceId] setID")) {
                     return;
                 }
 
@@ -479,27 +505,12 @@ public class ModuleDeviceId extends ModuleBase implements OpenUDIDProvider, Devi
             synchronized (_cly) {
                 L.i("[DeviceId] Calling 'enableTemporaryIdMode'");
 
-                if (!isLiveHandle("enableTemporaryIdMode")) {
+                if (ignoredAfterStop("[DeviceId] enableTemporaryIdMode")) {
                     return;
                 }
 
                 changeDeviceIdWithoutMergeInternal(ly.count.android.sdk.DeviceId.temporaryCountlyDeviceId);
             }
-        }
-
-        /**
-         * A handle kept from before its instance was stopped or halted reaches a module that is torn down: it could
-         * still write a new ID into the store while the request that announces it is dropped. Such a call is refused.
-         *
-         * @param call the public call being checked, for the log
-         * @return true when this handle's module still serves a running instance
-         */
-        private boolean isLiveHandle(@NonNull String call) {
-            if (_cly.moduleDeviceId != ModuleDeviceId.this) {
-                L.e("[DeviceId] " + call + ", this handle belongs to an instance that was stopped or halted since, the call is ignored. Use the instance's deviceId() again.");
-                return false;
-            }
-            return true;
         }
     }
 }

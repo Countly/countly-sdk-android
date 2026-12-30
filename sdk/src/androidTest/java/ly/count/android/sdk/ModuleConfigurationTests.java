@@ -6,6 +6,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4;
 import java.io.IOException;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -1117,6 +1118,22 @@ public class ModuleConfigurationTests {
         };
     }
 
+    /**
+     * Starts an instance whose first behavior settings answer is empty, with the health check and orientation tracking off
+     */
+    static Countly initWithEmptySettings(CountlyConfig config) throws JSONException {
+        config.disableHealthCheck().setTrackOrientationChanges(false).immediateRequestGenerator = createIRGForSpecificResponse(new ServerConfigBuilder().build());
+        return new Countly().init(config);
+    }
+
+    /**
+     * Lets the SDK fetch the behavior settings again and get the given ones
+     */
+    static void answerSettings(Countly countly, ServerConfigBuilder settings) throws JSONException {
+        countly.moduleConfiguration.immediateRequestGenerator = createIRGForSpecificResponse(settings.build());
+        countly.moduleConfiguration.fetchConfigFromServer(countly.config_);
+    }
+
     private void initServerConfigWithValues(BiConsumer<CountlyConfig, String> configSetter) throws JSONException, InterruptedException {
         ServerConfigBuilder builder = new ServerConfigBuilder()
             // Feature flags
@@ -1574,6 +1591,39 @@ public class ModuleConfigurationTests {
         Assert.assertEquals(initialQueueSize + 1, countlyStore.getEventQueueSize()); // Still same, blocked
 
         Assert.assertTrue(countlyStore.getEvents()[initialQueueSize].contains("[CLY]_view"));
+    }
+
+    /**
+     * Tests that an empty blacklist is ignored as if it were missing, so the whitelist beside it applies, in all four
+     * listing filters. A segmentation blacklist per event is empty too when the list of every event in it is.
+     */
+    @Test
+    public void listingFilters_emptyBlacklist_whitelistApplies() throws JSONException {
+        //the defaults carry an empty blacklist for each filter
+        ServerConfigBuilder builder = new ServerConfigBuilder().defaults();
+        builder.config.put(ModuleConfiguration.keyREventWhitelist, Collections.singleton("allowed"));
+        builder.config.put(ModuleConfiguration.keyRUserPropertyWhitelist, Collections.singleton("allowed"));
+        builder.config.put(ModuleConfiguration.keyRSegmentationWhitelist, Collections.singleton("allowed"));
+        builder.config.put(ModuleConfiguration.keyREventSegmentationBlacklist, Collections.singletonMap("purchase", Collections.emptySet()));
+        builder.config.put(ModuleConfiguration.keyREventSegmentationWhitelist, Collections.singletonMap("purchase", Collections.singleton("allowed")));
+        CountlyConfig countlyConfig = TestUtils.createBaseConfig();
+        countlyConfig.immediateRequestGenerator = createIRGForSpecificResponse(builder.build());
+        Countly.sharedInstance().init(countlyConfig);
+        ModuleConfiguration settings = Countly.sharedInstance().moduleConfiguration;
+
+        Assert.assertTrue(UtilsListingFilters.applyEventFilter("allowed", settings));
+        Assert.assertFalse(UtilsListingFilters.applyEventFilter("other", settings));
+
+        Assert.assertTrue(UtilsListingFilters.applyUserPropertyFilter("allowed", settings));
+        Assert.assertFalse(UtilsListingFilters.applyUserPropertyFilter("other", settings));
+
+        Map<String, Object> segmentation = TestUtils.map("allowed", 1, "other", 2);
+        UtilsListingFilters.applySegmentationFilter(segmentation, settings, settings.L);
+        Assert.assertEquals(Collections.singleton("allowed"), segmentation.keySet());
+
+        Map<String, Object> eventSegmentation = TestUtils.map("allowed", 1, "other", 2);
+        UtilsListingFilters.applyEventSegmentationFilter("purchase", eventSegmentation, settings, settings.L);
+        Assert.assertEquals(Collections.singleton("allowed"), eventSegmentation.keySet());
     }
 
     // ================ User Property Filter Tests ================
@@ -2971,6 +3021,30 @@ public class ModuleConfigurationTests {
         Assert.assertEquals(20, configuration.currentVZoneTimerInterval);
         Assert.assertEquals(5, configuration.currentVDropAgeHours);
         Assert.assertEquals(5, countly.countlyStore.dropAgeHours);
+        countly.halt();
+    }
+
+    /**
+     * 15 seconds is the smallest valid content zone interval. It is used from the init config and from the server,
+     * and 14 seconds is ignored in both places.
+     */
+    @Test
+    public void contentZoneInterval_fifteenSecondsIsTheSmallestValidValue() throws JSONException {
+        ConfigContent content = new ConfigContent();
+        content.setZoneTimerInterval(15);
+        Assert.assertEquals(15, content.zoneTimerInterval);
+        content.setZoneTimerInterval(14);
+        Assert.assertEquals(15, content.zoneTimerInterval);
+
+        CountlyConfig config = TestUtils.createBaseConfig();
+        config.content.setZoneTimerInterval(20);
+        config.immediateRequestGenerator = createIRGForSpecificResponse(new ServerConfigBuilder().contentZoneInterval(15).build());
+        Countly countly = new Countly().init(config);
+        Assert.assertEquals(15, countly.moduleConfiguration.currentVZoneTimerInterval);
+
+        countly.moduleConfiguration.immediateRequestGenerator = createIRGForSpecificResponse(new ServerConfigBuilder().contentZoneInterval(14).build());
+        countly.moduleConfiguration.fetchConfigFromServer(config);
+        Assert.assertEquals(20, countly.moduleConfiguration.currentVZoneTimerInterval);
         countly.halt();
     }
 

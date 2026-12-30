@@ -2,7 +2,7 @@
   "repository": "Countly/countly-sdk-android",
   "publicBaseUrl": { "production": "https://maven.countly.com/", "test": "https://maven-test.countly.com/" },
   "centralBaseUrl": "https://repo1.maven.org/maven2/",
-  "publishedModules": ":sdk,:sdk-native,:upload-plugin",
+  "publishedModules": ":sdk,:sdk-native,:upload-plugin,:sdk-hub",
   "requiredChecks": ["Build and Test the SDK", "OSV scan (all modules)", "Analyze (java)", "Analyze (cpp)"],
   "consumerPairs": [
     { "name": "AGP 7.4.2 on Gradle 7.5", "gradle": "{env:GRADLE_7}", "agp": "7.4.2", "compileSdk": "24", "buildTools": "30.0.3" },
@@ -13,7 +13,8 @@
     { "tag": "{version}", "branch": "staging", "artifacts": ["sdk"] },
     { "tag": "{version}-nw", "branch": "staging-nw", "artifacts": ["sdk-nw"] },
     { "tag": "native-{version}", "branch": "staging", "artifacts": ["sdk-native"] },
-    { "tag": "plugin-{version}", "branch": "staging", "artifacts": ["sdk-plugin", "sdk-plugin-marker"] }
+    { "tag": "plugin-{version}", "branch": "staging", "artifacts": ["sdk-plugin", "sdk-plugin-marker"] },
+    { "tag": "hub-{version}", "branch": "staging", "artifacts": ["sdk-hub"] }
   ],
   "artifacts": {
     "sdk": {
@@ -51,6 +52,12 @@
       "group": "ly.count.android.plugins.upload-symbols", "artifact": "ly.count.android.plugins.upload-symbols.gradle.plugin",
       "packaging": "marker", "module": ":upload-plugin", "sbom": false, "contract": null, "consumerProbe": null,
       "versionSources": [], "changelog": null
+    },
+    "sdk-hub": {
+      "group": "ly.count.android", "artifact": "sdk-hub", "packaging": "aar", "module": ":sdk-hub", "sbom": true,
+      "contract": ".github/release-contract/sdk-hub.json", "consumerProbe": "hub", "consumerMinCompileSdk": "29",
+      "versionSources": [ { "file": "sdk-hub/gradle.properties", "regex": "^VERSION_NAME=(.+)$" } ],
+      "changelog": { "file": "sdk-hub/CHANGELOG.md", "heading": "version" }
     }
   }
 }
