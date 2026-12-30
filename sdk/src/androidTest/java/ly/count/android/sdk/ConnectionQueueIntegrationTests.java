@@ -469,7 +469,7 @@ public class ConnectionQueueIntegrationTests {
      * Integration test: pins can only be checked over https, so nothing goes to an http server URL while certificate or
      * public key pinning is configured
      * - no queued, immediate, preflight or probe request opens a connection
-     * - with certificate pins the queued requests stay stored for a later start with an https URL
+     * - the stored requests stay for a later start with an https URL
      * - without pins the same server gets the requests
      */
     @Test
@@ -491,15 +491,16 @@ public class ConnectionQueueIntegrationTests {
                 ConnectionQueue cq = Countly.sharedInstance().connectionQueue_;
                 boolean pinned = !pinning.equals("none");
 
+                TestUtils.getCountlyStore().addRequest("app_key=" + appKey + "&device_id=1", false);
+                cq.createConnectionProcessor().run();
+                Assert.assertEquals(pinning, pinned ? 1 : 0, TestUtils.getCountlyStore().getRequests().length);
+
                 Assert.assertEquals(pinning, pinned, refused(() -> cq.createConnectionProcessor().urlConnectionForServerRequest("app_key=" + appKey, "/o/sdk")));
                 Assert.assertEquals(pinning, pinned, refused(() -> cq.createConnectionProcessor().urlConnectionForPreflightRequest(url + "/o/sdk")));
                 Assert.assertEquals(pinning, pinned, refused(() -> cq.createConnectionProcessor().urlConnectionForProbe(url + "/o/ping", 100)));
-                if (pinned) {
-                    TestUtils.getCountlyStore().addRequest("app_key=" + appKey + "&device_id=1", false);
-                    cq.createConnectionProcessor().run();
-                    Assert.assertEquals(pinning, 0, server.getRequestCount());
-                    Assert.assertEquals(pinning, 1, TestUtils.getCountlyStore().getRequests().length);
-                }
+
+                //the probe connection is only opened, not used
+                Assert.assertEquals(pinning, pinned ? 0 : 3, server.getRequestCount());
             } finally {
                 Countly.sharedInstance().halt();
             }
