@@ -5,6 +5,7 @@
 
 * Added a new configuration option `setConnectionFactory(ConnectionFactory)` for sending the SDK's requests through connections the app creates, as the new "ly.count.android:sdk-hub" library does.
 * Added "enableANRReporting()" to the crash config for reporting when Android closed the app because it did not respond (ANR). It needs Android 11 or higher, and the report is sent as an unhandled crash at the next start.
+* Added "enableLowMemoryKillReporting()" to the crash config for reporting when Android closed the app because the device ran out of memory while the user saw the app. It needs Android 11 or higher, and the report is sent as an unhandled crash at the next start.
 * Added the device ID type to every request, so users whose device ID the app provides are now counted as identified on the dashboard.
 * Added a new configuration option `enableTempConsentMode()` to record in memory until the user gives or removes the consent for all features.
 * Added a new configuration option `enableRageClickTracking()` that records 4 quick taps on one spot of the screen as a rage click. It is off by default and needs the `clicks` consent.
@@ -44,6 +45,9 @@
 * Mitigated an issue where a device ID change without merge removed the location of the previous user from the server when consent was required.
 * Mitigated an issue where an event with a count below 1 stopped a debug build of the app.
 * Mitigated an issue where the breadcrumbs of a crash report were sent again with every later one.
+* Mitigated an issue where uncaught exceptions were still reported, until the next start, after SDK behavior settings turned crash reporting off.
+* Mitigated an issue where the report of an uncaught exception could be lost when another thread added a breadcrumb at the same moment.
+* Mitigated an issue where lowering the breadcrumb limit in SDK behavior settings left more breadcrumbs than the limit allows, and stopped a debug build of the app.
 * Mitigated an issue where crash reports did not show the manufacturer of the device.
 * Mitigated an issue where "NaN" or infinity in an event, a handled exception or a user property could crash the app or lose data.
 * Mitigated an issue where events recorded within a few milliseconds could be sent out of order.

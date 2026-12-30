@@ -60,6 +60,7 @@ public class ly.count.android.sdk.ConfigCrashes {
   public ly.count.android.sdk.ConfigCrashes();
   public synchronized ly.count.android.sdk.ConfigCrashes enableANRReporting();
   public synchronized ly.count.android.sdk.ConfigCrashes enableCrashReporting();
+  public synchronized ly.count.android.sdk.ConfigCrashes enableLowMemoryKillReporting();
   public synchronized ly.count.android.sdk.ConfigCrashes enableRecordAllThreadsWithCrash();
   public synchronized ly.count.android.sdk.ConfigCrashes setCustomCrashSegmentation(java.util.Map<java.lang.String, java.lang.Object>);
   public synchronized ly.count.android.sdk.ConfigCrashes setGlobalCrashFilterCallback(ly.count.android.sdk.GlobalCrashFilterCallback);
@@ -370,8 +371,10 @@ public class ly.count.android.sdk.CountlyStore implements ly.count.android.sdk.S
   public java.lang.String getDeviceID();
   public java.lang.String getDeviceIDType();
   public java.lang.String getHealthCheckCounterState();
+  public java.lang.String getLowMemoryKillAppVersion();
   public java.lang.String getServerConfig();
   public long getAnrHandledUntilMs();
+  public long getLowMemoryKillHandledUntilMs();
   public ly.count.android.sdk.CountlyStore(android.content.Context, ly.count.android.sdk.ModuleLog);
   public ly.count.android.sdk.CountlyStore(android.content.Context, ly.count.android.sdk.ModuleLog, boolean);
   public ly.count.android.sdk.CountlyStore(android.content.Context, ly.count.android.sdk.ModuleLog, boolean, java.lang.String);
@@ -415,6 +418,7 @@ public class ly.count.android.sdk.CountlyStore implements ly.count.android.sdk.S
   public void setDeviceIDType(java.lang.String);
   public void setHealthCheckCounterState(java.lang.String);
   public void setLimits(int);
+  public void setLowMemoryKillState(long, java.lang.String);
   public void setRequestAgeLimit(int);
   public void setServerConfig(java.lang.String);
 }
