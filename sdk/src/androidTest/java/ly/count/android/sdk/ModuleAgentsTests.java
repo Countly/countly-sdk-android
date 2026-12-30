@@ -945,6 +945,32 @@ public class ModuleAgentsTests {
     }
 
     /**
+     * With agents ignored, nothing of a session that began under the app's label is sent once the label is cleared: the
+     * server would count its duration or its end as a new session. The next session is sent again.
+     */
+    @Test
+    public void ignoreAgents_sessionStartedWhileIgnored_labelCleared_restNotQueued() throws InterruptedException {
+        CountlyConfig config = config();
+        config.agents.setIgnoreAgents(true);
+        Countly countly = new Countly().init(config);
+        countly.agents().setAgent("agent");
+        countly.sessions().beginSession();
+        countly.agents().setAgent(null);
+        Thread.sleep(1100);
+        countly.sessions().updateSession();
+        countly.sessions().endSession();
+
+        Assert.assertEquals(0, requestsWith("session_duration").size());
+        Assert.assertEquals(0, requestsWith("end_session").size());
+
+        countly.sessions().beginSession();
+        countly.sessions().endSession();
+
+        Assert.assertEquals(1, requestsWith("begin_session").size());
+        Assert.assertEquals(1, requestsWith("end_session").size());
+    }
+
+    /**
      * With agents ignored, a person's events recorded before the app's label still go out, the agent's after it do not
      */
     @Test

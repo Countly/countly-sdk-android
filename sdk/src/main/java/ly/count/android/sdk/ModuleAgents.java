@@ -92,7 +92,7 @@ public class ModuleAgents extends ModuleBase {
     private final AtomicBoolean halted = new AtomicBoolean(false);
     //used on the main thread only
     private final Map<Window, Boolean> watchedWindows = new WeakHashMap<>();
-    private final AtomicBoolean sessionOpenOnServer = new AtomicBoolean(false);
+    private final AtomicBoolean sessionLeftOut = new AtomicBoolean(false);
     private final AtomicReference<WeakReference<Activity>> resumedActivity = new AtomicReference<>(null);
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
@@ -187,12 +187,11 @@ public class ModuleAgents extends ModuleBase {
         boolean ignoring = ignoresRequests();
         switch (kind) {
             case SESSION_BEGIN:
-                sessionOpenOnServer.set(!ignoring);
+                sessionLeftOut.set(ignoring);
                 return !ignoring;
             case SESSION_UPDATE:
-                return !ignoring || sessionOpenOnServer.get();
             case SESSION_END:
-                return sessionOpenOnServer.getAndSet(false) || !ignoring;
+                return !sessionLeftOut.get();
             case IDENTITY_OR_CONSENT:
                 return true;
             default:
