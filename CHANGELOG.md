@@ -27,6 +27,7 @@
 * Mitigated an issue where remote config values or content requested for one user could reach the next one when the device ID changed before the server answered.
 * Mitigated an issue where requests recorded in temporary device ID mode created a separate user when the device ID given later had characters such as "+" or "&".
 * Mitigated an issue where a request could be sent twice when the app keys in the queue were changed, temporary device ID mode ended, or the SDK was started again after "stop()".
+* Mitigated an issue where data recorded with public key pinning and an "http" server URL was lost. It now waits until the server URL is an "https" one.
 * Mitigated an issue where a start after "halt()" or "stop()" could use the settings, request headers or calls of the run before it.
 * Mitigated an issue where remote config values were downloaded twice when an initialization ended temporary device ID mode.
 * Mitigated an issue where "downloadSpecificKeys" and "downloadOmittingKeys" with an empty key array kept values the server no longer returned.

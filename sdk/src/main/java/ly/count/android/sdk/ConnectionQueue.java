@@ -222,7 +222,6 @@ class ConnectionQueue implements RequestQueueProvider {
         //assert baseInfoProvider.getServerURL() != null;
         //assert UtilsNetworking.isValidURL(baseInfoProvider.getServerURL());
         //assert storageProvider != null;
-        //assert publicKeyPinCertificates != null && baseInfoProvider.getServerURL().startsWith("https");
 
         if (context_ == null) {
             if (L != null) {
@@ -245,12 +244,6 @@ class ConnectionQueue implements RequestQueueProvider {
         if (baseInfoProvider.getServerURL() == null || !UtilsNetworking.isValidURL(baseInfoProvider.getServerURL())) {
             if (L != null) {
                 L.e("[Connection Queue] server URL is not valid");
-            }
-            return false;
-        }
-        if (publicKeyPinCertificates != null && !baseInfoProvider.getServerURL().startsWith("https")) {
-            if (L != null) {
-                L.e("[Connection Queue] server must start with https once you specified public keys");
             }
             return false;
         }

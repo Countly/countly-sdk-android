@@ -511,6 +511,32 @@ public class ConnectionQueueIntegrationTests {
     }
 
     /**
+     * Integration test: what the app records while pinning keeps requests from an http server URL stays stored, with
+     * public key pins the same as with certificate pins, and nothing arrives at the server
+     */
+    @Test
+    public void integration_pinning_recordedDataWaitsOverHttp() throws Exception {
+        for (boolean publicKeyPins : new boolean[] { false, true }) {
+            try (MockWebServer server = new MockWebServer()) {
+                server.start();
+                CountlyConfig config = new CountlyConfig(TestUtils.getContext(), appKey, "http://localhost:" + server.getPort()).enableManualSessionControl().disableHealthCheck()
+                    .disableSDKBehaviorSettingsUpdates().setEventQueueSizeToSend(1);
+                String[] pins = { PINNING_CERT };
+                Countly.sharedInstance().init(publicKeyPins ? config.enablePublicKeyPinning(pins) : config.enableCertificatePinning(pins));
+
+                Countly.sharedInstance().sessions().beginSession();
+                Countly.sharedInstance().events().recordEvent("waiting_event");
+
+                String stored = String.join("\n", TestUtils.getCountlyStore().getRequests());
+                Assert.assertTrue("public key pins: " + publicKeyPins + ", stored: " + stored, stored.contains("begin_session=1") && stored.contains("waiting_event"));
+                Assert.assertEquals(0, server.getRequestCount());
+            } finally {
+                Countly.sharedInstance().halt();
+            }
+        }
+    }
+
+    /**
      * Integration test: with pins, a connection factory is asked for a connection to an https server URL only
      */
     @Test
