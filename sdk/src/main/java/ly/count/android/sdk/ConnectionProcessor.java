@@ -23,6 +23,7 @@ package ly.count.android.sdk;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import java.io.BufferedInputStream;
 import java.io.BufferedWriter;
 import java.io.File;
 import java.io.FileInputStream;
@@ -189,7 +190,7 @@ public class ConnectionProcessor implements Runnable {
                 approximateDateSize += 4 + boundary.length(); // 4 is the length of the static parts of the entry
 
                 String param = kv[0];
-                String value = UtilsNetworking.urlDecodeString(kv[1]);
+                String value = valueOf(kv);
                 if (param.equals(ModuleUserProfile.PICTURE_PATH_KEY)) {
                     approximateDateSize += addFileMultipart(output, writer, value, boundary);
                 }
@@ -341,6 +342,16 @@ public class ConnectionProcessor implements Runnable {
     }
 
     /**
+     * Tells the value of a parameter of a request
+     *
+     * @param keyAndValue the parameter, split at "="
+     * @return the decoded value, empty when the parameter has none
+     */
+    @NonNull private static String valueOf(@NonNull String[] keyAndValue) {
+        return keyAndValue.length > 1 ? UtilsNetworking.urlDecodeString(keyAndValue[1]) : "";
+    }
+
+    /**
      * Return the size of the text multipart entry
      *
      * @param writer to write to
@@ -356,7 +367,8 @@ public class ConnectionProcessor implements Runnable {
     }
 
     /**
-     * Return the size of the file multipart entry
+     * Return the size of the file multipart entry. A file that can not be read any more is left out, so that the rest of
+     * the request is still sent
      *
      * @param output stream to write to
      * @param writer to write to
@@ -368,15 +380,21 @@ public class ConnectionProcessor implements Runnable {
         if (Utils.isNullOrEmpty(filePath)) {
             return 0;
         }
-        writer.append("--").append(boundary).append(CRLF);
         File file = new File(filePath);
-        String contentType = URLConnection.guessContentTypeFromName(file.getName());
-        int approximateDataSize = 0;
+        if (!file.isFile() || !file.canRead()) {
+            L.w("[ConnectionProcessor] addFileMultipart, the file can not be read, sending the request without it, path:[" + filePath + "]");
+            return 0;
+        }
 
-        writer.append("Content-Disposition: form-data; name=\"file\"; filename=\"").append(file.getName()).append("\"").append(CRLF);
-        writer.append("Content-Type: ").append(contentType).append(CRLF);
-        writer.append(CRLF).flush();
+        String contentType;
+        int approximateDataSize = 0;
         try (FileInputStream fileInputStream = new FileInputStream(file)) {
+            contentType = contentTypeOf(file.getName(), fileInputStream);
+            writer.append("--").append(boundary).append(CRLF);
+            writer.append("Content-Disposition: form-data; name=\"file\"; filename=\"").append(file.getName()).append("\"").append(CRLF);
+            writer.append("Content-Type: ").append(contentType).append(CRLF);
+            writer.append(CRLF).flush();
+
             // write file to the buffer and stream
             byte[] buffer = new byte[1024];
             int len;
@@ -395,6 +413,23 @@ public class ConnectionProcessor implements Runnable {
         output.flush();
         writer.append(CRLF).flush();
         return 82 + boundary.length() + approximateDataSize + file.getName().length() + contentType.length(); // 78 is the length of the static parts of the entry
+    }
+
+    /**
+     * Tells the content type of a file from its name, or from how it starts when the name does not say it
+     *
+     * @param fileName the name of the file
+     * @param content the file, at its start, where it is again afterwards
+     * @return the content type, the one for any data when nothing tells it
+     * @throws IOException if there is an error while reading the file
+     */
+    @NonNull private static String contentTypeOf(@NonNull String fileName, @NonNull FileInputStream content) throws IOException {
+        String contentType = URLConnection.guessContentTypeFromName(fileName);
+        if (contentType == null) {
+            contentType = URLConnection.guessContentTypeFromStream(new BufferedInputStream(content));
+            content.getChannel().position(0);
+        }
+        return contentType == null ? "application/octet-stream" : contentType;
     }
 
     /**

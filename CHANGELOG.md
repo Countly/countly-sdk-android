@@ -10,6 +10,7 @@
   A view with `cly_frustration_ignore` in its tag is left out. Update the Countly server first, as an older server from 26.01 on lists a view named `[CLY]_action` for these taps.
 
 * Mitigated an issue where only the last call was sent when a user property modifier, such as "incrementBy", was called more than once for the same key.
+* Mitigated an issue where a profile picture whose file was deleted, or whose name had no known file extension, kept all later data of the app from being sent.
 * Mitigated an issue where the duration of a view was wrong after SDK behavior settings turned view tracking off and on again.
 * Mitigated an issue where pausing a view in the background recorded a second end for it.
 * Mitigated an issue where segmentation added to a running view was lost when the view restarted on returning to the foreground.

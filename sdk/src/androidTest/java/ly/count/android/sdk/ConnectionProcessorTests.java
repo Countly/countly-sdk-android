@@ -21,15 +21,21 @@ THE SOFTWARE.
 */
 package ly.count.android.sdk;
 
+import android.os.Build;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UnsupportedEncodingException;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLConnection;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -430,6 +436,121 @@ public class ConnectionProcessorTests {
         verify(factoryConnection).setRequestMethod("POST");
         verify(factoryConnection).setDoOutput(true);
         assertEquals(eventData + "&checksum256=" + sha256Hash(eventData + testSaltValue, new ModuleLog()), body.toString("UTF-8"));
+    }
+
+    /**
+     * Writes a picture file for a request.
+     *
+     * @param name the name of the file
+     * @param content how the file starts
+     * @return the file
+     */
+    private static File pictureFile(String name, int... content) throws IOException {
+        final File file = new File(TestUtils.getContext().getCacheDir(), name);
+        try (FileOutputStream output = new FileOutputStream(file)) {
+            for (int value : content) {
+                output.write(value);
+            }
+            output.write("the picture".getBytes("UTF-8"));
+        }
+        return file;
+    }
+
+    /**
+     * @param picturePath the path of a picture
+     * @return a request that sets it as the picture of the user, with a parameter that has no value
+     */
+    private static String pictureRequest(String picturePath) {
+        return "app_key=1&av=&user_details=" + UtilsNetworking.urlEncodeString("{\"name\":\"Jane\"}") + "&picturePath=" + UtilsNetworking.urlEncodeString(picturePath);
+    }
+
+    /** @return the form a request is posted as, one character for each byte */
+    private String formOf(String requestData) throws IOException {
+        final HttpURLConnection factoryConnection = mock(HttpURLConnection.class);
+        final ByteArrayOutputStream body = new ByteArrayOutputStream();
+        when(factoryConnection.getOutputStream()).thenReturn(body);
+        connectionProcessor.connectionFactory = url -> factoryConnection;
+
+        connectionProcessor.urlConnectionForServerRequest(requestData, null);
+
+        verify(factoryConnection).setRequestMethod("POST");
+        return body.toString("ISO-8859-1");
+    }
+
+    /**
+     * A picture is sent with the content type its name tells. When the name does not tell it, the start of the file does,
+     * and when nothing does, it is sent as any data. The bytes of the picture are all there.
+     */
+    @Test
+    public void urlConnectionForServerRequest_picture_isSentWhateverItsName() throws IOException {
+        final String anyData = "application/octet-stream";
+        // before Android 7 the system knows only a GIF by its content
+        final boolean knowsAllPictures = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N;
+        final Map<File, String> pictures = new HashMap<>();
+        pictures.put(pictureFile("avatar.png", 1, 2), "image/png");
+        pictures.put(pictureFile("avatar.jpg", 1, 2), "image/jpeg");
+        pictures.put(pictureFile("avatar_png", 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'), knowsAllPictures ? "image/png" : anyData);
+        pictures.put(pictureFile("avatar_jpg", 0xFF, 0xD8, 0xFF, 0xE0), knowsAllPictures ? "image/jpeg" : anyData);
+        pictures.put(pictureFile("avatar_gif", 'G', 'I', 'F', '8', '9', 'a'), "image/gif");
+        pictures.put(pictureFile("avatar_unknown", 1, 2), anyData);
+        pictures.put(pictureFile("avatar.unknown", 1, 2), anyData);
+
+        for (Map.Entry<File, String> picture : pictures.entrySet()) {
+            final File file = picture.getKey();
+            final byte[] content = new byte[(int) file.length()];
+            try (DataInputStream input = new DataInputStream(new FileInputStream(file))) {
+                input.readFully(content);
+            }
+
+            final String form = formOf(pictureRequest(file.getPath()));
+
+            assertTrue(form, form.contains("name=\"file\"; filename=\"" + file.getName() + "\"\r\nContent-Type: " + picture.getValue() + "\r\n\r\n" + new String(content, "ISO-8859-1") + "\r\n--"));
+            assertTrue(form, form.contains("name=\"user_details\"\r\n\r\n{\"name\":\"Jane\"}\r\n--"));
+            assertTrue(form, form.contains("name=\"av\"\r\n\r\n\r\n--"));
+            assertTrue(file.delete());
+        }
+    }
+
+    /**
+     * When the file of a picture is gone, the request is sent without it.
+     */
+    @Test
+    public void urlConnectionForServerRequest_pictureFileIsGone_theRestIsSent() throws IOException {
+        final File file = pictureFile("gone.png");
+        assertTrue(file.delete());
+        final String request = pictureRequest(file.getPath());
+
+        final String form = formOf(request);
+
+        assertFalse(form, form.contains("name=\"file\""));
+        assertTrue(form, form.contains("name=\"user_details\"\r\n\r\n{\"name\":\"Jane\"}\r\n--"));
+        final String checksum = sha256Hash(UtilsNetworking.urlDecodeString(request) + testSaltValue, new ModuleLog());
+        assertTrue(form, form.contains("name=\"checksum256\"\r\n\r\n" + checksum + "\r\n--"));
+    }
+
+    /**
+     * A request whose picture file is gone, or has a name that tells no type, does not hold back the requests behind it.
+     */
+    @Test
+    public void testRun_pictureThatIsGoneOrUnknown_doesNotBlockTheQueue() throws IOException {
+        final File unknown = pictureFile("avatar_unknown");
+        final String[] requests = { pictureRequest(new File(unknown.getParentFile(), "gone.png").getPath()), pictureRequest(unknown.getPath()), "blahblahblah" };
+        when(mockStore.getRequests()).thenReturn(requests, Arrays.copyOfRange(requests, 1, 3), Arrays.copyOfRange(requests, 2, 3), new String[0]);
+        when(mockDeviceId.getDeviceId()).thenReturn(testDeviceId);
+        connectionProcessor.connectionFactory = url -> {
+            final HttpURLConnection connection = mock(HttpURLConnection.class);
+            when(connection.getOutputStream()).thenReturn(new ByteArrayOutputStream());
+            when(connection.getInputStream()).thenReturn(new CountlyResponseStream("Success"));
+            when(connection.getResponseCode()).thenReturn(200);
+            return connection;
+        };
+
+        connectionProcessor.run();
+
+        for (String request : requests) {
+            verify(mockStore).removeRequest(request);
+        }
+        assertTrue(unknown.delete());
     }
 
     /**
