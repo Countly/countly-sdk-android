@@ -411,7 +411,7 @@ public class ModuleAgentsTests {
 
     /**
      * The app's label: commas and control characters become single spaces, the label is trimmed and cut to the value
-     * size limit, null, an empty label and one that cleans to nothing clear it, and it comes after the device's tokens.
+     * size limit, null clears it, and it comes after the device's tokens.
      */
     @Test
     public void setAgent_label() throws JSONException {
@@ -421,13 +421,6 @@ public class ModuleAgentsTests {
 
         countly.agents().setAgent("  shop,agent\n\tv2 ");
         Assert.assertEquals("d:shop agent v2", countly.moduleAgents.agentMetric());
-
-        countly.agents().setAgent(",,\n ");
-        Assert.assertNull(countly.moduleAgents.agentMetric());
-
-        countly.agents().setAgent("shop");
-        countly.agents().setAgent("");
-        Assert.assertNull(countly.moduleAgents.agentMetric());
 
         countly.agents().setAgent("a-very-long-agent-name");
         Assert.assertEquals("d:a-very-long-agen", countly.moduleAgents.agentMetric());
@@ -443,6 +436,42 @@ public class ModuleAgentsTests {
         countly.agents().setAgent("buyer");
         countly.sessions().beginSession();
         Assert.assertEquals("th,d:buyer", metricsOf("begin_session").getString(ModuleAgents.METRIC_KEY));
+    }
+
+    /**
+     * An empty label and one that cleans to nothing change nothing, and each is counted as an ignored value, "w700". A
+     * valid label and null, which clears it, are not counted.
+     */
+    @Test
+    public void setAgent_emptyLabel_ignoredAndCounted() {
+        Countly countly = new Countly().init(config());
+        HealthCheckCounter counter = countly.moduleHealthCheck.hCounter;
+        int before = logCode(counter, "w700");
+
+        countly.agents().setAgent("shop");
+        countly.agents().setAgent("");
+        Assert.assertEquals("d:shop", countly.moduleAgents.agentMetric());
+        Assert.assertEquals(before + 1, logCode(counter, "w700"));
+
+        countly.agents().setAgent(",,\n ");
+        Assert.assertEquals("d:shop", countly.moduleAgents.agentMetric());
+        Assert.assertEquals(before + 2, logCode(counter, "w700"));
+
+        countly.agents().setAgent(null);
+        Assert.assertNull(countly.moduleAgents.agentMetric());
+        Assert.assertEquals(before + 2, logCode(counter, "w700"));
+    }
+
+    /**
+     * @param counter the health check counter
+     * @param code the log code
+     * @return how often the counter counted it
+     */
+    private static int logCode(@NonNull HealthCheckCounter counter, @NonNull String code) {
+        synchronized (counter) {
+            Integer count = counter.logCodes.get(code);
+            return count == null ? 0 : count;
+        }
     }
 
     /**

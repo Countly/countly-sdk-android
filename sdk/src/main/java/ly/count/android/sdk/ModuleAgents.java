@@ -374,12 +374,17 @@ public class ModuleAgents extends ModuleBase {
     }
 
     /**
-     * Records the app's own verdict that an AI agent drives it
+     * Records the app's own verdict that an AI agent drives it. A label with nothing left after cleaning is ignored.
      *
      * @param newLabel the verdict, null to clear it
      */
     void setAgentInternal(@Nullable String newLabel) {
-        String cut = cleanLabel(newLabel);
+        String cut = newLabel == null ? null : cleanLabel(newLabel);
+        if (cut != null && cut.isEmpty()) {
+            L.w("[ModuleAgents] setAgentInternal, the label is empty once commas and control characters are left out, ignoring the call");
+            healthTracker.recordLogCode("w700");
+            return;
+        }
         String previous = label.get();
         if (cut == null ? previous == null : cut.equals(previous)) {
             L.d("[ModuleAgents] setAgentInternal, the label is unchanged, [" + cut + "]");
@@ -402,13 +407,10 @@ public class ModuleAgents extends ModuleBase {
      * size limit
      *
      * @param newLabel the label as given
-     * @return the cleaned label, or null for null and for a label with nothing else
+     * @return the cleaned label, empty for a label with nothing else
      */
-    @Nullable
-    private String cleanLabel(@Nullable String newLabel) {
-        if (newLabel == null) {
-            return null;
-        }
+    @NonNull
+    private String cleanLabel(@NonNull String newLabel) {
         StringBuilder cleaned = new StringBuilder(newLabel.length());
         boolean spaceBefore = false;
         for (int i = 0; i < newLabel.length(); i++) {
@@ -425,9 +427,6 @@ public class ModuleAgents extends ModuleBase {
             spaceBefore = false;
         }
         String trimmed = cleaned.toString().trim();
-        if (trimmed.isEmpty()) {
-            return null;
-        }
         return UtilsInternalLimits.truncateValueSize(trimmed, _cly.sdkInternalLimits_.maxValueSize, L, "[ModuleAgents] setAgentInternal");
     }
 
@@ -495,8 +494,8 @@ public class ModuleAgents extends ModuleBase {
          * agent's. Commas and control characters become spaces, and the label is cut to the value size limit. The events
          * and user properties recorded before the call go out with the label that held when they were recorded.
          *
-         * @param label the agent or its operator, such as "shopping-agent"; null, an empty label or one of only spaces,
-         * commas and control characters clears it
+         * @param label the agent or its operator, such as "shopping-agent"; null clears it, and an empty label or one of
+         * only spaces, commas and control characters is ignored with a warning
          */
         public void setAgent(@Nullable String label) {
             synchronized (_cly) {
