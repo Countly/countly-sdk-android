@@ -835,12 +835,7 @@ public class ModuleAgentsTests {
 
         scenario.close();
         scenario = null;
-        long until = SystemClock.uptimeMillis() + 5000;
-        while (CountlyLifecycleDispatcher.getInstance().getStartedActivityCount() > 0 && SystemClock.uptimeMillis() < until) {
-            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
-            SystemClock.sleep(50);
-        }
-        Assert.assertEquals("the test runner's own activity is still started", 0, CountlyLifecycleDispatcher.getInstance().getStartedActivityCount());
+        waitForNoStartedActivity();
         Assert.assertFalse(countly.moduleAgents.injectedTouch.get());
         Assert.assertNull(countly.moduleAgents.agentMetric());
     }
@@ -1111,6 +1106,8 @@ public class ModuleAgentsTests {
             InstrumentationRegistry.getInstrumentation().waitForIdleSync();
             SystemClock.sleep(50);
         }
+        // the count drops before the modules hear of the stop, on the main thread
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync();
         Assert.assertEquals("the test runner's own activity is still started", 0, CountlyLifecycleDispatcher.getInstance().getStartedActivityCount());
     }
 
