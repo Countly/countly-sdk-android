@@ -72,6 +72,8 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
     private static final String PREFERENCE_HEALTH_CHECK_AUTOMATIC_CRASHES = "HEALTH_CHECK_AUTOMATIC_CRASHES";
     private static final String PREFERENCE_ANR_HANDLED_UNTIL = "ANR_HANDLED_UNTIL";
     private static final String PREFERENCE_ANR_APP_VERSION = "ANR_APP_VERSION";
+    private static final String PREFERENCE_LOW_MEMORY_KILL_HANDLED_UNTIL = "LOW_MEMORY_KILL_HANDLED_UNTIL";
+    private static final String PREFERENCE_LOW_MEMORY_KILL_APP_VERSION = "LOW_MEMORY_KILL_APP_VERSION";
 
     private static final String CACHED_PUSH_ACTION_ID = "PUSH_ACTION_ID";
     private static final String CACHED_PUSH_ACTION_INDEX = "PUSH_ACTION_INDEX";
@@ -1330,6 +1332,21 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
     @Override
     public @NonNull String getAnrAppVersion() {
         return preferences_.getString(PREFERENCE_ANR_APP_VERSION, "");
+    }
+
+    @Override
+    public void setLowMemoryKillState(long handledUntilMs, @NonNull String appVersion) {
+        preferences_.edit().putLong(PREFERENCE_LOW_MEMORY_KILL_HANDLED_UNTIL, handledUntilMs).putString(PREFERENCE_LOW_MEMORY_KILL_APP_VERSION, appVersion).apply();
+    }
+
+    @Override
+    public long getLowMemoryKillHandledUntilMs() {
+        return preferences_.getLong(PREFERENCE_LOW_MEMORY_KILL_HANDLED_UNTIL, 0);
+    }
+
+    @Override
+    public @NonNull String getLowMemoryKillAppVersion() {
+        return preferences_.getString(PREFERENCE_LOW_MEMORY_KILL_APP_VERSION, "");
     }
 
     /**

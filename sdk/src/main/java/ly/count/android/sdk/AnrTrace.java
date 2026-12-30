@@ -36,7 +36,7 @@ final class AnrTrace {
     private ThreadStack main = null;
     private final List<ThreadStack> others = new ArrayList<>();
 
-    AnrTrace(@NonNull AnrRecord record) {
+    AnrTrace(@NonNull ExitRecord record) {
         //the data of an intent can be a link with a token or a phone number
         description = INTENT_DATA.matcher(record.description).replaceAll("");
         ThreadStack current = null;

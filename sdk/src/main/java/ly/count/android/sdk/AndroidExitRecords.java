@@ -18,24 +18,28 @@ import java.util.LinkedList;
 import java.util.List;
 
 /**
- * The ANR records Android keeps since Android 11. Reading them is a call to another process and can take a second, so never
- * on the main thread.
+ * The records Android keeps since Android 11 of why it ended a process. Reading them is a call to another process and can
+ * take a second, so never on the main thread.
  */
 @RequiresApi(Build.VERSION_CODES.R)
-class AndroidAnrRecords implements AnrRecordProvider {
+class AndroidExitRecords implements ExitRecordProvider {
     private static final int MAX_TRACE_LENGTH = 1_000_000;
 
     private final Context context;
     private final ModuleLog L;
 
-    AndroidAnrRecords(@NonNull Context context, @NonNull ModuleLog log) {
+    AndroidExitRecords(@NonNull Context context, @NonNull ModuleLog log) {
         this.context = context;
         L = log;
     }
 
     @Override
-    public @NonNull List<AnrRecord> getRecordsAfter(long timestampMs, int limit) {
-        LinkedList<AnrRecord> records = new LinkedList<>();
+    public @NonNull List<ExitRecord> getRecordsAfter(@NonNull ExitRecord.Reason reason, long timestampMs, int limit) {
+        LinkedList<ExitRecord> records = new LinkedList<>();
+        if (reason == ExitRecord.Reason.LOW_MEMORY_KILL && !ActivityManager.isLowMemoryKillReportSupported()) {
+            L.i("[AndroidExitRecords] getRecordsAfter, this device does not record low memory kills");
+            return records;
+        }
         ActivityManager manager = (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
         if (manager == null) {
             return records;
@@ -47,9 +51,9 @@ class AndroidAnrRecords implements AnrRecordProvider {
             if (records.size() >= limit || exit.getTimestamp() <= timestampMs) {
                 break;
             }
-            if (exit.getReason() == ApplicationExitInfo.REASON_ANR && process.equals(exit.getProcessName())) {
+            if (isFor(reason, exit.getReason(), exit.getImportance()) && process.equals(exit.getProcessName())) {
                 String description = exit.getDescription();
-                records.addFirst(new AnrRecord(exit.getTimestamp(), !wasVisible(exit), exit.getTimestamp() < appUpdatedAtMs, description == null ? "" : description, readTrace(exit)));
+                records.addFirst(new ExitRecord(exit.getTimestamp(), !wasVisible(exit.getImportance()), exit.getTimestamp() < appUpdatedAtMs, description == null ? "" : description, readTrace(exit)));
             }
         }
         return records;
@@ -63,8 +67,23 @@ class AndroidAnrRecords implements AnrRecordProvider {
         }
     }
 
-    private static boolean wasVisible(@NonNull ApplicationExitInfo exit) {
-        int importance = exit.getImportance();
+    /**
+     * Whether a record of Android is one to report for the reason. Android ends apps in the background to free memory all the
+     * time and the user does not notice, so a low memory kill counts only when the user saw the app.
+     *
+     * @param reason the reason to report
+     * @param exitReason the reason in the record of Android
+     * @param importance the importance of the process in the record of Android
+     * @return true when the record is one to report
+     */
+    static boolean isFor(@NonNull ExitRecord.Reason reason, int exitReason, int importance) {
+        if (reason == ExitRecord.Reason.ANR) {
+            return exitReason == ApplicationExitInfo.REASON_ANR;
+        }
+        return exitReason == ApplicationExitInfo.REASON_LOW_MEMORY && wasVisible(importance);
+    }
+
+    private static boolean wasVisible(int importance) {
         return importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND || importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE;
     }
 
@@ -79,7 +98,7 @@ class AndroidAnrRecords implements AnrRecordProvider {
                 read = reader.read(buffer);
             }
         } catch (IOException e) {
-            L.w("[AndroidAnrRecords] readTrace, could not read the whole trace, [" + e + "]");
+            L.w("[AndroidExitRecords] readTrace, could not read the whole trace, [" + e + "]");
         }
         return text.toString();
     }

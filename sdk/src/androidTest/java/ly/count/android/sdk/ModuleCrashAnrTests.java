@@ -161,11 +161,11 @@ public class ModuleCrashAnrTests {
     @Test
     public void nothingHappensWithoutTheOption() throws Exception {
         CountlyConfig config = TestUtils.createBaseConfig();
-        config.crashes.anrRecordProvider = android;
+        config.crashes.exitRecordProvider = android;
         start(config);
         android.freeze(REASON, TRACE, false);
         config = TestUtils.createBaseConfig();
-        config.crashes.anrRecordProvider = android;
+        config.crashes.exitRecordProvider = android;
         start(config);
 
         Assert.assertEquals(Collections.emptyList(), android.askedAfter);
@@ -277,7 +277,7 @@ public class ModuleCrashAnrTests {
             + "\"main\" prio=5 tid=2 Waiting\n  at b.B.one(B.java:1)\n  at b.B.two(B.java:2)\n\n"
             + "\"third\" prio=5 tid=3 Waiting\n  at c.C.one(C.java:1)\n";
 
-        AnrTrace parsed = new AnrTrace(new AnrRecord(1, false, false, "", trace));
+        AnrTrace parsed = new AnrTrace(new ExitRecord(1, false, false, "", trace));
         Assert.assertEquals("Application Not Responding (ANR)\n\tat a.A.one(A.java:1)\n\tat a.A.two(A.java:2)\n\nThread main (2)\n\tat b.B.one(B.java:1)", parsed.stackTrace(true, limits));
         Assert.assertEquals(Collections.singletonList("main thread: Native"), parsed.notes());
     }
@@ -299,7 +299,7 @@ public class ModuleCrashAnrTests {
         titles.put("Input dispatching timed out (Application does not have a focused window)", "");
         titles.put("", "");
         for (Map.Entry<String, String> title : titles.entrySet()) {
-            AnrTrace trace = new AnrTrace(new AnrRecord(1, false, false, title.getKey(), ""));
+            AnrTrace trace = new AnrTrace(new ExitRecord(1, false, false, title.getKey(), ""));
             Assert.assertEquals("Application Not Responding (ANR)" + title.getValue(), trace.stackTrace(false, new ConfigSdkInternalLimits()));
         }
     }
@@ -310,7 +310,7 @@ public class ModuleCrashAnrTests {
     @Test
     @SdkSuppress(minSdkVersion = Build.VERSION_CODES.R)
     public void androidHasNoRecordOfAProcessThatDidNotFreeze() {
-        Assert.assertEquals(Collections.emptyList(), new AndroidAnrRecords(TestUtils.getContext(), new ModuleLog()).getRecordsAfter(0, 3));
+        Assert.assertEquals(Collections.emptyList(), new AndroidExitRecords(TestUtils.getContext(), new ModuleLog()).getRecordsAfter(ExitRecord.Reason.ANR, 0, 3));
     }
 
     /**
@@ -416,7 +416,7 @@ public class ModuleCrashAnrTests {
     private CountlyConfig config(@NonNull String appVersion) {
         CountlyConfig config = TestUtils.createBaseConfig().setMetricOverride(Collections.singletonMap("_app_version", appVersion));
         config.crashes.enableANRReporting();
-        config.crashes.anrRecordProvider = android;
+        config.crashes.exitRecordProvider = android;
         return config;
     }
 
@@ -441,8 +441,8 @@ public class ModuleCrashAnrTests {
     }
 
     /** Stands in for the records Android keeps: they stay, and every start can read all of them. */
-    private static class RecordsOfAndroid implements AnrRecordProvider {
-        final List<AnrRecord> records = new ArrayList<>();
+    private static class RecordsOfAndroid implements ExitRecordProvider {
+        final List<ExitRecord> records = new ArrayList<>();
         final List<Long> askedAfter = new ArrayList<>();
         CountDownLatch holdBack = null;
         RuntimeException failure = null;
@@ -467,12 +467,13 @@ public class ModuleCrashAnrTests {
             Thread.sleep(2);
             long now = System.currentTimeMillis();
             Thread.sleep(2);
-            records.add(new AnrRecord(now, inBackground, beforeAppUpdate, description, trace));
+            records.add(new ExitRecord(now, inBackground, beforeAppUpdate, description, trace));
             return now;
         }
 
         @Override
-        public @NonNull List<AnrRecord> getRecordsAfter(long timestampMs, int limit) {
+        public @NonNull List<ExitRecord> getRecordsAfter(@NonNull ExitRecord.Reason reason, long timestampMs, int limit) {
+            Assert.assertEquals(ExitRecord.Reason.ANR, reason);
             askedAfter.add(timestampMs);
             if (failure != null) {
                 throw failure;
@@ -484,8 +485,8 @@ public class ModuleCrashAnrTests {
                     throw new IllegalStateException(e);
                 }
             }
-            List<AnrRecord> newer = new ArrayList<>();
-            for (AnrRecord record : records) {
+            List<ExitRecord> newer = new ArrayList<>();
+            for (ExitRecord record : records) {
                 if (record.timestampMs > timestampMs) {
                     newer.add(record);
                 }
