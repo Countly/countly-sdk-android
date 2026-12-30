@@ -1275,6 +1275,28 @@ public class ModuleAgentsTests {
     }
 
     /**
+     * With agents ignored, a connection test the server asks for makes no requests; without the label it does
+     */
+    @Test
+    public void ignoreAgents_connectionTest_notRun() throws Exception {
+        CountlyConfig config = config();
+        config.agents.setIgnoreAgents(true);
+        Countly countly = new Countly().init(config);
+        CountDownLatch probed = new CountDownLatch(1);
+        countly.moduleConnectionTest.transport = (url, formBody, timeoutMs, cp) -> {
+            probed.countDown();
+            throw new IllegalStateException("no network in this test");
+        };
+        countly.agents().setAgent("agent");
+        countly.moduleConnectionTest.startBattery(-1);
+        Assert.assertFalse(probed.await(1, TimeUnit.SECONDS));
+
+        countly.agents().setAgent(null);
+        countly.moduleConnectionTest.startBattery(-1);
+        Assert.assertTrue(probed.await(5, TimeUnit.SECONDS));
+    }
+
+    /**
      * The metric is put into a request's metrics wherever the parameter is, and a request whose metrics can not be read
      * is left as it was
      */

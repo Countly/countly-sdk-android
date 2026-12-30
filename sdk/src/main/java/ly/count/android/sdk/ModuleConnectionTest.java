@@ -188,6 +188,12 @@ class ModuleConnectionTest extends ModuleBase {
             return;
         }
 
+        ModuleAgents agents = sibling(_cly.moduleAgents);
+        if (agents != null && agents.ignoresRequests()) {
+            L.d("[ModuleConnectionTest] startBattery, software or an AI agent drives the app and agents are ignored, skipping the battery");
+            return;
+        }
+
         if (!batteryRunning.compareAndSet(false, true)) {
             L.d("[ModuleConnectionTest] startBattery, a battery is already running, ignoring this delivery");
             return;
