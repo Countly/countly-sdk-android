@@ -4,6 +4,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4;
 import java.io.IOException;
 import java.net.HttpURLConnection;
 import java.net.URLConnection;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -499,6 +502,27 @@ public class ConnectionQueueIntegrationTests {
             } finally {
                 Countly.sharedInstance().halt();
             }
+        }
+    }
+
+    /**
+     * Integration test: with pins, a connection factory is asked for a connection to an https server URL only
+     */
+    @Test
+    public void integration_pinning_connectionFactoryIsNotAskedForHttp() throws Exception {
+        for (String scheme : new String[] { "http", "https" }) {
+            List<String> asked = new ArrayList<>();
+            Countly.sharedInstance().init(new CountlyConfig(TestUtils.getContext(), appKey, scheme + "://test.server.com").enableManualSessionControl().disableHealthCheck()
+                .disableSDKBehaviorSettingsUpdates().enableCertificatePinning(new String[] { PINNING_CERT }).setConnectionFactory(url -> {
+                    asked.add(url.toString());
+                    return (HttpURLConnection) url.openConnection();
+                }));
+            ConnectionQueue cq = Countly.sharedInstance().connectionQueue_;
+
+            boolean isHttp = scheme.equals("http");
+            Assert.assertEquals(scheme, isHttp, refused(() -> cq.createConnectionProcessor().urlConnectionForProbe(scheme + "://test.server.com/o/ping", 100)));
+            Assert.assertEquals(isHttp ? Collections.emptyList() : Collections.singletonList("https://test.server.com/o/ping"), asked);
+            Countly.sharedInstance().halt();
         }
     }
 

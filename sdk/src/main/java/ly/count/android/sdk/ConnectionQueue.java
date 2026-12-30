@@ -22,6 +22,7 @@ THE SOFTWARE.
 package ly.count.android.sdk;
 
 import android.content.Context;
+import android.net.Uri;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import java.util.Arrays;
@@ -178,6 +179,11 @@ class ConnectionQueue implements RequestQueueProvider {
         } catch (Throwable e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    @Override
+    public boolean isRefusedByPinning(@NonNull String url) {
+        return (publicKeyPinCertificates != null || certificatePinCertificates != null) && !"https".equalsIgnoreCase(Uri.parse(url).getScheme());
     }
 
     public void setDeviceId(DeviceIdProvider deviceIdProvider) {
@@ -1171,7 +1177,6 @@ class ConnectionQueue implements RequestQueueProvider {
             }
         }, internalRequestCallbacks);
         cp.pcc = pcc;
-        cp.pinningConfigured = publicKeyPinCertificates != null || certificatePinCertificates != null;
         cp.stopRequested = processorStop_;
         cp.baseInfoProvider = baseInfoProvider;
         cp.connectionFactory = connectionFactory_;
