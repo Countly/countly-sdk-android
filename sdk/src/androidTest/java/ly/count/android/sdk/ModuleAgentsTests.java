@@ -30,6 +30,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import ly.count.android.sdk.ai.AiInteraction;
+import ly.count.android.sdk.ai.AiStatus;
 import okhttp3.mockwebserver.Dispatcher;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
@@ -1335,6 +1337,64 @@ public class ModuleAgentsTests {
 
         Assert.assertEquals(given, TestUtils.queuedRequestsWith("own").get(0).get("metrics"));
         Assert.assertEquals("d:shop", metricsOf("plain").getString(ModuleAgents.METRIC_KEY));
+    }
+
+    /**
+     * Records one model call
+     *
+     * @param countly the instance
+     * @param model the model, which the recorded events name
+     */
+    private static void recordModelCall(@NonNull Countly countly, @NonNull String model) {
+        Assert.assertNotNull(countly.ai().recordInteraction(new AiInteraction().setModel(model).setStatus(AiStatus.SUCCESS)));
+    }
+
+    /**
+     * Model calls go out with the label that held when they were recorded. One that is still open when the user changes is
+     * recorded for the user who started it, with the label.
+     */
+    @Test
+    public void modelCalls_aroundTheLabel_carryTheRightAgent() throws JSONException {
+        Countly countly = new Countly().init(config());
+        recordModelCall(countly, "person-model");
+        AiInteractionTimer open = countly.ai().startInteraction("open-model", null);
+        countly.agents().setAgent("shop");
+        recordModelCall(countly, "agent-model");
+        countly.deviceId().changeWithoutMerge("android_agent_other");
+        countly.agents().setAgent(null);
+        recordModelCall(countly, "next-model");
+        countly.moduleRequestQueue.sendEventsIfNeeded(true);
+
+        Assert.assertNull(open.end(null, AiStatus.SUCCESS));
+        Assert.assertNull(agentOfEvent("person-model"));
+        Assert.assertEquals("d:shop", agentOfEvent("agent-model"));
+        Assert.assertEquals("d:shop", agentOfEvent("open-model"));
+        Assert.assertNull(agentOfEvent("next-model"));
+    }
+
+    /**
+     * With agents ignored, only the model calls recorded before the label are queued: neither the agent's own nor the one
+     * that is still open when the SDK stops
+     */
+    @Test
+    public void ignoreAgents_modelCalls_onlyThePersonsQueued() {
+        CountlyConfig config = config();
+        config.agents.setIgnoreAgents(true);
+        Countly countly = new Countly().init(config);
+        recordModelCall(countly, "person-model");
+        countly.agents().setAgent("shop");
+        recordModelCall(countly, "agent-model");
+        AiInteractionTimer open = countly.ai().startInteraction("open-model", null);
+        countly.sessions().beginSession();
+        countly.stop();
+
+        Assert.assertNull(open.end(null, AiStatus.SUCCESS));
+        List<Map<String, String>> events = requestsWith("events");
+        Assert.assertEquals(1, events.size());
+        Assert.assertTrue(events.get(0).get("events").contains("person-model"));
+        Assert.assertFalse(events.get(0).get("events").contains("agent-model"));
+        Assert.assertFalse(events.get(0).get("events").contains("open-model"));
+        Assert.assertEquals(0, TestUtils.getCountlyStore().getEvents().length);
     }
 
     /**
