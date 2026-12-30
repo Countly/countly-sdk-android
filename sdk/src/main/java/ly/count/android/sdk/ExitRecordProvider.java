@@ -3,7 +3,7 @@ package ly.count.android.sdk;
 import androidx.annotation.NonNull;
 import java.util.List;
 
-interface AnrRecordProvider {
+interface ExitRecordProvider {
     /**
      * Reads the records of the earlier runs of this process that ended because the app did not respond.
      *
@@ -11,5 +11,5 @@ interface AnrRecordProvider {
      * @param limit the most records to return, the newest ones
      * @return the records, the oldest first
      */
-    @NonNull List<AnrRecord> getRecordsAfter(long timestampMs, int limit);
+    @NonNull List<ExitRecord> getRecordsAfter(long timestampMs, int limit);
 }

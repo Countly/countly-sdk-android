@@ -22,20 +22,20 @@ import java.util.List;
  * on the main thread.
  */
 @RequiresApi(Build.VERSION_CODES.R)
-class AndroidAnrRecords implements AnrRecordProvider {
+class AndroidExitRecords implements ExitRecordProvider {
     private static final int MAX_TRACE_LENGTH = 1_000_000;
 
     private final Context context;
     private final ModuleLog L;
 
-    AndroidAnrRecords(@NonNull Context context, @NonNull ModuleLog log) {
+    AndroidExitRecords(@NonNull Context context, @NonNull ModuleLog log) {
         this.context = context;
         L = log;
     }
 
     @Override
-    public @NonNull List<AnrRecord> getRecordsAfter(long timestampMs, int limit) {
-        LinkedList<AnrRecord> records = new LinkedList<>();
+    public @NonNull List<ExitRecord> getRecordsAfter(long timestampMs, int limit) {
+        LinkedList<ExitRecord> records = new LinkedList<>();
         ActivityManager manager = (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
         if (manager == null) {
             return records;
@@ -49,7 +49,7 @@ class AndroidAnrRecords implements AnrRecordProvider {
             }
             if (exit.getReason() == ApplicationExitInfo.REASON_ANR && process.equals(exit.getProcessName())) {
                 String description = exit.getDescription();
-                records.addFirst(new AnrRecord(exit.getTimestamp(), !wasVisible(exit), exit.getTimestamp() < appUpdatedAtMs, description == null ? "" : description, readTrace(exit)));
+                records.addFirst(new ExitRecord(exit.getTimestamp(), !wasVisible(exit), exit.getTimestamp() < appUpdatedAtMs, description == null ? "" : description, readTrace(exit)));
             }
         }
         return records;
@@ -79,7 +79,7 @@ class AndroidAnrRecords implements AnrRecordProvider {
                 read = reader.read(buffer);
             }
         } catch (IOException e) {
-            L.w("[AndroidAnrRecords] readTrace, could not read the whole trace, [" + e + "]");
+            L.w("[AndroidExitRecords] readTrace, could not read the whole trace, [" + e + "]");
         }
         return text.toString();
     }

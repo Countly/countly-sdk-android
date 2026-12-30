@@ -174,11 +174,11 @@ public class ModuleCrash extends ModuleBase {
             return;
         }
 
-        final AnrRecordProvider provider;
-        if (config.crashes.anrRecordProvider != null) {
-            provider = config.crashes.anrRecordProvider;
+        final ExitRecordProvider provider;
+        if (config.crashes.exitRecordProvider != null) {
+            provider = config.crashes.exitRecordProvider;
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            provider = new AndroidAnrRecords(_cly.context_, L);
+            provider = new AndroidExitRecords(_cly.context_, L);
         } else {
             L.i("[ModuleCrash] startAnrReports, Android keeps ANR records since version 11, nothing to report on this device");
             return;
@@ -195,7 +195,7 @@ public class ModuleCrash extends ModuleBase {
         });
     }
 
-    private void reportAnrs(@NonNull AnrRecordProvider provider, @NonNull Context context, boolean mayReport) {
+    private void reportAnrs(@NonNull ExitRecordProvider provider, @NonNull Context context, boolean mayReport) {
         if (crashHandlerDetached) {
             return;
         }
@@ -211,7 +211,7 @@ public class ModuleCrash extends ModuleBase {
         }
 
         String versionOfLastRun = storageProvider.getAnrAppVersion();
-        for (AnrRecord record : provider.getRecordsAfter(handledUntilMs, MAX_ANR_REPORTS_PER_START)) {
+        for (ExitRecord record : provider.getRecordsAfter(handledUntilMs, MAX_ANR_REPORTS_PER_START)) {
             if (crashHandlerDetached) {
                 return;
             }
@@ -226,7 +226,7 @@ public class ModuleCrash extends ModuleBase {
         }
     }
 
-    private void reportAnr(@NonNull AnrRecord record, @NonNull String appVersion, @NonNull Context context) {
+    private void reportAnr(@NonNull ExitRecord record, @NonNull String appVersion, @NonNull Context context) {
         AnrTrace trace = new AnrTrace(record);
         String stackTrace = UtilsInternalLimits.applyInternalLimitsToStackTraces(withinMaxLength(trace.stackTrace(recordAllThreads, _cly.sdkInternalLimits_)),
             _cly.sdkInternalLimits_.maxStackTraceLineLength, "[ModuleCrash] reportAnr", L);

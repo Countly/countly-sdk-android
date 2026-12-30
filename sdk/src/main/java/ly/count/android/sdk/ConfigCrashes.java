@@ -11,7 +11,7 @@ public class ConfigCrashes {
     protected boolean recordAllThreadsWithCrash = false;
     protected boolean enableUnhandledCrashReporting = false;
     boolean reportAnrs = false;
-    AnrRecordProvider anrRecordProvider = null;
+    ExitRecordProvider exitRecordProvider = null;
 
     /**
      * @param callback the callback that will be called for each crash, allowing you to filter it

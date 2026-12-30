@@ -5,7 +5,7 @@ import androidx.annotation.NonNull;
 /**
  * What Android recorded about an earlier run it ended because the app did not respond (ANR).
  */
-class AnrRecord {
+class ExitRecord {
     /** When the run ended, in milliseconds since the epoch. */
     final long timestampMs;
     /** Whether the user did not see the app when it ended. */
@@ -17,7 +17,7 @@ class AnrRecord {
     /** The stacks of all threads as Android wrote them, "" when it kept none. */
     final String trace;
 
-    AnrRecord(long timestampMs, boolean inBackground, boolean beforeAppUpdate, @NonNull String description, @NonNull String trace) {
+    ExitRecord(long timestampMs, boolean inBackground, boolean beforeAppUpdate, @NonNull String description, @NonNull String trace) {
         this.timestampMs = timestampMs;
         this.inBackground = inBackground;
         this.beforeAppUpdate = beforeAppUpdate;
