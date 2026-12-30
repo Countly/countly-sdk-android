@@ -3,7 +3,6 @@ package ly.count.android.sdk;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import java.io.File;
-import java.io.UnsupportedEncodingException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -62,29 +61,8 @@ public class ModuleUserProfile extends ModuleBase {
             isSynced = true;
             final JSONObject json = toJSON();
             if (json != null) {
-                String result = json.toString();
-
-                try {
-                    result = java.net.URLEncoder.encode(result, "UTF-8");
-
-                    if (result != null && !result.equals("")) {
-                        result = "&user_details=" + result;
-                        if (picturePath != null) {
-                            result = result.concat("&" + PICTURE_PATH_KEY + "=" + java.net.URLEncoder.encode(picturePath, "UTF-8"));
-                        }
-                    } else {
-                        result = "";
-                        if (picturePath != null) {
-                            result = "&user_details&" + PICTURE_PATH_KEY + "=" + java.net.URLEncoder.encode(picturePath, "UTF-8");
-                        }
-                    }
-                } catch (UnsupportedEncodingException ignored) {
-                    // should never happen because Android guarantees UTF-8 support
-                }
-
-                if (result != null) {
-                    return result;
-                }
+                String path = picturePath == null ? "" : "&" + PICTURE_PATH_KEY + "=" + UtilsNetworking.urlEncodeString(picturePath);
+                return "&user_details=" + UtilsNetworking.urlEncodeString(Utils.jsonText(json, L)) + path;
             }
         }
         return "";

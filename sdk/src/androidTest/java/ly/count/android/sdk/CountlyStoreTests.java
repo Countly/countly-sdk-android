@@ -849,6 +849,62 @@ public class CountlyStoreTests {
     }
 
     /**
+     * Older Android versions can not write half of an emoji into a preferences file and then save nothing of that file. In any
+     * text the SDK stores it becomes U+FFFD, so what is next to it is saved.
+     */
+    @Test
+    public void halfACharacter_keepsNothingFromBeingSaved() {
+        CountlyStore own = new CountlyStore(TestUtils.getContext(), new ModuleLog());
+        HashMap<String, Object> segmentation = new HashMap<>();
+        segmentation.put("text", "a\uD83D");
+        segmentation.put("whole", "\uD83D\uDE00");
+        SharedPreferences file = TestUtils.getContext().getSharedPreferences(countlyStoreName, Context.MODE_PRIVATE);
+
+        own.recordEventToEventQueue("half", segmentation, 1, 0, 0, 1000L, 0, 0, "id1", null, null, null);
+        assertTrue(file.edit().putString("probe", "1").commit());
+        own.recordEventToEventQueue("after", null, 1, 0, 0, 1001L, 0, 0, "id2", null, null, null);
+        own.setDeviceID("user\uD83D");
+        own.setRemoteConfigValues("{\"a\":\"\uD83D\"}");
+        own.setServerConfig("{\"b\":\"\uD83D\"}");
+        own.setStarRatingPreferences("{\"c\":\"\uD83D\"}");
+        own.setContentTriggerGaps("{\"\uD83D\":1}");
+        own.setHealthCheckCounterState("{\"d\":\"\uD83D\"}");
+        assertTrue(file.edit().putString("probe", "2").commit());
+
+        List<Event> events = own.getEventList();
+        assertEquals(2, events.size());
+        assertEquals("a\uFFFD", events.get(0).segmentation.get("text"));
+        assertEquals("\uD83D\uDE00", events.get(0).segmentation.get("whole"));
+        assertEquals("user\uFFFD", own.getDeviceID());
+        assertEquals("{\"a\":\"\uFFFD\"}", own.getRemoteConfigValues());
+        assertEquals("{\"b\":\"\uFFFD\"}", own.getServerConfig());
+        assertEquals("{\"c\":\"\uFFFD\"}", own.getStarRatingPreferences());
+        assertEquals("{\"\uFFFD\":1}", own.getContentTriggerGaps());
+        assertEquals("{\"d\":\"\uFFFD\"}", own.getHealthCheckCounterState());
+    }
+
+    /**
+     * The texts that are stored together with another value, the device ID with its type and the app version with the time of the
+     * last ANR report, keep nothing from being saved either.
+     */
+    @Test
+    public void halfACharacter_nextToAnotherValueKeepsNothingFromBeingSaved() {
+        CountlyStore own = new CountlyStore(TestUtils.getContext(), new ModuleLog());
+        own.setDeviceIDAndType("user\uD83D", "DEVELOPER_SUPPLIED");
+        own.setAnrState(5L, "1.0\uD83D");
+        assertTrue(TestUtils.getContext().getSharedPreferences(countlyStoreName, Context.MODE_PRIVATE).edit().putString("probe", "1").commit());
+
+        assertEquals("user\uFFFD", own.getDeviceID());
+        assertEquals("DEVELOPER_SUPPLIED", own.getDeviceIDType());
+        assertEquals("1.0\uFFFD", own.getAnrAppVersion());
+        assertEquals(5L, own.getAnrHandledUntilMs());
+
+        own.setDeviceIDAndType(null, null);
+        assertNull(own.getDeviceID());
+        assertNull(own.getDeviceIDType());
+    }
+
+    /**
      * When holding stops, the held requests go behind the stored ones. If they do not fit together the oldest go, at once and
      * with a free place for the next request, as whenever the queue is full.
      */

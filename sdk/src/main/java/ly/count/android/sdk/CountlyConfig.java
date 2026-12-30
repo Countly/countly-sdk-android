@@ -524,7 +524,9 @@ public class CountlyConfig {
      * @return Returns the same config object for convenient linking
      */
     public synchronized CountlyConfig RemoteConfigRegisterGlobalCallback(RCDownloadCallback callback) {
-        remoteConfigGlobalCallbackList.add(callback);
+        if (callback != null) {
+            remoteConfigGlobalCallbackList.add(callback);
+        }
         return this;
     }
 
@@ -1178,6 +1180,11 @@ public class CountlyConfig {
      * @apiNote This is an EXPERIMENTAL feature, and it can have breaking changes
      */
     public final ConfigContent content = new ConfigContent();
+
+    /**
+     * AI observability configuration interface to be used with CountlyConfig
+     */
+    public final ConfigAi ai = new ConfigAi();
 
     /**
      * Experimental configuration interface to be used with CountlyConfig

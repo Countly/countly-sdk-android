@@ -327,7 +327,7 @@ public class ModuleCrash extends ModuleBase {
 
         CrashData crashData = new CrashData(stackTrace, prepareCrashSegmentation(null), notes, metrics, true);
         if (!crashFilterCheck(crashData, false)) {
-            String crashDataString = deviceInfo.getCrashDataJSON(crashData, false).toString();
+            String crashDataString = Utils.jsonText(deviceInfo.getCrashDataJSON(crashData, false), L);
             requestQueueProvider.sendCrashReport(crashDataString, !crashData.getFatal(), record.timestampMs);
             healthTracker.recordUsage("crashes", "record:a");
         }
@@ -386,7 +386,7 @@ public class ModuleCrash extends ModuleBase {
         assert crashData != null;
         L.d("[ModuleCrash] sendCrashReportToQueue");
 
-        String crashDataString = deviceInfo.getCrashDataJSON(crashData, isNativeCrash).toString();
+        String crashDataString = Utils.jsonText(deviceInfo.getCrashDataJSON(crashData, isNativeCrash), L);
         requestQueueProvider.sendCrashReport(crashDataString, !crashData.getFatal());
     }
 

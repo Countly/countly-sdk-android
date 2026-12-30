@@ -11,6 +11,11 @@
 * Added a new configuration option `enableTempConsentMode()` to record in memory until the user gives or removes the consent for all features.
 * Added a new configuration option `enableRageClickTracking()` that records 4 quick taps on one spot of the screen as a rage click. It is off by default and needs the `clicks` consent.
   A view with `cly_frustration_ignore` in its tag is left out. Update the Countly server first, as an older server from 26.01 on lists a view named `[CLY]_action` for these taps.
+* Added AI observability, reached through `Countly.sharedInstance().ai()`, which records the model calls, tool calls and answer ratings of the app for the AI analytics of the server. It needs the "events" consent.
+  * `recordInteraction` records a model call, and `startInteraction` returns a timer that measures one.
+  * `recordToolCalls` records the tool calls of a run that called no model, and `recordFeedback` records the rating of an answer.
+  * By default no tool calls and no texts are sent. `setObservabilityLevel` of the new `ai` config group turns them on, and `setModelPrice` sets your own price for a model.
+  * The types of these calls are in the new `ly.count.android.sdk.ai` package.
 * Added agent signals, which tell the server when software or an AI agent drives the app, in a new "_agent" metric. They need the "metrics" consent, and a person's requests stay as they are.
   * "Countly.sharedInstance().agents().setAgent(label)" reports the app's own verdict that an AI agent drives it. Passing null clears it, and an empty label is ignored.
   * The new "agents" config group has "setAgentSignals(false)", which turns the metric off, and "setIgnoreAgents(true)", which stops sending data while a test device, an injected touch or the app's label is seen.
@@ -38,6 +43,7 @@
 * Mitigated an issue where a start after "halt()" or "stop()" could use the settings, request headers or calls of the run before it.
 * Mitigated an issue where remote config values were downloaded twice when an initialization ended temporary device ID mode.
 * Mitigated an issue where "downloadSpecificKeys" and "downloadOmittingKeys" with an empty key array kept values the server no longer returned.
+* Mitigated an issue where a null callback given to "registerDownloadCallback" or "RemoteConfigRegisterGlobalCallback" crashed the app after a remote config download.
 * Mitigated an issue where an app start was recorded for an app that the system started in the background, and again after "halt()" or "stop()".
 * Mitigated an issue where foreground and background times were missing or wrong when activities started before initialization, or when the app reported them itself.
 * Mitigated an issue where the server could not read a trace with a quote or a backslash in its name or in a custom metric key.
@@ -52,8 +58,11 @@
 * Mitigated an issue where the report of an uncaught exception could be lost when another thread added a breadcrumb at the same moment.
 * Mitigated an issue where lowering the breadcrumb limit in SDK behavior settings left more breadcrumbs than the limit allows, and stopped a debug build of the app.
 * Mitigated an issue where crash reports did not show the manufacturer of the device.
-* Mitigated an issue where "NaN" or infinity in an event, a handled exception or a user property could crash the app or lose data.
-* Mitigated an issue where events recorded within a few milliseconds could be sent out of order.
+* Mitigated an issue where "NaN" or infinity in an event, a handled exception or a user property, also deep inside a nested value, could crash the app or lose data.
+* Mitigated an issue where half of an emoji in a text kept the SDK from saving its data on older Android versions.
+* Mitigated an issue where an event with ":::" in one of its texts was lost.
+* Mitigated an issue where an event could be lost when another thread recorded one while a feedback widget or the star rating dialog was closed.
+* Mitigated an issue where events recorded within a few milliseconds, or more than 24 days apart, could be sent out of order.
 * Mitigated an issue where full screen content and feedback widgets were shifted on devices with a display cutout, or left a thin strip of the screen uncovered.
 * Mitigated an issue where content and feedback widgets kept their size when a foldable device was folded or unfolded.
 * Mitigated an issue where events sent by content had no duration, so the average visible time of in-app messages and the average completion time of surveys were empty.

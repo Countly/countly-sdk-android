@@ -356,6 +356,24 @@ public class ModuleCrashAnrTests {
     }
 
     /**
+     * "NaN" deep in the crash segmentation of the config is left out of the report, and the report is sent.
+     */
+    @Test
+    public void numberThatIsNotFiniteInTheSegmentationDoesNotLoseTheReport() throws Exception {
+        start(config("1.0"));
+        android.freeze(REASON, TRACE, false);
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("id", 7);
+        item.put("price", Double.NaN);
+        CountlyConfig config = config("1.0");
+        config.crashes.setCustomCrashSegmentation(Collections.<String, Object>singletonMap("cart", Collections.singletonList(item)));
+        start(config);
+
+        JSONObject crash = new JSONObject(onlyCrashRequest().get("crash"));
+        Assert.assertEquals("[{\"id\":7}]", crash.getJSONObject("_custom").getJSONArray("cart").toString());
+    }
+
+    /**
      * The records belong to the whole process, so only the default instance reports them.
      */
     @Test

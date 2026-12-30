@@ -2,7 +2,6 @@ package ly.count.android.sdk;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import java.io.UnsupportedEncodingException;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
@@ -454,15 +453,6 @@ public class HealthCheckCounter implements HealthTracker {
      * @return the URL encoded parameter
      */
     @NonNull String createRequestParam(@NonNull JSONObject snapshot) {
-        String encodedData = snapshot.toString();
-
-        try {
-            encodedData = java.net.URLEncoder.encode(encodedData, "UTF-8");
-        } catch (UnsupportedEncodingException ex) {
-            // should never happen because Android guarantees UTF-8 support
-            L.d("[HealthCheckCounter] encode failed, [" + ex + "]");
-        }
-
-        return "&hc=" + encodedData;
+        return "&hc=" + UtilsNetworking.urlEncodeString(snapshot.toString());
     }
 }
