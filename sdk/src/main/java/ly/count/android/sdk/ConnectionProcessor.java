@@ -27,7 +27,6 @@ import java.io.BufferedInputStream;
 import java.io.BufferedWriter;
 import java.io.File;
 import java.io.FileInputStream;
-import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -368,7 +367,7 @@ public class ConnectionProcessor implements Runnable {
     }
 
     /**
-     * Return the size of the file multipart entry. A file that can not be opened any more is left out, so that the rest of
+     * Return the size of the file multipart entry. A file that can not be read any more is left out, so that the rest of
      * the request is still sent
      *
      * @param output stream to write to
@@ -382,17 +381,14 @@ public class ConnectionProcessor implements Runnable {
             return 0;
         }
         File file = new File(filePath);
-        InputStream openedFile;
-        try {
-            openedFile = new BufferedInputStream(new FileInputStream(file));
-        } catch (FileNotFoundException e) {
-            L.w("[ConnectionProcessor] addFileMultipart, the file can not be opened, sending the request without it, path:[" + filePath + "]");
+        if (!file.isFile() || !file.canRead()) {
+            L.w("[ConnectionProcessor] addFileMultipart, the file can not be read, sending the request without it, path:[" + filePath + "]");
             return 0;
         }
 
         String contentType;
         int approximateDataSize = 0;
-        try (InputStream fileInputStream = openedFile) {
+        try (FileInputStream fileInputStream = new FileInputStream(file)) {
             contentType = contentTypeOf(file.getName(), fileInputStream);
             writer.append("--").append(boundary).append(CRLF);
             writer.append("Content-Disposition: form-data; name=\"file\"; filename=\"").append(file.getName()).append("\"").append(CRLF);
@@ -427,10 +423,11 @@ public class ConnectionProcessor implements Runnable {
      * @return the content type, the one for any data when nothing tells it
      * @throws IOException if there is an error while reading the file
      */
-    @NonNull private static String contentTypeOf(@NonNull String fileName, @NonNull InputStream content) throws IOException {
+    @NonNull private static String contentTypeOf(@NonNull String fileName, @NonNull FileInputStream content) throws IOException {
         String contentType = URLConnection.guessContentTypeFromName(fileName);
         if (contentType == null) {
-            contentType = URLConnection.guessContentTypeFromStream(content);
+            contentType = URLConnection.guessContentTypeFromStream(new BufferedInputStream(content));
+            content.getChannel().position(0);
         }
         return contentType == null ? "application/octet-stream" : contentType;
     }
