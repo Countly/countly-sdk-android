@@ -1257,6 +1257,24 @@ public class ModuleAgentsTests {
     }
 
     /**
+     * A label given through an interface kept from before a halt does nothing to the next run
+     */
+    @Test
+    public void setAgent_keptInterfaceAfterHalt_ignored() {
+        Countly countly = new Countly().init(config());
+        ModuleAgents stopped = countly.moduleAgents;
+        ModuleAgents.Agents kept = countly.agents();
+        countly.halt();
+        countly.init(config());
+        countly.events().recordEvent("next_run_event");
+        kept.setAgent("agent");
+
+        Assert.assertNull(stopped.label.get());
+        Assert.assertEquals(0, requestsWith("events").size());
+        Assert.assertNull(countly.moduleAgents.agentMetric());
+    }
+
+    /**
      * The metric is put into a request's metrics wherever the parameter is, and a request whose metrics can not be read
      * is left as it was
      */

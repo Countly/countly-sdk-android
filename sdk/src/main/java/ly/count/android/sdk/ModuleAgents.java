@@ -508,6 +508,9 @@ public class ModuleAgents extends ModuleBase {
         public void setAgent(@Nullable String label) {
             synchronized (_cly) {
                 L.i("[Agents] Calling setAgent, [" + label + "]");
+                if (ignoredAfterStop("[Agents] setAgent")) {
+                    return;
+                }
                 setAgentInternal(label);
             }
         }
