@@ -11,6 +11,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.withSettings;
 
 @RunWith(AndroidJUnit4.class)
 public class BreadcrumbHelperTests {
@@ -93,7 +94,8 @@ public class BreadcrumbHelperTests {
      */
     @Test
     public void getBreadcrumbs_whileOtherThreadsAdd() throws InterruptedException {
-        BreadcrumbHelper breadcrumbHelper = new BreadcrumbHelper(100, mock(ModuleLog.class));
+        //stub only, as a mock that remembers every call runs out of memory here
+        BreadcrumbHelper breadcrumbHelper = new BreadcrumbHelper(100, mock(ModuleLog.class, withSettings().stubOnly()));
         for (int i = 0; i < 100; i++) {
             breadcrumbHelper.addBreadcrumb("step", 10, 100);
         }
