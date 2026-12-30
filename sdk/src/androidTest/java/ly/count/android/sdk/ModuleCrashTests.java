@@ -18,6 +18,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -1752,6 +1754,86 @@ public class ModuleCrashTests {
             order.verify(storageSpy).addRequest(anyString(), eq(true));
             Assert.assertEquals(1, TestUtils.getCountlyStore().takeAutomaticCrashCount());
         } finally {
+            Thread.setDefaultUncaughtExceptionHandler(originalHandler);
+        }
+    }
+
+    /**
+     * The server turning crash recording off while the SDK runs also stops the automatic reports
+     * - an uncaught exception is not recorded, and still reaches the handler that was installed before the SDK's
+     * - it is recorded again once the server turns crash recording back on
+     */
+    @Test
+    public void fatalCrash_isNotRecordedWhileTheServerTurnsCrashReportingOff() throws JSONException {
+        Thread.UncaughtExceptionHandler originalHandler = Thread.getDefaultUncaughtExceptionHandler();
+
+        try {
+            List<String> delegated = new ArrayList<>();
+            Thread.setDefaultUncaughtExceptionHandler((thread, throwable) -> delegated.add(throwable.getMessage()));
+
+            CountlyConfig countlyConfig = TestUtils.createBaseConfig();
+            countlyConfig.metricProviderOverride = mmp;
+            countlyConfig.immediateRequestGenerator = ModuleConfigurationTests.createIRGForSpecificResponse(new ServerConfigBuilder().build());
+            Countly countly = new Countly().init(countlyConfig);
+            Thread.UncaughtExceptionHandler sdkHandler = Thread.getDefaultUncaughtExceptionHandler();
+
+            countly.moduleConfiguration.immediateRequestGenerator = ModuleConfigurationTests.createIRGForSpecificResponse(new ServerConfigBuilder().crashReporting(false).build());
+            countly.moduleConfiguration.fetchConfigFromServer(countlyConfig);
+            sdkHandler.uncaughtException(Thread.currentThread(), new Exception("while off"));
+            TestUtils.assertRQSize(0);
+            Assert.assertEquals(0, TestUtils.getCountlyStore().takeAutomaticCrashCount());
+
+            countly.moduleConfiguration.immediateRequestGenerator = ModuleConfigurationTests.createIRGForSpecificResponse(new ServerConfigBuilder().crashReporting(true).build());
+            countly.moduleConfiguration.fetchConfigFromServer(countlyConfig);
+            Exception exception = new Exception("while on");
+            sdkHandler.uncaughtException(Thread.currentThread(), exception);
+            validateCrash(extractStackTrace(exception), "", true, false, TestUtils.map(), 0, new HashMap<>(), new ArrayList<>());
+
+            Assert.assertEquals(Arrays.asList("while off", "while on"), delegated);
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(originalHandler);
+        }
+    }
+
+    /**
+     * An uncaught exception while another thread adds a breadcrumb over the limit, and the app's log listener blocks there
+     * - the crash is recorded without waiting for the listener, as the breadcrumbs are not locked while the app's code runs
+     */
+    @Test
+    public void fatalCrash_isRecordedWhileTheLogListenerIsBusyWithABreadcrumb() throws InterruptedException {
+        Thread.UncaughtExceptionHandler originalHandler = Thread.getDefaultUncaughtExceptionHandler();
+        CountDownLatch listenerBusy = new CountDownLatch(1);
+        CountDownLatch listenerMayEnd = new CountDownLatch(1);
+        CountDownLatch delegated = new CountDownLatch(1);
+
+        try {
+            Thread.setDefaultUncaughtExceptionHandler((thread, throwable) -> delegated.countDown());
+
+            CountlyConfig countlyConfig = TestUtils.createBaseConfig();
+            countlyConfig.metricProviderOverride = mmp;
+            countlyConfig.sdkInternalLimits.setMaxBreadcrumbCount(1);
+            countlyConfig.setLogListener((logMessage, logLevel) -> {
+                if (logMessage.contains("Breadcrumb amount limit exceeded")) {
+                    listenerBusy.countDown();
+                    try {
+                        listenerMayEnd.await();
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+            });
+            Countly countly = new Countly().init(countlyConfig);
+            Thread.UncaughtExceptionHandler sdkHandler = Thread.getDefaultUncaughtExceptionHandler();
+
+            countly.crashes().addCrashBreadcrumb("first");
+            new Thread(() -> countly.crashes().addCrashBreadcrumb("second")).start();
+            Assert.assertTrue(listenerBusy.await(10, TimeUnit.SECONDS));
+
+            new Thread(() -> sdkHandler.uncaughtException(Thread.currentThread(), new Exception("while the listener is busy"))).start();
+            Assert.assertTrue(delegated.await(10, TimeUnit.SECONDS));
+            Assert.assertEquals(1, TestUtils.getCurrentRQ().length);
+        } finally {
+            listenerMayEnd.countDown();
             Thread.setDefaultUncaughtExceptionHandler(originalHandler);
         }
     }

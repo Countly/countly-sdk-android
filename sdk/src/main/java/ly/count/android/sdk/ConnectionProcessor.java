@@ -819,9 +819,12 @@ public class ConnectionProcessor implements Runnable {
      *
      * @param url the full request URL
      * @return the connection to configure and send
-     * @throws IOException if the connection cannot be created
+     * @throws IOException if the connection cannot be created, or pinning keeps requests from going to the URL
      */
     private @NonNull URLConnection openConnection(@NonNull URL url) throws IOException {
+        if (queue != null && queue.isRefusedByPinning(url.toString())) {
+            throw new IOException("certificate or public key pinning is configured, which needs an https URL");
+        }
         if (connectionFactory != null) {
             return connectionFactory.openConnection(url);
         }

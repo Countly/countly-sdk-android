@@ -4,12 +4,19 @@ import androidx.test.ext.junit.runners.AndroidJUnit4;
 import java.io.IOException;
 import java.net.HttpURLConnection;
 import java.net.URLConnection;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.SSLSocketFactory;
+import okhttp3.mockwebserver.MockResponse;
+import okhttp3.mockwebserver.MockWebServer;
 import org.junit.After;
 import org.junit.Assert;
 import org.junit.Before;
@@ -455,6 +462,137 @@ public class ConnectionQueueIntegrationTests {
             Assert.assertNotSame("certificate pinning must install its own socket factory", platformDefault, certificatePinningFactory);
         } finally {
             Countly.sharedInstance().halt();
+        }
+    }
+
+    /**
+     * Integration test: pins can only be checked over https, so nothing goes to an http server URL while certificate or
+     * public key pinning is configured
+     * - no queued, immediate, preflight or probe request opens a connection
+     * - the stored requests stay for a later start with an https URL
+     * - without pins the same server gets the requests
+     */
+    @Test
+    public void integration_pinning_sendsNothingOverHttp() throws Exception {
+        for (String pinning : new String[] { "certificate", "public key", "none" }) {
+            try (MockWebServer server = new MockWebServer()) {
+                server.start();
+                for (int i = 0; i < 5; i++) {
+                    server.enqueue(new MockResponse().setBody("{\"result\":\"Success\"}"));
+                }
+                String url = "http://localhost:" + server.getPort();
+                CountlyConfig config = new CountlyConfig(TestUtils.getContext(), appKey, url).enableManualSessionControl().disableHealthCheck().disableSDKBehaviorSettingsUpdates();
+                if (pinning.equals("certificate")) {
+                    config.enableCertificatePinning(new String[] { PINNING_CERT });
+                } else if (pinning.equals("public key")) {
+                    config.enablePublicKeyPinning(new String[] { PINNING_CERT });
+                }
+                Countly.sharedInstance().init(config);
+                ConnectionQueue cq = Countly.sharedInstance().connectionQueue_;
+                boolean pinned = !pinning.equals("none");
+
+                TestUtils.getCountlyStore().addRequest("app_key=" + appKey + "&device_id=1", false);
+                //StrictMode reports network use on the test thread
+                Thread sender = new Thread(cq.createConnectionProcessor());
+                sender.start();
+                sender.join();
+                Assert.assertEquals(pinning, pinned ? 1 : 0, TestUtils.getCountlyStore().getRequests().length);
+
+                Assert.assertEquals(pinning, pinned, refused(() -> cq.createConnectionProcessor().urlConnectionForServerRequest("app_key=" + appKey, "/o/sdk")));
+                Assert.assertEquals(pinning, pinned, refused(() -> cq.createConnectionProcessor().urlConnectionForPreflightRequest(url + "/o/sdk")));
+                Assert.assertEquals(pinning, pinned, refused(() -> cq.createConnectionProcessor().urlConnectionForProbe(url + "/o/ping", 100)));
+
+                //the probe connection is only opened, not used
+                Assert.assertEquals(pinning, pinned ? 0 : 3, server.getRequestCount());
+            } finally {
+                Countly.sharedInstance().halt();
+            }
+        }
+    }
+
+    /**
+     * Integration test: what the app records while pinning keeps requests from an http server URL stays stored, with
+     * public key pins the same as with certificate pins, and nothing arrives at the server
+     */
+    @Test
+    public void integration_pinning_recordedDataWaitsOverHttp() throws Exception {
+        for (boolean publicKeyPins : new boolean[] { false, true }) {
+            try (MockWebServer server = new MockWebServer()) {
+                server.start();
+                CountlyConfig config = new CountlyConfig(TestUtils.getContext(), appKey, "http://localhost:" + server.getPort()).enableManualSessionControl().disableHealthCheck()
+                    .disableSDKBehaviorSettingsUpdates().setEventQueueSizeToSend(1);
+                String[] pins = { PINNING_CERT };
+                Countly.sharedInstance().init(publicKeyPins ? config.enablePublicKeyPinning(pins) : config.enableCertificatePinning(pins));
+
+                Countly.sharedInstance().sessions().beginSession();
+                Countly.sharedInstance().events().recordEvent("waiting_event");
+
+                String stored = String.join("\n", TestUtils.getCountlyStore().getRequests());
+                Assert.assertTrue("public key pins: " + publicKeyPins + ", stored: " + stored, stored.contains("begin_session=1") && stored.contains("waiting_event"));
+                Assert.assertEquals(0, server.getRequestCount());
+            } finally {
+                Countly.sharedInstance().halt();
+            }
+        }
+    }
+
+    /**
+     * Integration test: with pins, a connection factory is asked for a connection to an https server URL only
+     */
+    @Test
+    public void integration_pinning_connectionFactoryIsNotAskedForHttp() throws Exception {
+        for (String scheme : new String[] { "http", "https" }) {
+            List<String> asked = new ArrayList<>();
+            Countly.sharedInstance().init(new CountlyConfig(TestUtils.getContext(), appKey, scheme + "://test.server.com").enableManualSessionControl().disableHealthCheck()
+                .disableSDKBehaviorSettingsUpdates().enableCertificatePinning(new String[] { PINNING_CERT }).setConnectionFactory(url -> {
+                    asked.add(url.toString());
+                    return (HttpURLConnection) url.openConnection();
+                }));
+            ConnectionQueue cq = Countly.sharedInstance().connectionQueue_;
+
+            boolean isHttp = scheme.equals("http");
+            Assert.assertEquals(scheme, isHttp, refused(() -> cq.createConnectionProcessor().urlConnectionForProbe(scheme + "://test.server.com/o/ping", 100)));
+            Assert.assertEquals(isHttp ? Collections.emptyList() : Collections.singletonList("https://test.server.com/o/ping"), asked);
+            Countly.sharedInstance().halt();
+        }
+    }
+
+    /**
+     * Integration test: init logs that nothing will be sent exactly when pinning keeps requests from the server URL,
+     * also when its scheme is written in upper case
+     */
+    @Test
+    public void integration_pinning_initTellsWhenNothingWillBeSent() throws Exception {
+        for (String url : new String[] { "http://test.server.com", "HTTP://test.server.com", "https://test.server.com", "HTTPS://test.server.com" }) {
+            AtomicInteger told = new AtomicInteger();
+            Countly.sharedInstance().init(new CountlyConfig(TestUtils.getContext(), appKey, url).enableManualSessionControl().disableHealthCheck()
+                .disableSDKBehaviorSettingsUpdates().enableCertificatePinning(new String[] { PINNING_CERT }).setLogListener((message, level) -> {
+                    if (level == ModuleLog.LogLevel.Error && message.contains("Nothing will be sent")) {
+                        told.incrementAndGet();
+                    }
+                }));
+            ConnectionQueue cq = Countly.sharedInstance().connectionQueue_;
+
+            boolean refused = refused(() -> cq.createConnectionProcessor().urlConnectionForProbe(url + "/o/ping", 100));
+            Assert.assertEquals(url, url.toLowerCase(Locale.ROOT).startsWith("http:"), refused);
+            Assert.assertEquals(url, refused ? 1 : 0, told.get());
+            Countly.sharedInstance().halt();
+        }
+    }
+
+    /**
+     * Opens a connection and tells whether the SDK refused to
+     */
+    private static boolean refused(Callable<URLConnection> connection) throws Exception {
+        //the SDK tags the sockets of its own request threads, this one opens them on the test thread
+        int previousSocketTag = UtilsNetworking.tagSocketsOfThread();
+        try {
+            connection.call();
+            return false;
+        } catch (IOException e) {
+            return true;
+        } finally {
+            UtilsNetworking.restoreSocketTag(previousSocketTag);
         }
     }
 

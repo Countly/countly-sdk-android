@@ -59,6 +59,8 @@ public class CountlyConfig {
 
     protected ModuleBase testModuleListener = null;
 
+    ModuleAgents.TestDeviceProbe agentTestDeviceProbe = null;
+
     protected Map<String, Object> providedUserProperties = null;
 
     protected Countly.LifecycleObserver lifecycleObserver = null;
@@ -637,6 +639,7 @@ public class CountlyConfig {
      * Supply list of SSL certificates (base64-encoded strings between "-----BEGIN CERTIFICATE-----" and "-----END CERTIFICATE-----" without end-of-line)
      * along with server URL starting with "https://". Countly will only accept connections to the server
      * if public key of SSL certificate provided by the server matches one provided to this method.
+     * With an "http://" server URL, which has no certificate to check, nothing is sent.
      *
      * @param certificates List of SSL public keys
      * @return Returns the same config object for convenient linking
@@ -651,6 +654,7 @@ public class CountlyConfig {
      * Supply list of SSL certificates (base64-encoded strings between "-----BEGIN CERTIFICATE-----" and "-----END CERTIFICATE-----" without end-of-line)
      * along with server URL starting with "https://". Countly will only accept connections to the server
      * if certificate provided by the server matches one provided to this method.
+     * With an "http://" server URL, which has no certificate to check, nothing is sent.
      *
      * @param certificates List of SSL certificates
      * @return Returns the same config object for convenient linking
@@ -1188,6 +1192,11 @@ public class CountlyConfig {
      * @apiNote This is an EXPERIMENTAL feature, and it can have breaking changes
      */
     public final ConfigExperimental experimental = new ConfigExperimental();
+
+    /**
+     * Configuration of the signals that tell the server when software or an AI agent drives the app
+     */
+    public final ConfigAgents agents = new ConfigAgents();
 
     /**
      * What a config's derived fields held before any {@code init()} touched them.

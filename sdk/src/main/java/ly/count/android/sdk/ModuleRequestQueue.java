@@ -347,7 +347,7 @@ public class ModuleRequestQueue extends ModuleBase implements BaseInfoProvider {
     }
 
     /**
-     * Tells why a server URL can not be used: it has to be an http or https URL with a host, and start with "https"
+     * Tells why a server URL can not be used: it has to be an http or https URL with a host, and an https one
      * while certificate or public key pinning is configured
      *
      * @param url the server URL without trailing "/" characters
@@ -375,9 +375,7 @@ public class ModuleRequestQueue extends ModuleBase implements BaseInfoProvider {
         }
 
         ConnectionQueue connectionQueue = _cly.connectionQueue_;
-        boolean pinningConfigured = connectionQueue != null && (connectionQueue.publicKeyPinCertificates != null || connectionQueue.certificatePinCertificates != null);
-        //as text, not the parsed scheme: with public key pinning, no request is created for a URL not starting with "https"
-        if (pinningConfigured && !url.startsWith("https")) {
+        if (connectionQueue != null && connectionQueue.isRefusedByPinning(url)) {
             return "certificate or public key pinning is configured, which needs an https URL";
         }
 

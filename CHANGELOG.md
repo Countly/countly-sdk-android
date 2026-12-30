@@ -1,9 +1,12 @@
 ## XX.XX.XX
 * ! Minor breaking change ! Views the app started now end when the device ID changes without merge, instead of running on for the next user. Start the views the next user needs.
+* ! Minor breaking change ! Requests from test devices (Firebase Test Lab, Test Harness Mode, the monkey) now carry an "_agent" key in their "metrics", so the server can count them apart from people. Other requests are unchanged.
 * ! Minor breaking change ! User properties set without the required "users" consent are now ignored instead of kept until the consent is given.
+* ! Minor breaking change ! With certificate or public key pinning configured, the SDK no longer sends anything to an "http" server URL. Until now it sent requests there without checking the pins. Use an "https" server URL with pinning.
 
 * Added a new configuration option `setConnectionFactory(ConnectionFactory)` for sending the SDK's requests through connections the app creates, as the new "ly.count.android:sdk-hub" library does.
 * Added "enableANRReporting()" to the crash config for reporting when Android closed the app because it did not respond (ANR). It needs Android 11 or higher, and the report is sent as an unhandled crash at the next start.
+* Added "enableLowMemoryKillReporting()" to the crash config for reporting when Android closed the app because the device ran out of memory while the user saw the app. It needs Android 11 or higher, and the report is sent as an unhandled crash at the next start.
 * Added the device ID type to every request, so users whose device ID the app provides are now counted as identified on the dashboard.
 * Added a new configuration option `enableTempConsentMode()` to record in memory until the user gives or removes the consent for all features.
 * Added a new configuration option `enableRageClickTracking()` that records 4 quick taps on one spot of the screen as a rage click. It is off by default and needs the `clicks` consent.
@@ -13,6 +16,10 @@
   * `recordToolCalls` records the tool calls of a run that called no model, and `recordFeedback` records the rating of an answer.
   * By default no tool calls and no texts are sent. `setObservabilityLevel` of the new `ai` config group turns them on, and `setModelPrice` sets your own price for a model.
   * The types of these calls are in the new `ly.count.android.sdk.ai` package.
+* Added agent signals, which tell the server when software or an AI agent drives the app, in a new "_agent" metric. They need the "metrics" consent, and a person's requests stay as they are.
+  * "Countly.sharedInstance().agents().setAgent(label)" reports the app's own verdict that an AI agent drives it. Passing null clears it, and an empty label is ignored.
+  * The new "agents" config group has "setAgentSignals(false)", which turns the metric off, and "setIgnoreAgents(true)", which stops sending data while a test device, an injected touch or the app's label is seen.
+  * "setAgentBehavior(true)" there also reports touches that software injected into the app's activities on Android 12 and later. It needs the "clicks" and "sessions" consents. A person who controls the phone through a screen mirroring tool is reported as well.
 
 * Mitigated an issue where only the last call was sent when a user property modifier, such as "incrementBy", was called more than once for the same key.
 * Mitigated an issue where the duration of a view was wrong after SDK behavior settings turned view tracking off and on again.
@@ -31,6 +38,8 @@
 * Mitigated an issue where remote config values or content requested for one user could reach the next one when the device ID changed before the server answered.
 * Mitigated an issue where requests recorded in temporary device ID mode created a separate user when the device ID given later had characters such as "+" or "&".
 * Mitigated an issue where a request could be sent twice when the app keys in the queue were changed, temporary device ID mode ended, or the SDK was started again after "stop()".
+* Mitigated an issue where data recorded with public key pinning and an "http" server URL was lost. It now waits until the server URL is an "https" one.
+* Mitigated an issue where "changeServerUrl" with certificate or public key pinning ignored an "https" URL with its scheme in capital letters.
 * Mitigated an issue where a start after "halt()" or "stop()" could use the settings, request headers or calls of the run before it.
 * Mitigated an issue where remote config values were downloaded twice when an initialization ended temporary device ID mode.
 * Mitigated an issue where "downloadSpecificKeys" and "downloadOmittingKeys" with an empty key array kept values the server no longer returned.
@@ -45,6 +54,9 @@
 * Mitigated an issue where a device ID change without merge removed the location of the previous user from the server when consent was required.
 * Mitigated an issue where an event with a count below 1 stopped a debug build of the app.
 * Mitigated an issue where the breadcrumbs of a crash report were sent again with every later one.
+* Mitigated an issue where uncaught exceptions were still reported, until the next start, after SDK behavior settings turned crash reporting off.
+* Mitigated an issue where the report of an uncaught exception could be lost when another thread added a breadcrumb at the same moment.
+* Mitigated an issue where lowering the breadcrumb limit in SDK behavior settings left more breadcrumbs than the limit allows, and stopped a debug build of the app.
 * Mitigated an issue where crash reports did not show the manufacturer of the device.
 * Mitigated an issue where "NaN" or infinity in an event, a handled exception or a user property, also deep inside a nested value, could crash the app or lose data.
 * Mitigated an issue where half of an emoji in a text kept the SDK from saving its data on older Android versions.
