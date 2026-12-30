@@ -30,13 +30,19 @@ public class BreadcrumbHelper {
 
         String truncatedBreadcrumb = UtilsInternalLimits.truncateValueSize(breadcrumb, valueSize, L, "[BreadcrumbHelper] addBreadcrumb");
 
+        int deleted = 0;
         synchronized (logs) {
             //more than one when the server lowered the limit
             while (logs.size() >= maxBreadcrumbs && !logs.isEmpty()) {
-                L.d("[BreadcrumbHelper] addBreadcrumb, Breadcrumb amount limit exceeded, deleting the oldest one");
                 logs.removeFirst();
+                deleted++;
             }
             logs.add(truncatedBreadcrumb);
+        }
+
+        //logged outside the lock: the app's log listener runs here, and a crash must not wait for it
+        if (deleted > 0) {
+            L.d("[BreadcrumbHelper] addBreadcrumb, Breadcrumb amount limit exceeded, deleted the oldest [" + deleted + "]");
         }
     }
 
