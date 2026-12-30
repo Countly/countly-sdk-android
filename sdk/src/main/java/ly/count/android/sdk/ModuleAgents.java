@@ -36,7 +36,7 @@ public class ModuleAgents extends ModuleBase {
     /** Android 12, from which the platform gives every injected event the device id -1 */
     static final int INJECTED_DEVICE_ID_MIN_API = 31;
 
-    /** What a queued request does, which decides whether it is kept while agents are ignored */
+    /** What a queued request does, which decides whether it is kept while agents are ignored and gets the metric */
     enum RequestKind {
         /** Starts a session */
         SESSION_BEGIN,
@@ -46,6 +46,8 @@ public class ModuleAgents extends ModuleBase {
         SESSION_END,
         /** Changes or merges the device ID, or changes consent */
         IDENTITY_OR_CONSENT,
+        /** A direct request that brings metrics of its own, whose values are sent as given */
+        DIRECT_WITH_METRICS,
         /** Anything else */
         OTHER
     }

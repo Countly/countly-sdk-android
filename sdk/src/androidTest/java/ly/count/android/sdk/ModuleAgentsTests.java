@@ -22,6 +22,8 @@ import androidx.test.platform.app.InstrumentationRegistry;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -1318,6 +1320,38 @@ public class ModuleAgentsTests {
     }
 
     /**
+     * A direct request that brings its own metrics is queued with them as given; one without metrics carries "_agent"
+     */
+    @Test
+    public void directRequest_ownMetrics_sentAsGiven() throws JSONException {
+        Countly countly = new Countly().init(config());
+        countly.agents().setAgent("shop");
+        String given = "{\"_os\": \"Custom\"}";
+        Map<String, String> withMetrics = new HashMap<>();
+        withMetrics.put("own", "1");
+        withMetrics.put("metrics", given);
+        countly.requestQueue().addDirectRequest(withMetrics);
+        countly.requestQueue().addDirectRequest(Collections.singletonMap("plain", "1"));
+
+        Assert.assertEquals(given, TestUtils.queuedRequestsWith("own").get(0).get("metrics"));
+        Assert.assertEquals("d:shop", metricsOf("plain").getString(ModuleAgents.METRIC_KEY));
+    }
+
+    /**
+     * With agents ignored, a direct request that brings its own metrics is not queued either
+     */
+    @Test
+    public void ignoreAgents_directRequestWithMetrics_notQueued() {
+        CountlyConfig config = config();
+        config.agents.setIgnoreAgents(true);
+        Countly countly = new Countly().init(config);
+        countly.agents().setAgent("shop");
+        int before = TestUtils.getCurrentRQ().length;
+        countly.requestQueue().addDirectRequest(Collections.singletonMap("metrics", "{}"));
+        Assert.assertEquals(before, TestUtils.getCurrentRQ().length);
+    }
+
+    /**
      * The metric is put into a request's metrics wherever the parameter is, and a request whose metrics can not be read
      * is left as it was
      */
@@ -1329,7 +1363,7 @@ public class ModuleAgentsTests {
 
         String merged = ModuleAgents.putMetric("app_key=a&metrics=" + UtilsNetworking.urlEncodeString("{\"_os\":\"Android\"}") + "&begin_session=1", "ij", L);
         Assert.assertTrue(merged.endsWith("&begin_session=1"));
-        Map<String, String> params = new java.util.HashMap<>();
+        Map<String, String> params = new HashMap<>();
         for (String pair : merged.split("&")) {
             String[] kv = pair.split("=");
             params.put(kv[0], UtilsNetworking.urlDecodeString(kv[1]));

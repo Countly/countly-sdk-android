@@ -650,7 +650,8 @@ class ConnectionQueue implements RequestQueueProvider {
             ));
         }
 
-        addRequestToQueue(data.toString(), false, null);
+        ModuleAgents.RequestKind kind = requestData.containsKey("metrics") ? ModuleAgents.RequestKind.DIRECT_WITH_METRICS : ModuleAgents.RequestKind.OTHER;
+        addRequestToQueue(data.toString(), false, null, kind);
         tick();
     }
 
@@ -1320,10 +1321,10 @@ class ConnectionQueue implements RequestQueueProvider {
     /**
      * Adds a request to the queue with an optional callback.
      * <p>
-     * The request gets the "_agent" metric when the agents module has something to report. While agents are ignored
-     * and the app shows that software or an AI agent drives it, only the requests the agents module admits are queued,
-     * see {@link ModuleAgents#admitsRequest(ModuleAgents.RequestKind)}; a callback hears of a dropped one as a failed
-     * request.
+     * The request gets the "_agent" metric when the agents module has something to report, unless it is a direct
+     * request that brings metrics of its own. While agents are ignored and the app shows that software or an AI agent
+     * drives it, only the requests the agents module admits are queued, see
+     * {@link ModuleAgents#admitsRequest(ModuleAgents.RequestKind)}; a callback hears of a dropped one as a failed request.
      * <p>
      * When a callback is provided:
      * - A unique UUID is generated and stored with the callback in internalRequestCallbacks
@@ -1344,7 +1345,7 @@ class ConnectionQueue implements RequestQueueProvider {
      * @param requestData The request data to queue
      * @param writeInSync Whether to write synchronously (used for crash reports)
      * @param callback Optional callback to be notified when the request completes. May be null.
-     * @param kind what the request does, which decides whether it is kept while agents are ignored
+     * @param kind what the request does, which decides whether it is kept while agents are ignored and gets the metric
      */
     void addRequestToQueue(final @NonNull String requestData, final boolean writeInSync, InternalRequestCallback callback, @NonNull ModuleAgents.RequestKind kind) {
         String data = requestData;
@@ -1357,7 +1358,9 @@ class ConnectionQueue implements RequestQueueProvider {
                 }
                 return;
             }
-            data = agents.withAgentMetric(data);
+            if (kind != ModuleAgents.RequestKind.DIRECT_WITH_METRICS) {
+                data = agents.withAgentMetric(data);
+            }
         }
 
         if (callback == null) {
