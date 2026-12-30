@@ -33,3 +33,4 @@ THREAD DiskReadViolation ModuleUserProfile.setData            # checks the pictu
 THREAD NetworkViolation ConnectionProcessor.* tests=ConnectionProcessorTests,ConnectionQueueIntegrationTests,StrictModeTests
 THREAD NetworkViolation ImmediateRequestMaker.* tests=StrictModeTests
 THREAD NetworkViolation PreflightRequestMaker.* tests=StrictModeTests
+THREAD DiskReadViolation ConnectionProcessor.* tests=ConnectionProcessorTests    # reads the profile picture a request carries
