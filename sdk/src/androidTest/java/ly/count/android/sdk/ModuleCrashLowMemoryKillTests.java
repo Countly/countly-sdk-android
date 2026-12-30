@@ -180,6 +180,34 @@ public class ModuleCrashLowMemoryKillTests {
     }
 
     /**
+     * When the report of one kill fails, here in the crash filter of the app, the kills reported before it are not sent again
+     * at the next start, and the ones after it still are, with the version that ended.
+     */
+    @Test
+    public void failedReportNeitherRepeatsNorBlocksTheOthers() throws Exception {
+        start(config("1.0", LOW_MEMORY_KILL));
+        long first = android.end(LOW_MEMORY_KILL, "first", true);
+        android.end(LOW_MEMORY_KILL, "fails", true);
+        long last = android.end(LOW_MEMORY_KILL, "last", true);
+        for (int i = 0; i < 3; i++) {
+            CountlyConfig config = config("2.0", LOW_MEMORY_KILL);
+            config.crashes.setGlobalCrashFilterCallback(crash -> {
+                if (crash.getBreadcrumbs().contains("fails")) {
+                    throw new IllegalStateException("filter of the app");
+                }
+                return false;
+            });
+            start(config);
+        }
+
+        List<Map<String, String>> requests = crashRequests();
+        Assert.assertEquals(2, requests.size());
+        Assert.assertEquals(String.valueOf(first), requests.get(0).get("timestamp"));
+        Assert.assertEquals(String.valueOf(last), requests.get(1).get("timestamp"));
+        Assert.assertEquals("1.0", new JSONObject(requests.get(1).get("crash")).getString("_app_version"));
+    }
+
+    /**
      * Only kills the user saw count: Android ends apps in the background to free memory all the time. An ANR counts always.
      */
     @Test
@@ -216,6 +244,10 @@ public class ModuleCrashLowMemoryKillTests {
         }
         countly = new Countly();
         countly.init(config);
+        waitForBackgroundWork();
+    }
+
+    private static void waitForBackgroundWork() throws Exception {
         Utils.runInBackground((Callable<Void>) () -> null).get(10, TimeUnit.SECONDS);
     }
 
