@@ -82,6 +82,15 @@ interface RequestQueueProvider {
 
     ConnectionProcessor createConnectionProcessor();
 
+    /**
+     * Tells whether certificate or public key pinning keeps requests from going to a URL. Only an https server has a
+     * certificate to check, so with pins configured nothing is sent to any other one.
+     *
+     * @param url the server URL, or the URL of a request
+     * @return true when pins are configured and the URL is not an https one
+     */
+    boolean isRefusedByPinning(@NonNull String url);
+
     String prepareRemoteConfigRequest(@Nullable String keysInclude, @Nullable String keysExclude, @NonNull String preparedMetrics, boolean autoEnroll);
 
     String prepareFetchAllVariants(); // for fetching all A/B test variants

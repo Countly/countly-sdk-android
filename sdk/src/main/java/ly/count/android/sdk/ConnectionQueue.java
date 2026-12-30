@@ -22,6 +22,7 @@ THE SOFTWARE.
 package ly.count.android.sdk;
 
 import android.content.Context;
+import android.net.Uri;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import java.util.Arrays;
@@ -180,6 +181,11 @@ class ConnectionQueue implements RequestQueueProvider {
         }
     }
 
+    @Override
+    public boolean isRefusedByPinning(@NonNull String url) {
+        return (publicKeyPinCertificates != null || certificatePinCertificates != null) && !"https".equalsIgnoreCase(Uri.parse(url).getScheme());
+    }
+
     public void setDeviceId(DeviceIdProvider deviceIdProvider) {
         this.deviceIdProvider_ = deviceIdProvider;
     }
@@ -216,7 +222,6 @@ class ConnectionQueue implements RequestQueueProvider {
         //assert baseInfoProvider.getServerURL() != null;
         //assert UtilsNetworking.isValidURL(baseInfoProvider.getServerURL());
         //assert storageProvider != null;
-        //assert publicKeyPinCertificates != null && baseInfoProvider.getServerURL().startsWith("https");
 
         if (context_ == null) {
             if (L != null) {
@@ -239,12 +244,6 @@ class ConnectionQueue implements RequestQueueProvider {
         if (baseInfoProvider.getServerURL() == null || !UtilsNetworking.isValidURL(baseInfoProvider.getServerURL())) {
             if (L != null) {
                 L.e("[Connection Queue] server URL is not valid");
-            }
-            return false;
-        }
-        if (publicKeyPinCertificates != null && !baseInfoProvider.getServerURL().startsWith("https")) {
-            if (L != null) {
-                L.e("[Connection Queue] server must start with https once you specified public keys");
             }
             return false;
         }

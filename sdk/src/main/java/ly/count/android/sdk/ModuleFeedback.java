@@ -289,6 +289,15 @@ public class ModuleFeedback extends ModuleBase {
             return;
         }
 
+        //a web view loads the page, outside the connections that check the pins
+        if (requestQueueProvider.isRefusedByPinning(baseInfoProvider.getServerURL())) {
+            L.e("[ModuleFeedback] presentFeedbackWidgetInternal, certificate or public key pinning is configured, which needs an https server URL, skipping");
+            if (devCallback != null) {
+                devCallback.onFinished("Certificate or public key pinning is configured, which needs an https server URL");
+            }
+            return;
+        }
+
         StringBuilder widgetListUrl = new StringBuilder(256);
 
         switch (widgetInfo.type) {

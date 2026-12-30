@@ -41,6 +41,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import javax.net.ssl.SSLSocketFactory;
+import okhttp3.mockwebserver.MockWebServer;
 import org.junit.After;
 import org.junit.Assert;
 import org.junit.Before;
@@ -1463,6 +1465,49 @@ public class ContentOverlayViewTests {
             Assert.assertNotNull("the callback must be told why the widget was not shown", reportedError.get());
             Assert.assertFalse("the widget was never shown, so it must not report as closed", closedCalled.get());
         });
+    }
+
+    /**
+     * With certificate or public key pinning and an http server URL nothing is sent, the page of a feedback widget
+     * included: the widget is not shown and the developer's callback is told why. The page of a widget with a version
+     * is loaded without a request before it that could be refused.
+     */
+    @Test
+    public void feedbackWidget_pinningWithHttpUrl_pageIsNotLoaded() throws Exception {
+        for (final boolean publicKeyPins : new boolean[] { false, true }) {
+            try (MockWebServer server = new MockWebServer()) {
+                server.start();
+                Countly.sharedInstance().halt();
+                String[] pins = { "never parsed, the socket factory below takes their place" };
+                CountlyConfig config = new CountlyConfig(TestUtils.getContext(), TestUtils.commonAppKey, "http://localhost:" + server.getPort())
+                    .setCustomSSLSocketFactory((SSLSocketFactory) SSLSocketFactory.getDefault());
+                Countly.sharedInstance().init(publicKeyPins ? config.enablePublicKeyPinning(pins) : config.enableCertificatePinning(pins));
+
+                withActivity(activity -> {
+                    ModuleFeedback.CountlyFeedbackWidget widget = new ModuleFeedback.CountlyFeedbackWidget();
+                    widget.widgetId = "widgetRefusedByPinning";
+                    widget.type = ModuleFeedback.FeedbackWidgetType.nps;
+                    widget.widgetVersion = "1";
+                    final List<String> reported = new ArrayList<>();
+
+                    Countly.sharedInstance().feedback().presentFeedbackWidget(widget, activity, new ModuleFeedback.FeedbackCallback() {
+                        @Override public void onClosed() {
+                            reported.add("closed");
+                        }
+
+                        @Override public void onFinished(String error) {
+                            reported.add(error);
+                        }
+                    });
+                    overlay = Countly.sharedInstance().moduleFeedback.feedbackOverlay;
+
+                    Assert.assertNull("the widget must not be shown", overlay);
+                    Assert.assertEquals(1, reported.size());
+                    Assert.assertTrue(reported.get(0), reported.get(0).contains("needs an https server URL"));
+                });
+                Assert.assertEquals(0, server.getRequestCount());
+            }
+        }
     }
 
     /**

@@ -1,6 +1,7 @@
 ## XX.XX.XX
 * ! Minor breaking change ! Views the app started now end when the device ID changes without merge, instead of running on for the next user. Start the views the next user needs.
 * ! Minor breaking change ! User properties set without the required "users" consent are now ignored instead of kept until the consent is given.
+* ! Minor breaking change ! With certificate or public key pinning configured, the SDK no longer sends anything to an "http" server URL. Until now it sent requests there without checking the pins. Use an "https" server URL with pinning.
 
 * Added a new configuration option `setConnectionFactory(ConnectionFactory)` for sending the SDK's requests through connections the app creates, as the new "ly.count.android:sdk-hub" library does.
 * Added "enableANRReporting()" to the crash config for reporting when Android closed the app because it did not respond (ANR). It needs Android 11 or higher, and the report is sent as an unhandled crash at the next start.
@@ -27,6 +28,8 @@
 * Mitigated an issue where remote config values or content requested for one user could reach the next one when the device ID changed before the server answered.
 * Mitigated an issue where requests recorded in temporary device ID mode created a separate user when the device ID given later had characters such as "+" or "&".
 * Mitigated an issue where a request could be sent twice when the app keys in the queue were changed, temporary device ID mode ended, or the SDK was started again after "stop()".
+* Mitigated an issue where data recorded with public key pinning and an "http" server URL was lost. It now waits until the server URL is an "https" one.
+* Mitigated an issue where "changeServerUrl" with certificate or public key pinning ignored an "https" URL with its scheme in capital letters.
 * Mitigated an issue where a start after "halt()" or "stop()" could use the settings, request headers or calls of the run before it.
 * Mitigated an issue where remote config values were downloaded twice when an initialization ended temporary device ID mode.
 * Mitigated an issue where "downloadSpecificKeys" and "downloadOmittingKeys" with an empty key array kept values the server no longer returned.
