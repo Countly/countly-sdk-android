@@ -1202,6 +1202,27 @@ public class ModuleAgentsTests {
     }
 
     /**
+     * With agents ignored, the requests that are still queued carry no "_agent", as the server would label a user whose
+     * agent use is not recorded
+     */
+    @Test
+    public void ignoreAgents_keptRequests_carryNoMetric() throws JSONException {
+        CountlyConfig config = config();
+        config.agents.setIgnoreAgents(true);
+        Countly countly = new Countly().init(config);
+        countly.sessions().beginSession();
+        countly.agents().setAgent("agent");
+        countly.deviceId().changeWithMerge("android_agent_merged");
+        countly.sessions().endSession();
+
+        Assert.assertEquals(1, requestsWith("old_device_id").size());
+        Assert.assertEquals(1, requestsWith("end_session").size());
+        for (String metric : agentMetrics()) {
+            Assert.assertNull(metric);
+        }
+    }
+
+    /**
      * The metric is put into a request's metrics wherever the parameter is, and a request whose metrics can not be read
      * is left as it was
      */

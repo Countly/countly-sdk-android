@@ -135,11 +135,11 @@ public class ModuleAgents extends ModuleBase {
     /**
      * The "_agent" metric as requests built now carry it.
      *
-     * @return the tokens, comma separated, or null when there is nothing to send, the metric is off or the "metrics"
-     * consent is not given
+     * @return the tokens, comma separated, or null when there is nothing to send, the metric is off, agents are ignored or
+     * the "metrics" consent is not given
      */
     @Nullable String agentMetric() {
-        if (halted.get() || !configProvider.getAgentSignalsEnabled() || !consentProvider.getConsent(Countly.CountlyFeatureNames.metrics)) {
+        if (halted.get() || !configProvider.getAgentSignalsEnabled() || ignoresRequests() || !consentProvider.getConsent(Countly.CountlyFeatureNames.metrics)) {
             return null;
         }
         StringBuilder value = new StringBuilder();
