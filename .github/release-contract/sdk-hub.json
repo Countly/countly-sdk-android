@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "coordinates": "ly.count.android:sdk-hub",
+  "pomDependencies": [
+    "androidx.annotation:annotation:1.3.0:runtime"
+  ],
+  "moduleVariantAttributes": { "org.gradle.jvm.version": null },
+  "aarMetadata": { "minCompileSdk": "29", "minCompileSdkExtension": "0", "minAndroidGradlePluginVersion": "1.0.0", "coreLibraryDesugaringEnabled": "false" },
+  "maxClassFileMajor": 52
+}

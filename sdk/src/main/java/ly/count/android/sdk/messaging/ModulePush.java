@@ -104,6 +104,14 @@ public class ModulePush {
                 Button b = (Button) obj;
                 return b.index == index && (b.title == null ? title == null : b.title.equals(title)) && (b.link == null ? link == null : b.link.equals(link) && b.icon == icon);
             }
+
+            @Override
+            public int hashCode() {
+                int result = index;
+                result = 31 * result + (title != null ? title.hashCode() : 0);
+                result = 31 * result + (link != null ? link.hashCode() : 0);
+                return result;
+            }
         }
 
         MessageImpl(Map<String, String> data) {

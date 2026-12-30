@@ -3,17 +3,19 @@ package ly.count.android.sdk;
 import android.app.Activity;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 public class ModuleAPM extends ModuleBase {
 
     final static String[] reservedKeys = { "response_time", "response_payload_size", "response_code", "request_payload_size", "duration", "slow_rendering_frames", "frozen_frames" };
 
-    Apm apmInterface = null;
+    Apm apmInterface;
 
     //trace starts are on UtilsTime.monotonicTimeMs(); a trace is sent with its end timestamp minus its duration as start, so all three agree
     Map<String, Long> codeTraces;
@@ -25,13 +27,22 @@ public class ModuleAPM extends ModuleBase {
 
     long lastScreenSwitchTime = -1;// UtilsTime.monotonicTimeMs() of when the app last changed from foreground to background
 
-    int activitiesOpen;
+    //whether foreground time is being counted, so a second report of the same change does nothing
+    boolean appInForeground = false;
 
     boolean useManualAppLoadedTrigger;
     long appStartTimestamp;
+    final boolean appStartGivenByApp;
     boolean trackForegroundBackground;
 
-    boolean appStartRecorded = false;
+    boolean appStartRecorded;
+
+    //names of the instances whose app start this process recorded: an instance initialised again does not record a
+    //second one, and every other instance still records its own for its own app
+    static final Set<String> appStartRecordedInstances = Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
+
+    //a first screen later than this after the process started means the process started in the background
+    static final long automaticAppStartLimitMs = 60_000;
 
     ModuleAPM(Countly cly, CountlyConfig config) {
         super(cly, config);
@@ -40,7 +51,8 @@ public class ModuleAPM extends ModuleBase {
         codeTraces = new HashMap<>();
         networkTraces = new HashMap<>();
 
-        activitiesOpen = 0;
+        appStartRecorded = appStartRecordedInstances.contains(cly.instanceName_);
+        appStartGivenByApp = config.apm.appStartTimestampOverride != null;
 
         useManualAppLoadedTrigger = config.apm.appLoadedManualTrigger;
         if (config.apm.appStartTimestampOverride != null) {
@@ -147,9 +159,9 @@ public class ModuleAPM extends ModuleBase {
             String key = entry.getKey();
             Integer value = entry.getValue();
 
-            ret.append(",\"");
-            ret.append(key);
-            ret.append("\":");
+            ret.append(',');
+            ret.append(Utils.jsonQuote(key));
+            ret.append(':');
             ret.append(value);
         }
 
@@ -208,9 +220,8 @@ public class ModuleAPM extends ModuleBase {
         }
 
         if (traceKey.length() > 2048) {
-            traceKey = traceKey.substring(0, 2047);
-
             L.w("[ModuleAPM] validateAndModifyTraceKey, trace keys can't be longer than 2048 characters, it will be trimmed down");
+            return traceKey.substring(0, 2047);
         }
 
         return traceKey;
@@ -307,39 +318,35 @@ public class ModuleAPM extends ModuleBase {
             return;
         }
 
+        int checkedResponseCode = responseCode;
         if (!(responseCode >= 100 && responseCode < 600)) {
             L.w("[ModuleAPM] Invalid response code was provided, setting to '0'");
             healthTracker.recordLogCode("w700");
-            responseCode = 0;
+            checkedResponseCode = 0;
         }
 
         if (requestPayloadSize < 0) {
             L.w("[ModuleAPM] Invalid request payload size was provided, setting to '0'");
             healthTracker.recordLogCode("w700");
-            requestPayloadSize = 0;
         }
 
         if (responsePayloadSize < 0) {
             L.w("[ModuleAPM] Invalid response payload size was provided, setting to '0'");
             healthTracker.recordLogCode("w700");
-            responsePayloadSize = 0;
         }
 
         if (startTimestamp > endTimestamp) {
             L.w("[ModuleAPM] End timestamp is smaller than start timestamp, switching values");
             healthTracker.recordLogCode("w700");
-
-            long tmp = startTimestamp;
-            startTimestamp = endTimestamp;
-            endTimestamp = tmp;
         }
+        long firstTimestamp = Math.min(startTimestamp, endTimestamp);
+        long lastTimestamp = Math.max(startTimestamp, endTimestamp);
 
         //validate trace key
-        networkTraceKey = UtilsInternalLimits.truncateKeyLength(networkTraceKey, _cly.sdkInternalLimits_.maxKeyLength, L, "[ModuleAPM] recordNetworkRequestInternal");
-        networkTraceKey = validateAndModifyTraceKey(networkTraceKey);
+        String traceKey = validateAndModifyTraceKey(UtilsInternalLimits.truncateKeyLength(networkTraceKey, _cly.sdkInternalLimits_.maxKeyLength, L, "[ModuleAPM] recordNetworkRequestInternal"));
 
-        Long responseTimeMs = endTimestamp - startTimestamp;
-        requestQueueProvider.sendAPMNetworkTrace(networkTraceKey, responseTimeMs, responseCode, requestPayloadSize, responsePayloadSize, startTimestamp, endTimestamp);
+        Long responseTimeMs = lastTimestamp - firstTimestamp;
+        requestQueueProvider.sendAPMNetworkTrace(traceKey, responseTimeMs, checkedResponseCode, Math.max(requestPayloadSize, 0), Math.max(responsePayloadSize, 0), firstTimestamp, lastTimestamp);
     }
 
     void clearNetworkTraces() {
@@ -370,15 +377,43 @@ public class ModuleAPM extends ModuleBase {
 
         requestQueueProvider.sendAPMAppStart(durationMs, appStartTimestamp, appLoadedTimestamp);
         appStartRecorded = true;
+        appStartRecordedInstances.add(_cly.instanceName_);
     }
 
-    void calculateAppRunningTimes(int previousCount, int newCount) {
-        boolean goingToBackground = previousCount == 1 && newCount == 0;
-        boolean goingToForeground = previousCount == 0 && newCount == 1;
+    /**
+     * Records the app start at the first screen, unless that screen came so long after the process started that the
+     * system started the process in the background, for a push, a broadcast or a job. The time until the user opened
+     * the app is not an app start. A start the app gave with setAppStartTimestampOverride is always recorded.
+     *
+     * @param appLoadedTimestamp when the first screen was shown, ms since epoch
+     */
+    private void recordAutomaticAppStart(long appLoadedTimestamp) {
+        if (!appStartGivenByApp && appLoadedTimestamp - appStartTimestamp > automaticAppStartLimitMs) {
+            L.d("[ModuleAPM] recordAutomaticAppStart, the first screen came [" + (appLoadedTimestamp - appStartTimestamp) + "] ms after the process started, so the process started in the background, not recording an app start");
+            return;
+        }
+        recordAppStart(appLoadedTimestamp);
+    }
 
-        L.v("[ModuleAPM] calculateAppRunningTimes, going toBG[" + goingToBackground + "] going toFG[" + goingToForeground + "] | [" + previousCount + "][" + newCount + "]");
+    /**
+     * Starts counting foreground time when the app comes to the foreground, once: init and the first activity start
+     * can both report the same change.
+     */
+    private void appEnteredForeground() {
+        if (!trackForegroundBackground || appInForeground) {
+            return;
+        }
+        appInForeground = true;
+        doForegroundBackgroundCalculations(false, true);
+    }
 
-        doForegroundBackgroundCalculations(goingToBackground, goingToForeground);
+    /** Records the foreground time when the app leaves the foreground, once. */
+    private void appEnteredBackground() {
+        if (!trackForegroundBackground || !appInForeground) {
+            return;
+        }
+        appInForeground = false;
+        doForegroundBackgroundCalculations(true, false);
     }
 
     void doForegroundBackgroundCalculations(boolean goingToBackground, boolean goingToForeground) {
@@ -412,8 +447,9 @@ public class ModuleAPM extends ModuleBase {
 
     @Override
     void halt() {
-        codeTraces = null;
-        networkTraces = null;
+        //emptied, not null: an interface the app kept still reaches this module
+        codeTraces.clear();
+        networkTraces.clear();
     }
 
     /**
@@ -428,19 +464,18 @@ public class ModuleAPM extends ModuleBase {
 
     @Override
     void onActivityStarted(Activity activity, int updatedActivityCount) {
-        L.d("[Apm] Calling 'onActivityStarted', [" + activitiesOpen + "] -> [" + (activitiesOpen + 1) + "]");
+        L.d("[Apm] Calling 'onActivityStarted', [" + updatedActivityCount + "] activities started");
 
         long currentTimestamp = System.currentTimeMillis();
 
-        if (trackForegroundBackground) {
-            calculateAppRunningTimes(activitiesOpen, activitiesOpen + 1);
+        if (updatedActivityCount == 1) {
+            appEnteredForeground();
         }
-        activitiesOpen++;
 
         if (!hasFirstOnResumeHappened) {
             hasFirstOnResumeHappened = true;
             if (!useManualAppLoadedTrigger) {
-                recordAppStart(currentTimestamp);
+                recordAutomaticAppStart(currentTimestamp);
             }
         }
     }
@@ -448,48 +483,41 @@ public class ModuleAPM extends ModuleBase {
     /**
      * used for background / foreground time recording
      *
-     * @param activity
+     * @param updatedActivityCount the activities still started after this stop
      */
     @Override
-    void callbackOnActivityStopped(Activity activity) {
-        L.d("[Apm] Calling 'callbackOnActivityStopped', [" + activitiesOpen + "] -> [" + (activitiesOpen - 1) + "]");
+    void onActivityStopped(int updatedActivityCount) {
+        L.d("[Apm] Calling 'onActivityStopped', [" + updatedActivityCount + "] activities started");
 
-        if (trackForegroundBackground) {
-            calculateAppRunningTimes(activitiesOpen, activitiesOpen - 1);
+        if (updatedActivityCount == 0) {
+            appEnteredBackground();
         }
-        activitiesOpen--;
     }
 
     @Override
     void onConsentChanged(@NonNull final List<String> consentChangeDelta, final boolean newConsent, @NonNull final ModuleConsent.ConsentChangeSource changeSource) {
-        if (consentChangeDelta.contains(Countly.CountlyFeatureNames.apm)) {
-            if (!newConsent) {
-                //in case APM consent is removed, clear custom and network traces
-                //called directly: _cly.moduleAPM is this very module, so the hop through _cly added nothing
-                //but a field that teardown nulls
-                clearNetworkTraces();
-                cancelAllTracesInternal();
-            }
+        if (consentChangeDelta.contains(Countly.CountlyFeatureNames.apm) && !newConsent) {
+            //in case APM consent is removed, clear custom and network traces
+            //called directly: _cly.moduleAPM is this very module, so the hop through _cly added nothing
+            //but a field that teardown nulls
+            clearNetworkTraces();
+            cancelAllTracesInternal();
         }
     }
 
     @Override
     void initFinished(@NonNull CountlyConfig config) {
-        if (_cly.lifeCycleAtleastStarted()) {
-            L.d("[ModuleAPM] SDK detects that the app is in the foreground. Increasing the activity counter.");
-
-            activitiesOpen++;
-        }
-
-        if (trackForegroundBackground && _cly.lifeCycleAtleastStarted()) {
-            L.d("[ModuleAPM] SDK detects that the app is in the foreground. Starting to track foreground time");
-
-            calculateAppRunningTimes(activitiesOpen - 1, activitiesOpen);
+        //the instance's own count of started activities, so the app leaves the foreground with the stop of the last of them
+        int startedActivities = _cly.getActivityCount();
+        if (startedActivities > 0) {
+            L.d("[ModuleAPM] SDK detects that the app is in the foreground with [" + startedActivities + "] activities started.");
+            appEnteredForeground();
         }
 
         if (config.apm.trackAppStartTime && !config.apm.appLoadedManualTrigger && _cly.lifeCycleAtleastStarted()) {
             L.d("[ModuleAPM] SDK detects that the app is in the foreground. Recording automatic app start duration");
             long currentTimestamp = System.currentTimeMillis();
+            //an init in the foreground: the first screen is shown already, so the background start check does not apply
             recordAppStart(currentTimestamp);
         }
     }

@@ -32,6 +32,56 @@ import java.util.concurrent.Future;
 import static android.content.Context.UI_MODE_SERVICE;
 
 public class Utils {
+
+    /**
+     * Writes a string as a JSON string value. Quotes, backslashes and control characters are escaped; every other
+     * character, the slash included, stays as it is, so a URL path is not lengthened the way JSONObject.quote does.
+     *
+     * @param value the string to write, null writes an empty string
+     * @return the value in double quotes, ready to put into JSON text
+     */
+    static @NonNull String jsonQuote(@Nullable String value) {
+        if (value == null) {
+            return "\"\"";
+        }
+        StringBuilder quoted = new StringBuilder(value.length() + 2);
+        quoted.append('"');
+        for (int a = 0; a < value.length(); a++) {
+            char c = value.charAt(a);
+            switch (c) {
+                case '"':
+                    quoted.append("\\\"");
+                    break;
+                case '\\':
+                    quoted.append("\\\\");
+                    break;
+                case '\n':
+                    quoted.append("\\n");
+                    break;
+                case '\r':
+                    quoted.append("\\r");
+                    break;
+                case '\t':
+                    quoted.append("\\t");
+                    break;
+                case '\b':
+                    quoted.append("\\b");
+                    break;
+                case '\f':
+                    quoted.append("\\f");
+                    break;
+                default:
+                    if (c < 0x20) {
+                        quoted.append(String.format(Locale.ROOT, "\\u%04x", (int) c));
+                    } else {
+                        quoted.append(c);
+                    }
+                    break;
+            }
+        }
+        quoted.append('"');
+        return quoted.toString();
+    }
     /**
      * This is a communication url between web views and the SDK
      */
@@ -142,7 +192,7 @@ public class Utils {
      * Used in countlyStore
      */
     static String joinCountlyStore(@NonNull final List<String> collection, @NonNull final String delimiter) {
-        int targetCapacity = collection.size() == 0 ? 0 : collection.size() * collection.get(0).length();
+        int targetCapacity = collection.isEmpty() ? 0 : collection.size() * collection.get(0).length();
         final StringBuilder builder = new StringBuilder(targetCapacity);
 
         int i = 0;
@@ -282,7 +332,7 @@ public class Utils {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         try {
             byte[] buffer = new byte[1024];
-            int len = 0;
+            int len;
             while ((len = stream.read(buffer)) != -1) {
                 bytes.write(buffer, 0, len);
             }
@@ -319,7 +369,7 @@ public class Utils {
 
             if (sbRes.length() > 0) {
                 //if it's not empty then there has been a previous line
-                sbRes.append("\n");
+                sbRes.append('\n');
             }
 
             sbRes.append(streamLine);

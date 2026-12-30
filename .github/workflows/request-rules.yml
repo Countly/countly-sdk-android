@@ -1,0 +1,37 @@
+name: Request rules
+
+# Compares the requests that the tests record in sdk/api/requests with the rules of the SDK Development Guide, see
+# .github/request-rules/check_requests.py. A broken rule shows up in the CI report and does not block the pull request.
+on:
+  pull_request:
+    branches: [master, staging, staging-nw]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  rules:
+    name: Compare the recorded requests with the rules
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Compare the requests with the rules
+        continue-on-error: true
+        run: python3 .github/request-rules/check_requests.py --report report.md sdk/api/requests
+
+      - name: Upload the CI report fragment
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-report-request-rules
+          path: report.md
+          if-no-files-found: error

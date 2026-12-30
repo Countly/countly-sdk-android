@@ -5,6 +5,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.net.HttpURLConnection;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -181,6 +182,29 @@ public class RequestCompressionTests {
 
         addDirectRequest(countly, "big_after_refusal", BIG_VALUE);
         Assert.assertFalse(server.waitForRequest("big_after_refusal").compressed);
+    }
+
+    /**
+     * A compressed request that the transport of a connection factory refuses for good is dropped, and compression
+     * stops as after any refused compressed request, so the requests after it go plain.
+     */
+    @Test
+    public void compressedRequestRefusedForGoodByAConnectionFactory_isDroppedAndStopsCompression() throws Exception {
+        TestServer server = startServer(true);
+        server.refuseNextCompressedForGood = true;
+        Countly countly = new Countly().init(config(server.url).enableRequestCompression()
+            .setConnectionFactory(url -> (HttpURLConnection) url.openConnection()));
+        Assert.assertTrue(waitUntil(() -> countly.moduleConfiguration.getRequestCompressionEnabled()));
+
+        addDirectRequest(countly, "big_refused_for_good", BIG_VALUE);
+
+        Assert.assertTrue(server.waitForRequest("big_refused_for_good").compressed);
+        Assert.assertTrue(waitUntil(() -> countly.moduleConfiguration.requestCompressionBlocked.get()));
+        Assert.assertTrue(waitForEmptyQueue());
+
+        addDirectRequest(countly, "big_after_final_refusal", BIG_VALUE);
+        Assert.assertFalse(server.waitForRequest("big_after_final_refusal").compressed);
+        Assert.assertEquals(1, server.matching("big_refused_for_good").size());
     }
 
     /**
@@ -420,6 +444,7 @@ public class RequestCompressionTests {
         final String url;
         volatile boolean readsGzip;
         volatile boolean refuseNextCompressed = false;
+        volatile boolean refuseNextCompressedForGood = false;
         volatile int answeredSettings = 0;
         volatile String pageAnswerMarker = null;
         volatile String emptyAnswerMarker = null;
@@ -446,6 +471,11 @@ public class RequestCompressionTests {
                         refuseNextCompressed = false;
                         return new MockResponse().setResponseCode(400).setHeader("Content-Type", "application/json")
                             .setBody("{\"result\":\"Missing parameter \\\"app_key\\\" or \\\"device_id\\\"\"}");
+                    }
+                    if (r.compressed && refuseNextCompressedForGood) {
+                        refuseNextCompressedForGood = false;
+                        return new MockResponse().setResponseCode(400).setHeader("Content-Type", "application/json")
+                            .setHeader(ConnectionFactory.FINAL_REFUSAL_HEADER, "compressed body refused").setBody("{\"error\":\"refused\"}");
                     }
                     if (pageAnswerMarker != null && r.body.contains(pageAnswerMarker)) {
                         return new MockResponse().setResponseCode(200).setHeader("Content-Type", "text/html")

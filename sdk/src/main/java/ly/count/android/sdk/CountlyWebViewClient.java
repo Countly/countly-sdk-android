@@ -16,6 +16,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -164,11 +165,9 @@ class CountlyWebViewClient extends WebViewClient {
         // Log every failure to help trace a blank widget; only main-frame/critical failures close it.
         Log.w(Countly.TAG, "[CountlyWebViewClient] onReceivedError, [" + (mainFrame ? "main" : "sub") + (critical ? "/critical" : "") + "] url=[" + request.getUrl() + "] error=[" + errorString + "]");
 
-        if ((mainFrame || critical) && webViewClosed.compareAndSet(false, true)) {
-            if (afterPageFinished != null) {
-                afterPageFinished.onPageLoaded(true);
-                afterPageFinished = null;
-            }
+        if ((mainFrame || critical) && webViewClosed.compareAndSet(false, true) && afterPageFinished != null) {
+            afterPageFinished.onPageLoaded(true);
+            afterPageFinished = null;
         }
     }
 
@@ -178,11 +177,9 @@ class CountlyWebViewClient extends WebViewClient {
         boolean critical = isCriticalResource(request.getUrl());
         Log.w(Countly.TAG, "[CountlyWebViewClient] onReceivedHttpError, [" + (mainFrame ? "main" : "sub") + (critical ? "/critical" : "") + "] url=[" + request.getUrl() + "] status=[" + errorResponse.getStatusCode() + "]");
 
-        if ((mainFrame || critical) && webViewClosed.compareAndSet(false, true)) {
-            if (afterPageFinished != null) {
-                afterPageFinished.onPageLoaded(true);
-                afterPageFinished = null;
-            }
+        if ((mainFrame || critical) && webViewClosed.compareAndSet(false, true) && afterPageFinished != null) {
+            afterPageFinished.onPageLoaded(true);
+            afterPageFinished = null;
         }
     }
 
@@ -209,7 +206,7 @@ class CountlyWebViewClient extends WebViewClient {
             return false;
         }
 
-        String ext = path.substring(dot + 1).toLowerCase();
+        String ext = path.substring(dot + 1).toLowerCase(Locale.ROOT);
         return CRITICAL_RESOURCES.contains(ext);
     }
 

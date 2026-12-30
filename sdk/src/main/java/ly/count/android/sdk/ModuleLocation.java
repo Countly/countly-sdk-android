@@ -11,12 +11,15 @@ public class ModuleLocation extends ModuleBase {
     String locationCity = null;
     String locationGpsCoordinates = null;
     String locationIpAddress = null;
-    Location locationInterface = null;
+    Location locationInterface;
+    //whether the server's settings allowed the location the last time, apart from the choice of the app
+    private boolean allowedByServer;
 
     ModuleLocation(Countly cly, CountlyConfig config) {
         super(cly, config);
         L.v("[ModuleLocation] Initialising");
 
+        allowedByServer = configProvider.getLocationTrackingEnabled();
         locationInterface = new Location();
     }
 
@@ -30,7 +33,7 @@ public class ModuleLocation extends ModuleBase {
     void sendCurrentLocationIfValid() {
         L.d("[ModuleLocation] Calling 'sendCurrentLocationIfValid'");
 
-        if (locationDisabled) {
+        if (locationDisabled || !consentProvider.getConsent(Countly.CountlyFeatureNames.location)) {
             return;
         }
 
@@ -46,11 +49,7 @@ public class ModuleLocation extends ModuleBase {
     void disableLocationInternal() {
         L.d("[ModuleLocation] Calling 'disableLocationInternal'");
 
-        if (!consentProvider.getConsent(Countly.CountlyFeatureNames.location)) {
-            //can't send disable location request if no consent given
-            return;
-        }
-
+        //also without the consent, so that giving it later does not turn the location on
         locationDisabled = true;
         performLocationErasure();
     }
@@ -74,10 +73,7 @@ public class ModuleLocation extends ModuleBase {
 
         L.d("[ModuleLocation] Setting location parameters, cc[" + country_code + "] cy[" + city + "] gps[" + gpsCoordinates + "] ip[" + ipAddress + "]");
 
-        locationCountryCode = country_code;
-        locationCity = city;
-        locationGpsCoordinates = gpsCoordinates;
-        locationIpAddress = ipAddress;
+        keepLocation(country_code, city, gpsCoordinates, ipAddress);
 
         if ((country_code == null && city != null) || (city == null && country_code != null)) {
             L.w("[ModuleLocation] In \"setLocation\" both city and country code need to be set at the same time to be sent");
@@ -88,49 +84,87 @@ public class ModuleLocation extends ModuleBase {
             locationDisabled = false;
         }
 
-        if (_cly.isBeginSessionSent || !consentProvider.getConsent(Countly.CountlyFeatureNames.sessions) || !configProvider.getSessionTrackingEnabled()) {
+        if (needsOwnRequest()) {
             //send as a separate request if either begin session was already send and we missed our first opportunity
             //or if consent for sessions is not given and our only option to send this is as a separate request
             requestQueueProvider.sendLocation(locationDisabled, locationCountryCode, locationCity, locationGpsCoordinates, locationIpAddress);
-        } else {
-            //will be sent a part of begin session
         }
+        //otherwise it will be sent a part of begin session
+    }
+
+    private void keepLocation(@Nullable String countryCode, @Nullable String city, @Nullable String gpsCoordinates, @Nullable String ipAddress) {
+        locationCountryCode = countryCode;
+        locationCity = city;
+        locationGpsCoordinates = gpsCoordinates;
+        locationIpAddress = ipAddress;
+    }
+
+    /**
+     * @return true when no begin session request is still to come that would carry the location
+     */
+    private boolean needsOwnRequest() {
+        return _cly.isBeginSessionSent || !consentProvider.getConsent(Countly.CountlyFeatureNames.sessions) || !configProvider.getSessionTrackingEnabled();
     }
 
     @Override
     void initFinished(@NonNull CountlyConfig config) {
-        //check first if consent is even given
-        if (!consentProvider.getConsent(Countly.CountlyFeatureNames.location)) {
+        if (config.disableLocation) {
+            //disable location if needed
+            disableLocationInternal();
+        } else if (consentProvider.getConsent(Countly.CountlyFeatureNames.location)) {
+            //if we are not disabling location, check for other set values
+            if (config.locationIpAddress != null || config.locationLocation != null || config.locationCity != null || config.locationCountyCode != null) {
+                setLocationInternal(config.locationCountyCode, config.locationCity, config.locationLocation, config.locationIpAddress);
+            }
+        } else {
             //if no consent is given, perform location erasure
             performLocationErasure();
-        } else {
-            //if consent is given, check if location isn't disabled
-            if (config.disableLocation) {
-                //disable location if needed
-                disableLocationInternal();
-            } else {
-                //if we are not disabling location, check for other set values
-                if (config.locationIpAddress != null || config.locationLocation != null || config.locationCity != null || config.locationCountyCode != null) {
-                    setLocationInternal(config.locationCountyCode, config.locationCity, config.locationLocation, config.locationIpAddress);
-                }
+            if (configProvider.getLocationTrackingEnabled()) {
+                //the location waits for its consent, no request has it before
+                keepLocation(config.locationCountyCode, config.locationCity, config.locationLocation, config.locationIpAddress);
             }
         }
     }
 
     @Override
+    void deviceIdChanged(boolean withoutMerge) {
+        if (withoutMerge && !consentProvider.getConsent(Countly.CountlyFeatureNames.location)) {
+            //a location that waits for its consent belongs to the previous user
+            resetLocationValues();
+        }
+    }
+
+    @Override
     void onSdkConfigurationChanged(@NonNull CountlyConfig config) {
-        if (!locationDisabled && !configProvider.getLocationTrackingEnabled()) {
-            locationDisabled = true;
-            disableLocationInternal();
+        boolean wasAllowed = allowedByServer;
+        allowedByServer = configProvider.getLocationTrackingEnabled();
+        if (allowedByServer || !wasAllowed || locationDisabled) {
+            return;
+        }
+
+        if (consentProvider.getConsent(Countly.CountlyFeatureNames.location)) {
+            performLocationErasure();
+        } else {
+            //the server has no location to erase, only the one that waits for its consent goes
+            resetLocationValues();
         }
     }
 
     @Override
     void onConsentChanged(@NonNull final List<String> consentChangeDelta, final boolean newConsent, @NonNull final ModuleConsent.ConsentChangeSource changeSource) {
         if (consentChangeDelta.contains(Countly.CountlyFeatureNames.location)) {
+            //sessions that get their consent at the same time carry the location
+            boolean sessionsStartToo = consentChangeDelta.contains(Countly.CountlyFeatureNames.sessions) && configProvider.getSessionTrackingEnabled();
             if (!newConsent) {
-                //if consent is about to be removed
-                performLocationErasure();
+                if (changeSource == ModuleConsent.ConsentChangeSource.DeviceIDChangedNotMerged) {
+                    //the previous user keeps the location the server has
+                    resetLocationValues();
+                } else {
+                    //if consent is about to be removed
+                    performLocationErasure();
+                }
+            } else if (!sessionsStartToo && needsOwnRequest()) {
+                sendCurrentLocationIfValid();
             }
         }
     }
@@ -142,7 +176,8 @@ public class ModuleLocation extends ModuleBase {
 
     public class Location {
         /**
-         * Disable sending of location data. Erases server side saved location information
+         * Disable sending of location data. Erases server side saved location information.
+         * It stays disabled when the consent for the location is given later.
          */
         public void disableLocation() {
             synchronized (_cly) {

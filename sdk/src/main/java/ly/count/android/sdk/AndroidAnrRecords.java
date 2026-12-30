@@ -1,0 +1,86 @@
+package ly.count.android.sdk;
+
+import android.app.ActivityManager;
+import android.app.Application;
+import android.app.ApplicationExitInfo;
+import android.content.Context;
+import android.content.pm.PackageManager;
+import android.os.Build;
+import androidx.annotation.NonNull;
+import androidx.annotation.RequiresApi;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.Reader;
+import java.io.StringReader;
+import java.nio.charset.StandardCharsets;
+import java.util.LinkedList;
+import java.util.List;
+
+/**
+ * The ANR records Android keeps since Android 11. Reading them is a call to another process and can take a second, so never
+ * on the main thread.
+ */
+@RequiresApi(Build.VERSION_CODES.R)
+class AndroidAnrRecords implements AnrRecordProvider {
+    private static final int MAX_TRACE_LENGTH = 1_000_000;
+
+    private final Context context;
+    private final ModuleLog L;
+
+    AndroidAnrRecords(@NonNull Context context, @NonNull ModuleLog log) {
+        this.context = context;
+        L = log;
+    }
+
+    @Override
+    public @NonNull List<AnrRecord> getRecordsAfter(long timestampMs, int limit) {
+        LinkedList<AnrRecord> records = new LinkedList<>();
+        ActivityManager manager = (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
+        if (manager == null) {
+            return records;
+        }
+        String process = Application.getProcessName();
+        long appUpdatedAtMs = appUpdatedAtMs();
+        //Android returns the newest record first
+        for (ApplicationExitInfo exit : manager.getHistoricalProcessExitReasons(null, 0, 0)) {
+            if (records.size() >= limit || exit.getTimestamp() <= timestampMs) {
+                break;
+            }
+            if (exit.getReason() == ApplicationExitInfo.REASON_ANR && process.equals(exit.getProcessName())) {
+                String description = exit.getDescription();
+                records.addFirst(new AnrRecord(exit.getTimestamp(), !wasVisible(exit), exit.getTimestamp() < appUpdatedAtMs, description == null ? "" : description, readTrace(exit)));
+            }
+        }
+        return records;
+    }
+
+    private long appUpdatedAtMs() {
+        try {
+            return context.getPackageManager().getPackageInfo(context.getPackageName(), 0).lastUpdateTime;
+        } catch (PackageManager.NameNotFoundException e) {
+            return 0;
+        }
+    }
+
+    private static boolean wasVisible(@NonNull ApplicationExitInfo exit) {
+        int importance = exit.getImportance();
+        return importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND || importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE;
+    }
+
+    private @NonNull String readTrace(@NonNull ApplicationExitInfo exit) {
+        StringBuilder text = new StringBuilder();
+        try (InputStream trace = exit.getTraceInputStream();
+             Reader reader = trace == null ? new StringReader("") : new InputStreamReader(trace, StandardCharsets.UTF_8)) {
+            char[] buffer = new char[8192];
+            int read = reader.read(buffer);
+            while (read != -1 && text.length() < MAX_TRACE_LENGTH) {
+                text.append(buffer, 0, read);
+                read = reader.read(buffer);
+            }
+        } catch (IOException e) {
+            L.w("[AndroidAnrRecords] readTrace, could not read the whole trace, [" + e + "]");
+        }
+        return text.toString();
+    }
+}

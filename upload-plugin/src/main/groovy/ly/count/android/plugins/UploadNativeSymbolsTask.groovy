@@ -1,12 +1,15 @@
 package ly.count.android.plugins
 
 import groovy.io.FileType
+import org.apache.tools.ant.Project
+import org.apache.tools.ant.taskdefs.Tar
 import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.InputDirectory
+import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
@@ -44,6 +47,10 @@ abstract class UploadNativeSymbolsTask extends DefaultTask {
   @Input
   abstract Property<String> getNote()
 
+  /** Seconds to wait for the server to take more of the archive, or to answer, before the task fails. */
+  @Internal
+  abstract Property<Integer> getUploadTimeout()
+
   /** The directory holding the dump_syms executable. */
   @Input
   abstract Property<String> getDumpSymsPath()
@@ -56,12 +63,14 @@ abstract class UploadNativeSymbolsTask extends DefaultTask {
     group = 'countly'
     // An upload is a side effect. Never let Gradle decide it already happened.
     outputs.upToDateWhen { false }
+    uploadTimeout.convention(SymbolUploadClient.DEFAULT_TIMEOUT_SECONDS)
   }
 
   @TaskAction
   void dumpAndUpload() {
     requireSetting(server, 'server')
     requireSetting(appKey, 'app_key')
+    SymbolUploadClient.requireTimeout(name, uploadTimeout.get())
 
     File libsDir = nativeLibs.get().asFile
     File work = workDir.get().asFile
@@ -70,7 +79,7 @@ abstract class UploadNativeSymbolsTask extends DefaultTask {
 
     List<File> objects = []
     libsDir.traverse(type: FileType.FILES, nameFilter: ~/.*\.so$/) { objects << it }
-    if (objects.isEmpty()) {
+    if (!objects) {
       throw new GradleException("${name}: no .so files under ${libsDir}, nothing to upload.")
     }
     objects.sort()
@@ -87,13 +96,13 @@ abstract class UploadNativeSymbolsTask extends DefaultTask {
     new File(work, 'modules.txt').text = modules.join('\n') + '\n'
 
     File archive = new File(work, 'symbols.tar.gz')
-    new groovy.ant.AntBuilder().tar(destfile: archive.path, basedir: work.path, includes: 'symbols/**', compression: 'gzip')
+    pack(work, archive)
 
     upload(archive, dumpSymsVersion(dumpSyms))
   }
 
   private void requireSetting(Property<String> property, String settingName) {
-    if (!property.isPresent() || property.get().trim().isEmpty()) {
+    if (!property.getOrNull()?.trim()) {
       throw new GradleException("${name}: countly { ${settingName} } is not set. Both server and app_key are needed to upload symbols.")
     }
   }
@@ -127,6 +136,16 @@ abstract class UploadNativeSymbolsTask extends DefaultTask {
   }
 
   /**
+   * Packs the symbol store below work into the archive. Runs Ant's task without an AntBuilder, which needs an
+   * XML parser: Ant keeps the first one for as long as the Gradle daemon lives, and when that came from the
+   * build classpath (AGP before 8.3 has one there), every build with another classpath fails on it.
+   */
+  private static void pack(File work, File archive) {
+    new Tar(project: new Project(), destFile: archive, basedir: work, includes: 'symbols/**',
+        compression: new Tar.TarCompressionMethod(value: 'gzip')).execute()
+  }
+
+  /**
    * dump_syms built from Countly's breakpad fork reports "0.1+cly". Anything else, including the
    * mozilla/dump_syms builds that work on macOS and Windows, is recorded as a plain breakpad build.
    */
@@ -155,7 +174,7 @@ abstract class UploadNativeSymbolsTask extends DefaultTask {
     ]
     SymbolUploadClient.Result response
     try {
-      response = SymbolUploadClient.upload(url, archive, 'application/gzip', fields)
+      response = SymbolUploadClient.upload(url, archive, 'application/gzip', fields, uploadTimeout.get())
     } catch (IOException e) {
       throw new GradleException("${name}: uploading ${archive.name} to ${url} failed: ${e.message}", e)
     }

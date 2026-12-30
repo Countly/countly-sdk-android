@@ -5,6 +5,7 @@ import androidx.annotation.Nullable;
 import java.io.File;
 import java.io.UnsupportedEncodingException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashSet;
@@ -25,6 +26,8 @@ public class ModuleUserProfile extends ModuleBase {
     static final String GENDER_KEY = "gender";
     static final String BYEAR_KEY = "byear";
     static final String CUSTOM_KEY = "custom";
+    //the server stores a number longer than 16 characters, the minus sign included, as text and then refuses the whole update
+    private static final long MAX_COMBINED_NUMBER = 999_999_999_999_999L;
     String[] namedFields = { NAME_KEY, USERNAME_KEY, EMAIL_KEY, ORG_KEY, PHONE_KEY, PICTURE_KEY, PICTURE_PATH_KEY, GENDER_KEY, BYEAR_KEY };
     boolean isSynced = true;
     UserProfile userProfileInterface;
@@ -67,12 +70,12 @@ public class ModuleUserProfile extends ModuleBase {
                     if (result != null && !result.equals("")) {
                         result = "&user_details=" + result;
                         if (picturePath != null) {
-                            result += "&" + PICTURE_PATH_KEY + "=" + java.net.URLEncoder.encode(picturePath, "UTF-8");
+                            result = result.concat("&" + PICTURE_PATH_KEY + "=" + java.net.URLEncoder.encode(picturePath, "UTF-8"));
                         }
                     } else {
                         result = "";
                         if (picturePath != null) {
-                            result += "&user_details&" + PICTURE_PATH_KEY + "=" + java.net.URLEncoder.encode(picturePath, "UTF-8");
+                            result = "&user_details&" + PICTURE_PATH_KEY + "=" + java.net.URLEncoder.encode(picturePath, "UTF-8");
                         }
                     }
                 } catch (UnsupportedEncodingException ignored) {
@@ -97,49 +100,49 @@ public class ModuleUserProfile extends ModuleBase {
 
         try {
             if (name != null) {
-                if (name.equals("")) {
+                if ("".equals(name)) {
                     json.put(NAME_KEY, JSONObject.NULL);
                 } else {
                     json.put(NAME_KEY, name);
                 }
             }
             if (username != null) {
-                if (username.equals("")) {
+                if ("".equals(username)) {
                     json.put(USERNAME_KEY, JSONObject.NULL);
                 } else {
                     json.put(USERNAME_KEY, username);
                 }
             }
             if (email != null) {
-                if (email.equals("")) {
+                if ("".equals(email)) {
                     json.put(EMAIL_KEY, JSONObject.NULL);
                 } else {
                     json.put(EMAIL_KEY, email);
                 }
             }
             if (org != null) {
-                if (org.equals("")) {
+                if ("".equals(org)) {
                     json.put(ORG_KEY, JSONObject.NULL);
                 } else {
                     json.put(ORG_KEY, org);
                 }
             }
             if (phone != null) {
-                if (phone.equals("")) {
+                if ("".equals(phone)) {
                     json.put(PHONE_KEY, JSONObject.NULL);
                 } else {
                     json.put(PHONE_KEY, phone);
                 }
             }
             if (picture != null) {
-                if (picture.equals("")) {
+                if ("".equals(picture)) {
                     json.put(PICTURE_KEY, JSONObject.NULL);
                 } else {
                     json.put(PICTURE_KEY, picture);
                 }
             }
             if (gender != null) {
-                if (gender.equals("")) {
+                if ("".equals(gender)) {
                     json.put(GENDER_KEY, JSONObject.NULL);
                 } else {
                     json.put(GENDER_KEY, gender);
@@ -219,6 +222,9 @@ public class ModuleUserProfile extends ModuleBase {
      * @param mod String with modification command
      */
     void modifyCustomData(String key, Object value, String mod) {
+        if (ignoredAfterStop("[ModuleUserProfile] modifyCustomData") || ignoredWithoutConsent("modifyCustomData")) {
+            return;
+        }
         try {
             if (!(value instanceof Double || value instanceof Integer || value instanceof String)) {
                 L.w("[ModuleUserProfile] modifyCustomDataCommon, provided an unsupported type for 'value'");
@@ -244,28 +250,129 @@ public class ModuleUserProfile extends ModuleBase {
                 return;
             }
 
+            JSONObject pending = customMods == null ? null : customMods.get(truncatedKey);
+            if (pending != null && pending.has(mod) && combineModifier(pending, mod, valueAdded)) {
+                onUserPropertiesChanged(customMods);
+                return;
+            }
+            if (pending != null || (custom != null && custom.containsKey(truncatedKey))) {
+                saveBeforeDifferentChange();
+            }
+
             if (customMods == null) {
                 customMods = new HashMap<>();
             }
 
-            JSONObject ob;
-            if (!mod.equals("$pull") && !mod.equals("$push") && !mod.equals("$addToSet")) {
-                ob = new JSONObject();
-                ob.put(mod, valueAdded);
-            } else {
-                if (customMods.containsKey(truncatedKey)) {
-                    ob = customMods.get(truncatedKey);
-                } else {
-                    ob = new JSONObject();
-                }
-                ob.accumulate(mod, valueAdded);
-            }
-
+            JSONObject ob = new JSONObject();
+            ob.put(mod, valueAdded);
             customMods.put(truncatedKey, ob);
             onUserPropertiesChanged(customMods);
         } catch (JSONException e) {
-            e.printStackTrace();
+            L.e("[ModuleUserProfile] modifyCustomData, the change could not be stored, " + e);
         }
+    }
+
+    /**
+     * Whether a user property call has no effect, as the app requires consent and did not get the one for "users".
+     *
+     * @param caller the call, for the log
+     * @return true when the call has to be ignored
+     */
+    private boolean ignoredWithoutConsent(@NonNull String caller) {
+        if (consentProvider.getConsent(Countly.CountlyFeatureNames.users)) {
+            return false;
+        }
+        L.d("[ModuleUserProfile] " + caller + ", no consent given for users, the call is ignored");
+        return true;
+    }
+
+    /**
+     * Saves the pending changes before a change of the same key that can not be combined with them.
+     */
+    private void saveBeforeDifferentChange() {
+        L.d("[ModuleUserProfile] saveBeforeDifferentChange, a pending change can not be combined with the new one, saving the pending changes first");
+        saveInternal();
+    }
+
+    /**
+     * Combines a modifier with the pending change of the same modifier: increments add up, multiplications multiply,
+     * "$max" keeps the highest value and "$min" the lowest, "$setOnce" keeps the first value, and "$push", "$addToSet"
+     * and "$pull" collect the values in call order
+     *
+     * @param pending the pending change of the key, changed in place
+     * @param mod the modifier
+     * @param value the new value
+     * @return false when the values can not be combined, so the pending change is saved first
+     * @throws JSONException when the combined value can not be stored
+     */
+    private static boolean combineModifier(@NonNull JSONObject pending, @NonNull String mod, @NonNull Object value) throws JSONException {
+        switch (mod) {
+            case "$push":
+            case "$addToSet":
+            case "$pull":
+                pending.accumulate(mod, value);
+                return true;
+            case "$setOnce":
+                return true;
+            default:
+                break;
+        }
+
+        Object current = pending.opt(mod);
+        if (!(current instanceof Number) || !(value instanceof Number)) {
+            return false;
+        }
+        Number combined = combineNumbers((Number) current, (Number) value, mod);
+        if (combined == null) {
+            return false;
+        }
+        pending.put(mod, combined);
+        return true;
+    }
+
+    /**
+     * Combines two numbers of the same modifier
+     *
+     * @param current the pending number
+     * @param value the new number
+     * @param mod "$inc", "$mul", "$max" or "$min"
+     * @return the combined number, null when it can not be sent as one
+     */
+    @Nullable
+    private static Number combineNumbers(@NonNull Number current, @NonNull Number value, @NonNull String mod) {
+        double x = current.doubleValue();
+        double y = value.doubleValue();
+        boolean whole = !(current instanceof Double || value instanceof Double);
+        switch (mod) {
+            case "$inc":
+                return numberToSend(x + y, whole);
+            case "$mul":
+                return numberToSend(x * y, whole);
+            case "$max":
+                return y > x ? value : current;
+            case "$min":
+                return y < x ? value : current;
+            default:
+                return null;
+        }
+    }
+
+    /**
+     * The form in which a combined number is sent: whole numbers stay whole, so the request carries 3 and not 3.0
+     *
+     * @param result the combined number
+     * @param whole true when it was made of whole numbers
+     * @return the number, null when it is past the number limit or not a finite number
+     */
+    @Nullable
+    private static Number numberToSend(double result, boolean whole) {
+        if (Double.isNaN(result) || Math.abs(result) > MAX_COMBINED_NUMBER) {
+            return null;
+        }
+        if (whole) {
+            return (long) result;
+        }
+        return result;
     }
 
     /**
@@ -275,6 +382,10 @@ public class ModuleUserProfile extends ModuleBase {
      * @param data
      */
     void setPropertiesInternal(@NonNull Map<String, Object> data) {
+        //a change sends the queued events first, through the request queue of the next run
+        if (ignoredAfterStop("[ModuleUserProfile] setPropertiesInternal") || ignoredWithoutConsent("setPropertiesInternal")) {
+            return;
+        }
         if (data.isEmpty()) {
             L.w("[ModuleUserProfile] setPropertiesInternal, no data was provided");
             healthTracker.recordLogCode("w700");
@@ -299,7 +410,7 @@ public class ModuleUserProfile extends ModuleBase {
 
             // limit to the picture path is applied when request is being made in the ConnectionProcessor
             if (value instanceof String) {
-                if (key.equals(PICTURE_PATH_KEY) || key.equals(PICTURE_KEY)) {
+                if (PICTURE_PATH_KEY.equals(key) || PICTURE_KEY.equals(key)) {
                     value = UtilsInternalLimits.truncateValueSize(value.toString(), _cly.sdkInternalLimits_.maxValueSizePicture, _cly.L, "[ModuleUserProfile] setPropertiesInternal");
                 } else {
                     value = UtilsInternalLimits.truncateValueSize(value.toString(), _cly.sdkInternalLimits_.maxValueSize, _cly.L, "[ModuleUserProfile] setPropertiesInternal");
@@ -324,12 +435,27 @@ public class ModuleUserProfile extends ModuleBase {
 
                 String truncatedKey = UtilsInternalLimits.truncateKeyLength(key, _cly.sdkInternalLimits_.maxKeyLength, _cly.L, "[ModuleUserProfile] setPropertiesInternal");
                 if (UtilsInternalLimits.isSupportedDataType(value)) {
-                    dataCustomFields.put(truncatedKey, value);
+                    Object finiteValue = UtilsInternalLimits.withoutNonFiniteNumbers(value);
+                    if (!finiteValue.equals(value)) {
+                        L.w("[ModuleUserProfile] setPropertiesInternal, removed NaN or infinity from the value of key: [" + key + "]");
+                        healthTracker.recordLogCode("w700");
+                    }
+                    dataCustomFields.put(truncatedKey, finiteValue);
+                } else if (UtilsInternalLimits.isNonFiniteNumber(value)) {
+                    L.w("[ModuleUserProfile] setPropertiesInternal, the value of key: [" + key + "] is NaN or infinity, omitting it");
+                    healthTracker.recordLogCode("w700");
                 } else {
                     L.w("[ModuleUserProfile] setPropertiesInternal, provided an unsupported type for key: [" + key + "], value: [" + value + "], type: [" + value.getClass().getSimpleName() + "], omitting call");
                     healthTracker.recordLogCode("w700");
                 }
             }
+        }
+
+        if (customMods != null && !Collections.disjoint(customMods.keySet(), dataCustomFields.keySet())) {
+            saveBeforeDifferentChange();
+        }
+        if (customMods != null) {
+            customMods.keySet().removeAll(dataCustomFields.keySet());
         }
 
         //setting predefined properties
@@ -347,7 +473,7 @@ public class ModuleUserProfile extends ModuleBase {
     private void onUserPropertiesChanged(Map<String, ?> sourceMap) {
         applyUserPropertyCacheLimit(sourceMap);
         isSynced = false;
-        ModuleRequestQueue requestQueueModule = _cly.moduleRequestQueue;
+        ModuleRequestQueue requestQueueModule = sibling(_cly.moduleRequestQueue);
         if (requestQueueModule != null && storageProvider.getEventQueueSize() > 0) {
             requestQueueModule.sendEventsIfNeeded(true);
         }
@@ -415,6 +541,10 @@ public class ModuleUserProfile extends ModuleBase {
 
     void saveInternal() {
         L.d("[ModuleUserProfile] saveInternal");
+        //the event flush below reaches the request queue of the next run through _cly
+        if (ignoredAfterStop("[ModuleUserProfile] saveInternal")) {
+            return;
+        }
         String cachedUserData = getDataForRequest();
         if (cachedUserData.isEmpty()) {
             L.d("[ModuleUserProfile] saveInternal, no user data to save");
@@ -423,7 +553,7 @@ public class ModuleUserProfile extends ModuleBase {
 
         //Only the event flush is skipped when the instance is being torn down - the user data itself is
         //still sent, because this method is also what teardown calls to persist pending profile changes.
-        ModuleRequestQueue requestQueueModule = _cly.moduleRequestQueue;
+        ModuleRequestQueue requestQueueModule = sibling(_cly.moduleRequestQueue);
         if (requestQueueModule != null) {
             requestQueueModule.sendEventsIfNeeded(true);
         }
@@ -432,7 +562,7 @@ public class ModuleUserProfile extends ModuleBase {
         requestQueueProvider.sendUserData(cachedUserData);
         clearInternal();
 
-        ModuleContent contentModule = _cly.moduleContent;
+        ModuleContent contentModule = sibling(_cly.moduleContent);
         if (contentModule != null && !sentProperties.isEmpty()) {
             contentModule.onContentTrigger(ContentTriggers.Trigger.userProperties(sentProperties));
         }
@@ -498,6 +628,14 @@ public class ModuleUserProfile extends ModuleBase {
         customMods = null;
         byear = 0;
         isSynced = true;
+    }
+
+    /** Drops the changes that were not saved, before the "users" consent is removed. */
+    @Override
+    void consentWillChange(@NonNull List<String> consentThatWillChange, final boolean isConsentGiven) {
+        if (!isConsentGiven && consentThatWillChange.contains(Countly.CountlyFeatureNames.users)) {
+            clearInternal();
+        }
     }
 
     @Override

@@ -2,6 +2,7 @@ package ly.count.android.sdk;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -201,6 +202,58 @@ public class RequestQueueTests {
 
         for (int a = 0; a < resRequests.size(); a++) {
             Assert.assertEquals(wantedRes.get(a), resRequests.get(a));
+        }
+    }
+
+    /**
+     * The request queue and user profile interfaces the app kept from before a stop or a halt leave the queues of the
+     * next run as they are
+     * - flushing, sending, rewriting and adding requests through them is ignored
+     * - saving the profile through them neither sends the next run's events early nor records the property
+     * - beginning a session or refreshing the content zone through them does not reach the modules of the next run
+     */
+    @Test
+    public void keptInterfacesOfAStoppedInstance_leaveTheNextRunsQueuesAlone() {
+        mCountly.halt();
+        for (boolean halt : new boolean[] { false, true }) {
+            TestUtils.getCountlyStore().clear();
+            Countly countly = new Countly().init(TestUtils.createBaseConfig().enableManualSessionControl());
+            ModuleRequestQueue.RequestQueue requestQueue = countly.requestQueue();
+            ModuleUserProfile.UserProfile userProfile = countly.userProfile();
+            ModuleSessions.Sessions sessions = countly.sessions();
+            ModuleContent.Content content = countly.contents();
+            if (halt) {
+                countly.halt();
+            } else {
+                countly.stop();
+            }
+            countly.init(TestUtils.createBaseConfig().enableManualSessionControl().setEventQueueSizeToSend(100).disableHealthCheck());
+            countly.sessions().beginSession();
+            countly.events().recordEvent("next run");
+            List<String> requestsBefore = Arrays.asList(TestUtils.getCountlyStore().getRequests());
+            int eventsBefore = TestUtils.getCountlyStore().getEventQueueSize();
+            Assert.assertFalse(requestsBefore.isEmpty());
+            Assert.assertTrue(eventsBefore > 0);
+
+            Map<String, String> directRequest = new HashMap<>();
+            directRequest.put("late", "late");
+            sessions.beginSession();
+            content.refreshContentZone();
+            userProfile.setProperty("late", "late");
+            userProfile.save();
+            requestQueue.attemptToSendStoredRequests();
+            requestQueue.addDirectRequest(directRequest);
+            requestQueue.esWriteCachesToPersistence();
+            requestQueue.recordMetrics(null);
+            requestQueue.addCustomNetworkRequestHeaders(directRequest);
+            requestQueue.overwriteAppKeys();
+            requestQueue.eraseWrongAppKeyRequests();
+            requestQueue.flushQueues();
+
+            String scenario = halt ? "halt" : "stop";
+            Assert.assertEquals(scenario, requestsBefore, Arrays.asList(TestUtils.getCountlyStore().getRequests()));
+            Assert.assertEquals(scenario, eventsBefore, TestUtils.getCountlyStore().getEventQueueSize());
+            countly.halt();
         }
     }
 }

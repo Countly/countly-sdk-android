@@ -10,6 +10,7 @@ import android.os.Build;
 import android.os.Bundle;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import ly.count.android.sdk.Countly;
 import ly.count.android.sdk.Utils;
@@ -39,20 +40,19 @@ public class CountlyPushActivity extends Activity {
      * "com.example.app.MainActivity". A null component (implicit intent that cannot be validated) is
      * not trusted, and null allow-lists are treated as empty.
      */
-    static boolean isComponentTrusted(ComponentName component, ArrayList<String> allowedPackageNames, ArrayList<String> allowedClassNames, String ownPackageName) {
+    static boolean isComponentTrusted(ComponentName component, List<String> allowedPackageNames, List<String> allowedClassNames, String ownPackageName) {
         if (component == null) {
             // Implicit intent has no component to validate against the allow-lists
             return false;
         }
 
         String intentPackageName = component.getPackageName();
-        String intentClassName = component.getClassName();
 
         // The package must be the app's own package or an explicitly allow-listed one.
         boolean trustedPackage = ownPackageName != null && ownPackageName.equals(intentPackageName);
         if (!trustedPackage && allowedPackageNames != null) {
             for (String packageName : allowedPackageNames) {
-                if (packageName != null && intentPackageName.equals(packageName)) {
+                if (packageName != null && packageName.equals(intentPackageName)) {
                     trustedPackage = true;
                     break;
                 }
@@ -65,8 +65,9 @@ public class CountlyPushActivity extends Activity {
 
         // The class must be explicitly allow-listed, even for an own-package target.
         if (allowedClassNames != null) {
+            String intentClassName = component.getClassName();
             for (String className : allowedClassNames) {
-                if (className != null && intentClassName.equals(className)) {
+                if (className != null && className.equals(intentClassName)) {
                     return true;
                 }
             }
@@ -179,7 +180,6 @@ public class CountlyPushActivity extends Activity {
 
         intent.setExtrasClassLoader(CountlyPush.class.getClassLoader());
 
-        int index = intent.getIntExtra(EXTRA_ACTION_INDEX, 0);
         Bundle bundle = intent.getParcelableExtra(EXTRA_MESSAGE);
         if (bundle == null) {
             Countly.sharedInstance().L.e("[CountlyPush, CountlyPushActivity] Received a null Intent bundle, stopping execution");
@@ -192,6 +192,7 @@ public class CountlyPushActivity extends Activity {
             return;
         }
 
+        int index = intent.getIntExtra(EXTRA_ACTION_INDEX, 0);
         message.recordAction(context, index);
 
         final NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);

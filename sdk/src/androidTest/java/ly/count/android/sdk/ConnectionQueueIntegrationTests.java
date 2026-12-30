@@ -277,7 +277,7 @@ public class ConnectionQueueIntegrationTests {
             }
 
             @Override public DeviceId getDeviceIdInstance() {
-                return null;
+                return new DeviceId("test-device-123", mock(CountlyStore.class), mock(ModuleLog.class), mock(OpenUDIDProvider.class));
             }
 
             @Override public boolean isTemporaryIdEnabled() {
@@ -297,6 +297,7 @@ public class ConnectionQueueIntegrationTests {
         Assert.assertTrue("Should contain sdk_version", commonRequest.contains("&sdk_version="));
         Assert.assertTrue("Should contain sdk_name", commonRequest.contains("&sdk_name="));
         Assert.assertTrue("Should contain device_id", commonRequest.contains("&device_id="));
+        Assert.assertTrue("Should contain the developer supplied device ID type", commonRequest.contains("&t=0&"));
 
         // Verify app_key value
         Assert.assertTrue("Should contain correct app_key value",
@@ -322,7 +323,7 @@ public class ConnectionQueueIntegrationTests {
             }
 
             @Override public DeviceId getDeviceIdInstance() {
-                return null;
+                return new DeviceId("test-device", mock(CountlyStore.class), mock(ModuleLog.class), mock(OpenUDIDProvider.class));
             }
 
             @Override public boolean isTemporaryIdEnabled() {
@@ -370,6 +371,37 @@ public class ConnectionQueueIntegrationTests {
         Assert.assertSame(customFactory, ((HttpsURLConnection) serverConn).getSSLSocketFactory());
         Assert.assertTrue(preflightConn instanceof HttpsURLConnection);
         Assert.assertSame(customFactory, ((HttpsURLConnection) preflightConn).getSSLSocketFactory());
+    }
+
+    /**
+     * Integration test: a connection factory set on CountlyConfig reaches every ConnectionProcessor,
+     * so both the server request and the preflight request are opened through it.
+     */
+    @Test
+    public void integration_connectionFactory_usedForServerAndPreflightRequests() throws Exception {
+        final HttpURLConnection factoryConnection = mock(HttpURLConnection.class);
+        final java.util.List<String> requestedUrls = new java.util.concurrent.CopyOnWriteArrayList<>();
+        CountlyConfig config = new CountlyConfig(TestUtils.getContext(), appKey, serverUrl)
+            .setConnectionFactory(url -> {
+                requestedUrls.add(url.toString());
+                return factoryConnection;
+            });
+        Countly.sharedInstance().init(config);
+        ConnectionQueue cq = Countly.sharedInstance().connectionQueue_;
+
+        URLConnection serverConn = cq.createConnectionProcessor().urlConnectionForServerRequest("app_key=" + appKey + "&hub_marker=1", null);
+        HttpURLConnection preflightConn = (HttpURLConnection) cq.createConnectionProcessor().urlConnectionForPreflightRequest(serverUrl + "/o/sdk?method=fetch&hub_marker=2");
+
+        Assert.assertSame(factoryConnection, serverConn);
+        Assert.assertSame(factoryConnection, preflightConn);
+        boolean serverRequestSeen = false;
+        for (String requested : requestedUrls) {
+            if (requested.startsWith(serverUrl + "/i?app_key=" + appKey + "&hub_marker=1")) {
+                serverRequestSeen = true;
+            }
+        }
+        Assert.assertTrue(serverRequestSeen);
+        Assert.assertTrue(requestedUrls.contains(serverUrl + "/o/sdk?method=fetch&hub_marker=2"));
     }
 
     /**

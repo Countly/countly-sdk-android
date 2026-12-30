@@ -15,6 +15,7 @@ import java.util.Map;
 import java.util.Random;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import okhttp3.mockwebserver.RecordedRequest;
 import org.json.JSONException;
 import org.json.JSONObject;
 import org.junit.Assert;
@@ -564,6 +565,22 @@ public class TestUtils {
     }
 
     /**
+     * The queued requests that have a parameter, without empty places for the others.
+     *
+     * @param parameter the name of the parameter
+     * @return the requests in the order of the queue
+     */
+    static @NonNull List<Map<String, String>> queuedRequestsWith(@NonNull String parameter) {
+        List<Map<String, String>> found = new ArrayList<>();
+        for (Map<String, String> request : getCurrentRQ()) {
+            if (request.containsKey(parameter)) {
+                found.add(request);
+            }
+        }
+        return found;
+    }
+
+    /**
      * Get the request queue of a specific instance, read from that instance's namespaced storage.
      *
      * @return array of request params
@@ -594,6 +611,42 @@ public class TestUtils {
         }
 
         return resultMapArray;
+    }
+
+    /**
+     * The SDK parameters of a request a mock server received, read from its body, or from its query when the body has
+     * none. The body is left unread for the caller.
+     *
+     * @param request the received request
+     * @return the decoded parameters
+     */
+    protected static Map<String, String> sdkParams(RecordedRequest request) {
+        String path = request.getPath();
+        String query = "";
+        if (path != null && path.contains("?")) {
+            query = path.substring(path.indexOf('?') + 1);
+        }
+        String body = request.getBody().clone().readUtf8();
+        return splitRequest(body.contains("app_key=") ? body : query);
+    }
+
+    /**
+     * Splits the data of a request into its parameters.
+     *
+     * @param requestData the encoded parameters, joined with "&"
+     * @return the decoded parameters
+     */
+    protected static Map<String, String> splitRequest(String requestData) {
+        Map<String, String> params = new HashMap<>();
+        for (String pair : requestData.split("&")) {
+            int eq = pair.indexOf('=');
+            if (eq < 0) {
+                params.put(UtilsNetworking.urlDecodeString(pair), "");
+            } else {
+                params.put(UtilsNetworking.urlDecodeString(pair.substring(0, eq)), UtilsNetworking.urlDecodeString(pair.substring(eq + 1)));
+            }
+        }
+        return params;
     }
 
     protected static void removeRequestContains(String search) {
