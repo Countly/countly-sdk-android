@@ -130,4 +130,22 @@ interface StorageProvider {
      * @return the version of the app in the last run that read the ANR records, "" when there was none
      */
     @NonNull String getAnrAppVersion();
+
+    /**
+     * Stores up to when the low memory kills Android recorded were handled and which app version runs now, in one write.
+     *
+     * @param handledUntilMs records up to this time are handled, in milliseconds since the epoch
+     * @param appVersion the version of the app in this run, the one a record of this run belongs to
+     */
+    void setLowMemoryKillState(long handledUntilMs, @NonNull String appVersion);
+
+    /**
+     * @return up to when the low memory kills were handled, in milliseconds since the epoch, 0 before the first start that reads them
+     */
+    long getLowMemoryKillHandledUntilMs();
+
+    /**
+     * @return the version of the app in the last run that read the low memory kills, "" when there was none
+     */
+    @NonNull String getLowMemoryKillAppVersion();
 }
