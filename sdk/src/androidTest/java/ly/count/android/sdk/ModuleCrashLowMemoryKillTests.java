@@ -208,6 +208,22 @@ public class ModuleCrashLowMemoryKillTests {
     }
 
     /**
+     * A version of the app without the option forgets the state, so a later one with it does not report the kills in between.
+     */
+    @Test
+    public void killsWhileTheOptionWasOffAreNotReported() throws Exception {
+        start(config("1.0", LOW_MEMORY_KILL));
+        start(config("2.0"));
+        android.end(LOW_MEMORY_KILL, "", true);
+        start(config("3.0", LOW_MEMORY_KILL));
+        Assert.assertEquals(0, crashRequests().size());
+
+        android.end(LOW_MEMORY_KILL, "", false);
+        start(config("3.0", LOW_MEMORY_KILL));
+        Assert.assertEquals(Collections.singletonList("LMK"), crashTypes());
+    }
+
+    /**
      * Only kills the user saw count: Android ends apps in the background to free memory all the time. An ANR counts always.
      */
     @Test
