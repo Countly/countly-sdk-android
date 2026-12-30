@@ -68,8 +68,52 @@ public class UtilsTimeTests {
         long tms2 = UtilsTime.currentTimestampMs();
         long realElapsedMs = (System.nanoTime() - realStart) / 1_000_000L;
 
-        //held against the time that really passed: unique timestamps run up to nine draws ahead and sleeps overshoot
+        //held against the time that really passed: unique timestamps can run a few draws ahead and sleeps overshoot
         Assert.assertTrue("diff:[" + (tms2 - tms) + "]", tms2 - tms >= 240);
         Assert.assertTrue("diff:[" + (tms2 - tms) + "], elapsed:[" + realElapsedMs + "]", tms2 - tms <= realElapsedMs + 10);
+    }
+
+    /**
+     * Timestamps drawn within one millisecond are unique and keep their order, however many there are, and follow the
+     * clock again once it passed them
+     */
+    @Test
+    public void uniqueTimestamps_manyInOneMillisecond() {
+        final long[] clock = { 1_000_000L };
+        UtilsTime.TimeUniquesEnsurer timestamps = timestampsOf(clock);
+        for (int i = 0; i < 100; i++) {
+            Assert.assertEquals(1_000_000L + i, timestamps.uniqueTimestamp());
+        }
+        clock[0] += 50;
+        Assert.assertEquals(1_000_100L, timestamps.uniqueTimestamp());
+        clock[0] += 500;
+        Assert.assertEquals(1_000_550L, timestamps.uniqueTimestamp());
+    }
+
+    /**
+     * A small step back of the device clock, as a time sync makes, keeps the timestamps unique and in order. A clock that
+     * was set back is followed, or every later timestamp would stay in the future.
+     */
+    @Test
+    public void uniqueTimestamps_clockMovedBack() {
+        final long[] clock = { 10_000_000L };
+        UtilsTime.TimeUniquesEnsurer timestamps = timestampsOf(clock);
+        Assert.assertEquals(10_000_000L, timestamps.uniqueTimestamp());
+        clock[0] -= 20;
+        Assert.assertEquals(10_000_001L, timestamps.uniqueTimestamp());
+        clock[0] -= 3_600_000L;
+        Assert.assertEquals(6_399_980L, timestamps.uniqueTimestamp());
+        Assert.assertEquals(6_399_981L, timestamps.uniqueTimestamp());
+    }
+
+    /**
+     * Creates a source of timestamps that reads the given clock
+     */
+    private static UtilsTime.TimeUniquesEnsurer timestampsOf(final long[] clock) {
+        return new UtilsTime.TimeUniquesEnsurer() {
+            @Override long currentTimeMillis() {
+                return clock[0];
+            }
+        };
     }
 }

@@ -3,6 +3,8 @@ package ly.count.android.sdk;
 import java.io.Serializable;
 
 class TransparentActivityConfig implements Serializable {
+    private static final long serialVersionUID = 1L;
+
     Integer x;
     Integer y;
     Integer width;

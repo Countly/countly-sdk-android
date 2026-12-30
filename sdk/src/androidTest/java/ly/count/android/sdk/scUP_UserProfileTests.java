@@ -468,7 +468,7 @@ public class scUP_UserProfileTests {
         sendSameData(countly);
         countly.events().recordEvent("D");
 
-        TestUtils.assertRQSize(9);
+        TestUtils.assertRQSize(8);
         ModuleConsentTests.validateAllConsentRequest(TestUtils.commonDeviceId, 0);
         ModuleSessionsTests.validateSessionBeginRequest(1, TestUtils.commonDeviceId);
 
@@ -476,7 +476,7 @@ public class scUP_UserProfileTests {
         ModuleEventsTests.validateEventInRQ("A", 2, 1, 3); // not 2 anymore because of orientation
         ModuleEventsTests.validateEventInRQ("B", 2, 2, 3); // not 2 anymore because of orientation
 
-        ModuleUserProfileTests.validateUserProfileRequest(3, 9, TestUtils.map(), TestUtils.map("a12345", "4"));
+        ModuleUserProfileTests.validateUserProfileRequest(3, 8, TestUtils.map(), TestUtils.map("a12345", "4"));
 
         ModuleSessionsTests.validateSessionEndRequest(4, null, TestUtils.commonDeviceId);
 
@@ -484,9 +484,7 @@ public class scUP_UserProfileTests {
 
         TestUtils.validateRequest("merge_id", TestUtils.map("old_device_id", TestUtils.commonDeviceId), 6);
 
-        validateUserDataRequest(7, 9, "4", "merge_id");
-
-        TestUtils.validateRequest("merge_id", TestUtils.map("location", ""), 8);
+        validateUserDataRequest(7, 8, "4", "merge_id");
     }
 
     /**

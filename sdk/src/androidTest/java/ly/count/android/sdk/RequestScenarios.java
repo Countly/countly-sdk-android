@@ -3,6 +3,7 @@ package ly.count.android.sdk;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.Assert;
@@ -10,7 +11,8 @@ import org.junit.Assert;
 /**
  * The fixed scenarios every Countly SDK runs. The first five (parity, views, crash, consent and device-id) are the
  * request tests' scenarios: the request records (scRQ_RequestScenarioTests) and the work counts (scPF_WorkCountTests)
- * run the same calls. The rest cover each remaining feature once, for the work counts only.
+ * run the same calls. The next six (user-change to limits) are for the request records only. The rest cover each
+ * remaining feature once, for the work counts only.
  */
 final class RequestScenarios {
 
@@ -35,7 +37,7 @@ final class RequestScenarios {
     /**
      * One scenario: its record name, whether it starts with consent required, and its calls.
      */
-    static final class Scenario {
+    static class Scenario {
         final String name;
         final boolean requiresConsent;
         final Calls calls;
@@ -127,6 +129,129 @@ final class RequestScenarios {
         countly.sessions().endSession();
     });
 
+    static final Scenario USER_CHANGE = new Scenario("user-change", false, countly -> {
+        countly.sessions().beginSession();
+        countly.views().startView("Home");
+        countly.events().startEvent("timed");
+        // the end of a view has no duration when less than a second passed
+        Thread.sleep(1100);
+        settle(countly);
+        countly.crashes().addCrashBreadcrumb("step of the old user");
+        countly.userProfile().setProperty("color", "red");
+        countly.deviceId().changeWithoutMerge("parity-device-002");
+        countly.events().endEvent("timed");
+        countly.events().recordEvent("of_new_user");
+        countly.userProfile().setProperty("size", 1);
+        countly.userProfile().save();
+        countly.crashes().recordHandledException(new Exception("of the new user"));
+        countly.sessions().endSession();
+    });
+
+    static final Scenario USER_PROPERTIES = new Scenario("user-properties", false, countly -> {
+        ModuleUserProfile.UserProfile user = countly.userProfile();
+        user.setProperty("plan", "free");
+        user.setProperty("plan", "pro");
+        user.increment("visits");
+        user.incrementBy("visits", 2);
+        user.multiply("factor", 2);
+        user.multiply("factor", 3);
+        user.saveMax("highest", 5);
+        user.saveMax("highest", 9);
+        user.saveMax("highest", 7);
+        user.saveMin("lowest", 5);
+        user.saveMin("lowest", 2);
+        user.saveMin("lowest", 3);
+        user.setOnce("first", "a");
+        user.setOnce("first", "b");
+        user.push("colors", "red");
+        user.push("colors", "blue");
+        user.pushUnique("tags", "new");
+        user.pushUnique("tags", "paid");
+        user.pull("sizes", "small");
+        user.pull("sizes", "large");
+        user.setProperty("city", "");
+        user.setProperty("nothing", null);
+        user.setProperty("broken", Double.NaN);
+        user.save();
+        user.save();
+        user.setProperty("score", 1);
+        user.increment("score");
+        user.setProperty("score", 5);
+        user.save();
+    });
+
+    static final Scenario SECOND_SESSION = new Scenario("second-session", false, countly -> {
+        countly.sessions().beginSession();
+        countly.views().startView("First");
+        countly.sessions().endSession();
+        countly.sessions().beginSession();
+        countly.views().startView("Second");
+        countly.views().startView("Third");
+        countly.sessions().endSession();
+    });
+
+    static final Scenario TWO_CRASHES = new Scenario("two-crashes", false, countly -> {
+        Map<String, Object> segmentation = new HashMap<>();
+        segmentation.put("tier", "gold");
+        countly.crashes().addCrashBreadcrumb("step one");
+        countly.crashes().recordHandledException(new Exception("first crash"), segmentation);
+        countly.crashes().addCrashBreadcrumb("step two");
+        countly.crashes().recordHandledException(new Exception("second crash"));
+    });
+
+    static final Scenario CONSENT_REMOVED = new Scenario("consent-removed", true, countly -> {
+        String[] features = { "users", "events", "views", "crashes" };
+        countly.crashes().addCrashBreadcrumb("before the consent");
+        countly.userProfile().setProperty("early", 1);
+        countly.views().startView("Early");
+        countly.events().startEvent("early");
+        settle(countly);
+        countly.consent().giveConsent(new String[] { "sessions" });
+        countly.consent().giveConsent(features);
+        countly.events().endEvent("early");
+        countly.sessions().beginSession();
+        countly.views().startView("Home");
+        countly.events().startEvent("timed");
+        countly.crashes().addCrashBreadcrumb("with the consent");
+        // the end of a view has no duration when less than a second passed
+        Thread.sleep(1100);
+        settle(countly);
+        countly.userProfile().setProperty("late", 1);
+        countly.consent().removeConsent(new String[] { "users" });
+        countly.consent().removeConsent(features);
+        countly.views().startView("After");
+        countly.events().endEvent("timed");
+        countly.userProfile().save();
+        settle(countly);
+        countly.consent().giveConsent(features);
+        countly.events().recordEvent("after_all");
+        countly.events().endEvent("timed");
+        countly.userProfile().save();
+        countly.crashes().recordHandledException(new Exception("after all"));
+        countly.consent().removeConsent(new String[] { "sessions" });
+        countly.consent().giveConsent(new String[] { "sessions" });
+        countly.sessions().beginSession();
+        // the end of a session has no duration when less than a second passed
+        Thread.sleep(1100);
+        countly.sessions().endSession();
+    });
+
+    static final Scenario LIMITS = new Scenario("limits", false, countly -> {
+        countly.events().recordEvent("special", segmentation("quotes", "a'\"b\\c", "signs", "a&b=c+d%20e", "lines", "a\nb", "time", "2026-01-02T03:04Z", "emoji", "\uD83D\uDE00"));
+        countly.events().recordEvent("a_long_key_of_an_event", segmentation("a_long_name_of_a_value", "a text of 20 letters and more"));
+        countly.events().recordEvent("many", segmentation("s1", 1, "s2", 2, "s3", 3, "s4", 4, "s5", 5, "s6", 6, "s7", 7));
+        countly.events().recordEvent("partly", segmentation("good", "yes", "nothing", null, "broken", Double.NaN));
+        countly.events().recordEvent("negative", null, -2, -1.5, -3);
+        countly.events().recordEvent("zero", 0);
+        countly.events().recordEvent("");
+    }) {
+        @Override CountlyConfig config() {
+            CountlyConfig config = super.config();
+            config.sdkInternalLimits.setMaxKeyLength(10).setMaxValueSize(20).setMaxSegmentationValues(5);
+            return config;
+        }
+    };
+
     static final Scenario EVENTS = new Scenario("events", false, countly -> {
         Map<String, Object> segmentation = new HashMap<>();
         segmentation.put("tier", "gold");
@@ -142,7 +267,8 @@ final class RequestScenarios {
         countly.userProfile().setProperty("tier", "gold");
         countly.userProfile().increment("visits");
         countly.userProfile().push("tags", "benchmark");
-        countly.userProfile().pull("tags", "old");
+        // a pull from "tags" would save the push first, in a request of its own
+        countly.userProfile().pull("old_tags", "old");
         countly.userProfile().saveMax("score", 42);
         countly.userProfile().save();
     });
@@ -219,6 +345,20 @@ final class RequestScenarios {
             }
         }
         Assert.fail("the request queue kept changing for 10 seconds");
+    }
+
+    /**
+     * A segmentation of names and values.
+     *
+     * @param namesAndValues a name, its value, the next name and so on
+     * @return segmentation
+     */
+    private static Map<String, Object> segmentation(Object... namesAndValues) {
+        Map<String, Object> segmentation = new LinkedHashMap<>();
+        for (int i = 0; i < namesAndValues.length; i += 2) {
+            segmentation.put((String) namesAndValues[i], namesAndValues[i + 1]);
+        }
+        return segmentation;
     }
 
     /**

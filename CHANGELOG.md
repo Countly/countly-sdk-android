@@ -1,12 +1,57 @@
 ## XX.XX.XX
+* ! Minor breaking change ! Views the app started now end when the device ID changes without merge, instead of running on for the next user. Start the views the next user needs.
+* ! Minor breaking change ! User properties set without the required "users" consent are now ignored instead of kept until the consent is given.
 * ! Minor breaking change ! With certificate or public key pinning configured, the SDK no longer sends anything to an "http" server URL. Until now it sent requests there without checking the pins. Use an "https" server URL with pinning.
 
-* Mitigated an issue where full screen content and feedback widgets were shifted toward the display cutout, or pushed against it, on devices with a cutout on the left or top of the screen.
-* Mitigated an issue where content and feedback widgets could leave a thin strip uncovered at the right or bottom edge of the screen, or of the safe area when they are shown in the safe area.
-* Mitigated an issue where the star rating dialog brought back the status and navigation bars when shown over a full screen activity. The dialog now keeps hidden the bars the activity hides.
-* Mitigated an issue where the dialog shown for a push with a picture while the app is in the foreground left out the push's text on a screen held sideways. The picture now takes at most half of the screen's height, and the dialog scrolls when its text does not fit.
-* Mitigated an issue where content and feedback widgets kept their size when the screen changed size without turning, as when a foldable folds or unfolds. They were cut off or covered only part of the screen.
-* Mitigated an issue where a content zone interval of 15 seconds, set with "setZoneTimerInterval" or in SDK behavior settings, was ignored. 15 seconds is the smallest valid interval.
+* Added a new configuration option `setConnectionFactory(ConnectionFactory)` for sending the SDK's requests through connections the app creates, as the new "ly.count.android:sdk-hub" library does.
+* Added "enableANRReporting()" to the crash config for reporting when Android closed the app because it did not respond (ANR). It needs Android 11 or higher, and the report is sent as an unhandled crash at the next start.
+* Added the device ID type to every request, so users whose device ID the app provides are now counted as identified on the dashboard.
+* Added a new configuration option `enableTempConsentMode()` to record in memory until the user gives or removes the consent for all features.
+* Added a new configuration option `enableRageClickTracking()` that records 4 quick taps on one spot of the screen as a rage click. It is off by default and needs the `clicks` consent.
+  A view with `cly_frustration_ignore` in its tag is left out. Update the Countly server first, as an older server from 26.01 on lists a view named `[CLY]_action` for these taps.
+
+* Mitigated an issue where only the last call was sent when a user property modifier, such as "incrementBy", was called more than once for the same key.
+* Mitigated an issue where the duration of a view was wrong after SDK behavior settings turned view tracking off and on again.
+* Mitigated an issue where pausing a view in the background recorded a second end for it.
+* Mitigated an issue where segmentation added to a running view was lost when the view restarted on returning to the foreground.
+* Mitigated an issue where an empty blacklist in SDK behavior settings turned off the whitelist sent with it.
+* Mitigated an issue where a consent requirement turned on or off in SDK behavior settings took effect only in part while the SDK was running.
+* Mitigated an issue where a running session did not end when SDK behavior settings turned session tracking or automatic session tracking off.
+* Mitigated an issue where the consents of the previous user could apply to the next one after a device ID change without merge.
+* Mitigated an issue where timed events could be recorded without the "events" consent, or for the next user after a device ID change without merge.
+* Mitigated an issue where the location of the config was not used when the "location" consent was given after initialization.
+* Mitigated an issue where disabling the location before its consent was given had no effect once the consent was given.
+* Mitigated an issue where the IP address given with the location had no effect.
+* Mitigated an issue where users still got a location from their IP address after SDK behavior settings turned location tracking off.
+* Mitigated an issue where the location stayed off after SDK behavior settings turned location tracking on again.
+* Mitigated an issue where remote config values or content requested for one user could reach the next one when the device ID changed before the server answered.
+* Mitigated an issue where requests recorded in temporary device ID mode created a separate user when the device ID given later had characters such as "+" or "&".
+* Mitigated an issue where a request could be sent twice when the app keys in the queue were changed, temporary device ID mode ended, or the SDK was started again after "stop()".
+* Mitigated an issue where a start after "halt()" or "stop()" could use the settings, request headers or calls of the run before it.
+* Mitigated an issue where remote config values were downloaded twice when an initialization ended temporary device ID mode.
+* Mitigated an issue where "downloadSpecificKeys" and "downloadOmittingKeys" with an empty key array kept values the server no longer returned.
+* Mitigated an issue where an app start was recorded for an app that the system started in the background, and again after "halt()" or "stop()".
+* Mitigated an issue where foreground and background times were missing or wrong when activities started before initialization, or when the app reported them itself.
+* Mitigated an issue where the server could not read a trace with a quote or a backslash in its name or in a custom metric key.
+* Mitigated an issue where crash breadcrumbs stayed after the "crashes" consent was removed.
+* Mitigated an issue where a crash report could carry the breadcrumbs of the previous user after a device ID change without merge.
+* Mitigated an issue where a view started without the "views" consent recorded an end once the consent was given.
+* Mitigated an issue where automatic view tracking did not record the activity on the screen after a device ID change without merge, or once the "views" consent was given.
+* Mitigated an issue where a device ID change without merge removed the location of the previous user from the server when consent was required.
+* Mitigated an issue where an event with a count below 1 stopped a debug build of the app.
+* Mitigated an issue where the breadcrumbs of a crash report were sent again with every later one.
+* Mitigated an issue where crash reports did not show the manufacturer of the device.
+* Mitigated an issue where "NaN" or infinity in an event, a handled exception or a user property could crash the app or lose data.
+* Mitigated an issue where events recorded within a few milliseconds could be sent out of order.
+* Mitigated an issue where full screen content and feedback widgets were shifted on devices with a display cutout, or left a thin strip of the screen uncovered.
+* Mitigated an issue where content and feedback widgets kept their size when a foldable device was folded or unfolded.
+* Mitigated an issue where events sent by content had no duration, so the average visible time of in-app messages and the average completion time of surveys were empty.
+* Mitigated an issue where a content zone interval of 15 seconds, the smallest valid one, was ignored.
+* Mitigated an issue where presenting a feedback widget could crash the app when its preflight request could not be prepared.
+* Mitigated an issue where the star rating dialog brought back the status and navigation bars over a full screen activity.
+* Mitigated an issue where the dialog of a push with a picture left out the push's text in landscape orientation.
+* Mitigated an issue where "disableSDKLoggingInProduction()" did not turn off the logging that the app had turned on with "setLoggingEnabled".
+* Mitigated an issue where the SDK connection test reached the SDK's own endpoints with GET only, so a network that blocks POST requests was reported as reachable.
 
 ## 26.8.1
 * Added content triggers. While the content zone is entered, an event, view, session, user property, handled exception or consent change that starts a journey or campaign with content now requests that content immediately. Turn them off with "disableAutoContentTriggers()" on the content config.
@@ -19,19 +64,23 @@
 ## 26.8.0
 * !! Major breaking change !! New versions of the SDK, `sdk-native` and the symbol upload plugin are published at `https://maven.countly.com` instead of Maven Central.
   Add the repository once, next to `google()` and `mavenCentral()` in `dependencyResolutionManagement` of `settings.gradle` (or in `allprojects` of the root `build.gradle` in older projects):
+
   ```groovy
   maven {
     url = 'https://maven.countly.com'
     content { includeGroupByRegex 'ly\\.count\\..*' }
   }
   ```
+
   or, in `settings.gradle.kts`:
+
   ```kotlin
   maven {
     url = uri("https://maven.countly.com")
     content { includeGroupByRegex("ly\\.count\\..*") }
   }
   ```
+
   Older versions stay on Maven Central. The files are signed with the same key (`FC8DB0DE234A273BA45E562FB8C83A079A5BBD0C`).
   If you use the symbol upload plugin, also add the repository to `pluginManagement { repositories { } }` in `settings.gradle`, or to `buildscript { repositories { } }` when the plugin is on the buildscript classpath.
 * ! Minor breaking change ! `sdk-native` and the symbol upload plugin now have their own version numbers and are released only when they change. Both are 26.8.0 in this release.
@@ -65,8 +114,10 @@
 * Mitigated an issue where "disableBackoffMechanism()" had no effect until SDK behavior settings arrived.
 * Mitigated a crash when a content or feedback widget was closed from a background thread, for example by a device ID change without merge or by removing consent.
 * Mitigated an issue where an auto-stopped view could stop being tracked when the app came back from the background.
-* Mitigated an issue where, with automatic view tracking, coming back to an activity that had not been stopped, for example when a translucent activity closed, did not record that activity's view again. The view of the activity that was left kept counting, and events recorded meanwhile were attributed to it.
-* Fixed an issue where a view ID stopped working after the app was backgrounded and foregrounded. The view was reopened under a new ID, so `stopViewWithID`, `pauseViewWithID`, `resumeViewWithID`, and `addSegmentationToViewWithID` no longer recognized the ID returned by `startView`, and the view stayed open.
+* Mitigated an issue where, with automatic view tracking, coming back to an activity that had not been stopped, for example when a translucent activity closed, did not record that activity's view again.
+  The view of the activity that was left kept counting, and events recorded meanwhile were attributed to it.
+* Fixed an issue where a view ID stopped working after the app was backgrounded and foregrounded.
+  The view was reopened under a new ID, so `stopViewWithID`, `pauseViewWithID`, `resumeViewWithID`, and `addSegmentationToViewWithID` no longer recognized the ID returned by `startView`, and the view stayed open.
 * Mitigated an issue where the app was treated as being in the background after moving from one activity to another. Crash reports were marked as happening in the background, and with visibility tracking, events were marked as recorded in the background.
 * Mitigated an issue where a setting removed from the SDK behavior settings in SDK Manager did not go back to the value set in `CountlyConfig`, or to the SDK default.
 * Mitigated an issue where old requests kept being dropped from a full request queue after the SDK behavior settings turned the request age limit off.
@@ -147,7 +198,8 @@
 * Fixed regressions where the SDK forced a newer build toolchain on integrators:
   * it could only be used from projects on Kotlin 2.4 or newer, as the AAR declared a dependency on the Kotlin standard library it does not use.
   * it was compiled to Java 11 bytecode instead of Java 8, which older Android Gradle Plugin versions cannot read.
-  * it could only be used from projects compiling against SDK 34 or higher. `compileSdk` 24 is enough now, and the minimum Android version is unchanged at 5.0 (API level 21). To get there the `androidx.lifecycle` dependency is now 2.3.1 and `androidx.annotation` 1.3.0, the newest versions that impose no compile floor and bring no Kotlin standard library with them.
+  * it could only be used from projects compiling against SDK 34 or higher. `compileSdk` 24 is enough now, and the minimum Android version is unchanged at 5.0 (API level 21).
+    To get there the `androidx.lifecycle` dependency is now 2.3.1 and `androidx.annotation` 1.3.0, the newest versions that impose no compile floor and bring no Kotlin standard library with them.
 * Mitigated issues where the SDK caused StrictMode violations:
   * `IncorrectContextUseViolation` when collecting display metrics on Android 11, or on newer versions when no Activity was in the foreground.
   * `IncorrectContextUseViolation` when showing content or a feedback widget on Android 11.
@@ -420,13 +472,13 @@
 * Fixed a bug where sending a local picture with checksum was not possible
   
 * Deprecated the following calls from "Apm" interface:
-    * "triggerBackground"
-    * "triggerForeground"
+  * "triggerBackground"
+  * "triggerForeground"
 * Deprecated following functions from "CountlyConfig":
-    * "setRecordAppStartTime(recordAppStartTime)" instead use "apm.enableAppStartTimeTracking()"
-    * "setAppStartTimestampOverride(appStartTimestampOverride)" instead use "apm.setAppStartTimestampOverride(appStartTimestampOverride)"
-    * "enableManualAppLoadedTrigger()" instead use "apm.enableManualAppLoadedTrigger()"
-    * "enableManualForegroundBackgroundTriggerAPM()" will be deleted in the future
+  * "setRecordAppStartTime(recordAppStartTime)" instead use "apm.enableAppStartTimeTracking()"
+  * "setAppStartTimestampOverride(appStartTimestampOverride)" instead use "apm.setAppStartTimestampOverride(appStartTimestampOverride)"
+  * "enableManualAppLoadedTrigger()" instead use "apm.enableManualAppLoadedTrigger()"
+  * "enableManualForegroundBackgroundTriggerAPM()" will be deleted in the future
 
 ## 23.12.0
 * Mitigated a rare issue related to handling request headers
@@ -505,7 +557,6 @@
 * Removed the deprecated function "Countly.requestQueueEraseAppKeysRequests()"
 * Removed the deprecated function "CountlyConfig.setRemoteConfigAutomaticDownload(enabled, callback)"
 * Removed the deprecated user profile interface accessed on "Countly.userData"
-
 
 ## 22.09.4
 * Added server side configuration functionality. This is an experimental feature.

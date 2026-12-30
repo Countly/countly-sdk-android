@@ -51,6 +51,7 @@ public class ly.count.android.sdk.ConfigCrashes {
   protected java.util.Map<java.lang.String, java.lang.Object> customCrashSegment;
   protected ly.count.android.sdk.GlobalCrashFilterCallback globalCrashFilterCallback;
   public ly.count.android.sdk.ConfigCrashes();
+  public synchronized ly.count.android.sdk.ConfigCrashes enableANRReporting();
   public synchronized ly.count.android.sdk.ConfigCrashes enableCrashReporting();
   public synchronized ly.count.android.sdk.ConfigCrashes enableRecordAllThreadsWithCrash();
   public synchronized ly.count.android.sdk.ConfigCrashes setCustomCrashSegmentation(java.util.Map<java.lang.String, java.lang.Object>);
@@ -85,6 +86,11 @@ public class ly.count.android.sdk.ConfigSdkInternalLimits {
 }
 
 public class ly.count.android.sdk.ConfigurationProvider$FilterList<T> {
+}
+
+public interface ly.count.android.sdk.ConnectionFactory {
+  public abstract java.net.HttpURLConnection openConnection(java.net.URL) throws java.io.IOException;
+  public static final java.lang.String FINAL_REFUSAL_HEADER;
 }
 
 public class ly.count.android.sdk.ConnectionProcessor implements java.lang.Runnable {
@@ -235,6 +241,7 @@ public class ly.count.android.sdk.CountlyConfig {
   protected javax.net.ssl.SSLSocketFactory customSSLSocketFactory;
   protected ly.count.android.sdk.BaseInfoProvider baseInfoProvider;
   protected ly.count.android.sdk.ConfigurationProvider configProvider;
+  protected ly.count.android.sdk.ConnectionFactory connectionFactory;
   protected ly.count.android.sdk.ConsentProvider consentProvider;
   protected ly.count.android.sdk.Countly$LifecycleObserver lifecycleObserver;
   protected ly.count.android.sdk.CountlyStore countlyStore;
@@ -281,10 +288,12 @@ public class ly.count.android.sdk.CountlyConfig {
   public synchronized ly.count.android.sdk.CountlyConfig enableManualSessionControl();
   public synchronized ly.count.android.sdk.CountlyConfig enableManualSessionControlHybridMode();
   public synchronized ly.count.android.sdk.CountlyConfig enablePublicKeyPinning(java.lang.String[]);
+  public synchronized ly.count.android.sdk.CountlyConfig enableRageClickTracking();
   public synchronized ly.count.android.sdk.CountlyConfig enableRecommendedSecuritySettings();
   public synchronized ly.count.android.sdk.CountlyConfig enableRemoteConfigAutomaticTriggers();
   public synchronized ly.count.android.sdk.CountlyConfig enableRemoteConfigValueCaching();
   public synchronized ly.count.android.sdk.CountlyConfig enableRequestCompression();
+  public synchronized ly.count.android.sdk.CountlyConfig enableTempConsentMode();
   public synchronized ly.count.android.sdk.CountlyConfig enableTemporaryDeviceIdMode();
   public synchronized ly.count.android.sdk.CountlyConfig enrollABOnRCDownload();
   public synchronized ly.count.android.sdk.CountlyConfig giveAllConsents();
@@ -292,6 +301,7 @@ public class ly.count.android.sdk.CountlyConfig {
   public synchronized ly.count.android.sdk.CountlyConfig setAppKey(java.lang.String);
   public synchronized ly.count.android.sdk.CountlyConfig setApplication(android.app.Application);
   public synchronized ly.count.android.sdk.CountlyConfig setAutomaticViewTrackingExclusions(java.lang.Class[]);
+  public synchronized ly.count.android.sdk.CountlyConfig setConnectionFactory(ly.count.android.sdk.ConnectionFactory);
   public synchronized ly.count.android.sdk.CountlyConfig setConsentEnabled(java.lang.String[]);
   public synchronized ly.count.android.sdk.CountlyConfig setContext(android.content.Context);
   public synchronized ly.count.android.sdk.CountlyConfig setCustomSSLSocketFactory(javax.net.ssl.SSLSocketFactory);
@@ -346,11 +356,13 @@ public class ly.count.android.sdk.CountlyStore implements ly.count.android.sdk.S
   public boolean anythingSetInStorage();
   public int getDataSchemaVersion();
   public int getMaxRequestQueueSize();
+  public java.lang.String getAnrAppVersion();
   public java.lang.String getContentTriggerGaps();
   public java.lang.String getDeviceID();
   public java.lang.String getDeviceIDType();
   public java.lang.String getHealthCheckCounterState();
   public java.lang.String getServerConfig();
+  public long getAnrHandledUntilMs();
   public ly.count.android.sdk.CountlyStore(android.content.Context, ly.count.android.sdk.ModuleLog);
   public ly.count.android.sdk.CountlyStore(android.content.Context, ly.count.android.sdk.ModuleLog, boolean);
   public ly.count.android.sdk.CountlyStore(android.content.Context, ly.count.android.sdk.ModuleLog, boolean, java.lang.String);
@@ -360,6 +372,7 @@ public class ly.count.android.sdk.CountlyStore implements ly.count.android.sdk.S
   public static synchronized java.lang.Boolean getConsentPushNoInit(android.content.Context);
   public static synchronized void cachePushData(java.lang.String, java.lang.String, android.content.Context);
   public static void storeMessagingProvider(int, android.content.Context);
+  public synchronized boolean heldRequestsContain(java.lang.String);
   public synchronized int getEventQueueSize();
   public synchronized int takeAutomaticCrashCount();
   public synchronized java.lang.String getCachedAdvertisingId();
@@ -379,14 +392,17 @@ public class ly.count.android.sdk.CountlyStore implements ly.count.android.sdk.S
   public synchronized void replaceRequestList(java.util.List<java.lang.String>);
   public synchronized void replaceRequests(java.lang.String[]);
   public synchronized void replaceRequests_reworked(java.lang.String[]);
+  public synchronized void rewriteHeldRequests(ly.count.android.sdk.StoredRequestsRewrite);
   public synchronized void setCachedAdvertisingId(java.lang.String);
   public synchronized void setRemoteConfigValues(java.lang.String);
   public synchronized void setStarRatingPreferences(java.lang.String);
   public void recordEventToEventQueue(java.lang.String, java.util.Map<java.lang.String, java.lang.Object>, int, double, double, long, int, int, java.lang.String, java.lang.String, java.lang.String, java.lang.String);
+  public void setAnrState(long, java.lang.String);
   public void setConfigurationProvider(ly.count.android.sdk.ConfigurationProvider);
   public void setContentTriggerGaps(java.lang.String);
   public void setDataSchemaVersion(int);
   public void setDeviceID(java.lang.String);
+  public void setDeviceIDAndType(java.lang.String, java.lang.String);
   public void setDeviceIDType(java.lang.String);
   public void setHealthCheckCounterState(java.lang.String);
   public void setLimits(int);
@@ -543,6 +559,7 @@ public class ly.count.android.sdk.ModuleConsent extends ly.count.android.sdk.Mod
   public boolean anyConsentGiven();
   public boolean getConsent(java.lang.String);
   public boolean getConsentSilently(java.lang.String);
+  public boolean isConsentUndecided();
   public void checkAllConsentInternal();
   public void removeConsentAllInternal(ly.count.android.sdk.ModuleConsent$ConsentChangeSource);
   public void removeConsentInternal(java.lang.String[], ly.count.android.sdk.ModuleConsent$ConsentChangeSource);

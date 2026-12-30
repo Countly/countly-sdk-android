@@ -22,9 +22,12 @@ buildscript {
 repositories {
   mavenCentral()
 
-  //required for huawei push
-  maven {
-    url "https://developer.huawei.com/repo/"
+  //required for huawei push, which is only in Huawei's repository
+  exclusiveContent {
+    forRepository {
+      maven { url "https://developer.huawei.com/repo/" }
+    }
+    filter { includeGroupAndSubgroups 'com.huawei' }
   }
 }
 

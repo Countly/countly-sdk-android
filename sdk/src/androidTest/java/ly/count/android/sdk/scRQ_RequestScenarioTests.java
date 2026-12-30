@@ -35,7 +35,7 @@ public class scRQ_RequestScenarioTests {
     private static final List<String> MASKED_PARAMS = Arrays.asList("timestamp", "hour", "dow", "tz", "sdk_version", "av", "rr", "checksum", "checksum256", "session_duration");
     private static final List<String> JSON_PARAMS = Arrays.asList("events", "metrics", "user_details", "crash", "consent", "hc");
     private static final List<String> MASKED_EVENT_FIELDS = Arrays.asList("timestamp", "hour", "dow", "id", "pvid", "cvid", "peid");
-    private static final List<String> MASKED_CRASH_FIELDS = Arrays.asList("_error", "_run", "_os", "_os_version", "_resolution", "_density", "_locale", "_device", "_device_type", "_manufacturer", "_cpu", "_opengl", "_ram_current", "_ram_total", "_disk_current", "_disk_total", "_bat", "_orientation", "_root", "_online", "_muted", "_background");
+    private static final List<String> MASKED_CRASH_FIELDS = Arrays.asList("_error", "_run", "_os", "_os_version", "_resolution", "_density", "_locale", "_device", "_device_type", "_manufacture", "_cpu", "_opengl", "_ram_current", "_ram_total", "_disk_current", "_disk_total", "_bat", "_orientation", "_root", "_online", "_muted", "_background");
 
     @Before
     public void setUp() {
@@ -72,6 +72,36 @@ public class scRQ_RequestScenarioTests {
     @Test
     public void deviceId() throws Exception {
         assertRequests(RequestScenarios.DEVICE_ID);
+    }
+
+    @Test
+    public void userChange() throws Exception {
+        assertRequests(RequestScenarios.USER_CHANGE);
+    }
+
+    @Test
+    public void userProperties() throws Exception {
+        assertRequests(RequestScenarios.USER_PROPERTIES);
+    }
+
+    @Test
+    public void secondSession() throws Exception {
+        assertRequests(RequestScenarios.SECOND_SESSION);
+    }
+
+    @Test
+    public void twoCrashes() throws Exception {
+        assertRequests(RequestScenarios.TWO_CRASHES);
+    }
+
+    @Test
+    public void consentRemoved() throws Exception {
+        assertRequests(RequestScenarios.CONSENT_REMOVED);
+    }
+
+    @Test
+    public void limits() throws Exception {
+        assertRequests(RequestScenarios.LIMITS);
     }
 
     /**

@@ -56,14 +56,19 @@ def changelog_section(repo_root, plan, config):
 
 
 def clip_notes(notes, limit, tail):
-    """The notes cut after the last whole line that fits in limit characters together with tail, which then ends them; notes that fit are returned unchanged."""
+    """The notes cut to fit in limit characters together with tail, which then ends them; notes that fit are returned
+    unchanged. They are cut after a whole line, or after a word when that would leave more than half of the room empty.
+    A code block that the cut would leave open is left out, unless that would leave more than half of the room empty."""
     if len(notes) <= limit:
         return notes
-    kept = []
-    size = len(tail)
-    for line in notes.split("\n"):
-        if size + len(line) + 1 > limit:
-            break
-        kept.append(line)
-        size += len(line) + 1
-    return "\n".join(kept).rstrip() + "\n" + tail
+    room = limit - len(tail) - 1
+    cut = notes.rfind("\n", 0, room + 1)
+    if cut < room // 2:
+        cut = notes.rfind(" ", room // 2, room + 1)
+    if cut < 0:
+        cut = room
+    if notes.count("```", 0, cut) % 2:
+        before_block = notes.rfind("\n", room // 2, notes.rfind("```", 0, cut))
+        if before_block > 0:
+            cut = before_block
+    return f"{notes[:cut].rstrip()}\n{tail}"

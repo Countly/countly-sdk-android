@@ -56,16 +56,29 @@ class ModuleHealthCheck extends ModuleBase {
         }
     }
 
+    /** @return true while the health check is disabled, or waits until the user decides about the consent */
+    private boolean disabledOrWaiting() {
+        if (!healthCheckEnabled) {
+            L.d("[ModuleHealthCheck] sendHealthCheck, sending health info of the SDK to server is aborted, health check is disabled");
+            return true;
+        }
+        if (consentProvider != null && consentProvider.isConsentUndecided()) {
+            L.d("[ModuleHealthCheck] sendHealthCheck, sending health info of the SDK to server waits until the user decides about the consent");
+            return true;
+        }
+        return false;
+    }
+
     /**
-     * Sends the health check once per initialization as an immediate request. It is skipped while disabled, in temporary
-     * device ID mode (then sent when that mode ends) and once sent. On an accepted answer only the reported amounts are
-     * taken away from the counters. Logs at debug level only, as every warning and error is counted by the health check.
+     * Sends the health check once per initialization as an immediate request. It is skipped while disabled, while the user
+     * is undecided about the consent (then sent with the decision), in temporary device ID mode (then sent when that mode
+     * ends) and once sent. On an accepted answer only the reported amounts are taken away from the counters. Logs at debug
+     * level only, as every warning and error is counted by the health check.
      */
     void sendHealthCheck() {
         L.v("[ModuleHealthCheck] sendHealthCheck, attempting to send health information");
 
-        if (!healthCheckEnabled) {
-            L.d("[ModuleHealthCheck] sendHealthCheck, sending health info of the SDK to server is aborted, health check is disabled");
+        if (disabledOrWaiting()) {
             return;
         }
 

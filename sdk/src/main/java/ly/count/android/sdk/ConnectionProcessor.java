@@ -81,9 +81,15 @@ public class ConnectionProcessor implements Runnable {
     /** Set by the queue that builds this processor, so that each request goes to the server URL in use when it is sent. */
     BaseInfoProvider baseInfoProvider;
 
+    ConnectionFactory connectionFactory = null;
+
+    /** Set by the queue that builds this processor, so that a request it sends is removed as the queue holds it after a rewrite. */
+    @Nullable ConnectionQueue queue;
+
     private enum RequestResult {
         OK,         // success
-        RETRY       // retry MAX_RETRIES_BEFORE_SLEEP before switching to SLEEP
+        RETRY,      // retry MAX_RETRIES_BEFORE_SLEEP before switching to SLEEP
+        DROP        // the connection factory's transport refused the request for good
     }
 
     ConnectionProcessor(final String serverURL, final StorageProvider storageProvider, final DeviceIdProvider deviceIdProvider, final ConfigurationProvider configProvider,
@@ -113,30 +119,30 @@ public class ConnectionProcessor implements Runnable {
 
         long approximateDateSize = 0L;
         String urlStr = getServerURL() + urlEndpoint;
+        String requestBody = requestData;
 
         if (usingHttpPost) {
             // for binary images, checksum will be calculated without url encoded value of the requestData
             // because they sent as form-data and server calculates it that way
             if (!hasPicturePath) {
                 String checksum = UtilsNetworking.sha256Hash(requestData + requestInfoProvider_.getRequestSalt(), L);
-                requestData += "&checksum256=" + checksum;
+                requestBody = requestData + "&checksum256=" + checksum;
                 L.v("[ConnectionProcessor] The following checksum was added:[" + checksum + "]");
-                approximateDateSize += requestData.length(); // add request data to the estimated data size
+                approximateDateSize += requestBody.length(); // add request data to the estimated data size
             }
         } else {
-            urlStr += "?" + requestData;
             String checksum = UtilsNetworking.sha256Hash(requestData + requestInfoProvider_.getRequestSalt(), L);
-            urlStr += "&checksum256=" + checksum;
+            urlStr = urlStr + "?" + requestData + "&checksum256=" + checksum;
             L.v("[ConnectionProcessor] The following checksum was added:[" + checksum + "]");
         }
 
         byte[] compressedBody = new byte[0];
         if (usingHttpPost && !hasPicturePath && canCarryCompressionMarker(urlStr) && configProvider_.getRequestCompressionEnabled()) {
-            compressedBody = UtilsNetworking.gzipRequestBody(requestData, L);
+            compressedBody = UtilsNetworking.gzipRequestBody(requestBody, L);
             if (compressedBody.length > 0) {
                 urlStr = urlStr.concat("?").concat(REQUEST_COMPRESSION_MARKER);
-                approximateDateSize += compressedBody.length - requestData.length();
-                L.d("[ConnectionProcessor] The request body is sent gzip-compressed, [" + requestData.length() + "] -> [" + compressedBody.length + "] bytes");
+                approximateDateSize += compressedBody.length - requestBody.length();
+                L.d("[ConnectionProcessor] The request body is sent gzip-compressed, [" + requestBody.length() + "] -> [" + compressedBody.length + "] bytes");
             }
         }
         approximateDateSize += urlStr.length();
@@ -152,7 +158,7 @@ public class ConnectionProcessor implements Runnable {
             pccTsOpenURLConnection = UtilsTime.getNanoTime();
         }
 
-        final URLConnection urlConnection = url.openConnection();
+        final URLConnection urlConnection = openConnection(url);
         applySslSocketFactory(urlConnection);
         conn = (HttpURLConnection) urlConnection;
 
@@ -214,7 +220,7 @@ public class ConnectionProcessor implements Runnable {
                     os.close();
                 } else {
                     BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(os, charset));
-                    writer.write(requestData);
+                    writer.write(requestBody);
                     writer.flush();
                     writer.close();
                     os.close();
@@ -295,7 +301,7 @@ public class ConnectionProcessor implements Runnable {
         refuseServerPinsCanNotCheck(url);
 
         long tOpen = pcc != null ? UtilsTime.getNanoTime() : 0;
-        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+        HttpURLConnection conn = (HttpURLConnection) openConnection(url);
         applySslSocketFactory(conn);
 
         if (pcc != null) {
@@ -321,7 +327,9 @@ public class ConnectionProcessor implements Runnable {
         try {
             for (int i = 0; ; i++) {
                 String key = conn.getHeaderFieldKey(i);
-                if (key == null) break;
+                if (key == null) {
+                    break;
+                }
                 String value = conn.getHeaderField(i);
                 approxSize += key.getBytes(StandardCharsets.US_ASCII).length + value.getBytes(StandardCharsets.US_ASCII).length + 2L;
             }
@@ -403,6 +411,9 @@ public class ConnectionProcessor implements Runnable {
         try {
             processRequestQueue();
         } finally {
+            if (queue != null) {
+                queue.processorEnded();
+            }
             UtilsNetworking.restoreSocketTag(previousSocketTag);
         }
     }
@@ -424,11 +435,6 @@ public class ConnectionProcessor implements Runnable {
             long pccTsReadingStream;
             long pccTsStartHandlingResponse;
 
-            if (stopRequested != null && stopRequested.get()) {
-                L.d("[ConnectionProcessor] run, asked to stop, leaving the remaining requests to the queue that took over");
-                break;
-            }
-
             if (!configProvider_.getNetworkingEnabled()) {
                 L.w("[ConnectionProcessor] run, Networking config is disabled, request queue skipped");
                 break;
@@ -436,7 +442,14 @@ public class ConnectionProcessor implements Runnable {
 
             //------------------------
             // get stored requests
-            final String[] storedRequests = storageProvider_.getRequests();
+            final String[] storedRequests = queue != null ? queue.storedRequestsToSend() : storageProvider_.getRequests();
+
+            //after the read, which may have waited for the answer to a request of an earlier queue
+            if (stopRequested != null && stopRequested.get()) {
+                L.d("[ConnectionProcessor] run, asked to stop, leaving the remaining requests to the queue that took over");
+                break;
+            }
+
             int storedRequestCount = storedRequests == null ? 0 : storedRequests.length;
 
             String msg = "[Connection Processor] Starting to run, there are [" + storedRequestCount + "] requests stored";
@@ -563,7 +576,7 @@ public class ConnectionProcessor implements Runnable {
                     // initialize and open connection
                     conn = urlConnectionForServerRequest(requestData, customEndpoint);
                     long setupServerRequestTime = UtilsTime.getNanoTime() - pccTsStartGetURLConnection;
-                    L.d("[ConnectionProcessor] run, TIMING Setup server request took:[" + setupServerRequestTime / 1000000.0d + "] ms");
+                    L.d("[ConnectionProcessor] run, TIMING Setup server request took:[" + setupServerRequestTime / 1_000_000.0d + "] ms");
 
                     if (pcc != null) {
                         pcc.TrackCounterTimeNs("ConnectionProcessorRun_07_SetupServerRequest", setupServerRequestTime);
@@ -580,6 +593,7 @@ public class ConnectionProcessor implements Runnable {
 
                     int responseCode = 0;
                     String responseString = "";
+                    String finalRefusal = null;
                     if (conn instanceof HttpURLConnection) {
                         final HttpURLConnection httpConn = (HttpURLConnection) conn;
 
@@ -593,10 +607,13 @@ public class ConnectionProcessor implements Runnable {
 
                         responseCode = httpConn.getResponseCode();
                         responseString = Utils.inputStreamToString(connInputStream, L);
+                        if (connectionFactory != null) {
+                            finalRefusal = httpConn.getHeaderField(ConnectionFactory.FINAL_REFUSAL_HEADER);
+                        }
                     }
 
                     long readingStreamTime = UtilsTime.getNanoTime() - pccTsReadingStream;
-                    L.d("[Connection Processor] code:[" + responseCode + "], response:[" + responseString + "], response size:[" + responseString.length() + " B], request: " + requestData + ", url: " + getServerURL() + ", Reading stream took:[" + readingStreamTime / 1000000.0d + "] ms");
+                    L.d("[Connection Processor] code:[" + responseCode + "], response:[" + responseString + "], response size:[" + responseString.length() + " B], request: " + requestData + ", url: " + getServerURL() + ", Reading stream took:[" + readingStreamTime / 1_000_000.0d + "] ms");
 
                     if (pcc != null) {
                         pcc.TrackCounterTimeNs("ConnectionProcessorRun_13_ReadingStream", readingStreamTime);
@@ -638,6 +655,9 @@ public class ConnectionProcessor implements Runnable {
                         //assume redirect
                         L.d("[ConnectionProcessor] Encountered redirect, will retry");
                         rRes = RequestResult.RETRY;
+                    } else if (responseCode >= 400 && finalRefusal != null) {
+                        L.w("[ConnectionProcessor] The request was refused for good by the connection factory's transport, it will be dropped instead of retried, reason:[" + finalRefusal + "]");
+                        rRes = RequestResult.DROP;
                     } else if (responseCode == 400 || responseCode == 404) {
                         L.d("[ConnectionProcessor] Bad request, will still retry");
                         rRes = RequestResult.RETRY;
@@ -659,12 +679,21 @@ public class ConnectionProcessor implements Runnable {
                         }
                         // successfully submitted event data to Count.ly server, so remove
                         // this one from the stored events collection
-                        storageProvider_.removeRequest(originalRequest);
+                        removeSentRequest(originalRequest);
 
                         if (configProvider_.getBOMEnabled() && backoff(setupServerRequestTime, storedRequestCount - 1, requestData)) {
                             backoffCallback_.run();
                             break;
                         }
+                    } else if (rRes == RequestResult.DROP) {
+                        if (requestCallback != null) {
+                            requestCallback.onRequestCompleted(responseString, false);
+                            internalRequestCallbacks_.remove(callbackID);
+                        }
+                        blockCompressionIfCompressed(conn);
+                        healthTracker.logFailedNetworkRequest(responseCode, responseString);
+                        healthTracker.saveState();
+                        removeSentRequest(originalRequest);
                     } else {
                         if (requestCallback != null) {
                             requestCallback.onRequestCompleted(responseString, false);
@@ -707,7 +736,7 @@ public class ConnectionProcessor implements Runnable {
                     }
                 }
                 long handlingResponseTime = UtilsTime.getNanoTime() - pccTsStartHandlingResponse;
-                L.d("[ConnectionProcessor] run, TIMING Handling response took:[" + handlingResponseTime / 1000000.0d + "] ms");
+                L.d("[ConnectionProcessor] run, TIMING Handling response took:[" + handlingResponseTime / 1_000_000.0d + "] ms");
                 if (pcc != null) {
                     pcc.TrackCounterTimeNs("ConnectionProcessorRun_09_HandlingResponse", handlingResponseTime);
                 }
@@ -728,7 +757,7 @@ public class ConnectionProcessor implements Runnable {
                 }
 
                 //remove stored data
-                storageProvider_.removeRequest(originalRequest);
+                removeSentRequest(originalRequest);
             }
 
             if (pcc != null) {
@@ -737,7 +766,21 @@ public class ConnectionProcessor implements Runnable {
         }
         L.setOwnTransportWork(false);
         long wholeQueueTime = UtilsTime.getNanoTime() - wholeQueueStart;
-        L.v("[ConnectionProcessor] run, TIMING Whole queue took:[" + wholeQueueTime / 1000000.0d + "] ms");
+        L.v("[ConnectionProcessor] run, TIMING Whole queue took:[" + wholeQueueTime / 1_000_000.0d + "] ms");
+    }
+
+    /**
+     * Removes a request this processor took from the queue, through the queue when there is one, which knows what a
+     * rewrite since then made of it.
+     *
+     * @param originalRequest the request as it was taken from the queue
+     */
+    private void removeSentRequest(@NonNull String originalRequest) {
+        if (queue != null) {
+            queue.removeSentRequest();
+        } else {
+            storageProvider_.removeRequest(originalRequest);
+        }
     }
 
     /**
@@ -756,16 +799,12 @@ public class ConnectionProcessor implements Runnable {
         long responseTimeSeconds = responseTimeMillis / 1_000_000_000L;
         boolean result = false;
 
-        if (responseTimeSeconds >= configProvider_.getBOMAcceptedTimeoutSeconds()) {
-            // FLAG 1
-            if (storedRequestCount <= storageProvider_.getMaxRequestQueueSize() * configProvider_.getBOMRQPercentage()) {
-                // FLAG 2
-                if (!Utils.isRequestTooOld(requestData, configProvider_.getBOMRequestAge(), "[ConnectionProcessor] backoff", L)) {
-                    // FLAG 3
-                    result = true;
-                    healthTracker.logBackoffRequest();
-                }
-            }
+        // FLAG 1: a slow answer, FLAG 2: a queue that is not too full, FLAG 3: a request that is not too old
+        if (responseTimeSeconds >= configProvider_.getBOMAcceptedTimeoutSeconds()
+            && storedRequestCount <= storageProvider_.getMaxRequestQueueSize() * configProvider_.getBOMRQPercentage()
+            && !Utils.isRequestTooOld(requestData, configProvider_.getBOMRequestAge(), "[ConnectionProcessor] backoff", L)) {
+            result = true;
+            healthTracker.logBackoffRequest();
         }
 
         if (!result) {
@@ -780,11 +819,28 @@ public class ConnectionProcessor implements Runnable {
         return provider == null ? serverURL_ : provider.getServerURL();
     }
 
-    /** Bare GET for a connection test probe: this instance's SSL factory and headers, no cache, redirects not followed. */
+    /**
+     * Opens the connection for one request, through the configured {@link ConnectionFactory} when there is one.
+     *
+     * @param url the full request URL
+     * @return the connection to configure and send
+     * @throws IOException if the connection cannot be created
+     */
+    private @NonNull URLConnection openConnection(@NonNull URL url) throws IOException {
+        if (connectionFactory != null) {
+            return connectionFactory.openConnection(url);
+        }
+        return url.openConnection();
+    }
+
+    /**
+     * Bare connection for a connection test probe, a GET until the caller gives it a body: this instance's SSL factory
+     * and headers, no cache, redirects not followed.
+     */
     synchronized @NonNull HttpURLConnection urlConnectionForProbe(@NonNull String url, int timeoutMs) throws IOException {
         URL probeUrl = new URL(url);
         refuseServerPinsCanNotCheck(probeUrl);
-        HttpURLConnection conn = (HttpURLConnection) probeUrl.openConnection();
+        HttpURLConnection conn = (HttpURLConnection) openConnection(probeUrl);
         applySslSocketFactory(conn);
 
         conn.setRequestMethod("GET");

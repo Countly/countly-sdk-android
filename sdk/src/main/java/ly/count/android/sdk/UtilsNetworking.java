@@ -11,6 +11,7 @@ import java.net.URL;
 import java.net.URLConnection;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.Locale;
 import java.util.zip.GZIPOutputStream;
 import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.SSLSocketFactory;
@@ -90,7 +91,7 @@ public class UtilsNetworking {
 
         StringBuilder encodedUrlBuilder = new StringBuilder();
 
-        encodedUrlBuilder.append("[");
+        encodedUrlBuilder.append('[');
 
         for (int i = 0; i < args.length; i++) {
             encodedUrlBuilder.append('"').append(args[i]).append('"');
@@ -99,7 +100,7 @@ public class UtilsNetworking {
             }
         }
 
-        encodedUrlBuilder.append("]");
+        encodedUrlBuilder.append(']');
 
         return encodedUrlBuilder.toString();
     }
@@ -179,7 +180,7 @@ public class UtilsNetworking {
             hexChars[j * 2] = hexArray[v >>> 4];
             hexChars[j * 2 + 1] = hexArray[v & 0x0F];
         }
-        return new String(hexChars).toLowerCase();
+        return new String(hexChars).toLowerCase(Locale.ROOT);
     }
 
     /**

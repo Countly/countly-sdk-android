@@ -109,7 +109,7 @@ public class CrashData {
         StringBuilder breadcrumbsString = new StringBuilder();
 
         for (String breadcrumb : breadcrumbs) {
-            breadcrumbsString.append(breadcrumb).append("\n");
+            breadcrumbsString.append(breadcrumb).append('\n');
         }
 
         return breadcrumbsString.toString();
@@ -205,6 +205,6 @@ public class CrashData {
         checksumArrayToSet[1] = UtilsNetworking.sha256Hash(crashSegmentation.toString(), L);
         checksumArrayToSet[2] = UtilsNetworking.sha256Hash(breadcrumbs.toString(), L);
         checksumArrayToSet[3] = UtilsNetworking.sha256Hash(crashMetrics.toString(), L);
-        checksumArrayToSet[4] = UtilsNetworking.sha256Hash(fatal + "", L);
+        checksumArrayToSet[4] = UtilsNetworking.sha256Hash(String.valueOf(fatal), L);
     }
 }

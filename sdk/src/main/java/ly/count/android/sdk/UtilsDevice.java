@@ -21,7 +21,7 @@ import android.view.WindowMetrics;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
-class UtilsDevice {
+final class UtilsDevice {
 
     static DisplayCutout cutout = null;
 
@@ -235,10 +235,14 @@ class UtilsDevice {
     static void getCutout(@NonNull Activity activity) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             Window window = activity.getWindow();
-            if (window == null) return;
+            if (window == null) {
+                return;
+            }
 
             View decorView = window.getDecorView();
-            if (decorView == null) return;
+            if (decorView == null) {
+                return;
+            }
 
             decorView.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
                 @Override
