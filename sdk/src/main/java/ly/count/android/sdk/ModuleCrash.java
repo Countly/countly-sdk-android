@@ -11,7 +11,6 @@ import java.io.FileInputStream;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.lang.ref.WeakReference;
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -250,8 +249,7 @@ public class ModuleCrash extends ModuleBase {
         String stackTrace = isNativeCrash ? error : withinMaxLength(error);
         Map<String, Object> combinedSegmentationValues = prepareCrashSegmentation(customSegmentation);
 
-        //the crash gets a copy of its own, as the list is cleared for the next one
-        List<String> breadcrumbs = new ArrayList<>(breadcrumbHelper.getBreadcrumbs());
+        List<String> breadcrumbs = breadcrumbHelper.getBreadcrumbs();
         breadcrumbHelper.clearBreadcrumbs();
 
         return new CrashData(stackTrace, combinedSegmentationValues, breadcrumbs, deviceInfo.getCrashMetrics(_cly.context_, isNativeCrash, metricOverride, L), !handled);
@@ -411,10 +409,15 @@ public class ModuleCrash extends ModuleBase {
      */
     private void recordUnhandledCrash(@NonNull Throwable e) {
         L.d("[ModuleCrash] Uncaught crash handler triggered");
+        if (!configProvider.getCrashReportingEnabled()) {
+            L.d("[ModuleCrash] recordUnhandledCrash, Crash reporting is disabled in the server configuration");
+            return;
+        }
         if (consentProvider.isConsentUndecided()) {
             L.d("[ModuleCrash] recordUnhandledCrash, the user has not decided about the consent, so nothing is kept of a crash that ends the app");
             return;
         }
+
         if (consentProvider.getConsent(Countly.CountlyFeatureNames.crashes) && configProvider.getAutomaticCrashReportingEnabled()) {
             healthTracker.stopRecordingForCrash();
             String stackTrace = prepareStackTrace(e);
