@@ -1223,6 +1223,40 @@ public class ModuleAgentsTests {
     }
 
     /**
+     * With agents ignored, turning the location off while the app runs still removes it from the server
+     */
+    @Test
+    public void ignoreAgents_locationTurnedOff_stillErased() {
+        CountlyConfig config = config();
+        config.agents.setIgnoreAgents(true);
+        Countly countly = new Countly().init(config);
+        countly.sessions().beginSession();
+        countly.location().setLocation("TR", "Izmir", null, null);
+        countly.agents().setAgent("agent");
+        countly.location().setLocation("DE", "Berlin", null, null);
+        countly.location().disableLocation();
+
+        List<Map<String, String>> erasures = requestsWith("location");
+        Assert.assertEquals(1, erasures.size());
+        Assert.assertEquals("", erasures.get(0).get("location"));
+        Assert.assertEquals(1, requestsWith("city").size());
+    }
+
+    /**
+     * With agents ignored on a test device, a config that turns the location off sends nothing at initialization
+     */
+    @Test
+    public void ignoreAgents_locationOffInConfig_nothingSent() {
+        CountlyConfig config = config();
+        config.agentTestDeviceProbe = probe(true, false, false);
+        config.agents.setIgnoreAgents(true);
+        config.setDisableLocation();
+        new Countly().init(config);
+
+        Assert.assertEquals(0, TestUtils.getCurrentRQ().length);
+    }
+
+    /**
      * The metric is put into a request's metrics wherever the parameter is, and a request whose metrics can not be read
      * is left as it was
      */

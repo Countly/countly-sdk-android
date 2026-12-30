@@ -46,6 +46,8 @@ public class ModuleAgents extends ModuleBase {
         SESSION_END,
         /** Changes or merges the device ID, or changes consent */
         IDENTITY_OR_CONSENT,
+        /** Removes the location the server has */
+        LOCATION_ERASURE,
         /** Anything else */
         OTHER
     }
@@ -92,6 +94,7 @@ public class ModuleAgents extends ModuleBase {
     private final AtomicBoolean halted = new AtomicBoolean(false);
     //used on the main thread only
     private final Map<Window, Boolean> watchedWindows = new WeakHashMap<>();
+    private final AtomicBoolean initialized = new AtomicBoolean(false);
     private final AtomicBoolean sessionOpenOnServer = new AtomicBoolean(false);
     private final AtomicReference<WeakReference<Activity>> resumedActivity = new AtomicReference<>(null);
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -177,8 +180,8 @@ public class ModuleAgents extends ModuleBase {
 
     /**
      * Decides whether a request is queued. While agents are ignored, only the requests that keep the server's records
-     * right are: a change or merge of the device ID, a consent change, and the duration and end of a session whose
-     * start was queued. A session that starts while agents are ignored is not queued, nor anything that follows it.
+     * right are: a change or merge of the device ID, a consent change, the removal of the location after initialization, and
+     * the duration and end of a session whose start was queued. A session that starts while agents are ignored is not queued, nor anything that follows it.
      *
      * @param kind what the request does
      * @return true to queue it
@@ -195,6 +198,8 @@ public class ModuleAgents extends ModuleBase {
                 return sessionOpenOnServer.getAndSet(false) || !ignoring;
             case IDENTITY_OR_CONSENT:
                 return true;
+            case LOCATION_ERASURE:
+                return !ignoring || initialized.get();
             default:
                 return !ignoring;
         }
@@ -434,6 +439,7 @@ public class ModuleAgents extends ModuleBase {
 
     @Override
     void initFinished(@NonNull CountlyConfig config) {
+        initialized.set(true);
         updateInputWatch();
         if (testDevice && configProvider.getIgnoreAgentsEnabled()) {
             L.i("[ModuleAgents] initFinished, agents are ignored and this is a test device, nothing will be sent");
