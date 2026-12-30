@@ -170,6 +170,32 @@ public class ChangeServerUrlAndAppKeyTests {
     }
 
     /**
+     * With certificate or public key pinning, an https URL is taken and an http one is ignored with an e102, both
+     * whatever the case of the scheme
+     */
+    @Test
+    public void changeServerUrl_pinning_caseOfTheSchemeDoesNotMatter() throws Exception {
+        for (boolean publicKeyPins : new boolean[] { false, true }) {
+            CountlyConfig config = config("https://test.count.ly").setCustomSSLSocketFactory((SSLSocketFactory) SSLSocketFactory.getDefault());
+            String[] pins = { "pin" };
+            Countly countly = new Countly().init(publicKeyPins ? config.enablePublicKeyPinning(pins) : config.enableCertificatePinning(pins));
+
+            for (String httpUrl : new String[] { "http://other.count.ly", "HTTP://other.count.ly", "Http://other.count.ly" }) {
+                countly.requestQueue().changeServerUrl(httpUrl);
+                Assert.assertEquals("https://test.count.ly", countly.moduleRequestQueue.serverURL);
+            }
+            Assert.assertEquals(3, logCode(countly, "e102"));
+
+            for (String httpsUrl : new String[] { "HTTPS://other.count.ly", "Https://another.count.ly" }) {
+                countly.requestQueue().changeServerUrl(httpsUrl);
+                Assert.assertEquals(httpsUrl, countly.moduleRequestQueue.serverURL);
+            }
+            Assert.assertEquals(3, logCode(countly, "e102"));
+            countly.halt();
+        }
+    }
+
+    /**
      * After the change, the catch up for the new server sends the consent state, fetches the behavior settings and
      * downloads the remote config from it. Stored remote config values stay when that download fails.
      */
