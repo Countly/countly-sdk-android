@@ -220,8 +220,7 @@ public class ModuleCrash extends ModuleBase {
             return;
         }
 
-        boolean ofAnrs = reason == ExitRecord.Reason.ANR;
-        long handledUntilMs = ofAnrs ? storageProvider.getAnrHandledUntilMs() : storageProvider.getLowMemoryKillHandledUntilMs();
+        long handledUntilMs = getHandledUntilMs(reason);
         String versionOfThisRun = deviceInfo.getAppVersionWithOverride(context, metricOverride);
 
         long nowMs = System.currentTimeMillis();
@@ -231,18 +230,13 @@ public class ModuleCrash extends ModuleBase {
             return;
         }
 
-        String versionOfLastRun = ofAnrs ? storageProvider.getAnrAppVersion() : storageProvider.getLowMemoryKillAppVersion();
+        String versionOfLastRun = getVersionOfLastRun(reason);
         for (ExitRecord record : provider.getRecordsAfter(reason, handledUntilMs, MAX_EXIT_REPORTS_PER_START)) {
             if (crashHandlerDetached) {
                 return;
             }
             if (mayReport) {
-                String appVersion = record.beforeAppUpdate ? versionOfLastRun : versionOfThisRun;
-                if (ofAnrs) {
-                    reportAnr(record, appVersion, context);
-                } else {
-                    reportLowMemoryKill(record, appVersion, context);
-                }
+                reportExit(reason, record, record.beforeAppUpdate ? versionOfLastRun : versionOfThisRun, context);
             }
             handledUntilMs = Math.max(handledUntilMs, record.timestampMs);
         }
@@ -250,6 +244,22 @@ public class ModuleCrash extends ModuleBase {
         if (!crashHandlerDetached) {
             storeExitState(reason, handledUntilMs, versionOfThisRun);
         }
+    }
+
+    /**
+     * @param reason why the runs ended
+     * @return up to when the records for the reason are handled, in milliseconds since the epoch, 0 before the first start that reads them
+     */
+    private long getHandledUntilMs(@NonNull ExitRecord.Reason reason) {
+        return reason == ExitRecord.Reason.ANR ? storageProvider.getAnrHandledUntilMs() : storageProvider.getLowMemoryKillHandledUntilMs();
+    }
+
+    /**
+     * @param reason why the runs ended
+     * @return the version of the app in the last run that read the records for the reason, "" when there was none
+     */
+    private @NonNull String getVersionOfLastRun(@NonNull ExitRecord.Reason reason) {
+        return reason == ExitRecord.Reason.ANR ? storageProvider.getAnrAppVersion() : storageProvider.getLowMemoryKillAppVersion();
     }
 
     /**
@@ -267,39 +277,33 @@ public class ModuleCrash extends ModuleBase {
         }
     }
 
-    private void reportAnr(@NonNull ExitRecord record, @NonNull String appVersion, @NonNull Context context) {
-        AnrTrace trace = new AnrTrace(record);
-        String stackTrace = UtilsInternalLimits.applyInternalLimitsToStackTraces(withinMaxLength(trace.stackTrace(recordAllThreads, _cly.sdkInternalLimits_)),
-            _cly.sdkInternalLimits_.maxStackTraceLineLength, "[ModuleCrash] reportAnr", L);
-        reportExit(record, "ANR", stackTrace, trace.notes(), appVersion, context);
-    }
-
-    /**
-     * Reports one low memory kill. Android keeps no stack trace of it, so the report has only a title.
-     *
-     * @param record what Android recorded about the run
-     * @param appVersion the version of the app that ended
-     * @param context to read the metrics of the device
-     */
-    private void reportLowMemoryKill(@NonNull ExitRecord record, @NonNull String appVersion, @NonNull Context context) {
-        List<String> notes = new ArrayList<>();
-        if (!record.description.isEmpty()) {
-            notes.add(record.description);
-        }
-        reportExit(record, "LMK", LOW_MEMORY_KILL_TITLE, notes, appVersion, context);
-    }
-
     /**
      * Sends one run that Android ended as an unhandled crash, unless the crash filter drops it.
      *
+     * @param reason why the run ended
      * @param record what Android recorded about the run
-     * @param type the type of the crash
-     * @param stackTrace the stack trace of the crash, its first line is the title on the server
-     * @param notes the log lines of the crash
      * @param appVersion the version of the app that ended
      * @param context to read the metrics of the device
      */
-    private void reportExit(@NonNull ExitRecord record, @NonNull String type, @NonNull String stackTrace, @NonNull List<String> notes, @NonNull String appVersion, @NonNull Context context) {
+    private void reportExit(@NonNull ExitRecord.Reason reason, @NonNull ExitRecord record, @NonNull String appVersion, @NonNull Context context) {
+        String type;
+        String stackTrace;
+        List<String> notes;
+        if (reason == ExitRecord.Reason.ANR) {
+            AnrTrace trace = new AnrTrace(record);
+            type = "ANR";
+            stackTrace = UtilsInternalLimits.applyInternalLimitsToStackTraces(withinMaxLength(trace.stackTrace(recordAllThreads, _cly.sdkInternalLimits_)),
+                _cly.sdkInternalLimits_.maxStackTraceLineLength, "[ModuleCrash] reportExit", L);
+            notes = trace.notes();
+        } else {
+            type = "LMK";
+            stackTrace = LOW_MEMORY_KILL_TITLE;
+            notes = new ArrayList<>();
+            if (!record.description.isEmpty()) {
+                notes.add(record.description);
+            }
+        }
+
         Map<String, Object> metrics = deviceInfo.getCrashMetricsOfEarlierRun(context, metricOverride, L);
         metrics.put("_app_version", appVersion);
         metrics.put("_background", Boolean.toString(record.inBackground));
