@@ -310,7 +310,7 @@ public class ModuleCrashAnrTests {
     @Test
     @SdkSuppress(minSdkVersion = Build.VERSION_CODES.R)
     public void androidHasNoRecordOfAProcessThatDidNotFreeze() {
-        Assert.assertEquals(Collections.emptyList(), new AndroidExitRecords(TestUtils.getContext(), new ModuleLog()).getRecordsAfter(0, 3));
+        Assert.assertEquals(Collections.emptyList(), new AndroidExitRecords(TestUtils.getContext(), new ModuleLog()).getRecordsAfter(ExitRecord.Reason.ANR, 0, 3));
     }
 
     /**
@@ -472,7 +472,8 @@ public class ModuleCrashAnrTests {
         }
 
         @Override
-        public @NonNull List<ExitRecord> getRecordsAfter(long timestampMs, int limit) {
+        public @NonNull List<ExitRecord> getRecordsAfter(@NonNull ExitRecord.Reason reason, long timestampMs, int limit) {
+            Assert.assertEquals(ExitRecord.Reason.ANR, reason);
             askedAfter.add(timestampMs);
             if (failure != null) {
                 throw failure;

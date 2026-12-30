@@ -24,8 +24,10 @@ public class ModuleCrash extends ModuleBase {
 
     private static final int MAX_STACK_TRACE_LENGTH = 20_000;
 
-    //an app that freezes at every start must not fill the request queue
-    private static final int MAX_ANR_REPORTS_PER_START = 3;
+    //an app that freezes or runs out of memory at every start must not fill the request queue, the limit is per reason
+    private static final int MAX_EXIT_REPORTS_PER_START = 3;
+
+    private static final String LOW_MEMORY_KILL_TITLE = "Low Memory Kill (LMK)";
 
     //crash filtering
     GlobalCrashFilterCallback globalCrashFilterCallback;
@@ -163,14 +165,14 @@ public class ModuleCrash extends ModuleBase {
     }
 
     /**
-     * Starts the report of the earlier runs Android ended because the app did not respond. Whether they may be reported is
-     * decided here, on the thread of init, so that a consent the app gives right after init does not depend on timing.
+     * Starts the report of the earlier runs Android ended, for the reasons the config turned on. Whether they may be reported
+     * is decided here, on the thread of init, so that a consent the app gives right after init does not depend on timing.
      *
      * @param config the config of this instance
      */
-    private void startAnrReports(@NonNull CountlyConfig config) {
+    private void startExitReports(@NonNull CountlyConfig config) {
         if (!_cly.storageNamespace_.isEmpty()) {
-            L.w("[ModuleCrash] startAnrReports, the records belong to the whole process, so only the default instance reports them");
+            L.w("[ModuleCrash] startExitReports, the records belong to the whole process, so only the default instance reports them");
             return;
         }
 
@@ -180,49 +182,88 @@ public class ModuleCrash extends ModuleBase {
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             provider = new AndroidExitRecords(_cly.context_, L);
         } else {
-            L.i("[ModuleCrash] startAnrReports, Android keeps ANR records since version 11, nothing to report on this device");
+            L.i("[ModuleCrash] startExitReports, Android keeps these records since version 11, nothing to report on this device");
             return;
         }
 
         final Context context = _cly.context_;
         final boolean mayReport = configProvider.getCrashReportingEnabled() && consentProvider.getConsent(Countly.CountlyFeatureNames.crashes);
+        final List<ExitRecord.Reason> reasons = new ArrayList<>();
+        if (config.crashes.reportAnrs) {
+            reasons.add(ExitRecord.Reason.ANR);
+        }
+        if (config.crashes.reportLowMemoryKills) {
+            reasons.add(ExitRecord.Reason.LOW_MEMORY_KILL);
+        }
         Utils.runInBackground(() -> {
-            try {
-                reportAnrs(provider, context, mayReport);
-            } catch (RuntimeException e) {
-                L.w("[ModuleCrash] startAnrReports, could not report the ANR records of Android, [" + e + "]");
+            for (ExitRecord.Reason reason : reasons) {
+                try {
+                    reportExits(reason, provider, context, mayReport);
+                } catch (RuntimeException e) {
+                    L.w("[ModuleCrash] startExitReports, could not report the " + reason + " records of Android, [" + e + "]");
+                }
             }
         });
     }
 
-    private void reportAnrs(@NonNull ExitRecordProvider provider, @NonNull Context context, boolean mayReport) {
+    /**
+     * Reports the runs that ended for one reason since the last start that did so. Each reason has a state of its own: one that
+     * is turned on later starts from then, and not from the first start with the other.
+     *
+     * @param reason why the runs ended
+     * @param provider gives the records of Android
+     * @param context to read the metrics of the device
+     * @param mayReport false to drop the records instead of sending them
+     */
+    private void reportExits(@NonNull ExitRecord.Reason reason, @NonNull ExitRecordProvider provider, @NonNull Context context, boolean mayReport) {
         if (crashHandlerDetached) {
             return;
         }
 
-        long handledUntilMs = storageProvider.getAnrHandledUntilMs();
+        boolean ofAnrs = reason == ExitRecord.Reason.ANR;
+        long handledUntilMs = ofAnrs ? storageProvider.getAnrHandledUntilMs() : storageProvider.getLowMemoryKillHandledUntilMs();
         String versionOfThisRun = deviceInfo.getAppVersionWithOverride(context, metricOverride);
 
         long nowMs = System.currentTimeMillis();
         if (handledUntilMs <= 0 || handledUntilMs > nowMs) {
-            //the first start with ANR reports, or the clock was set back
-            storageProvider.setAnrState(nowMs, versionOfThisRun);
+            //the first start with reports for this reason, or the clock was set back
+            storeExitState(reason, nowMs, versionOfThisRun);
             return;
         }
 
-        String versionOfLastRun = storageProvider.getAnrAppVersion();
-        for (ExitRecord record : provider.getRecordsAfter(handledUntilMs, MAX_ANR_REPORTS_PER_START)) {
+        String versionOfLastRun = ofAnrs ? storageProvider.getAnrAppVersion() : storageProvider.getLowMemoryKillAppVersion();
+        for (ExitRecord record : provider.getRecordsAfter(reason, handledUntilMs, MAX_EXIT_REPORTS_PER_START)) {
             if (crashHandlerDetached) {
                 return;
             }
             if (mayReport) {
-                reportAnr(record, record.beforeAppUpdate ? versionOfLastRun : versionOfThisRun, context);
+                String appVersion = record.beforeAppUpdate ? versionOfLastRun : versionOfThisRun;
+                if (ofAnrs) {
+                    reportAnr(record, appVersion, context);
+                } else {
+                    reportLowMemoryKill(record, appVersion, context);
+                }
             }
             handledUntilMs = Math.max(handledUntilMs, record.timestampMs);
         }
 
         if (!crashHandlerDetached) {
-            storageProvider.setAnrState(handledUntilMs, versionOfThisRun);
+            storeExitState(reason, handledUntilMs, versionOfThisRun);
+        }
+    }
+
+    /**
+     * Stores up to when the records for one reason are handled.
+     *
+     * @param reason why the runs ended
+     * @param handledUntilMs records up to this time are handled, in milliseconds since the epoch
+     * @param appVersion the version of the app in this run
+     */
+    private void storeExitState(@NonNull ExitRecord.Reason reason, long handledUntilMs, @NonNull String appVersion) {
+        if (reason == ExitRecord.Reason.ANR) {
+            storageProvider.setAnrState(handledUntilMs, appVersion);
+        } else {
+            storageProvider.setLowMemoryKillState(handledUntilMs, appVersion);
         }
     }
 
@@ -230,13 +271,41 @@ public class ModuleCrash extends ModuleBase {
         AnrTrace trace = new AnrTrace(record);
         String stackTrace = UtilsInternalLimits.applyInternalLimitsToStackTraces(withinMaxLength(trace.stackTrace(recordAllThreads, _cly.sdkInternalLimits_)),
             _cly.sdkInternalLimits_.maxStackTraceLineLength, "[ModuleCrash] reportAnr", L);
+        reportExit(record, "ANR", stackTrace, trace.notes(), appVersion, context);
+    }
 
+    /**
+     * Reports one low memory kill. Android keeps no stack trace of it, so the report has only a title.
+     *
+     * @param record what Android recorded about the run
+     * @param appVersion the version of the app that ended
+     * @param context to read the metrics of the device
+     */
+    private void reportLowMemoryKill(@NonNull ExitRecord record, @NonNull String appVersion, @NonNull Context context) {
+        List<String> notes = new ArrayList<>();
+        if (!record.description.isEmpty()) {
+            notes.add(record.description);
+        }
+        reportExit(record, "LMK", LOW_MEMORY_KILL_TITLE, notes, appVersion, context);
+    }
+
+    /**
+     * Sends one run that Android ended as an unhandled crash, unless the crash filter drops it.
+     *
+     * @param record what Android recorded about the run
+     * @param type the type of the crash
+     * @param stackTrace the stack trace of the crash, its first line is the title on the server
+     * @param notes the log lines of the crash
+     * @param appVersion the version of the app that ended
+     * @param context to read the metrics of the device
+     */
+    private void reportExit(@NonNull ExitRecord record, @NonNull String type, @NonNull String stackTrace, @NonNull List<String> notes, @NonNull String appVersion, @NonNull Context context) {
         Map<String, Object> metrics = deviceInfo.getCrashMetricsOfEarlierRun(context, metricOverride, L);
         metrics.put("_app_version", appVersion);
         metrics.put("_background", Boolean.toString(record.inBackground));
-        metrics.put("_type", "ANR");
+        metrics.put("_type", type);
 
-        CrashData crashData = new CrashData(stackTrace, prepareCrashSegmentation(null), trace.notes(), metrics, true);
+        CrashData crashData = new CrashData(stackTrace, prepareCrashSegmentation(null), notes, metrics, true);
         if (!crashFilterCheck(crashData, false)) {
             String crashDataString = deviceInfo.getCrashDataJSON(crashData, false).toString();
             requestQueueProvider.sendCrashReport(crashDataString, !crashData.getFatal(), record.timestampMs);
@@ -554,8 +623,8 @@ public class ModuleCrash extends ModuleBase {
         // resolved even while the server configuration disables crash reporting, as it can enable it later
         Utils.runInBackground(deviceInfo::prefetchDiskBackedMetrics);
 
-        if (config.crashes.reportAnrs) {
-            startAnrReports(config);
+        if (config.crashes.reportAnrs || config.crashes.reportLowMemoryKills) {
+            startExitReports(config);
         }
 
         //enable unhandled crash reporting

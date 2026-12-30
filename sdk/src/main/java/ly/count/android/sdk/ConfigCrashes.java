@@ -11,6 +11,7 @@ public class ConfigCrashes {
     protected boolean recordAllThreadsWithCrash = false;
     protected boolean enableUnhandledCrashReporting = false;
     boolean reportAnrs = false;
+    boolean reportLowMemoryKills = false;
     ExitRecordProvider exitRecordProvider = null;
 
     /**
@@ -60,6 +61,19 @@ public class ConfigCrashes {
      */
     public synchronized ConfigCrashes enableANRReporting() {
         this.reportAnrs = true;
+        return this;
+    }
+
+    /**
+     * Reports when Android closed the app because the device ran out of memory while the user saw the app. Android keeps the
+     * record, and the SDK sends it as an unhandled crash at the next start. The record has no stack trace, so all of these
+     * reports are one crash on the server. Needs Android 11 (API level 30) or higher and a device that records low memory
+     * kills, nothing is reported on others.
+     *
+     * @return Returns the same config object for convenient linking
+     */
+    public synchronized ConfigCrashes enableLowMemoryKillReporting() {
+        this.reportLowMemoryKills = true;
         return this;
     }
 }
