@@ -165,12 +165,13 @@ public class ModuleCrash extends ModuleBase {
     }
 
     /**
-     * Starts the report of the earlier runs Android ended, for the reasons the config turned on. Whether they may be reported
+     * Starts the report of the earlier runs Android ended, for the given reasons. Whether they may be reported
      * is decided here, on the thread of init, so that a consent the app gives right after init does not depend on timing.
      *
      * @param config the config of this instance
+     * @param reasons the reasons to report
      */
-    private void startExitReports(@NonNull CountlyConfig config) {
+    private void startExitReports(@NonNull CountlyConfig config, @NonNull List<ExitRecord.Reason> reasons) {
         if (!_cly.storageNamespace_.isEmpty()) {
             L.w("[ModuleCrash] startExitReports, the records belong to the whole process, so only the default instance reports them");
             return;
@@ -188,13 +189,6 @@ public class ModuleCrash extends ModuleBase {
 
         final Context context = _cly.context_;
         final boolean mayReport = configProvider.getCrashReportingEnabled() && consentProvider.getConsent(Countly.CountlyFeatureNames.crashes);
-        final List<ExitRecord.Reason> reasons = new ArrayList<>();
-        if (config.crashes.reportAnrs) {
-            reasons.add(ExitRecord.Reason.ANR);
-        }
-        if (config.crashes.reportLowMemoryKills) {
-            reasons.add(ExitRecord.Reason.LOW_MEMORY_KILL);
-        }
         Utils.runInBackground(() -> {
             for (ExitRecord.Reason reason : reasons) {
                 try {
@@ -204,6 +198,24 @@ public class ModuleCrash extends ModuleBase {
                 }
             }
         });
+    }
+
+    /**
+     * The reasons the config turned on. Low memory kills wait while the user is undecided about the consent: what is recorded
+     * then is held in memory only, so a report would be lost when the app ends before the decision.
+     *
+     * @param config the config of this instance
+     * @return the reasons to report now
+     */
+    private @NonNull List<ExitRecord.Reason> exitReasonsToReport(@NonNull CountlyConfig config) {
+        List<ExitRecord.Reason> reasons = new ArrayList<>();
+        if (config.crashes.reportAnrs) {
+            reasons.add(ExitRecord.Reason.ANR);
+        }
+        if (config.crashes.reportLowMemoryKills && !consentProvider.isConsentUndecided()) {
+            reasons.add(ExitRecord.Reason.LOW_MEMORY_KILL);
+        }
+        return reasons;
     }
 
     /**
@@ -635,8 +647,9 @@ public class ModuleCrash extends ModuleBase {
             //turned on again later, it must not report the kills from while it was off
             storageProvider.setLowMemoryKillState(0, "");
         }
-        if (config.crashes.reportAnrs || config.crashes.reportLowMemoryKills) {
-            startExitReports(config);
+        List<ExitRecord.Reason> exitReasons = exitReasonsToReport(config);
+        if (!exitReasons.isEmpty()) {
+            startExitReports(config, exitReasons);
         }
 
         //enable unhandled crash reporting

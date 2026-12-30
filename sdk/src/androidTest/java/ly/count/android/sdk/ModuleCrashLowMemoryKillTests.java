@@ -208,6 +208,36 @@ public class ModuleCrashLowMemoryKillTests {
     }
 
     /**
+     * While the user is undecided about the consent the kill waits, also when the app ends before the decision.
+     */
+    @Test
+    public void killWaitsForTheConsentDecision() throws Exception {
+        start(config("1.0", LOW_MEMORY_KILL));
+        android.end(LOW_MEMORY_KILL, "", false);
+        start(config("1.0", LOW_MEMORY_KILL).setRequiresConsent(true).enableTempConsentMode());
+        start(config("1.0", LOW_MEMORY_KILL).setRequiresConsent(true).enableTempConsentMode());
+        Assert.assertEquals(0, crashRequests().size());
+
+        countly.consent().giveConsentAll();
+        waitForBackgroundWork();
+        Assert.assertEquals(Collections.singletonList("LMK"), crashTypes());
+    }
+
+    /**
+     * When the user refuses the consent, the kill that waited is dropped, also for a later start with consent.
+     */
+    @Test
+    public void killIsDroppedWhenTheUserRefuses() throws Exception {
+        start(config("1.0", LOW_MEMORY_KILL));
+        android.end(LOW_MEMORY_KILL, "", false);
+        start(config("1.0", LOW_MEMORY_KILL).setRequiresConsent(true).enableTempConsentMode());
+        countly.consent().removeConsentAll();
+        waitForBackgroundWork();
+        start(config("1.0", LOW_MEMORY_KILL));
+        Assert.assertEquals(0, crashRequests().size());
+    }
+
+    /**
      * A version of the app without the option forgets the state, so a later one with it does not report the kills in between.
      */
     @Test
