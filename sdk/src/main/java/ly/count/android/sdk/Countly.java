@@ -269,6 +269,7 @@ public class Countly {
     ModuleContent moduleContent = null;
     ModuleConnectionTest moduleConnectionTest = null;
     ModuleClicks moduleClicks = null;
+    ModuleAgents moduleAgents = null;
 
     //reference to countly store
     CountlyStore countlyStore;
@@ -1035,6 +1036,7 @@ public class Countly {
             moduleConfiguration = new ModuleConfiguration(this, config);
             moduleRequestQueue = new ModuleRequestQueue(this, config);
             moduleConsent = new ModuleConsent(this, config);
+            moduleAgents = new ModuleAgents(this, config);
             moduleDeviceId = new ModuleDeviceId(this, config);
             moduleCrash = new ModuleCrash(this, config);
             moduleEvents = new ModuleEvents(this, config);
@@ -1070,6 +1072,7 @@ public class Countly {
             modules.add(moduleContent);
             modules.add(moduleConnectionTest);
             modules.add(moduleClicks);
+            modules.add(moduleAgents);
 
             modules.add(moduleHealthCheck);//set this at the end to detect any health issues with other modules before sending the report
 
@@ -1229,6 +1232,11 @@ public class Countly {
                     //mutation made for another instance silently re-salt this instance's requests and
                     //stall its queue against a salt-enforcing server
                     return requestSaltSnapshot;
+                }
+
+                @Override public boolean ignoresAgentRequests() {
+                    ModuleAgents agents = moduleAgents;
+                    return agents != null && agents.ignoresRequests();
                 }
             };
 
@@ -1700,6 +1708,7 @@ public class Countly {
         moduleContent = null;
         moduleConnectionTest = null;
         moduleClicks = null;
+        moduleAgents = null;
 
         // Reset configuration values that may have been changed during runtime
         loggingForcedOffForProduction = false;
@@ -2370,6 +2379,21 @@ public class Countly {
         }
 
         return moduleContent.contentInterface;
+    }
+
+    /**
+     * The interface for telling the server that software or an AI agent drives the app
+     *
+     * @return the agents interface, or null before init
+     */
+    public ModuleAgents.Agents agents() {
+        if (!isInitialized()) {
+            L.w("Countly.sharedInstance().init must be called before accessing agents");
+            L.trackLogCode("w101");
+            return null;
+        }
+
+        return moduleAgents.agentsInterface;
     }
 
     public static void applicationOnCreate() {

@@ -1,5 +1,6 @@
 ## XX.XX.XX
 * ! Minor breaking change ! Views the app started now end when the device ID changes without merge, instead of running on for the next user. Start the views the next user needs.
+* ! Minor breaking change ! Requests from test devices (Firebase Test Lab, Test Harness Mode, the monkey) now carry an "_agent" key in their "metrics", so the server can count them apart from people. Other requests are unchanged.
 * ! Minor breaking change ! User properties set without the required "users" consent are now ignored instead of kept until the consent is given.
 * ! Minor breaking change ! With certificate or public key pinning configured, the SDK no longer sends anything to an "http" server URL. Until now it sent requests there without checking the pins. Use an "https" server URL with pinning.
 
@@ -10,6 +11,10 @@
 * Added a new configuration option `enableTempConsentMode()` to record in memory until the user gives or removes the consent for all features.
 * Added a new configuration option `enableRageClickTracking()` that records 4 quick taps on one spot of the screen as a rage click. It is off by default and needs the `clicks` consent.
   A view with `cly_frustration_ignore` in its tag is left out. Update the Countly server first, as an older server from 26.01 on lists a view named `[CLY]_action` for these taps.
+* Added agent signals, which tell the server when software or an AI agent drives the app, in a new "_agent" metric. They need the "metrics" consent, and a person's requests stay as they are.
+  * "Countly.sharedInstance().agents().setAgent(label)" reports the app's own verdict that an AI agent drives it. Passing null clears it, and an empty label is ignored.
+  * The new "agents" config group has "setAgentSignals(false)", which turns the metric off, and "setIgnoreAgents(true)", which stops sending data while a test device, an injected touch or the app's label is seen.
+  * "setAgentBehavior(true)" there also reports touches that software injected into the app's activities on Android 12 and later. It needs the "clicks" and "sessions" consents. A person who controls the phone through a screen mirroring tool is reported as well.
 
 * Mitigated an issue where only the last call was sent when a user property modifier, such as "incrementBy", was called more than once for the same key.
 * Mitigated an issue where the duration of a view was wrong after SDK behavior settings turned view tracking off and on again.
