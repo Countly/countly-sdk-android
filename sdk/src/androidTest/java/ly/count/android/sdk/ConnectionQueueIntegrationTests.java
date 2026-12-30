@@ -7,6 +7,7 @@ import java.net.URLConnection;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -522,6 +523,29 @@ public class ConnectionQueueIntegrationTests {
             boolean isHttp = scheme.equals("http");
             Assert.assertEquals(scheme, isHttp, refused(() -> cq.createConnectionProcessor().urlConnectionForProbe(scheme + "://test.server.com/o/ping", 100)));
             Assert.assertEquals(isHttp ? Collections.emptyList() : Collections.singletonList("https://test.server.com/o/ping"), asked);
+            Countly.sharedInstance().halt();
+        }
+    }
+
+    /**
+     * Integration test: init logs that nothing will be sent exactly when pinning keeps requests from the server URL,
+     * also when its scheme is written in upper case
+     */
+    @Test
+    public void integration_pinning_initTellsWhenNothingWillBeSent() throws Exception {
+        for (String url : new String[] { "http://test.server.com", "HTTP://test.server.com", "https://test.server.com", "HTTPS://test.server.com" }) {
+            AtomicInteger told = new AtomicInteger();
+            Countly.sharedInstance().init(new CountlyConfig(TestUtils.getContext(), appKey, url).enableManualSessionControl().disableHealthCheck()
+                .disableSDKBehaviorSettingsUpdates().enableCertificatePinning(new String[] { PINNING_CERT }).setLogListener((message, level) -> {
+                    if (level == ModuleLog.LogLevel.Error && message.contains("Nothing will be sent")) {
+                        told.incrementAndGet();
+                    }
+                }));
+            ConnectionQueue cq = Countly.sharedInstance().connectionQueue_;
+
+            boolean refused = refused(() -> cq.createConnectionProcessor().urlConnectionForProbe(url + "/o/ping", 100));
+            Assert.assertEquals(url, url.toLowerCase(Locale.ROOT).startsWith("http:"), refused);
+            Assert.assertEquals(url, refused ? 1 : 0, told.get());
             Countly.sharedInstance().halt();
         }
     }

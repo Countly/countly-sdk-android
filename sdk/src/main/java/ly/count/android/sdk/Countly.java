@@ -1164,7 +1164,7 @@ public class Countly {
                 connectionQueue_.certificatePinCertificates = config.certificatePinningCertificates;
             }
 
-            if ((config.publicKeyPinningCertificates != null || config.certificatePinningCertificates != null) && !config.serverURL.startsWith("https")) {
+            if (connectionQueue_.isRefusedByPinning(config.serverURL)) {
                 L.e("[Init] certificate or public key pinning is configured, which needs an https server URL. Nothing will be sent to [" + config.serverURL + "]");
             }
 
