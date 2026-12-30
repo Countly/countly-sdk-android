@@ -14,6 +14,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.After;
@@ -22,7 +23,7 @@ import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
-/** Which taps become events of a recording, when, and with which words */
+/** Which taps and rage clicks become events of a recording, when, and with which words */
 @RunWith(AndroidJUnit4.class)
 public class SessionReplayClickTests {
     private ReplayHarness harness;
@@ -82,10 +83,29 @@ public class SessionReplayClickTests {
         Assert.assertNotNull(harness.onMain(() -> controller.sendRecording("test")));
     }
 
+    /**
+     * Tells the controller of a rage click, as the SDK does at its last tap.
+     *
+     * @param words the words of its first tap
+     * @param firstTap when that was, in milliseconds
+     * @param recordedBySdk whether the SDK records it
+     * @return what it tells after the call
+     */
+    @NonNull private Map<String, Object> rageClick(@NonNull String words, long firstTap, boolean recordedBySdk) throws Exception {
+        Map<String, Object> segmentation = new HashMap<>();
+        segmentation.put("type", "rage_click");
+        segmentation.put("txt", words);
+        harness.onMain(() -> {
+            controller.onRageClick(segmentation, firstTap, recordedBySdk);
+            return null;
+        });
+        return segmentation;
+    }
+
     /** The words of the clicks recorded so far, oldest first */
     @NonNull private List<Object> clicks() {
         List<Object> words = new ArrayList<>();
-        for (FakeHost.RecordedEvent event : host.eventsWithKey("[CLY]_recording_click")) {
+        for (FakeHost.RecordedEvent event : host.eventsWithKey("[CLY]_action")) {
             words.add(event.segmentation.get("txt"));
         }
         return words;
@@ -104,10 +124,12 @@ public class SessionReplayClickTests {
         start(onlyAStudy());
         long before = System.currentTimeMillis();
         tap("Pay now");
-        FakeHost.RecordedEvent click = host.eventsWithKey("[CLY]_recording_click").get(0);
+        FakeHost.RecordedEvent click = host.eventsWithKey("[CLY]_action").get(0);
         HashMap<String, Object> expected = new HashMap<>();
+        expected.put("type", "click");
         expected.put("sel", "Button");
         expected.put("txt", "Pay now");
+        expected.put("source", "session-replay");
         Assert.assertEquals(expected, click.segmentation);
         Assert.assertTrue(click.timestampMs >= before && click.timestampMs <= System.currentTimeMillis());
 
@@ -115,14 +137,118 @@ public class SessionReplayClickTests {
         Assert.assertEquals(Arrays.<Object>asList("Pay now", "Sign out"), clicks());
     }
 
-    /** A study that does not collect interactions records no tap, and nothing is recorded without a recording */
+    /**
+     * A rage click the SDK leaves to the recorder is recorded as a tap is, once, with the time and the words of its first tap: a
+     * kept one when a trigger opens a recording, the next ones at once, and none after its end. In a study each one at once
+     */
+    @Test
+    public void aRageClick_isRecordedAsATapIs() throws Exception {
+        start(triggerSettings());
+        long first = System.currentTimeMillis();
+        rageClick("Kept", first, false);
+        Assert.assertEquals("nothing is recorded yet", Collections.emptyList(), clicks());
+        trigger();
+        trigger();
+        rageClick("At once", System.currentTimeMillis(), false);
+        Assert.assertEquals(Arrays.<Object>asList("Kept", "At once"), clicks());
+
+        FakeHost.RecordedEvent click = host.eventsWithKey("[CLY]_action").get(0);
+        HashMap<String, Object> expected = new HashMap<>();
+        expected.put("type", "rage_click");
+        expected.put("txt", "Kept");
+        expected.put("source", "session-replay");
+        Assert.assertEquals(expected, click.segmentation);
+        Assert.assertEquals(first, click.timestampMs);
+
+        SessionReplayKeptChunks chunks = field("keptChunks");
+        ReplayHarness.waitUntil("the recordings end", () -> harness.onMain(chunks::openCount) == 0);
+        rageClick("After the end", System.currentTimeMillis(), false);
+        Assert.assertEquals(2, clicks().size());
+
+        controller.shutdown(true);
+        start(onlyAStudy());
+        rageClick("In a study", System.currentTimeMillis(), false);
+        Assert.assertEquals(Arrays.<Object>asList("Kept", "At once", "In a study"), clicks());
+    }
+
+    /**
+     * A rage click the SDK records is none of the recorder. It keeps the words of its first tap, but not where the project hides
+     * screens, as it does not wait until it is sure that this is none of them
+     */
+    @Test
+    public void aRageClickTheSdkRecords_onlyLosesItsWordsWhereScreensAreHidden() throws Exception {
+        for (boolean isHiding : new boolean[] { false, true }) {
+            start(isHiding ? ReplayHarness.studySettings().put("rec_scr", new JSONArray("[{\"v\":\"Pin\",\"m\":\"all\"}]")) : ReplayHarness.studySettings());
+            Map<String, Object> told = rageClick("Pay now", System.currentTimeMillis(), true);
+            Assert.assertEquals(isHiding ? null : "Pay now", told.get("txt"));
+            Assert.assertEquals("rage_click", told.get("type"));
+            Assert.assertFalse(told.containsKey("source"));
+            trigger();
+            Thread.sleep(SessionReplayHiddenScreens.CHANGE_MS + 300);
+            Assert.assertEquals(Collections.emptyList(), clicks());
+            controller.shutdown(true);
+        }
+    }
+
+    /** What comes between the first and the last tap of a rage click */
+    private enum Change { ANOTHER_USER, SETTINGS_THAT_HIDE_MORE, THE_NAME_OF_A_SCREEN_WITH_HIDDEN_TEXTS }
+
+    /**
+     * A rage click that began before another user came, or before its words turned out to be hidden, is not recorded, and one
+     * the SDK records loses its words. One that begins after that is recorded
+     */
+    @Test
+    public void aRageClickThatBeganBeforeAChange_isNotTold() throws Exception {
+        for (Change change : Change.values()) {
+            harness.viewName = "Home";
+            boolean isNamed = change == Change.THE_NAME_OF_A_SCREEN_WITH_HIDDEN_TEXTS;
+            start(isNamed ? onlyAStudy().put("rec_scr", new JSONArray("[{\"v\":\"Account\",\"m\":\"text\"}]")) : onlyAStudy());
+            tap("Order 12500");
+            long first = System.currentTimeMillis();
+            Thread.sleep(20);
+            if (isNamed) {
+                name("Account");
+            } else {
+                boolean isAnotherUser = change == Change.ANOTHER_USER;
+                host.deviceId = isAnotherUser ? "user-after" : host.deviceId;
+                host.settings = isAnotherUser ? host.settings : onlyAStudy().put("rec_mask", "partial");
+                harness.onMain(() -> {
+                    controller.onDeviceIdChanged(isAnotherUser);
+                    return null;
+                });
+            }
+            rageClick("Order 12500", first, false);
+            Assert.assertEquals(change.name(), Collections.singletonMap("type", "rage_click"), rageClick("Order 12500", first, true));
+            rageClick("Begun later", System.currentTimeMillis(), false);
+            Thread.sleep(SessionReplayHiddenScreens.CHANGE_MS + 300);
+            Assert.assertEquals(change.name(), isNamed ? Collections.<Object>singletonList("Begun later") : Arrays.<Object>asList("Order 12500", "Begun later"), clicks());
+            controller.shutdown(true);
+            host.events.clear();
+        }
+    }
+
+    /** The words a tap gives back are those its event has, also while it is only kept, and none when the recording shows none */
+    @Test
+    public void aTap_givesItsWordsBack() throws Exception {
+        start(triggerSettings());
+        tap("Pay now");
+        tap("");
+        Assert.assertEquals(Arrays.asList("Pay now", null), harness.activity.words);
+        trigger();
+        Assert.assertEquals(harness.activity.words, clicks());
+    }
+
+    /** A study that does not collect interactions records no tap, also not one that is kept for a trigger */
     @Test
     public void aStudyWithoutInteractions_recordsNoTap() throws Exception {
-        JSONObject settings = onlyAStudy();
-        settings.getJSONObject("rec_st").put("ia", false);
-        start(settings);
-        tap("Pay now");
-        Assert.assertEquals(Collections.emptyList(), clicks());
+        for (boolean isKept : new boolean[] { false, true }) {
+            JSONObject settings = onlyAStudy().put("rec", isKept);
+            settings.getJSONObject("rec_st").put("ia", false);
+            start(settings);
+            tap("Pay now");
+            Assert.assertEquals(Collections.emptyList(), clicks());
+            controller.shutdown(true);
+        }
     }
 
     /** A recording a trigger opens starts with the taps kept, each with its own time, takes the next ones at once, and none after its end */
@@ -136,7 +262,7 @@ public class SessionReplayClickTests {
         long triggered = System.currentTimeMillis();
         trigger();
         Assert.assertEquals(Arrays.<Object>asList("First", "Second"), clicks());
-        List<FakeHost.RecordedEvent> kept = host.eventsWithKey("[CLY]_recording_click");
+        List<FakeHost.RecordedEvent> kept = host.eventsWithKey("[CLY]_action");
         Assert.assertTrue(kept.get(0).timestampMs < kept.get(1).timestampMs && kept.get(1).timestampMs <= triggered);
 
         harness.tap(second);
@@ -160,17 +286,19 @@ public class SessionReplayClickTests {
         Assert.assertEquals(Arrays.<Object>asList("Pay now", "Sign out"), clicks());
     }
 
-    /** A chunk takes fifty taps, and the next one takes taps again */
+    /** A chunk takes fifty taps and rage clicks, and the next one takes them again. The words of a tap it does not take are still given back */
     @Test
-    public void aChunk_takesFiftyTaps() throws Exception {
+    public void aChunk_takesFiftyClicks() throws Exception {
         start(ReplayHarness.studySettings());
-        harness.onMain(() -> {
-            View button = new Button(harness.activity);
+        Button button = tap("Pay now");
+        Assert.assertEquals("Pay now", harness.onMain(() -> {
+            String words = null;
             for (int count = 0; count < 60; count++) {
-                controller.onTap(button, new HashMap<>(), System.currentTimeMillis());
+                words = controller.onTap(button, new HashMap<>(), System.currentTimeMillis());
             }
-            return null;
-        });
+            return words;
+        }));
+        rageClick("Pay now", System.currentTimeMillis(), false);
         Assert.assertEquals(50, clicks().size());
         trigger();
         tap("Pay now");
@@ -201,8 +329,9 @@ public class SessionReplayClickTests {
     private enum Wanted { BY_A_STUDY, BY_A_TRIGGER_AFTER_THE_NAME, BY_A_TRIGGER_BEFORE_THE_NAME }
 
     /**
-     * While the project hides screens, a tap waits as chunks do: one on a screen that turns out to be hidden goes with what
-     * the recording showed of it, the others are recorded with their own time
+     * While the project hides screens, a tap and a rage click wait as chunks do: one on a screen that turns out to be hidden goes
+     * with what the recording showed of it, also when only the last tap of a rage click was there. The others are recorded with
+     * their own time
      */
     @Test
     public void aTapOnAScreenThatTurnsOutToBeHidden_isNotRecorded() throws Exception {
@@ -211,11 +340,13 @@ public class SessionReplayClickTests {
             start((wanted == Wanted.BY_A_STUDY ? onlyAStudy() : triggerSettings()).put("rec_scr", new JSONArray("[{\"v\":\"Pin\",\"m\":\"all\"}]")));
             tap("Open");
             long tapped = System.currentTimeMillis();
-            Assert.assertEquals("it waits", Collections.emptyList(), clicks());
+            rageClick("Open fast", tapped, false);
+            Assert.assertEquals("they wait", Collections.emptyList(), clicks());
             Thread.sleep(SessionReplayHiddenScreens.CHANGE_MS + 300);
 
             // drawn and tapped before the app names it
             tap("Digit 5");
+            rageClick("Open and digit 5", tapped, false);
             if (wanted == Wanted.BY_A_TRIGGER_BEFORE_THE_NAME) {
                 trigger();
             }
@@ -224,8 +355,8 @@ public class SessionReplayClickTests {
                 trigger();
             }
             Thread.sleep(SessionReplayHiddenScreens.CHANGE_MS + 300);
-            Assert.assertEquals(Collections.<Object>singletonList("Open"), clicks());
-            Assert.assertTrue(host.eventsWithKey("[CLY]_recording_click").get(0).timestampMs <= tapped);
+            Assert.assertEquals(Arrays.<Object>asList("Open", "Open fast"), clicks());
+            Assert.assertTrue(host.eventsWithKey("[CLY]_action").get(0).timestampMs <= tapped);
             controller.shutdown(true);
             host.events.clear();
         }

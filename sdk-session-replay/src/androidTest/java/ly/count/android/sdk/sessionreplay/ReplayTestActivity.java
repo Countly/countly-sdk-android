@@ -19,6 +19,8 @@ public class ReplayTestActivity extends Activity {
     final List<Boolean> tapsAskedFor = new CopyOnWriteArrayList<>();
     /** The view the next tap is on */
     @Nullable volatile View tapped;
+    /** For each tap, the words the controller gave for it */
+    final List<String> words = new CopyOnWriteArrayList<>();
     private boolean isAskedFor;
 
     @Override protected void onCreate(Bundle savedInstanceState) {
@@ -35,8 +37,9 @@ public class ReplayTestActivity extends Activity {
             isAskedFor = isAskedForNow && (isAskedFor || event.getActionMasked() == MotionEvent.ACTION_DOWN);
             if (isAskedFor && tapped != null && event.getActionMasked() == MotionEvent.ACTION_UP) {
                 Map<String, Object> segmentation = new HashMap<>();
+                segmentation.put("type", "click");
                 segmentation.put("sel", tapped.getClass().getSimpleName());
-                current.onTap(tapped, segmentation, System.currentTimeMillis());
+                words.add(current.onTap(tapped, segmentation, System.currentTimeMillis()));
             }
         }
         return super.dispatchTouchEvent(event);

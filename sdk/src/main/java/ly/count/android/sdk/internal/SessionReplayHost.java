@@ -68,7 +68,7 @@ public interface SessionReplayHost {
 
     /**
      * Records an event of the library into the event queue, outside the chain of the app's own events, while the
-     * "session-replay" consent is given.
+     * "session-replay" consent is given. A click event, "[CLY]_action", needs the "clicks" consent as well.
      *
      * @param key the key of the event
      * @param segmentation the segmentation of the event

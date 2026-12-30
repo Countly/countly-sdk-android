@@ -227,7 +227,13 @@ public class SessionReplayCoreTests {
         final List<Map<String, Object>> taps = new ArrayList<>();
         final List<Long> tapTimes = new ArrayList<>();
         final List<Map<String, Object>> clicks = new ArrayList<>();
+        final List<Map<String, Object>> rageClicks = new ArrayList<>();
+        final List<Long> rageClickTimes = new ArrayList<>();
+        final List<Boolean> rageClicksRecordedBySdk = new ArrayList<>();
         boolean asksForTaps;
+        // what the recording shows on the tapped views, told with the number of the tap, or null for nothing
+        @Nullable String words;
+        boolean takesOutWords;
         // called while the library hears of a tap
         Runnable atTap = () -> { };
 
@@ -250,11 +256,21 @@ public class SessionReplayCoreTests {
             return asksForTaps;
         }
 
-        @Override public void onTap(@NonNull View element, @NonNull Map<String, Object> segmentation, long timestampMs) {
+        @Override @Nullable public String onTap(@NonNull View element, @NonNull Map<String, Object> segmentation, long timestampMs) {
             tapped.add(element);
             taps.add(segmentation);
             tapTimes.add(timestampMs);
             atTap.run();
+            return words != null ? words + " " + taps.size() : null;
+        }
+
+        @Override public void onRageClick(@NonNull Map<String, Object> segmentation, long timestampMs, boolean recordedBySdk) {
+            rageClicks.add(segmentation);
+            rageClickTimes.add(timestampMs);
+            rageClicksRecordedBySdk.add(recordedBySdk);
+            if (takesOutWords) {
+                segmentation.remove("txt");
+            }
         }
 
         @Override public void onConsentChanged(boolean given) {
@@ -632,6 +648,29 @@ public class SessionReplayCoreTests {
         segmentation.put("x", 10);
         segmentation.put("y", 20);
         return segmentation;
+    }
+
+    /** The clicks the library records need the "clicks" consent next to its own, and the library does not hear of them: they are no trigger */
+    @Test
+    public void clicksOfTheLibrary_needBothConsentsAndAreNotToldBack() {
+        String[][] consents = { { Countly.CountlyFeatureNames.sessionReplay }, { Countly.CountlyFeatureNames.clicks }, { Countly.CountlyFeatureNames.sessionReplay, Countly.CountlyFeatureNames.clicks } };
+        for (String[] given : consents) {
+            RecordingHooks hooks = new RecordingHooks();
+            Countly countly = new Countly();
+            try {
+                countly.init(TestUtils.createBaseConfig().setSessionReplayHooks(hooks).setRequiresConsent(true).setConsentEnabled(given));
+                hooks.hosts.get(0).recordEvent("[CLY]_action", aClick(), 1234);
+                List<Event> recorded = countly.countlyStore.getEventList();
+                Assert.assertEquals(Arrays.toString(given), given.length == 2 ? 1 : 0, recorded.size());
+                if (given.length == 2) {
+                    Assert.assertEquals("[CLY]_action 1234", recorded.get(0).key + " " + recorded.get(0).timestamp);
+                    Assert.assertEquals(aClick(), recorded.get(0).segmentation);
+                }
+                Assert.assertEquals(Collections.emptyList(), hooks.clicks);
+            } finally {
+                countly.halt();
+            }
+        }
     }
 
     /** A click event needs the clicks or scrolls consent, also with Session Replay, which hears of the ones that are recorded */

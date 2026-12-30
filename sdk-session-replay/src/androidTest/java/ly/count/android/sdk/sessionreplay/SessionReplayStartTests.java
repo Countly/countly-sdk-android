@@ -15,9 +15,11 @@ import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.zip.GZIPInputStream;
@@ -72,7 +74,7 @@ public class SessionReplayStartTests {
      */
     @NonNull private CountlyConfig config(@Nullable String behaviorSettings) {
         CountlyConfig config = new CountlyConfig(harness.activity, "appkey", serverUrl).setDeviceId("1234").setEventQueueSizeToSend(1)
-            .setRequiresConsent(true).setConsentEnabled(new String[] { Countly.CountlyFeatureNames.sessionReplay, Countly.CountlyFeatureNames.clicks })
+            .setRequiresConsent(true).setConsentEnabled(new String[] { Countly.CountlyFeatureNames.sessionReplay, Countly.CountlyFeatureNames.clicks, Countly.CountlyFeatureNames.events, Countly.CountlyFeatureNames.views })
             .setSDKBehaviorSettings(behaviorSettings != null ? "{\"v\":2,\"t\":1,\"c\":" + behaviorSettings + "}" : null)
             .setInitialActivity(harness.activity).setParameterTamperingProtectionSalt(salt);
         CountlySessionReplay.instance(INSTANCE).enable(config, options);
@@ -119,19 +121,28 @@ public class SessionReplayStartTests {
         return URLDecoder.decode(request.getPath() + "&" + request.getBody().readUtf8(), "UTF-8");
     }
 
-    /** Taps the middle of the screen fast, as the system hands touches to a window */
+    /** When the next tap of a row begins, on the clock of touch events */
+    private long nextTap;
+
+    /** Taps the middle of the screen fast, as the system hands touches to a window. The first tap ends now */
     private void tapTheMiddle(int times) throws Exception {
+        nextTap = SystemClock.uptimeMillis() - 50;
+        tapAgain(times);
+    }
+
+    /** Goes on with the row of fast taps */
+    private void tapAgain(int times) throws Exception {
         harness.onMain(() -> {
             View screen = harness.activity.getWindow().getDecorView();
-            long now = SystemClock.uptimeMillis();
-            for (int tap = 0; tap < times; tap++, now += 100) {
+            for (int tap = 0; tap < times; tap++, nextTap += 100) {
                 for (int action : new int[] { MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP }) {
-                    long time = action == MotionEvent.ACTION_DOWN ? now : now + 50;
-                    harness.activity.getWindow().getCallback().dispatchTouchEvent(MotionEvent.obtain(now, time, action, screen.getWidth() / 2f, screen.getHeight() / 2f, 0));
+                    long time = action == MotionEvent.ACTION_DOWN ? nextTap : nextTap + 50;
+                    harness.activity.getWindow().getCallback().dispatchTouchEvent(MotionEvent.obtain(nextTap, time, action, screen.getWidth() / 2f, screen.getHeight() / 2f, 0));
                 }
             }
             return null;
         });
+        harness.instrumentation.waitForIdleSync();
     }
 
     /** Shows a button over the whole screen */
@@ -159,7 +170,7 @@ public class SessionReplayStartTests {
             tapTheMiddle(1);
 
             String sent = "";
-            while (!sent.contains("[CLY]_recording_click")) {
+            while (!sent.contains("[CLY]_action")) {
                 sent = nextRequest(server);
             }
             Assert.assertTrue(sent, sent.contains("\"txt\":\"Sign out\""));
@@ -247,40 +258,243 @@ public class SessionReplayStartTests {
         Assert.assertEquals(new JSONObject(withTheServer).toString(), toldWith("{\"rec_mask\":\"strict\",\"rec_scr\":[],\"rec_w\":4,\"rec_md\":60,\"rec_pd\":1001,\"rec_tcn\":true,\"rec_te\":\"sell\"}"));
     }
 
-    /** Taps and a rage click while the screen is recorded are events, in requests that name what is recorded */
-    @Test
-    public void tapsWhileRecording_areSentWithTheRageClick() throws Exception {
-        try (MockWebServer server = takingServer()) {
-            Assert.assertNotNull(recordingWith("{\"rec\":true}"));
-            tapTheMiddle(4);
-
-            int taps = 0;
-            String sent = "";
-            while (!sent.contains("[CLY]_action")) {
-                sent = nextRequest(server);
-                if (sent.contains("[CLY]_recording_click")) {
-                    taps++;
-                    Assert.assertTrue(sent, sent.contains("\"sel\":") && sent.contains("\"width\":") && sent.contains("&rsid=s"));
-                }
-            }
-            Assert.assertEquals(4, taps);
-            Assert.assertTrue(sent, sent.contains("\"type\":\"rage_click\""));
-            Assert.assertTrue(sent, sent.contains("&rsid=s"));
-        }
-    }
-
-    /** The clicks of a recording in a request, each as the event tells it */
-    @NonNull private static List<JSONObject> clicksIn(@NonNull RecordedRequest request) throws Exception {
-        List<JSONObject> clicks = new ArrayList<>();
+    /** The events in a request */
+    @NonNull private static List<JSONObject> eventsIn(@NonNull RecordedRequest request) throws Exception {
+        List<JSONObject> found = new ArrayList<>();
         for (String parameter : (request.getPath() + "&" + request.getBody().readUtf8()).split("[?&]")) {
             JSONArray events = parameter.startsWith("events=") ? new JSONArray(URLDecoder.decode(parameter.substring(7), "UTF-8")) : new JSONArray();
             for (int index = 0; index < events.length(); index++) {
-                if ("[CLY]_recording_click".equals(events.getJSONObject(index).getString("key"))) {
-                    clicks.add(events.getJSONObject(index).getJSONObject("segmentation"));
-                }
+                found.add(events.getJSONObject(index));
             }
         }
-        return clicks;
+        return found;
+    }
+
+    /** The events the server got, oldest first, up to one the app records now */
+    @NonNull private List<JSONObject> eventsUntilNow(@NonNull MockWebServer server) throws Exception {
+        // what an event triggers comes a moment later on the main thread
+        harness.instrumentation.waitForIdleSync();
+        Countly.instance(INSTANCE).events().recordEvent("now");
+        List<JSONObject> events = new ArrayList<>();
+        while (events.isEmpty() || !"now".equals(events.get(events.size() - 1).getString("key"))) {
+            RecordedRequest request = server.takeRequest(10, TimeUnit.SECONDS);
+            Assert.assertNotNull("nothing more is sent after " + events, request);
+            events.addAll(eventsIn(request));
+        }
+        return events.subList(0, events.size() - 1);
+    }
+
+    /** Events in short: a click by its type, its words and "+" when the recorder found it, a recording by what started it */
+    @NonNull private static String inShort(@NonNull List<JSONObject> events) throws Exception {
+        StringBuilder told = new StringBuilder();
+        for (JSONObject event : events) {
+            if ("[CLY]_orientation".equals(event.getString("key"))) {
+                // the SDK's own, in an app that asks for no consent
+                continue;
+            }
+            JSONObject segmentation = event.getJSONObject("segmentation");
+            boolean isClick = "[CLY]_action".equals(event.getString("key"));
+            Assert.assertTrue(event.toString(), isClick || "[CLY]_recording_start".equals(event.getString("key")));
+            String source = segmentation.optString("source");
+            Assert.assertTrue(event.toString(), source.isEmpty() || isClick && "session-replay".equals(source));
+            told.append(told.length() == 0 ? "" : ", ").append(isClick ? segmentation.getString("type") + " " + segmentation.optString("txt", "-") + (source.isEmpty() ? "" : "+") : "RECORDING " + segmentation.optString("trigger", "study"));
+        }
+        return told.toString();
+    }
+
+    /** Makes a recording, as the app or a trigger does */
+    private void trigger() throws Exception {
+        Assert.assertNotNull(harness.onMain(() -> CountlySessionReplay.instance(INSTANCE).sendRecording("reason")));
+    }
+
+    /**
+     * What the server gets of four fast taps on a button, see {@link #inShort(List)}.
+     *
+     * @param behaviorSettings the settings the server gave
+     * @param isTurnedOn whether the app turned rage clicks on
+     * @param isRecordingOpen whether a recording is made before the taps
+     * @param isTriggeredAfter whether a recording is made after the taps, and one more after that
+     */
+    @NonNull private String fourTaps(@NonNull String behaviorSettings, boolean isTurnedOn, boolean isRecordingOpen, boolean isTriggeredAfter) throws Exception {
+        try (MockWebServer server = takingServer()) {
+            CountlyConfig config = config(behaviorSettings);
+            Countly.instance(INSTANCE).init(isTurnedOn ? config.enableRageClickTracking() : config);
+            harness.instrumentation.waitForIdleSync();
+            if (isRecordingOpen) {
+                trigger();
+            }
+            tapTheMiddle(4);
+            if (isTriggeredAfter) {
+                trigger();
+                trigger();
+            }
+            return inShort(eventsUntilNow(server));
+        } finally {
+            tearDownSdk();
+        }
+    }
+
+    /**
+     * One tap is one click and four fast ones are one rage click more, each sent once. What the app turned on is sent at once.
+     * What only the recorder finds is sent at once while a recording is open, else with the recording a trigger opens, else never
+     */
+    @Test
+    public void fourFastTaps_areSentOnceAndWhenTheRecordingWantsThem() throws Exception {
+        String off = "{\"rec\":false,\"rec_mask\":\"inputs\"}";
+        String kept = "{\"rec\":true,\"rec_mask\":\"inputs\"}";
+        String study = ReplayHarness.studySettings().put("rec", false).toString();
+        String taps = "click Pay now+, click Pay now+, click Pay now+, click Pay now+";
+        showButton("Pay now");
+
+        Assert.assertEquals("nothing is recorded", "", fourTaps(off, false, false, false));
+        Assert.assertEquals("nothing is recorded", "rage_click -", fourTaps(off, true, false, false));
+        Assert.assertEquals("without a trigger", "", fourTaps(kept, false, false, false));
+        Assert.assertEquals("without a trigger", "rage_click Pay now", fourTaps(kept, true, false, false));
+        Assert.assertEquals("a trigger after the taps", "RECORDING api, " + taps + ", rage_click Pay now+, RECORDING api", fourTaps(kept, false, false, true));
+        Assert.assertEquals("a trigger after the taps", "rage_click Pay now, RECORDING api, " + taps + ", RECORDING api", fourTaps(kept, true, false, true));
+        Assert.assertEquals("an open recording", "RECORDING api, " + taps + ", rage_click Pay now+", fourTaps(kept, false, true, false));
+        Assert.assertEquals("an open recording", "RECORDING api, " + taps + ", rage_click Pay now", fourTaps(kept, true, true, false));
+        Assert.assertEquals("a study", "RECORDING study, " + taps + ", rage_click Pay now+", fourTaps(study, false, false, false));
+        Assert.assertEquals("a study", "RECORDING study, " + taps + ", rage_click Pay now", fourTaps(study, true, false, false));
+    }
+
+    /** Each click has exactly its segments and the time of its tap, a rage click that of its first one, in a request that names what is recorded */
+    @Test
+    public void clicksWhileRecording_haveTheirPlaceWordsAndTime() throws Exception {
+        Button button = showButton("Pay now");
+        for (boolean isTurnedOn : new boolean[] { false, true }) {
+            try (MockWebServer server = takingServer()) {
+                CountlyConfig config = config("{\"rec\":true,\"rec_mask\":\"inputs\"}");
+                Countly.instance(INSTANCE).init(isTurnedOn ? config.enableRageClickTracking() : config);
+                Countly.instance(INSTANCE).views().startView("Cart");
+                harness.instrumentation.waitForIdleSync();
+                trigger();
+                long tapped = System.currentTimeMillis();
+                tapTheMiddle(4);
+
+                View screen = harness.activity.getWindow().getDecorView();
+                float density = button.getResources().getDisplayMetrics().density;
+                JSONObject expected = new JSONObject().put("type", "click").put("x", Math.round(screen.getWidth() / 2f / density)).put("y", Math.round(screen.getHeight() / 2f / density))
+                    .put("width", Math.round(screen.getWidth() / density)).put("height", Math.round(screen.getHeight() / density))
+                    .put("view", "Cart").put("sel", "FrameLayout#content > FrameLayout > Button").put("txt", "Pay now").put("source", "session-replay");
+                List<Long> times = new ArrayList<>();
+                while (times.size() < 5) {
+                    RecordedRequest request = server.takeRequest(10, TimeUnit.SECONDS);
+                    Assert.assertNotNull("nothing more is sent after " + times, request);
+                    String path = request.getPath() + "&" + request.getBody().clone().readUtf8();
+                    for (JSONObject event : eventsIn(request)) {
+                        if ("[CLY]_action".equals(event.getString("key"))) {
+                            times.add(event.getLong("timestamp"));
+                            if (times.size() == 5) {
+                                expected.put("type", "rage_click");
+                                expected.put("source", isTurnedOn ? null : "session-replay");
+                            }
+                            Assert.assertEquals(valuesOf(expected), valuesOf(event.getJSONObject("segmentation")));
+                            Assert.assertTrue(path, path.contains("&rsid=s"));
+                        }
+                    }
+                }
+                for (int tap = 0; tap < 4; tap++) {
+                    Assert.assertEquals(times.toString(), tapped + 100 * tap, times.get(tap), 50);
+                }
+                Assert.assertEquals("the first tap", times.get(0), times.get(4));
+            } finally {
+                tearDownSdk();
+            }
+        }
+    }
+
+    /** The values of an object, in the order of their keys */
+    @NonNull private static Map<String, Object> valuesOf(@NonNull JSONObject object) throws Exception {
+        Map<String, Object> values = new TreeMap<>();
+        for (Iterator<String> keys = object.keys(); keys.hasNext(); ) {
+            String key = keys.next();
+            values.put(key, object.get(key));
+        }
+        return values;
+    }
+
+    /** A tap and a rage click need the consent for clicks when they are made: with one given before the trigger, only the taps after it are recorded */
+    @Test
+    public void keptClicks_needTheConsentForClicksWhenTheyAreMade() throws Exception {
+        Button button = showButton("Before");
+        try (MockWebServer server = takingServer()) {
+            CountlyConfig config = config("{\"rec\":true,\"rec_mask\":\"inputs\"}");
+            Countly.instance(INSTANCE).init(config.setConsentEnabled(new String[] { Countly.CountlyFeatureNames.sessionReplay, Countly.CountlyFeatureNames.events }));
+            harness.instrumentation.waitForIdleSync();
+            tapTheMiddle(4);
+            Countly.instance(INSTANCE).consent().giveConsent(new String[] { Countly.CountlyFeatureNames.clicks });
+            harness.onMain(() -> {
+                button.setText("After");
+                return null;
+            });
+            Thread.sleep(2 * SessionReplayController.CAPTURE_INTERVAL_MS);
+            tapTheMiddle(1);
+            trigger();
+            Assert.assertEquals("RECORDING api, click After+", inShort(eventsUntilNow(server)));
+        }
+    }
+
+    /** They need it when they are recorded too: once it is removed, a trigger records none of those kept before */
+    @Test
+    public void keptClicks_needTheConsentForClicksWhenTheyAreRecorded() throws Exception {
+        showButton("Pay now");
+        try (MockWebServer server = takingServer()) {
+            Countly.instance(INSTANCE).init(config("{\"rec\":true,\"rec_mask\":\"inputs\"}"));
+            harness.instrumentation.waitForIdleSync();
+            tapTheMiddle(4);
+            Countly.instance(INSTANCE).consent().removeConsent(new String[] { Countly.CountlyFeatureNames.clicks });
+            trigger();
+            Assert.assertEquals("RECORDING api", inShort(eventsUntilNow(server)));
+        }
+    }
+
+    /**
+     * A trigger that names click events is one for the rage clicks an app turned on. What the recorder records itself starts no
+     * recording, also not the clicks that a recording just told of
+     */
+    @Test
+    public void whatTheRecorderFinds_startsNoRecording() throws Exception {
+        String triggers = "{\"rec\":true,\"rec_mask\":\"inputs\",\"rec_te\":[\"[CLY]_action\",\"[CLY]_recording_start\"]}";
+        String taps = "click Pay now+, click Pay now+, click Pay now+, click Pay now+";
+        showButton("Pay now");
+        Assert.assertEquals("", fourTaps(triggers, false, false, false));
+        Assert.assertEquals("RECORDING api, " + taps + ", rage_click Pay now+", fourTaps(triggers, false, true, false));
+        Assert.assertEquals("RECORDING api, " + taps + ", rage_click Pay now+, RECORDING api", fourTaps(triggers, false, false, true));
+        Assert.assertEquals("rage_click Pay now, RECORDING event, " + taps, fourTaps(triggers, true, false, false));
+    }
+
+    /**
+     * When the first of four fast taps signs the user out, it is sent for them and the others for the next user. The rage click
+     * is none of the recorder, and one the app turned on says nothing of what the user before saw
+     */
+    @Test
+    public void aRageClickThatBeganWithTheUserBefore_isNotToldForTheNextOne() throws Exception {
+        for (boolean isTurnedOn : new boolean[] { false, true }) {
+            Button button = showButton("Sign out Jane");
+            try (MockWebServer server = takingServer()) {
+                CountlyConfig config = config("{\"rec\":true,\"rec_mask\":\"inputs\"}").setRequiresConsent(false);
+                Countly.instance(INSTANCE).init(isTurnedOn ? config.enableRageClickTracking() : config);
+                harness.instrumentation.waitForIdleSync();
+                trigger();
+                harness.onMain(() -> {
+                    button.setOnClickListener(view -> {
+                        SystemClock.sleep(20);
+                        button.setOnClickListener(null);
+                        button.setText("Sign in");
+                        Countly.instance(INSTANCE).deviceId().changeWithoutMerge("next user");
+                    });
+                    return null;
+                });
+                tapTheMiddle(1);
+                tapAgain(3);
+                trigger();
+                String next = "RECORDING api, click Sign in+, click Sign in+, click Sign in+";
+                Assert.assertEquals("RECORDING api, click Sign out Jane+, " + (isTurnedOn ? "rage_click -, " : "") + next, inShort(eventsUntilNow(server)));
+            } finally {
+                tearDownSdk();
+            }
+        }
     }
 
     /** A tap after the screen was created again, as when it is turned, is recorded once, with its place and the words that show now */
@@ -307,7 +521,11 @@ public class SessionReplayStartTests {
 
             List<JSONObject> clicks = new ArrayList<>();
             for (RecordedRequest request = server.takeRequest(10, TimeUnit.SECONDS); request != null; request = server.takeRequest(3, TimeUnit.SECONDS)) {
-                clicks.addAll(clicksIn(request));
+                for (JSONObject event : eventsIn(request)) {
+                    if ("[CLY]_action".equals(event.getString("key"))) {
+                        clicks.add(event.getJSONObject("segmentation"));
+                    }
+                }
             }
             Assert.assertEquals(clicks.toString(), 1, clicks.size());
             JSONObject click = clicks.get(0);

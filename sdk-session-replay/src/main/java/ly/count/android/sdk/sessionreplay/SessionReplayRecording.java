@@ -121,7 +121,7 @@ final class SessionReplayRecording {
         return null;
     }
 
-    /** Whether the study collects interactions, so that rage clicks are looked for */
+    /** Whether the study collects interactions, so that taps and rage clicks are recorded */
     boolean collectsInteractions() {
         return studyAnswer != null && studyAnswer.optBoolean("ia", false);
     }

@@ -13,7 +13,8 @@ same without it.
   recorded there.
 - The Countly Android SDK `ly.count.android:sdk`, which comes in as a dependency.
 - A Countly server with Session Replay.
-- The `session-replay` consent, when the app requires consent.
+- The `session-replay` consent, when the app requires consent, and the `clicks` consent for the taps and rage clicks in a
+  recording.
 
 ## Installation
 
@@ -137,7 +138,9 @@ screen is one box. It needs Compose UI 1.0.0 or newer and raises no app's Compos
   previews, `SurfaceView` and `TextureView`, Flutter screens, pictures and icons, and Jetpack Compose screens unless
   `sdk-session-replay-compose` is added.
 - A window that sets `FLAG_SECURE` is recorded as one empty box, without the touches in it.
-- Touches outside of what is hidden, and the rage clicks the SDK finds there, which need the `clicks` consent.
-- Taps there while a Behaviour study that collects interactions or a triggered recording records: the place, the name of the
-  tapped view and the words on it as the recording shows them. Taps in dialogs, menus and other windows over an activity
-  are not recorded, and those in a Jetpack Compose screen have no words.
+- Touches outside of what is hidden.
+- Taps and rage clicks there with a triggered recording, and while a Behaviour study that collects interactions records: the
+  place, the name of the tapped view and the words on it as the recording shows them. Taps in dialogs, menus and other windows
+  over an activity are not recorded, and those in a Jetpack Compose screen have no words.
+- With `enableRageClickTracking()`, rage clicks also without a recording. They have these words while the screen is recorded,
+  unless screens are masked or blocked by their name.

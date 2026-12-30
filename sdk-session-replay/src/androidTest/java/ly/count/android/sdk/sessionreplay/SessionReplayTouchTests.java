@@ -16,7 +16,7 @@ import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
-/** What a recorder does with the touches the SDK hands it: it keeps where the finger is, and asks for rage clicks */
+/** What a recorder does with the touches the SDK hands it: it keeps where the finger is, and asks for taps and rage clicks */
 @RunWith(AndroidJUnit4.class)
 public class SessionReplayTouchTests {
     private static final List<Integer> A_TAP = Arrays.asList(SessionReplayTouches.POINTER_TOUCH_START, SessionReplayTouches.POINTER_TOUCH_END);
@@ -43,19 +43,20 @@ public class SessionReplayTouchTests {
      * Taps a button with the given settings.
      *
      * @param settings the settings of the server
-     * @param rageClicksAreAskedFor whether the SDK is to look for rage clicks with this tap
+     * @param isAskedFor whether the SDK is to look for this tap and for rage clicks with it
      * @param pointer what the current chunk then has of the finger
+     * @param recorded how many events the recorder makes of it at once
      */
-    private void assertTap(@NonNull JSONObject settings, boolean rageClicksAreAskedFor, @NonNull List<Integer> pointer) throws Exception {
+    private void assertTap(@NonNull JSONObject settings, boolean isAskedFor, @NonNull List<Integer> pointer, int recorded) throws Exception {
         Button button = harness.onMain(() -> new Button(harness.activity));
         harness.show(button);
         host.settings = settings;
         controller = harness.start(host);
         harness.tap(button);
 
-        Assert.assertEquals(Arrays.asList(rageClicksAreAskedFor, rageClicksAreAskedFor), harness.activity.tapsAskedFor);
+        Assert.assertEquals(Arrays.asList(isAskedFor, isAskedFor), harness.activity.tapsAskedFor);
         Assert.assertEquals(pointer, pointerKinds());
-        Assert.assertTrue("a tap is no event of the recorder", host.eventsWithKey("[CLY]_action").isEmpty());
+        Assert.assertEquals(recorded, host.eventsWithKey("[CLY]_action").size());
     }
 
     /** What the finger did in the current chunk, or nothing when the screen is not recorded */
@@ -73,29 +74,29 @@ public class SessionReplayTouchTests {
         });
     }
 
-    /** While the screen is kept for a trigger, its rage clicks belong to what a recording shows */
+    /** While the screen is kept for a trigger, its taps are asked for and wait with it */
     @Test
-    public void aRecordedScreen_asksForRageClicks() throws Exception {
-        assertTap(new JSONObject().put("rec", true).put("rec_sr", 1), true, A_TAP);
+    public void aScreenKeptForATrigger_asksForTaps() throws Exception {
+        assertTap(new JSONObject().put("rec", true).put("rec_sr", 1), true, A_TAP, 0);
     }
 
-    /** While nothing is recorded, no touch is kept and no rage click is asked for */
+    /** While nothing is recorded, no touch is kept and no tap is asked for */
     @Test
     public void aScreenThatIsNotRecorded_asksForNothing() throws Exception {
-        assertTap(new JSONObject().put("rec", false), false, Collections.emptyList());
+        assertTap(new JSONObject().put("rec", false), false, Collections.emptyList(), 0);
     }
 
-    /** A study that collects interactions asks for rage clicks */
+    /** A study that collects interactions asks for taps and records them */
     @Test
-    public void aStudyOfInteractions_asksForRageClicks() throws Exception {
-        assertTap(ReplayHarness.studySettings().put("rec", false), true, A_TAP);
+    public void aStudyOfInteractions_asksForTaps() throws Exception {
+        assertTap(ReplayHarness.studySettings().put("rec", false), true, A_TAP, 1);
     }
 
-    /** A study that does not collect them shows the touches, and asks for no rage click */
+    /** A study that does not collect them shows the touches, and asks for no tap */
     @Test
-    public void aStudyWithoutInteractions_asksForNoRageClicks() throws Exception {
+    public void aStudyWithoutInteractions_asksForNoTaps() throws Exception {
         JSONObject settings = ReplayHarness.studySettings().put("rec", false);
         settings.getJSONObject("rec_st").put("ia", false);
-        assertTap(settings, false, A_TAP);
+        assertTap(settings, false, A_TAP, 0);
     }
 }

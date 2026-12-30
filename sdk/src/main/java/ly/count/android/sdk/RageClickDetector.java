@@ -21,6 +21,8 @@ final class RageClickDetector {
         final String viewName;
         final String viewId;
         final String element;
+        /** The words Session Replay shows on the element, or null when it shows none or did not ask for the tap */
+        @Nullable String words;
 
         /**
          * @param timeMs when it happened, on the clock of touch events, which a change of the device clock does not move

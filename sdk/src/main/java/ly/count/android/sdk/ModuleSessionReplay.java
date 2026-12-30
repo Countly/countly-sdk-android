@@ -103,9 +103,14 @@ final class ModuleSessionReplay extends ModuleBase {
     }
 
     /** Tells the library of a tap, see {@link SessionReplayHooks#onTap(View, Map, long)}. */
-    void onTap(@NonNull View element, @NonNull Map<String, Object> segmentation, long timestampMs) {
+    @Nullable String onTap(@NonNull View element, @NonNull Map<String, Object> segmentation, long timestampMs) {
+        return hooks != null ? hooks.onTap(element, segmentation, timestampMs) : null;
+    }
+
+    /** Tells the library of a rage click, see {@link SessionReplayHooks#onRageClick(Map, long, boolean)}. */
+    void onRageClick(@NonNull Map<String, Object> segmentation, long timestampMs, boolean recordedBySdk) {
         if (hooks != null) {
-            hooks.onTap(element, segmentation, timestampMs);
+            hooks.onRageClick(segmentation, timestampMs, recordedBySdk);
         }
     }
 
@@ -238,6 +243,10 @@ final class ModuleSessionReplay extends ModuleBase {
 
         @Override public void recordEvent(@NonNull String key, @NonNull Map<String, Object> segmentation, long timestampMs) {
             if (!isLive() || !consentProvider.getConsent(Countly.CountlyFeatureNames.sessionReplay)) {
+                return;
+            }
+            // the taps of a recording are clicks, which have a consent of their own
+            if (ModuleEvents.ACTION_EVENT_KEY.equals(key) && !consentProvider.getConsent(Countly.CountlyFeatureNames.clicks)) {
                 return;
             }
 

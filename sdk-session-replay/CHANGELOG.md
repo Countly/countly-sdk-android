@@ -12,8 +12,8 @@
 * What is masked keeps the look it was first recorded with, so that a masked keypad does not tell which key is pressed.
 * Added `maskScreen` and `blockScreen` to hide more of the texts on a screen, or to record only an empty box of it.
 * Recording needs the "session-replay" consent when consent is required.
-* The taps in a recording are sent as events, with the words the recording shows on what was tapped.
-* Rage clicks are recorded while the screen is, also without `enableRageClickTracking()`, and need the "clicks" consent.
+* The taps and rage clicks in a recording are sent as click events, also without `enableRageClickTracking()`, with the words the recording shows on what was tapped. They need the "clicks" consent too.
+* While the screen is recorded, the rage clicks of `enableRageClickTracking()` have these words as well.
 * Recordings are sent with the checksum of the parameter tampering protection when the SDK is given a salt.
 * Recordings that wait to be sent take at most 20 MB on the device, and wait for at most 7 days.
 * React Native screens are recorded with the look of their texts, their borders and round corners, and their modals.

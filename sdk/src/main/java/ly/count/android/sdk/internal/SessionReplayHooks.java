@@ -49,20 +49,33 @@ public interface SessionReplayHooks {
      *
      * @param event the touch, which is not to be changed or kept
      * @param window the window
-     * @return true when the SDK should find the tap this touch can be, for {@link #onTap(View, Map, long)} and for rage
-     * clicks, also in an app that did not turn those on
+     * @return true when the SDK should find the tap this touch can be, for {@link #onTap(View, Map, long)}, and the rage
+     * clicks, for {@link #onRageClick(Map, long, boolean)}
      */
     boolean onTouch(@NonNull MotionEvent event, @NonNull Window window);
 
     /**
-     * The user tapped a view, with a touch {@link #onTouch(MotionEvent, Window)} asked for from its start to its end. The
-     * app gets the tap after this call. Called on the main thread.
+     * The user tapped a view, with a touch {@link #onTouch(MotionEvent, Window)} asked for from its start to its end, while
+     * the "clicks" consent is given. The app gets the tap after this call. Called on the main thread.
      *
      * @param element the view that was meant: the one that reacts to the tap, or the topmost one when none does
-     * @param segmentation the tap as a click event tells it: "x", "y", "width", "height", "view" and "sel"
+     * @param segmentation the tap as a click event tells it: "type", "x", "y", "width", "height", "view" and "sel". It is the
+     * library's from now on
      * @param timestampMs when it happened, in milliseconds since the epoch
+     * @return the words the recording shows on the view, which a rage click that starts with this tap gets, or null for none
      */
-    void onTap(@NonNull View element, @NonNull Map<String, Object> segmentation, long timestampMs);
+    @Nullable String onTap(@NonNull View element, @NonNull Map<String, Object> segmentation, long timestampMs);
+
+    /**
+     * Fast taps on one spot became a rage click, the last of them the one {@link #onTap(View, Map, long)} just told of. One
+     * the app turned on is recorded by the SDK, any other is left to the library. Called on the main thread.
+     *
+     * @param segmentation the rage click as a click event tells it: what a tap has, and "txt", the words of its first tap,
+     * which the library takes out when the SDK may not tell them now
+     * @param timestampMs when its first tap happened, in milliseconds since the epoch
+     * @param recordedBySdk true when the SDK records it after this call, with what the segmentation then has
+     */
+    void onRageClick(@NonNull Map<String, Object> segmentation, long timestampMs, boolean recordedBySdk);
 
     /**
      * The "session-replay" consent was given or withdrawn.
@@ -91,7 +104,8 @@ public interface SessionReplayHooks {
     void onDeviceIdMerged(@NonNull String oldDeviceId, @NonNull DeviceIdentity newDeviceId);
 
     /**
-     * An event was recorded: one of the app, or a click event of the SDK, "[CLY]_action", such as a rage click.
+     * An event was recorded: one of the app, or a click event of the SDK, "[CLY]_action", such as a rage click. The events
+     * of the library itself are not told.
      *
      * @param key the key as the app gave it, before it is cut to the key length limit
      * @param segmentation its segmentation, or null when it has none

@@ -306,10 +306,15 @@ public final class CountlySessionReplay {
             return current != null && current.onTouch(event, window);
         }
 
-        @Override public void onTap(@NonNull View element, @NonNull Map<String, Object> segmentation, long timestampMs) {
+        @Override @Nullable public String onTap(@NonNull View element, @NonNull Map<String, Object> segmentation, long timestampMs) {
+            SessionReplayController current = controller.get();
+            return current != null ? current.onTap(element, segmentation, timestampMs) : null;
+        }
+
+        @Override public void onRageClick(@NonNull Map<String, Object> segmentation, long timestampMs, boolean recordedBySdk) {
             SessionReplayController current = controller.get();
             if (current != null) {
-                current.onTap(element, segmentation, timestampMs);
+                current.onRageClick(segmentation, timestampMs, recordedBySdk);
             }
         }
 

@@ -22,7 +22,7 @@ import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
-/** What Session Replay gets of the touches, the taps and the rage clicks, and that the rage clicks stay the SDK's own */
+/** What Session Replay gets of the touches, the taps and the rage clicks, and that the ones an app turned on stay the SDK's own */
 @RunWith(AndroidJUnit4.class)
 public class SessionReplayClickTests {
     private final Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
@@ -92,9 +92,12 @@ public class SessionReplayClickTests {
         return found;
     }
 
-    /** The library gets each touch once and the app still does, and rage clicks are recorded only while the library asks for them */
+    /**
+     * The library gets each touch once and the app still does. While it asks, it also gets the rage clicks of an app that did
+     * not turn them on, which the SDK records at no time
+     */
     @Test
-    public void rageClicks_areRecordedWhileTheLibraryAsks() {
+    public void rageClicksTheAppDidNotTurnOn_goToTheLibraryWhileItAsks() {
         start(TestUtils.createBaseConfig());
         Window.Callback followed = activity.getWindow().getCallback();
         instrumentation.runOnMainSync(() -> {
@@ -107,23 +110,25 @@ public class SessionReplayClickTests {
         List<Integer> fourTaps = Arrays.asList(0, 1, 0, 1, 0, 1, 0, 1);
         Assert.assertEquals(fourTaps, hooks.touches);
         Assert.assertEquals(fourTaps, activity.touches);
-        Assert.assertEquals(0, rageClicks().size());
+        Assert.assertEquals(0, hooks.rageClicks.size());
 
         hooks.asksForTaps = true;
         tapFourTimes();
-        Assert.assertEquals(1, rageClicks().size());
-        Assert.assertEquals("rage_click", rageClicks().get(0).segmentation.get("type"));
-        Assert.assertEquals(1, hooks.clicks.size());
-        Assert.assertEquals(rageClicks().get(0).segmentation, hooks.clicks.get(0));
+        Assert.assertEquals(Collections.singletonList(false), hooks.rageClicksRecordedBySdk);
 
         hooks.asksForTaps = false;
         tapFourTimes();
-        Assert.assertEquals(1, rageClicks().size());
+        Assert.assertEquals(1, hooks.rageClicks.size());
+        Assert.assertEquals(0, rageClicks().size());
+        Assert.assertEquals(0, hooks.clicks.size());
     }
 
-    /** A tap reaches the library before the app, with the view, the place and the name that a rage click on it has, and with its own time */
+    /**
+     * A tap reaches the library before the app, with the view, the place and the name that a click event has, and with its own
+     * time. A rage click has all of its first tap, also the words the library shows on it
+     */
     @Test
-    public void aTap_reachesTheLibraryAsAClickEventHasIt() {
+    public void tapsAndRageClicks_reachTheLibraryAsAClickEventHasThem() {
         start(TestUtils.createBaseConfig());
         countly.views().startView("Cart");
         touchOn(activity.button);
@@ -131,6 +136,7 @@ public class SessionReplayClickTests {
         Assert.assertEquals("nobody asked", 0, hooks.taps.size());
 
         hooks.asksForTaps = true;
+        hooks.words = "Pay";
         List<Integer> seenByTheApp = new ArrayList<>();
         hooks.atTap = () -> seenByTheApp.add(activity.touches.size());
         activity.touches.clear();
@@ -141,11 +147,15 @@ public class SessionReplayClickTests {
         Assert.assertEquals(System.currentTimeMillis() - (SystemClock.uptimeMillis() - lastTapEnd), hooks.tapTimes.get(3), 20);
         Assert.assertEquals(300, hooks.tapTimes.get(3) - hooks.tapTimes.get(0), 20);
 
-        Map<String, Object> rageClick = new HashMap<>(rageClicks().get(0).segmentation);
-        Assert.assertEquals("rage_click", rageClick.remove("type"));
-        Assert.assertEquals("Button#button1", rageClick.get("sel"));
-        Assert.assertEquals("Cart", rageClick.get("view"));
-        Assert.assertEquals(Collections.nCopies(4, rageClick), hooks.taps);
+        float density = activity.getResources().getDisplayMetrics().density;
+        View window = activity.getWindow().getDecorView();
+        Map<String, Object> click = TestUtils.map("type", "click", "x", Math.round(place[0] / density), "y", Math.round(place[1] / density),
+            "width", Math.round(window.getWidth() / density), "height", Math.round(window.getHeight() / density), "view", "Cart", "sel", "Button#button1");
+        Assert.assertEquals(Collections.nCopies(4, click), hooks.taps);
+        click.put("type", "rage_click");
+        click.put("txt", "Pay 1");
+        Assert.assertEquals(Collections.singletonList(click), hooks.rageClicks);
+        Assert.assertEquals(hooks.tapTimes.subList(0, 1), hooks.rageClickTimes);
     }
 
     /** What is no tap for a rage click is none for the library: a drag and a long press */
@@ -170,15 +180,31 @@ public class SessionReplayClickTests {
         touchOn(activity.stepper);
         tapFourTimes();
         Assert.assertEquals(4, hooks.taps.size());
-        Assert.assertEquals(0, rageClicks().size());
+        Assert.assertEquals(0, hooks.rageClicks.size());
+    }
+
+    /** The library gets at most 10 rage clicks while the user stays on a view, as an app does that turned them on */
+    @Test
+    public void theLibraryGetsAtMostTenRageClicksInAView() {
+        hooks.asksForTaps = true;
+        start(TestUtils.createBaseConfig());
+        countly.views().startView("Cart");
+        for (int i = 0; i < 12; i++) {
+            tapFourTimes();
+        }
+        Assert.assertEquals(ModuleClicks.MAX_PER_VIEW, hooks.rageClicks.size());
+        countly.views().startView("Checkout");
+        tapFourTimes();
+        Assert.assertEquals(ModuleClicks.MAX_PER_VIEW + 1, hooks.rageClicks.size());
     }
 
     /**
      * A touch the library asks for only when it goes down, or only when it goes up, is no tap for it. It is none at all
-     * unless the app turned rage clicks on
+     * unless the app turned rage clicks on, which then have no words
      */
     @Test
     public void aTouchThatIsHalfAskedFor_isNoTap() {
+        hooks.words = "Pay";
         for (boolean isTurnedOn : new boolean[] { false, true }) {
             CountlyConfig config = TestUtils.createBaseConfig();
             start(isTurnedOn ? config.enableRageClickTracking() : config);
@@ -191,35 +217,68 @@ public class SessionReplayClickTests {
                 now += 100;
             }
             Assert.assertEquals(0, hooks.taps.size());
+            Assert.assertEquals(0, hooks.rageClicks.size());
             Assert.assertEquals(isTurnedOn ? 1 : 0, rageClicks().size());
+            Assert.assertFalse(isTurnedOn && rageClicks().get(0).segmentation.containsKey("txt"));
             countly.halt();
         }
     }
 
-    /** An app that turned rage clicks on gets the same ones whatever the library asks, and the library hears of them */
+    /**
+     * An app that turned rage clicks on gets the same ones whatever the library asks, at once and one time, and the library
+     * hears of them as events. While it asks they also have the words of their first tap, which it can take out
+     */
     @Test
     public void rageClicksOfTheApp_doNotNeedTheLibrary() {
         start(TestUtils.createBaseConfig().enableRageClickTracking());
+        hooks.words = "Pay";
         tapFourTimes();
         Assert.assertEquals(1, rageClicks().size());
+        Map<String, Object> withoutWords = rageClicks().get(0).segmentation;
+        Assert.assertEquals("rage_click", withoutWords.get("type"));
+        Assert.assertFalse(withoutWords.containsKey("txt"));
+
         hooks.asksForTaps = true;
         tapFourTimes();
-        Assert.assertEquals(2, rageClicks().size());
-        Assert.assertEquals(2, hooks.clicks.size());
+        hooks.takesOutWords = true;
+        tapFourTimes();
+        Map<String, Object> withWords = new HashMap<>(withoutWords);
+        withWords.put("txt", "Pay 1");
+        List<Map<String, Object>> recorded = new ArrayList<>();
+        for (Event event : rageClicks()) {
+            recorded.add(event.segmentation);
+        }
+        Assert.assertEquals(Arrays.asList(withoutWords, withWords, withoutWords), recorded);
+        Assert.assertEquals(recorded, hooks.clicks);
+        Assert.assertEquals(Arrays.asList(true, true), hooks.rageClicksRecordedBySdk);
     }
 
-    /** The "session-replay" consent does not stand in for the "clicks" consent, which the taps do not need */
+    /** The words of the first tap are not told once the library asks no more, as when its recording stopped meanwhile */
     @Test
-    public void rageClicks_needTheClicksConsent() {
+    public void aRageClickOfTheApp_hasNoWordsWhenItsLastTapIsNotAskedFor() {
+        start(TestUtils.createBaseConfig().enableRageClickTracking());
+        hooks.words = "Pay";
+        hooks.asksForTaps = true;
+        hooks.atTap = () -> hooks.asksForTaps = false;
+        tapFourTimes();
+        Assert.assertEquals(1, hooks.taps.size());
+        Assert.assertEquals(1, rageClicks().size());
+        Assert.assertFalse(rageClicks().get(0).segmentation.containsKey("txt"));
+    }
+
+    /** The "session-replay" consent does not stand in for the "clicks" consent: without it the library gets neither taps nor rage clicks */
+    @Test
+    public void tapsAndRageClicks_needTheClicksConsent() {
         hooks.asksForTaps = true;
         start(TestUtils.createBaseConfig().setRequiresConsent(true).setConsentEnabled(new String[] { Countly.CountlyFeatureNames.sessionReplay }));
         tapFourTimes();
-        Assert.assertEquals(0, rageClicks().size());
-        Assert.assertEquals(0, hooks.clicks.size());
-        Assert.assertEquals(4, hooks.taps.size());
+        Assert.assertEquals(8, hooks.touches.size());
+        Assert.assertEquals(0, hooks.taps.size());
+        Assert.assertEquals(0, hooks.rageClicks.size());
 
         countly.consent().giveConsent(new String[] { Countly.CountlyFeatureNames.clicks });
         tapFourTimes();
-        Assert.assertEquals(1, rageClicks().size());
+        Assert.assertEquals(4, hooks.taps.size());
+        Assert.assertEquals(1, hooks.rageClicks.size());
     }
 }

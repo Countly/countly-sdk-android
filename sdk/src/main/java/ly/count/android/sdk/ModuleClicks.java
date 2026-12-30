@@ -17,10 +17,11 @@ import java.util.WeakHashMap;
 /**
  * Finds rage clicks, taps on one spot of the screen in quick succession, when
  * {@link CountlyConfig#enableRageClickTracking()} asked for it, or while Session Replay does. It follows the touches in the
- * windows of the app's activities, tells Session Replay of them and of the taps it asks for, and records each rage click as
- * a "[CLY]_action" event of the type "rage_click".
+ * windows of the app's activities, tells Session Replay of them and of the taps and rage clicks it asks for, and records
+ * each rage click as a "[CLY]_action" event of the type "rage_click" when the app turned them on.
  */
 class ModuleClicks extends ModuleBase {
+    static final String TYPE_CLICK = "click";
     static final String TYPE_RAGE_CLICK = "rage_click";
     static final int MAX_PER_VIEW = 10;
 
@@ -137,8 +138,7 @@ class ModuleClicks extends ModuleBase {
      * @param asking Session Replay when it asked for the tap, or null
      */
     private void onTap(@NonNull Window window, @NonNull MotionEvent event, @Nullable ModuleSessionReplay asking) {
-        boolean hasConsent = consentProvider.getConsent(Countly.CountlyFeatureNames.clicks);
-        if (!hasConsent && asking == null) {
+        if (!consentProvider.getConsent(Countly.CountlyFeatureNames.clicks)) {
             return;
         }
         View decorView = window.getDecorView();
@@ -158,17 +158,18 @@ class ModuleClicks extends ModuleBase {
         RageClickDetector.Tap tap = new RageClickDetector.Tap(event.getEventTime(), timestampMs, x, y, viewName, viewId, TouchedView.nameOf(touched));
 
         if (asking != null) {
-            asking.onTap(touched, segmentationOf(tap, width, height), timestampMs);
+            tap.words = asking.onTap(touched, segmentationOf(TYPE_CLICK, tap, width, height), timestampMs);
         }
-        RageClickDetector.Tap first = !hasConsent || TouchedView.isIgnored(touched) ? null : detector.add(tap);
+        RageClickDetector.Tap first = TouchedView.isIgnored(touched) ? null : detector.add(tap);
         if (first != null) {
-            recordRageClick(first, width, height);
+            recordRageClick(first, width, height, asking);
         }
     }
 
     /** Where a tap was, on what screen, and the name of the element, as a click event tells it */
-    @NonNull private static Map<String, Object> segmentationOf(@NonNull RageClickDetector.Tap tap, int width, int height) {
+    @NonNull private static Map<String, Object> segmentationOf(@NonNull String type, @NonNull RageClickDetector.Tap tap, int width, int height) {
         Map<String, Object> segmentation = new HashMap<>();
+        segmentation.put("type", type);
         segmentation.put("x", Math.round(tap.x));
         segmentation.put("y", Math.round(tap.y));
         segmentation.put("width", width);
@@ -182,13 +183,14 @@ class ModuleClicks extends ModuleBase {
 
     /**
      * Records a rage click with the time, place and element of its first tap, at most {@link #MAX_PER_VIEW} each time the
-     * user is on a view
+     * user is on a view. One in an app that did not turn them on is left to Session Replay, which asked for its taps
      *
      * @param first the first tap
      * @param width the width of the window, in dp
      * @param height the height of the window, in dp
+     * @param asking Session Replay when it asked for the last tap, or null
      */
-    private void recordRageClick(@NonNull RageClickDetector.Tap first, int width, int height) {
+    private void recordRageClick(@NonNull RageClickDetector.Tap first, int width, int height, @Nullable ModuleSessionReplay asking) {
         if (!countedViewId.equals(first.viewId)) {
             countedViewId = first.viewId;
             countInView = 0;
@@ -199,9 +201,16 @@ class ModuleClicks extends ModuleBase {
         }
         countInView++;
 
-        Map<String, Object> segmentation = segmentationOf(first, width, height);
-        segmentation.put("type", TYPE_RAGE_CLICK);
+        Map<String, Object> segmentation = segmentationOf(TYPE_RAGE_CLICK, first, width, height);
         L.i("[ModuleClicks] recordRageClick, element:[" + first.element + "]");
-        eventProvider.recordEventInternal(ModuleEvents.ACTION_EVENT_KEY, segmentation, 1, 0, 0, UtilsTime.Instant.get(first.timestampMs), null);
+        if (asking != null) {
+            if (first.words != null) {
+                segmentation.put("txt", first.words);
+            }
+            asking.onRageClick(segmentation, first.timestampMs, rageClicksEnabled);
+        }
+        if (rageClicksEnabled) {
+            eventProvider.recordEventInternal(ModuleEvents.ACTION_EVENT_KEY, segmentation, 1, 0, 0, UtilsTime.Instant.get(first.timestampMs), null);
+        }
     }
 }

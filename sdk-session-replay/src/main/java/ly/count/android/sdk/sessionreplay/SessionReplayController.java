@@ -94,6 +94,8 @@ final class SessionReplayController {
     // what waits a moment before it is sent, in case it shows a screen that turns out to be hidden
     private final List<WaitingChunks> waiting = new ArrayList<>();
     private long lastActivity;
+    // a rage click that began before this is another user's, or can have words that are hidden by now
+    private long clicksSince;
     private int generation;
 
     private final SessionReplayTouches touches = new SessionReplayTouches(new SessionReplayTouches.Listener() {
@@ -446,6 +448,7 @@ final class SessionReplayController {
             studyRecording.settings = told;
         }
         dropWaiting();
+        clicksSince = System.currentTimeMillis();
         if (currentChunk != null) {
             beginChunk();
         }
@@ -463,6 +466,7 @@ final class SessionReplayController {
         hiddenScreensUsed = settings().hiddenScreens;
         hiddenScreens.reset(hidesAtStart);
         lastActivity = System.currentTimeMillis();
+        clicksSince = lastActivity;
         host.setRecordingStream(stream);
 
         beginChunk();
@@ -560,6 +564,7 @@ final class SessionReplayController {
 
         host.log().d("[SessionReplayController] the screen is one the project hides, hides: [" + recorder.hides + "]");
         long since = now - SessionReplayHiddenScreens.CHANGE_MS;
+        clicksSince = now;
         Set<SessionReplayChunk> recent = keptChunks.all();
         for (WaitingChunks chunks : waiting) {
             recent.addAll(chunks.chunks);
@@ -864,32 +869,57 @@ final class SessionReplayController {
     }
 
     /**
-     * Keeps a tap the SDK found, with the words the recording shows on what was tapped, and records it at once while a
-     * recording wants it. Main thread only.
+     * Keeps a tap the SDK found, with the words the recording shows on what was tapped. Main thread only.
      *
      * @param element the tapped view
      * @param segmentation where it was and on what, as the SDK tells it
      * @param timestamp when, in milliseconds
+     * @return the words, or null when the recording shows none
      */
-    void onTap(@NonNull final View element, @NonNull final Map<String, Object> segmentation, final long timestamp) {
+    @Nullable String onTap(@NonNull final View element, @NonNull final Map<String, Object> segmentation, final long timestamp) {
         runGuarded(() -> {
             SessionReplayOpenChunk chunk = currentChunk;
-            if (!capturing.get() || recorder == null || chunk == null || chunk.clicks.size() >= SessionReplayClick.MOST_IN_CHUNK) {
-                return;
-            }
-            Map<String, Object> told = new HashMap<>(segmentation);
             // while the screen can not be read, the scene read last can show what is hidden since then
-            String words = chunk.frames.isEmpty() ? null : recorder.wordsOn(element);
+            String words = recorder == null || chunk == null || chunk.frames.isEmpty() ? null : recorder.wordsOn(element);
             if (words != null) {
-                told.put("txt", words);
+                segmentation.put("txt", words);
             }
-            SessionReplayClick click = new SessionReplayClick(told, timestamp);
-            chunk.clicks.add(click);
-            SessionReplayRecording study = studyRecording;
-            if (keptChunks.openCount() > 0 || study != null && study.collectsInteractions()) {
-                recordClicks(Collections.singletonList(click));
+            keepClick(segmentation, timestamp);
+        });
+        return (String) segmentation.get("txt");
+    }
+
+    /**
+     * Keeps a rage click the SDK found and does not record itself. One it records leaves now, so it loses its words when they
+     * may not be told, or when the screen can still turn out to be hidden. Main thread only.
+     *
+     * @param segmentation where it was, on what and with which words, as the SDK tells it
+     * @param timestamp when its first tap was, in milliseconds
+     * @param recordedBySdk whether the SDK records it
+     */
+    void onRageClick(@NonNull final Map<String, Object> segmentation, final long timestamp, final boolean recordedBySdk) {
+        runGuarded(() -> {
+            boolean mayBeTold = timestamp >= clicksSince;
+            if (!recordedBySdk && mayBeTold) {
+                keepClick(segmentation, timestamp);
+            } else if (!mayBeTold || !settings().hiddenScreens.isEmpty()) {
+                segmentation.remove("txt");
             }
         });
+    }
+
+    /** Keeps a click with what the current chunk shows, and records it at once while a recording wants it */
+    private void keepClick(@NonNull Map<String, Object> segmentation, long timestamp) {
+        SessionReplayOpenChunk chunk = currentChunk;
+        if (!capturing.get() || chunk == null || chunk.clicks.size() >= SessionReplayClick.MOST_IN_CHUNK) {
+            return;
+        }
+        SessionReplayClick click = new SessionReplayClick(segmentation, timestamp);
+        chunk.clicks.add(click);
+        SessionReplayRecording study = studyRecording;
+        if (keptChunks.openCount() > 0 || study != null && study.collectsInteractions()) {
+            recordClicks(Collections.singletonList(click));
+        }
     }
 
     /** Records the clicks that are not recorded yet, when chunks can be sent and only for the user who made them */
