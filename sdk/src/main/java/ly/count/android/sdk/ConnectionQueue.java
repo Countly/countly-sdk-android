@@ -457,7 +457,7 @@ class ConnectionQueue implements RequestQueueProvider {
             return;
         }
 
-        addRequestToQueue(prepareCommonRequestData() + locationData, false, null, locationDisabled ? ModuleAgents.RequestKind.LOCATION_ERASURE : ModuleAgents.RequestKind.OTHER);
+        addRequestToQueue(prepareCommonRequestData() + locationData, false, null);
 
         tick();
     }
