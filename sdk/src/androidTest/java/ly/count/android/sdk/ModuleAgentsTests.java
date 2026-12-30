@@ -1181,6 +1181,27 @@ public class ModuleAgentsTests {
     }
 
     /**
+     * With agents ignored, a person's user properties set before the app's label still go out, the agent's do not, also
+     * when they are saved after the label is cleared
+     */
+    @Test
+    public void ignoreAgents_userPropertiesAroundLabel() {
+        CountlyConfig config = config();
+        config.agents.setIgnoreAgents(true);
+        Countly countly = new Countly().init(config);
+        countly.userProfile().setProperty("person_property", "a");
+        countly.agents().setAgent("agent");
+        countly.userProfile().setProperty("agent_property", "b");
+        countly.agents().setAgent(null);
+        countly.userProfile().save();
+
+        List<Map<String, String>> details = requestsWith("user_details");
+        Assert.assertEquals(1, details.size());
+        Assert.assertTrue(details.get(0).get("user_details").contains("person_property"));
+        Assert.assertFalse(details.get(0).get("user_details").contains("agent_property"));
+    }
+
+    /**
      * The metric is put into a request's metrics wherever the parameter is, and a request whose metrics can not be read
      * is left as it was
      */

@@ -201,18 +201,22 @@ public class ModuleAgents extends ModuleBase {
     }
 
     /**
-     * Moves the recorded events into a request before what the requests carry changes, so that each event goes out, or
-     * is dropped while agents are ignored, by the state in which it was recorded
+     * Moves the recorded events and the unsaved user properties into requests before what the requests carry changes, so
+     * that each goes out, or is dropped while agents are ignored, by the state in which it was recorded
      */
-    private void flushEventsBeforeChange() {
-        ModuleRequestQueue requestQueue = _cly.moduleRequestQueue;
+    private void flushBeforeChange() {
+        ModuleRequestQueue requestQueue = sibling(_cly.moduleRequestQueue);
         if (requestQueue != null) {
             requestQueue.sendEventsIfNeeded(true);
+        }
+        ModuleUserProfile userProfile = sibling(_cly.moduleUserProfile);
+        if (userProfile != null) {
+            userProfile.saveInternal();
         }
     }
 
     /**
-     * Withdraws an injected touch that was seen, after sending the events recorded while it counted
+     * Withdraws an injected touch that was seen, after sending what was recorded while it counted
      *
      * @param reason why it no longer counts, for the log
      */
@@ -221,7 +225,7 @@ public class ModuleAgents extends ModuleBase {
             if (!injectedTouch.get()) {
                 return;
             }
-            flushEventsBeforeChange();
+            flushBeforeChange();
             injectedTouch.set(false);
         }
         L.d("[ModuleAgents] clearInjectedTouch, the injected touch no longer counts, " + reason);
@@ -290,7 +294,7 @@ public class ModuleAgents extends ModuleBase {
             if (injectedTouch.get()) {
                 return;
             }
-            flushEventsBeforeChange();
+            flushBeforeChange();
             injectedTouch.set(true);
         }
         L.d("[ModuleAgents] onTouchEvent, a touch was injected by software, the requests of this visit carry [" + TOKEN_INJECTED_TOUCH + "]");
@@ -382,7 +386,7 @@ public class ModuleAgents extends ModuleBase {
             L.d("[ModuleAgents] setAgentInternal, the label is unchanged, [" + cut + "]");
             return;
         }
-        flushEventsBeforeChange();
+        flushBeforeChange();
         label.set(cut);
         if (cut == null) {
             L.i("[ModuleAgents] setAgentInternal, cleared the app's agent label");
@@ -490,7 +494,7 @@ public class ModuleAgents extends ModuleBase {
          * Reports the app's own verdict that an AI agent drives it, such as the name of the agent or its operator. The
          * requests that follow carry it in the "_agent" metric after "d:", so that the server counts this use as an
          * agent's. Commas and control characters become spaces, and the label is cut to the value size limit. The events
-         * recorded before the call go out with the label that held when they were recorded.
+         * and user properties recorded before the call go out with the label that held when they were recorded.
          *
          * @param label the agent or its operator, such as "shopping-agent"; null, an empty label or one of only spaces,
          * commas and control characters clears it
