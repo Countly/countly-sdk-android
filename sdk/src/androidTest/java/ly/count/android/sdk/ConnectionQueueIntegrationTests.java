@@ -492,7 +492,10 @@ public class ConnectionQueueIntegrationTests {
                 boolean pinned = !pinning.equals("none");
 
                 TestUtils.getCountlyStore().addRequest("app_key=" + appKey + "&device_id=1", false);
-                cq.createConnectionProcessor().run();
+                //StrictMode reports network use on the test thread
+                Thread sender = new Thread(cq.createConnectionProcessor());
+                sender.start();
+                sender.join();
                 Assert.assertEquals(pinning, pinned ? 1 : 0, TestUtils.getCountlyStore().getRequests().length);
 
                 Assert.assertEquals(pinning, pinned, refused(() -> cq.createConnectionProcessor().urlConnectionForServerRequest("app_key=" + appKey, "/o/sdk")));
