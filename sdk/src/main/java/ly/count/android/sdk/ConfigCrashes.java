@@ -56,6 +56,8 @@ public class ConfigCrashes {
      * Reports when Android closed the app because it did not respond (ANR), with the stack of its main thread. Android keeps
      * the record, and the SDK sends it as an unhandled crash at the next start. Needs Android 11 (API level 30) or higher,
      * nothing is reported below that.
+     * While consent is required, the "crashes" consent has to be given in the config, else the records are dropped at init. With
+     * {@link CountlyConfig#enableTempConsentMode()} they wait until the user decides.
      *
      * @return Returns the same config object for convenient linking
      */
@@ -69,6 +71,8 @@ public class ConfigCrashes {
      * record, and the SDK sends it as an unhandled crash at the next start. The record has no stack trace, so all of these
      * reports are one crash on the server. Needs Android 11 (API level 30) or higher and a device that records low memory
      * kills, nothing is reported on others.
+     * While consent is required, the "crashes" consent has to be given in the config, else the records are dropped at init. With
+     * {@link CountlyConfig#enableTempConsentMode()} they wait until the user decides.
      *
      * @return Returns the same config object for convenient linking
      */
