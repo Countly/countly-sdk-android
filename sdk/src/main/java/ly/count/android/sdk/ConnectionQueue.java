@@ -1138,14 +1138,6 @@ class ConnectionQueue implements RequestQueueProvider {
             L.i("[ConnectionQueue] tick, currently backed off, skipping tick");
             return;
         }
-        if (failedRequestCooldownEndMs_ != null) {
-            long remainingMs = failedRequestCooldownEndMs_ - UtilsTime.monotonicTimeMs();
-            if (remainingMs > 0) {
-                L.d("[ConnectionQueue] tick, the cool-down after a failed request runs for another [" + remainingMs + "] ms, skipping tick");
-                return;
-            }
-            failedRequestCooldownEndMs_ = null;
-        }
 
         boolean rqEmpty = isRequestQueueEmpty(); // this is a heavy operation, do it only once. Why heavy? reading storage
         boolean cpDoneIfOngoing = connectionProcessorFuture_ != null && connectionProcessorFuture_.isDone();
@@ -1155,6 +1147,16 @@ class ConnectionQueue implements RequestQueueProvider {
             L.e("[ConnectionQueue] tick, SDK is not initialized");
             //attempting to tick when the SDK is not initialized
             return;
+        }
+
+        //an empty queue has nothing to hold back, and what waits for it to be empty goes on
+        if (!rqEmpty && failedRequestCooldownEndMs_ != null) {
+            long remainingMs = failedRequestCooldownEndMs_ - UtilsTime.monotonicTimeMs();
+            if (remainingMs > 0) {
+                L.d("[ConnectionQueue] tick, the cool-down after a failed request runs for another [" + remainingMs + "] ms, skipping tick");
+                return;
+            }
+            failedRequestCooldownEndMs_ = null;
         }
 
         if (!rqEmpty && (connectionProcessorFuture_ == null || cpDoneIfOngoing)) {

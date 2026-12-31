@@ -252,6 +252,29 @@ public class FailedRequestCooldownTests {
     }
 
     /**
+     * With nothing to send there is nothing to wait for, so a refresh enters the content zone right away. The cool-down
+     * goes on for what is recorded next
+     */
+    @Test
+    public void refreshContentZone_withAnEmptyQueue_doesNotWaitForTheCooldown() throws Exception {
+        answer = SERVER_ERROR;
+        init(config());
+        countly.moduleContent.CONTENT_START_DELAY_MS = 0;
+        countly.events().recordEvent("first");
+        waitForAttempts(1);
+        Thread.sleep(300);
+
+        countly.requestQueue().flushQueues();
+        countly.contents().refreshContentZone();
+        waitUntil("no content request", () -> !indexesOf("&method=queue").isEmpty());
+
+        countly.events().recordEvent("next");
+        Thread.sleep(500);
+        Assert.assertTrue(attempts.toString(), indexesOf("next").isEmpty());
+        Assert.assertEquals(1, TestUtils.getCountlyStore().getRequests().length);
+    }
+
+    /**
      * 60 seconds unless the app says otherwise, and a value below 1 is ignored with a warning: the value from before stays
      */
     @Test
