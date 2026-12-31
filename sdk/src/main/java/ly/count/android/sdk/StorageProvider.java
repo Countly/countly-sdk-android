@@ -114,12 +114,13 @@ interface StorageProvider {
     int takeAutomaticCrashCount();
 
     /**
-     * Stores up to when the ANR records of Android were handled and which app version runs now, in one write.
+     * Stores up to when the ANR records of Android were handled and which versions of the app ran, in one write that is on the
+     * disk when the call returns.
      *
      * @param handledUntilMs records up to this time are handled, in milliseconds since the epoch
-     * @param appVersion the version of the app in this run, the one a record of this run belongs to
+     * @param appVersions the {@link AppVersionHistory} that later records belong to
      */
-    void setAnrState(long handledUntilMs, @NonNull String appVersion);
+    void setAnrState(long handledUntilMs, @NonNull String appVersions);
 
     /**
      * @return up to when the ANR records were handled, in milliseconds since the epoch, 0 before the first start that reads them
@@ -127,17 +128,18 @@ interface StorageProvider {
     long getAnrHandledUntilMs();
 
     /**
-     * @return the version of the app in the last run that read the ANR records, "" when there was none
+     * @return the {@link AppVersionHistory} stored with the ANR records, "" when there is none
      */
     @NonNull String getAnrAppVersion();
 
     /**
-     * Stores up to when the low memory kills Android recorded were handled and which app version runs now, in one write.
+     * Stores up to when the low memory kills Android recorded were handled and which versions of the app ran, in one write that
+     * is on the disk when the call returns.
      *
      * @param handledUntilMs records up to this time are handled, in milliseconds since the epoch
-     * @param appVersion the version of the app in this run, the one a record of this run belongs to
+     * @param appVersions the {@link AppVersionHistory} that later records belong to
      */
-    void setLowMemoryKillState(long handledUntilMs, @NonNull String appVersion);
+    void setLowMemoryKillState(long handledUntilMs, @NonNull String appVersions);
 
     /**
      * @return up to when the low memory kills were handled, in milliseconds since the epoch, 0 before the first start that reads them
@@ -145,7 +147,7 @@ interface StorageProvider {
     long getLowMemoryKillHandledUntilMs();
 
     /**
-     * @return the version of the app in the last run that read the low memory kills, "" when there was none
+     * @return the {@link AppVersionHistory} stored with the low memory kills, "" when there is none
      */
     @NonNull String getLowMemoryKillAppVersion();
 }

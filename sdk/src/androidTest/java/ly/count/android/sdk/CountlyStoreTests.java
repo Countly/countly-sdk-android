@@ -888,10 +888,10 @@ public class CountlyStoreTests {
      * last ANR report, keep nothing from being saved either.
      */
     @Test
-    public void halfACharacter_nextToAnotherValueKeepsNothingFromBeingSaved() {
+    public void halfACharacter_nextToAnotherValueKeepsNothingFromBeingSaved() throws Exception {
         CountlyStore own = new CountlyStore(TestUtils.getContext(), new ModuleLog());
         own.setDeviceIDAndType("user\uD83D", "DEVELOPER_SUPPLIED");
-        own.setAnrState(5L, "1.0\uD83D");
+        Utils.runInBackground(() -> own.setAnrState(5L, "1.0\uD83D")).get();
         assertTrue(TestUtils.getContext().getSharedPreferences(countlyStoreName, Context.MODE_PRIVATE).edit().putString("probe", "1").commit());
 
         assertEquals("user\uFFFD", own.getDeviceID());

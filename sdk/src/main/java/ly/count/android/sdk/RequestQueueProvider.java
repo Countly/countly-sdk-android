@@ -28,13 +28,16 @@ interface RequestQueueProvider {
     void sendCrashReport(@NonNull final String crashData, final boolean nonFatalCrash);
 
     /**
-     * Queues the report of a crash that did not happen now, such as one of an earlier run.
+     * Queues the report of a crash that did not happen now, such as one of an earlier run. It is written to the disk
+     * before the call returns, unless the SDK records nothing now or holds it in memory until the user decided about the consent.
      *
      * @param crashData the crash as a JSON object
-     * @param nonFatalCrash false when the crash ended the app
      * @param timestampMs when it happened, in milliseconds since the epoch
+     * @param filedUnder the device ID and type to file the report under, null for the current ones
+     * @return false if the queue refused it because the SDK was stopped, and the caller still owns the report. True also when it
+     * is dropped, as the consent is missing or tracking is off
      */
-    void sendCrashReport(@NonNull String crashData, boolean nonFatalCrash, long timestampMs);
+    boolean sendCrashReport(@NonNull String crashData, long timestampMs, @Nullable DeviceId.Snapshot filedUnder);
 
     /**
      * @return true if the batch was queued, false if the queue refused it and the caller still owns the lines

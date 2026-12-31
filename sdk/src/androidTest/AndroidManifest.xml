@@ -35,6 +35,10 @@
         android:name="ly.count.android.sdk.ModuleAgentsTests$TouchActivity"
         android:exported="false"/>
     <service
+        android:name="ly.count.android.sdk.SecondProcessService"
+        android:process=":second"
+        android:exported="false"/>
+    <service
         android:name="ly.count.android.sdk.AgentTapService"
         android:exported="false"
         android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">

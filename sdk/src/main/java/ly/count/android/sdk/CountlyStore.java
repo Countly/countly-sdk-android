@@ -22,10 +22,13 @@ THE SOFTWARE.
 package ly.count.android.sdk;
 
 import android.annotation.SuppressLint;
+import android.app.Application;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.Build;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import java.io.File;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -54,6 +57,7 @@ import org.json.JSONObject;
  */
 public class CountlyStore implements StorageProvider, EventQueueProvider {
     private static final String PREFERENCES = "COUNTLY_STORE";
+    private static final String PREFERENCES_EXITS = "COUNTLY_EXITS";
     private static final String PREFERENCES_PUSH = "ly.count.android.api.messaging";
     static final String DELIMITER = ":::";
     private static final String REQUEST_PREFERENCE = "CONNECTIONS";
@@ -85,6 +89,9 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
     //this instance's namespaced generated-UUID cache; only clear() touches it here, reads/writes
     //happen in ModuleDeviceId#getUUID
     private final SharedPreferences preferencesOpenUdid_;
+    //what is known about the earlier runs Android ended, opened when it is first used, see exits()
+    private SharedPreferences preferencesExits_ = null;
+    private final Context applicationContext_;
     // True only for the default-instance store. The push preferences file is shared process-wide
     // (push is owned by the default/"primary" instance), so only the default instance may clear it -
     // otherwise halting a named instance would wipe the primary instance's push consent and cache.
@@ -177,7 +184,54 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
         // This instance's generated-UUID cache (see ModuleDeviceId#getUUID), opened here so clear()
         // can wipe it without retaining the caller's Context.
         preferencesOpenUdid_ = context.getSharedPreferences(namespacedName(ModuleDeviceId.PREFS_NAME, storageNamespace), Context.MODE_PRIVATE);
+        applicationContext_ = context.getApplicationContext();
         L = logModule;
+    }
+
+    /**
+     * What is known about the earlier runs Android ended. Android keeps these records per process, and two processes that write
+     * one file overwrite each other's values, so every process of the app has its own. Only the default instance uses it.
+     *
+     * @return the preferences of this process
+     */
+    private synchronized @NonNull SharedPreferences exits() {
+        if (preferencesExits_ == null) {
+            preferencesExits_ = applicationContext_.getSharedPreferences(exitsFileName(), Context.MODE_PRIVATE);
+        }
+        return preferencesExits_;
+    }
+
+    /** @return the name of the preferences {@link #exits()} opens */
+    static @NonNull String exitsFileName() {
+        String process = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P ? Application.getProcessName() : "";
+        return namespacedName(PREFERENCES_EXITS, sanitizeNamespace(process));
+    }
+
+    /**
+     * Erases what is known about the earlier runs Android ended, for every process of the app: that of this one right away, the
+     * files of the others in the background.
+     */
+    private void clearExits() {
+        exits().edit().clear().apply();
+        Utils.runInBackground(this::deleteExitsOfOtherProcesses);
+    }
+
+    /**
+     * Deletes the files the other processes have for {@link #exits()}. They are not cleared as preferences: those that are open
+     * here do not see what the other processes wrote since.
+     */
+    private void deleteExitsOfOtherProcesses() {
+        File folder = new File(applicationContext_.getFilesDir().getParentFile(), "shared_prefs");
+        String[] files = folder.list();
+        if (files == null) {
+            return;
+        }
+        String ownFile = exitsFileName() + ".xml";
+        for (String file : files) {
+            if (file.startsWith(PREFERENCES_EXITS) && !file.equals(ownFile) && !new File(folder, file).delete()) {
+                L.w("[CountlyStore] deleteExitsOfOtherProcesses, could not delete [" + file + "]");
+            }
+        }
     }
 
     /**
@@ -284,7 +338,7 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
             //L.v("[CountlyStore] Writing RQ to cache");
             esRequestQueueCache = requestQueue;
             esDirtyFlag = true;
-            //a synchronous write is a fatal crash report, and nothing persists the cache once the process ends
+            //a synchronous write is a crash report that must not be lost, and nothing persists the cache once the process ends
             if (writeInSync) {
                 esWriteCacheToStorage(null);
             }
@@ -1175,10 +1229,11 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
         //the next session start as a new user (which is also what a privacy-driven erase expects).
         preferencesOpenUdid_.edit().clear().apply();
 
-        // Only the default instance owns the shared push preferences file; a named instance must not
-        // wipe the primary instance's push consent/cache when it is halted or cleared.
+        // Only the default instance owns the shared push preferences file and what is known about the runs
+        // Android ended; a named instance must not wipe the primary instance's when it is halted or cleared.
         if (ownsPushStorage) {
             preferencesPush_.edit().clear().apply();
+            clearExits();
         }
     }
 
@@ -1346,34 +1401,36 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
         preferences_.edit().putInt(PREFERENCE_HEALTH_CHECK_AUTOMATIC_CRASHES, count + 1).apply();
     }
 
+    @SuppressLint("ApplySharedPref")
     @Override
-    public void setAnrState(long handledUntilMs, @NonNull String appVersion) {
-        putText(preferences_.edit(), PREFERENCE_ANR_APP_VERSION, appVersion).putLong(PREFERENCE_ANR_HANDLED_UNTIL, handledUntilMs).apply();
+    public void setAnrState(long handledUntilMs, @NonNull String appVersions) {
+        putText(exits().edit(), PREFERENCE_ANR_APP_VERSION, appVersions).putLong(PREFERENCE_ANR_HANDLED_UNTIL, handledUntilMs).commit();
     }
 
     @Override
     public long getAnrHandledUntilMs() {
-        return preferences_.getLong(PREFERENCE_ANR_HANDLED_UNTIL, 0);
+        return exits().getLong(PREFERENCE_ANR_HANDLED_UNTIL, 0);
     }
 
     @Override
     public @NonNull String getAnrAppVersion() {
-        return preferences_.getString(PREFERENCE_ANR_APP_VERSION, "");
+        return exits().getString(PREFERENCE_ANR_APP_VERSION, "");
     }
 
+    @SuppressLint("ApplySharedPref")
     @Override
-    public void setLowMemoryKillState(long handledUntilMs, @NonNull String appVersion) {
-        preferences_.edit().putLong(PREFERENCE_LOW_MEMORY_KILL_HANDLED_UNTIL, handledUntilMs).putString(PREFERENCE_LOW_MEMORY_KILL_APP_VERSION, appVersion).apply();
+    public void setLowMemoryKillState(long handledUntilMs, @NonNull String appVersions) {
+        putText(exits().edit(), PREFERENCE_LOW_MEMORY_KILL_APP_VERSION, appVersions).putLong(PREFERENCE_LOW_MEMORY_KILL_HANDLED_UNTIL, handledUntilMs).commit();
     }
 
     @Override
     public long getLowMemoryKillHandledUntilMs() {
-        return preferences_.getLong(PREFERENCE_LOW_MEMORY_KILL_HANDLED_UNTIL, 0);
+        return exits().getLong(PREFERENCE_LOW_MEMORY_KILL_HANDLED_UNTIL, 0);
     }
 
     @Override
     public @NonNull String getLowMemoryKillAppVersion() {
-        return preferences_.getString(PREFERENCE_LOW_MEMORY_KILL_APP_VERSION, "");
+        return exits().getString(PREFERENCE_LOW_MEMORY_KILL_APP_VERSION, "");
     }
 
     /**

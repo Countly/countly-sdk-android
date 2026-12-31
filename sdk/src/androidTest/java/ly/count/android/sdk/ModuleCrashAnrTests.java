@@ -1,9 +1,12 @@
 package ly.count.android.sdk;
 
+import android.content.Context;
+import android.content.SharedPreferences;
 import android.os.Build;
 import androidx.annotation.NonNull;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.filters.SdkSuppress;
+import java.io.File;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Calendar;
@@ -11,6 +14,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Scanner;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -397,7 +401,8 @@ public class ModuleCrashAnrTests {
     public void clockSetBackStartsAgainFromNow() throws Exception {
         long inTheFuture = System.currentTimeMillis() + TimeUnit.DAYS.toMillis(30);
         start(config("1.0"));
-        TestUtils.getCountlyStore().setAnrState(inTheFuture, "1.0");
+        Utils.runInBackground(() -> TestUtils.getCountlyStore().setAnrState(inTheFuture, "1.0"));
+        waitForBackgroundWork();
         start(config("1.0"));
         Assert.assertTrue(TestUtils.getCountlyStore().getAnrHandledUntilMs() < inTheFuture);
 
@@ -420,6 +425,561 @@ public class ModuleCrashAnrTests {
     }
 
     /**
+     * When the report of one freeze fails, here in the crash filter of the app, the same start still reports the others, each
+     * with the version that froze, and no later start sends any of them again.
+     */
+    @Test
+    public void failedReportNeitherRepeatsNorBlocksTheOthers() throws Exception {
+        start(config("1.0"));
+        long first = android.freezeBeforeUpdate("first", TRACE);
+        android.freezeBeforeUpdate("fails", TRACE);
+        long last = android.freezeBeforeUpdate("last", TRACE);
+        for (int i = 0; i < 3; i++) {
+            CountlyConfig config = config("2.0");
+            config.crashes.setGlobalCrashFilterCallback(crash -> {
+                if (crash.getBreadcrumbs().contains("fails")) {
+                    throw new IllegalStateException("filter of the app");
+                }
+                return false;
+            });
+            start(config);
+            Assert.assertEquals("start " + i, Arrays.asList(String.valueOf(first), String.valueOf(last)), timesOfFreezes());
+        }
+        Assert.assertEquals(Arrays.asList("1.0", "1.0"), versionsOfFreezes());
+    }
+
+    /**
+     * Up to when the freezes are handled is stored once the report is in the queue, and is on the disk right away. An app that
+     * ends at any moment neither loses the report nor sends it at every start.
+     */
+    @Test
+    public void handledTimeIsOnTheDiskRightAfterTheReport() throws Exception {
+        start(config("1.0"));
+        long frozeAt = android.freeze(REASON, TRACE, false);
+        List<Integer> reportsBefore = new ArrayList<>();
+        List<String> onDisk = new ArrayList<>();
+        CountlyConfig config = config("1.0");
+        config.setCountlyStore(new CountlyStore(TestUtils.getContext(), new ModuleLog(), false) {
+            @Override
+            public void setAnrState(long handledUntilMs, @NonNull String appVersions) {
+                int reports = crashRequests().size();
+                super.setAnrState(handledUntilMs, appVersions);
+                if (handledUntilMs == frozeAt) {
+                    reportsBefore.add(reports);
+                    try {
+                        onDisk.add(storedOnDisk());
+                    } catch (Exception e) {
+                        throw new IllegalStateException(e);
+                    }
+                }
+            }
+        });
+        start(config);
+        Assert.assertEquals(Collections.singletonList(1), reportsBefore);
+        Assert.assertTrue(onDisk.get(0), onDisk.get(0).contains("\"" + frozeAt + "\""));
+    }
+
+    /**
+     * When the queue fails to take the report, as when the SDK is stopped at that moment, the next start sends it.
+     */
+    @Test
+    public void freezeTheQueueFailedToTakeIsReportedAtTheNextStart() throws Exception {
+        start(config("1.0"));
+        long frozeAt = android.freeze(REASON, TRACE, false);
+        CountlyConfig config = config("1.0");
+        config.setCountlyStore(new CountlyStore(TestUtils.getContext(), new ModuleLog(), false) {
+            @Override
+            public synchronized void addRequest(@NonNull String requestStr, boolean writeInSync) {
+                if (requestStr.contains("&crash=")) {
+                    throw new IllegalStateException("stopped");
+                }
+                super.addRequest(requestStr, writeInSync);
+            }
+        });
+        start(config);
+        Assert.assertEquals(0, crashRequests().size());
+
+        start(config("1.0"));
+        Assert.assertEquals(Collections.singletonList(String.valueOf(frozeAt)), timesOfFreezes());
+    }
+
+    /**
+     * A start reports every freeze that waits, the oldest first, also when there are more than are read at once.
+     */
+    @Test
+    public void allWaitingFreezesAreReportedAtOnce() throws Exception {
+        start(config("1.0"));
+        List<String> frozeAt = new ArrayList<>();
+        for (int i = 0; i < 5; i++) {
+            frozeAt.add(String.valueOf(android.freeze(REASON, TRACE, false)));
+        }
+        start(config("1.0"));
+        Assert.assertEquals(frozeAt, timesOfFreezes());
+        start(config("1.0"));
+        Assert.assertEquals(frozeAt, timesOfFreezes());
+    }
+
+    /**
+     * A report is written to the disk before its freeze counts as handled, also when the crash filter made it a nonfatal one.
+     */
+    @Test
+    public void nonfatalReportIsWrittenRightAway() throws Exception {
+        start(config("1.0"));
+        android.freeze(REASON, TRACE, false);
+        List<Boolean> inSync = new ArrayList<>();
+        CountlyConfig config = config("1.0");
+        config.crashes.setGlobalCrashFilterCallback(crash -> {
+            crash.setFatal(false);
+            return false;
+        });
+        config.setCountlyStore(new CountlyStore(TestUtils.getContext(), new ModuleLog(), false) {
+            @Override
+            public synchronized void addRequest(@NonNull String requestStr, boolean writeInSync) {
+                if (requestStr.contains("&crash=")) {
+                    inSync.add(writeInSync);
+                }
+                super.addRequest(requestStr, writeInSync);
+            }
+        });
+        start(config);
+        Assert.assertEquals(Collections.singletonList(true), inSync);
+    }
+
+    /**
+     * A start without a new freeze and without an update leaves the storage as it is.
+     */
+    @Test
+    public void startWithoutNewsStoresNothing() throws Exception {
+        start(config("1.0"));
+        String versions = TestUtils.getCountlyStore().getAnrAppVersion();
+        long handledUntilMs = TestUtils.getCountlyStore().getAnrHandledUntilMs();
+        start(config("1.0"));
+        Assert.assertEquals(versions, TestUtils.getCountlyStore().getAnrAppVersion());
+        Assert.assertEquals(handledUntilMs, TestUtils.getCountlyStore().getAnrHandledUntilMs());
+    }
+
+    /**
+     * The history of the versions keeps the last ten, however often the app is updated.
+     */
+    @Test
+    public void historyKeepsTheLastVersions() {
+        AppVersionHistory history = new AppVersionHistory("");
+        for (int i = 1; i <= 30; i++) {
+            history = new AppVersionHistory(history.add(i * 100, "v" + i).toString());
+        }
+        Assert.assertEquals("v21", history.versionAt(0));
+        Assert.assertEquals("v21", history.versionAt(2199));
+        Assert.assertEquals("v22", history.versionAt(2200));
+        Assert.assertEquals("v30", history.versionAt(9999));
+    }
+
+    /**
+     * Another user right after init does not get the freeze of the one before, also when reading the records takes time.
+     */
+    @Test
+    public void freezeIsFiledUnderTheUserWhoHadIt() throws Exception {
+        start(config("1.0").setDeviceId("first"));
+        android.freeze(REASON, TRACE, false);
+        startAndMeanwhile(config("1.0"), () -> countly.deviceId().changeWithoutMerge("second"));
+        Assert.assertEquals("first", onlyCrashRequest().get("device_id"));
+    }
+
+    /**
+     * After a merge right after init the freeze goes to the merged user, as the old device ID no longer has one.
+     */
+    @Test
+    public void freezeFollowsAMerge() throws Exception {
+        start(config("1.0").setDeviceId("first"));
+        android.freeze(REASON, TRACE, false);
+        startAndMeanwhile(config("1.0"), () -> countly.deviceId().changeWithMerge("second"));
+        Assert.assertEquals("second", onlyCrashRequest().get("device_id"));
+    }
+
+    /**
+     * When the consent is given and another user follows and accepts too, all right after init, the freeze stays with its user.
+     */
+    @Test
+    public void freezeStaysWithItsUserWhenTheNextOneAcceptsToo() throws Exception {
+        start(config("1.0").setDeviceId("first"));
+        android.freeze(REASON, TRACE, false);
+        startAndMeanwhile(undecidedConfig("1.0"), () -> {
+            countly.consent().giveConsentAll();
+            countly.deviceId().changeWithoutMerge("second");
+            countly.consent().giveConsentAll();
+        });
+        Assert.assertEquals("first", onlyCrashRequest().get("device_id"));
+    }
+
+    /**
+     * A freeze from while the clock was ahead is not reported at every other start, and does not hide the ones after it.
+     */
+    @Test
+    public void freezeInTheFutureWaitsForTheClock() throws Exception {
+        start(config("1.0"));
+        List<String> frozeAt = new ArrayList<>();
+        ExitRecord future = new ExitRecord(System.currentTimeMillis() + TimeUnit.HOURS.toMillis(1), false, false, REASON, TRACE);
+        for (int i = 0; i < 3; i++) {
+            android.records.remove(future);
+            frozeAt.add(String.valueOf(android.freeze(REASON, TRACE, false)));
+            android.records.add(future);
+            start(config("1.0"));
+        }
+        Assert.assertEquals(frozeAt, timesOfFreezes());
+    }
+
+    /**
+     * Once the clock reached the time of a freeze from while it was ahead, the freeze is reported.
+     */
+    @Test
+    public void freezeInTheFutureIsReportedOnceTheClockIsThere() throws Exception {
+        start(config("1.0"));
+        long future = System.currentTimeMillis() + TimeUnit.SECONDS.toMillis(5);
+        android.records.add(new ExitRecord(future, false, false, REASON, TRACE));
+        start(config("1.0"));
+        Assert.assertEquals(0, crashRequests().size());
+
+        Thread.sleep(Math.max(0, future - System.currentTimeMillis()) + 10);
+        start(config("1.0"));
+        Assert.assertEquals(Collections.singletonList(String.valueOf(future)), timesOfFreezes());
+    }
+
+    /**
+     * The user who gets a real device ID right after init, accepts and is followed by another one keeps the freeze.
+     */
+    @Test
+    public void freezeStaysWithTheUserWhoFollowedTheTemporaryId() throws Exception {
+        start(config("1.0").setDeviceId(null).enableTemporaryDeviceIdMode());
+        android.freeze(REASON, TRACE, false);
+        startAndMeanwhile(undecidedConfig("1.0").setDeviceId(null).enableTemporaryDeviceIdMode(), () -> {
+            countly.deviceId().setID("first");
+            countly.consent().giveConsentAll();
+            countly.deviceId().changeWithoutMerge("second");
+            countly.consent().giveConsentAll();
+        });
+        Assert.assertEquals("first", onlyCrashRequest().get("device_id"));
+    }
+
+    /**
+     * A merge at the moment a freeze is queued goes behind it: a report under the old device ID after the merge would bring the
+     * old user back.
+     */
+    @Test
+    public void mergeWaitsForTheReportThatIsBeingQueued() throws Exception {
+        start(config("1.0").setDeviceId("first"));
+        android.freeze(REASON, TRACE, false);
+        List<Thread> merging = Collections.synchronizedList(new ArrayList<>());
+        CountlyConfig config = config("1.0");
+        config.setLogListener((message, level) -> {
+            if (message.contains("[Connection Queue] sendCrashReport") && merging.isEmpty()) {
+                Thread merge = new Thread(() -> countly.deviceId().changeWithMerge("second"));
+                merging.add(merge);
+                merge.start();
+                try {
+                    //ends early when nothing keeps the device ID from being changed now
+                    merge.join(TimeUnit.SECONDS.toMillis(2));
+                } catch (InterruptedException e) {
+                    throw new IllegalStateException(e);
+                }
+            }
+        });
+        start(config);
+        Assert.assertEquals(1, merging.size());
+        merging.get(0).join(TimeUnit.SECONDS.toMillis(10));
+
+        List<String> order = new ArrayList<>();
+        for (Map<String, String> request : TestUtils.getCurrentRQ()) {
+            if (request.containsKey("crash")) {
+                order.add("freeze of " + request.get("device_id"));
+            } else if (request.containsKey("old_device_id")) {
+                order.add("merge of " + request.get("old_device_id"));
+            }
+        }
+        Assert.assertEquals(Arrays.asList("freeze of first", "merge of first"), order);
+    }
+
+    /**
+     * A crash filter that fails as the SDK was stopped meanwhile does not cost the report, the next start sends it.
+     */
+    @Test
+    public void freezeIsKeptWhenTheFilterFailsAsTheSdkWasStopped() throws Exception {
+        start(config("1.0"));
+        long frozeAt = android.freeze(REASON, TRACE, false);
+        CountlyConfig config = config("1.0");
+        config.crashes.setGlobalCrashFilterCallback(crash -> {
+            countly.stop();
+            throw new IllegalStateException("the SDK is stopped");
+        });
+        start(config);
+        Assert.assertEquals(0, crashRequests().size());
+
+        start(config("1.0"));
+        Assert.assertEquals(Collections.singletonList(String.valueOf(frozeAt)), timesOfFreezes());
+    }
+
+    /**
+     * Android gives the newest record first. The SDK reads the oldest ones first, so that no later read skips one.
+     */
+    @Test
+    @SdkSuppress(minSdkVersion = Build.VERSION_CODES.R)
+    public void oldestRecordsAreReadFirst() {
+        Assert.assertEquals(Arrays.asList(1, 2, 3), AndroidExitRecords.oldestFirst(Arrays.asList(5, 4, 3, 2, 1), 3));
+        Assert.assertEquals(Arrays.asList(4, 5), AndroidExitRecords.oldestFirst(Arrays.asList(5, 4), 3));
+        Assert.assertEquals(Collections.emptyList(), AndroidExitRecords.oldestFirst(new ArrayList<Integer>(), 3));
+    }
+
+    /**
+     * The merge of a later user does not take over the freeze of the user before.
+     */
+    @Test
+    public void freezeStaysWithItsUserWhenALaterOneIsMerged() throws Exception {
+        start(config("1.0").setDeviceId("first"));
+        android.freeze(REASON, TRACE, false);
+        startAndMeanwhile(config("1.0"), () -> {
+            countly.deviceId().changeWithoutMerge("second");
+            countly.deviceId().changeWithMerge("third");
+        });
+        Assert.assertEquals("first", onlyCrashRequest().get("device_id"));
+    }
+
+    /**
+     * After a merge the freeze stays with the merged user when another one follows.
+     */
+    @Test
+    public void freezeStaysWithTheMergedUserWhenAnotherFollows() throws Exception {
+        start(config("1.0").setDeviceId("first"));
+        android.freeze(REASON, TRACE, false);
+        startAndMeanwhile(config("1.0"), () -> {
+            countly.deviceId().changeWithMerge("member");
+            countly.deviceId().changeWithoutMerge("other");
+        });
+        Assert.assertEquals("member", onlyCrashRequest().get("device_id"));
+    }
+
+    /**
+     * When the temporary device ID ends right after init, the freeze is not left behind under it.
+     */
+    @Test
+    public void freezeIsNotFiledUnderATemporaryIdThatEnded() throws Exception {
+        start(config("1.0").setDeviceId(null).enableTemporaryDeviceIdMode());
+        android.freeze(REASON, TRACE, false);
+        startAndMeanwhile(config("1.0").setDeviceId(null).enableTemporaryDeviceIdMode(), () -> countly.deviceId().changeWithoutMerge("real"));
+        Assert.assertEquals("real", onlyCrashRequest().get("device_id"));
+    }
+
+    /**
+     * A version of the app without the option forgets the state, so a later one with it does not report the freezes in between.
+     */
+    @Test
+    public void freezesWhileTheOptionWasOffAreNotReported() throws Exception {
+        start(config("1.0"));
+        CountlyConfig withoutTheOption = TestUtils.createBaseConfig();
+        withoutTheOption.crashes.exitRecordProvider = android;
+        start(withoutTheOption);
+        android.freezeBeforeUpdate(REASON, TRACE);
+        start(config("3.0"));
+        Assert.assertEquals(0, crashRequests().size());
+
+        android.freeze(REASON, TRACE, false);
+        start(config("3.0"));
+        Assert.assertEquals("3.0", new JSONObject(onlyCrashRequest().get("crash")).getString("_app_version"));
+    }
+
+    /**
+     * While the user is undecided about the consent the freeze waits, also when the app ends before the decision.
+     */
+    @Test
+    public void freezeWaitsForTheConsentDecision() throws Exception {
+        start(config("1.0"));
+        long frozeAt = android.freezeBeforeUpdate(REASON, TRACE);
+        start(undecidedConfig("2.0"));
+        start(undecidedConfig("2.0"));
+        Assert.assertEquals(0, crashRequests().size());
+        Assert.assertEquals("Android is asked once the user decided", Collections.emptyList(), android.askedAfter);
+
+        countly.consent().giveConsentAll();
+        waitForBackgroundWork();
+        Map<String, String> request = onlyCrashRequest();
+        Assert.assertEquals(String.valueOf(frozeAt), request.get("timestamp"));
+        Assert.assertEquals("1.0", new JSONObject(request.get("crash")).getString("_app_version"));
+
+        start(config("2.0"));
+        Assert.assertEquals(1, crashRequests().size());
+    }
+
+    /**
+     * When the user refuses the consent, the freeze that waited is dropped, also for a later start with consent.
+     */
+    @Test
+    public void freezeIsDroppedWhenTheUserRefuses() throws Exception {
+        start(config("1.0"));
+        android.freeze(REASON, TRACE, false);
+        start(undecidedConfig("1.0"));
+        countly.consent().removeConsentAll();
+        waitForBackgroundWork();
+        start(config("1.0"));
+        Assert.assertEquals(0, crashRequests().size());
+    }
+
+    /**
+     * Starts with an undecided user count as starts with the option: a freeze in the first of them is reported with the
+     * decision, with the version that froze.
+     */
+    @Test
+    public void freezeBeforeTheFirstConsentDecisionIsReported() throws Exception {
+        start(undecidedConfig("1.0"));
+        start(undecidedConfig("2.0"));
+        android.freezeBeforeUpdate(REASON, TRACE);
+        start(undecidedConfig("3.0"));
+        countly.consent().giveConsentAll();
+        waitForBackgroundWork();
+        Assert.assertEquals("2.0", new JSONObject(onlyCrashRequest().get("crash")).getString("_app_version"));
+    }
+
+    /**
+     * Freezes of two versions that wait for the consent decision are each reported with the version that froze.
+     */
+    @Test
+    public void freezesWaitingAcrossUpdatesKeepTheirVersions() throws Exception {
+        start(config("1.0"));
+        android.freezeBeforeUpdate("first", TRACE);
+        start(undecidedConfig("2.0"));
+        start(undecidedConfig("2.0"));
+        android.freezeBeforeUpdate("second", TRACE);
+        start(undecidedConfig("3.0"));
+        android.freeze("third", TRACE, false);
+        start(undecidedConfig("3.0"));
+        countly.consent().giveConsentAll();
+        waitForBackgroundWork();
+
+        Assert.assertEquals(Arrays.asList("1.0", "2.0", "3.0"), versionsOfFreezes());
+    }
+
+    /**
+     * When the app stops the SDK while a freeze is being reported, the next start reports it, and those after it, once.
+     */
+    @Test
+    public void freezeIsReportedAfterTheSdkWasStoppedDuringTheReport() throws Exception {
+        start(config("1.0"));
+        long first = android.freeze(REASON, TRACE, false);
+        long second = android.freeze(REASON, TRACE, false);
+        CountlyConfig config = config("1.0");
+        config.crashes.setGlobalCrashFilterCallback(crash -> {
+            countly.stop();
+            return false;
+        });
+        start(config);
+        Assert.assertEquals(0, crashRequests().size());
+
+        start(config("1.0"));
+        start(config("1.0"));
+        List<Map<String, String>> requests = crashRequests();
+        Assert.assertEquals(2, requests.size());
+        Assert.assertEquals(String.valueOf(first), requests.get(0).get("timestamp"));
+        Assert.assertEquals(String.valueOf(second), requests.get(1).get("timestamp"));
+    }
+
+    /**
+     * A version that was stopped while it reported an earlier freeze is known all the same, so its own freeze is not reported as
+     * one of the version before.
+     */
+    @Test
+    public void freezeOfARunThatWasStoppedDuringAReportKeepsItsVersion() throws Exception {
+        start(config("1.0"));
+        android.freezeBeforeUpdate("first", TRACE);
+        CountlyConfig stopped = config("2.0");
+        stopped.crashes.setGlobalCrashFilterCallback(crash -> {
+            countly.stop();
+            return false;
+        });
+        start(stopped);
+        android.freezeBeforeUpdate("second", TRACE);
+        start(config("3.0"));
+        Assert.assertEquals(Arrays.asList("1.0", "2.0"), versionsOfFreezes());
+    }
+
+    /**
+     * Once the app stopped the SDK its crash filter is not called for the freezes that are left, the next start reports them.
+     */
+    @Test
+    public void crashFilterIsNotCalledAfterTheSdkWasStopped() throws Exception {
+        start(config("1.0"));
+        android.freeze(REASON, TRACE, false);
+        long second = android.freeze(REASON, TRACE, false);
+        List<CrashData> filtered = new ArrayList<>();
+        CountlyConfig config = config("1.0");
+        config.crashes.setGlobalCrashFilterCallback(crash -> {
+            filtered.add(crash);
+            countly.stop();
+            return true;
+        });
+        start(config);
+        Assert.assertEquals(1, filtered.size());
+
+        start(config("1.0"));
+        Assert.assertEquals(Collections.singletonList(String.valueOf(second)), timesOfFreezes());
+    }
+
+    /**
+     * Every process of the app has its own file about its earlier runs, and halt() erases all of them.
+     */
+    @Test
+    public void haltErasesWhatIsKnownAboutEveryProcess() throws Exception {
+        start(config("1.0"));
+        SharedPreferences ofAnotherProcess = TestUtils.getContext().getSharedPreferences("COUNTLY_EXITS_another_1", Context.MODE_PRIVATE);
+        ofAnotherProcess.edit().putLong("ANR_HANDLED_UNTIL", 1).commit();
+        Assert.assertTrue(storedOnDisk().contains("COUNTLY_EXITS_another_1"));
+        countly.halt();
+        waitForBackgroundWork();
+        Assert.assertFalse(storedOnDisk().contains("COUNTLY_EXITS_another_1"));
+        Assert.assertEquals(0, TestUtils.getCountlyStore().getAnrHandledUntilMs());
+    }
+
+    /**
+     * When the app erases the SDK on another thread at the moment the background work stores its state, nothing is left of it.
+     */
+    @Test
+    public void nothingIsLeftWhenTheSdkIsErasedWhileItStores() throws Exception {
+        List<Thread> halting = Collections.synchronizedList(new ArrayList<>());
+        CountlyConfig config = config("1.0");
+        config.setCountlyStore(new CountlyStore(TestUtils.getContext(), new ModuleLog(), false) {
+            @Override
+            public void setAnrState(long handledUntilMs, @NonNull String appVersions) {
+                Thread halt = new Thread(() -> countly.halt());
+                halting.add(halt);
+                halt.start();
+                try {
+                    //ends early when nothing keeps the storage from being erased now
+                    halt.join(TimeUnit.SECONDS.toMillis(2));
+                } catch (InterruptedException e) {
+                    throw new IllegalStateException(e);
+                }
+                super.setAnrState(handledUntilMs, appVersions);
+            }
+        });
+        start(config);
+        Assert.assertEquals(1, halting.size());
+        halting.get(0).join(TimeUnit.SECONDS.toMillis(10));
+        Assert.assertEquals(0, TestUtils.getCountlyStore().getAnrHandledUntilMs());
+    }
+
+    /**
+     * When the app erases the SDK while a freeze is being reported, nothing about it is stored again.
+     */
+    @Test
+    public void nothingIsStoredAfterTheSdkWasErasedDuringTheReport() throws Exception {
+        start(config("1.0"));
+        android.freeze(REASON, TRACE, false);
+        CountlyConfig config = config("1.0");
+        config.crashes.setGlobalCrashFilterCallback(crash -> {
+            countly.halt();
+            return false;
+        });
+        start(config);
+        Assert.assertEquals(0, crashRequests().size());
+        Assert.assertEquals(0, TestUtils.getCountlyStore().getAnrHandledUntilMs());
+    }
+
+    /**
      * Ends the run before, as the end of a process does, and starts the SDK on what it stored.
      */
     private void start(@NonNull CountlyConfig config) throws Exception {
@@ -431,11 +991,29 @@ public class ModuleCrashAnrTests {
         waitForBackgroundWork();
     }
 
+    /**
+     * Starts the SDK as {@link #start(CountlyConfig)} does, and does something before Android gives its records.
+     */
+    private void startAndMeanwhile(@NonNull CountlyConfig config, @NonNull Runnable meanwhile) throws Exception {
+        android.holdBack = new CountDownLatch(1);
+        countly.stop();
+        countly = new Countly();
+        countly.init(config);
+        meanwhile.run();
+        android.holdBack.countDown();
+        waitForBackgroundWork();
+    }
+
     private CountlyConfig config(@NonNull String appVersion) {
         CountlyConfig config = TestUtils.createBaseConfig().setMetricOverride(Collections.singletonMap("_app_version", appVersion));
         config.crashes.enableANRReporting();
         config.crashes.exitRecordProvider = android;
         return config;
+    }
+
+    /** The config of an app whose user still has to decide about the consent. */
+    private CountlyConfig undecidedConfig(@NonNull String appVersion) {
+        return config(appVersion).setRequiresConsent(true).enableTempConsentMode();
     }
 
     private static void waitForBackgroundWork() throws Exception {
@@ -450,6 +1028,34 @@ public class ModuleCrashAnrTests {
             }
         }
         return requests;
+    }
+
+    private static List<String> timesOfFreezes() {
+        List<String> times = new ArrayList<>();
+        for (Map<String, String> request : crashRequests()) {
+            times.add(request.get("timestamp"));
+        }
+        return times;
+    }
+
+    private static List<String> versionsOfFreezes() throws JSONException {
+        List<String> versions = new ArrayList<>();
+        for (Map<String, String> request : crashRequests()) {
+            versions.add(new JSONObject(request.get("crash")).getString("_app_version"));
+        }
+        return versions;
+    }
+
+    /** What the files about the earlier runs hold on the disk, which is all that is left when the process ends now. */
+    private static String storedOnDisk() throws Exception {
+        StringBuilder text = new StringBuilder();
+        File[] files = new File(TestUtils.getContext().getFilesDir().getParentFile(), "shared_prefs").listFiles((dir, name) -> name.startsWith("COUNTLY_EXITS"));
+        for (File file : files == null ? new File[0] : files) {
+            try (Scanner scanner = new Scanner(file, "UTF-8").useDelimiter("\\A")) {
+                text.append(file.getName()).append(": ").append(scanner.hasNext() ? scanner.next() : "").append('\n');
+            }
+        }
+        return text.toString();
     }
 
     private static Map<String, String> onlyCrashRequest() throws JSONException {
@@ -467,9 +1073,11 @@ public class ModuleCrashAnrTests {
 
         /**
          * Adds a record of a run that froze now, in the version of the app that is still installed at the next start.
+         *
+         * @return when it froze
          */
-        void freeze(@NonNull String description, @NonNull String trace, boolean inBackground) throws InterruptedException {
-            add(description, trace, inBackground, false);
+        long freeze(@NonNull String description, @NonNull String trace, boolean inBackground) throws InterruptedException {
+            return add(description, trace, inBackground, false);
         }
 
         /**
@@ -509,7 +1117,7 @@ public class ModuleCrashAnrTests {
                     newer.add(record);
                 }
             }
-            return newer.subList(Math.max(0, newer.size() - limit), newer.size());
+            return newer.subList(0, Math.min(limit, newer.size()));
         }
     }
 }

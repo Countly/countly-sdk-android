@@ -2,6 +2,7 @@ package ly.count.android.sdk;
 
 import android.app.ActivityManager.RunningAppProcessInfo;
 import android.app.ApplicationExitInfo;
+import android.content.Context;
 import android.os.Build;
 import androidx.annotation.NonNull;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -180,31 +181,32 @@ public class ModuleCrashLowMemoryKillTests {
     }
 
     /**
-     * When the report of one kill fails, here in the crash filter of the app, the kills reported before it are not sent again
-     * at the next start, and the ones after it still are, with the version that ended.
+     * When the report of one kill or freeze ends in an error, here in the crash filter of the app, the same start still reports
+     * the others, each with the version that ended, and no later start sends any of them again.
      */
     @Test
     public void failedReportNeitherRepeatsNorBlocksTheOthers() throws Exception {
-        start(config("1.0", LOW_MEMORY_KILL));
+        start(config("1.0", ANR, LOW_MEMORY_KILL));
+        android.end(ANR, "fails", true);
         long first = android.end(LOW_MEMORY_KILL, "first", true);
         android.end(LOW_MEMORY_KILL, "fails", true);
         long last = android.end(LOW_MEMORY_KILL, "last", true);
         for (int i = 0; i < 3; i++) {
-            CountlyConfig config = config("2.0", LOW_MEMORY_KILL);
+            CountlyConfig config = config("2.0", ANR, LOW_MEMORY_KILL);
             config.crashes.setGlobalCrashFilterCallback(crash -> {
                 if (crash.getBreadcrumbs().contains("fails")) {
-                    throw new IllegalStateException("filter of the app");
+                    throw new StackOverflowError("filter of the app");
                 }
                 return false;
             });
             start(config);
-        }
 
-        List<Map<String, String>> requests = crashRequests();
-        Assert.assertEquals(2, requests.size());
-        Assert.assertEquals(String.valueOf(first), requests.get(0).get("timestamp"));
-        Assert.assertEquals(String.valueOf(last), requests.get(1).get("timestamp"));
-        Assert.assertEquals("1.0", new JSONObject(requests.get(1).get("crash")).getString("_app_version"));
+            List<Map<String, String>> requests = crashRequests();
+            Assert.assertEquals("start " + i, 2, requests.size());
+            Assert.assertEquals(String.valueOf(first), requests.get(0).get("timestamp"));
+            Assert.assertEquals(String.valueOf(last), requests.get(1).get("timestamp"));
+            Assert.assertEquals("1.0", new JSONObject(requests.get(1).get("crash")).getString("_app_version"));
+        }
     }
 
     /**
@@ -251,6 +253,52 @@ public class ModuleCrashLowMemoryKillTests {
         android.end(LOW_MEMORY_KILL, "", false);
         start(config("3.0", LOW_MEMORY_KILL));
         Assert.assertEquals(Collections.singletonList("LMK"), crashTypes());
+    }
+
+    /**
+     * A second process of the app that starts the SDK without the options has records of its own, so it leaves alone what the
+     * first one stored about its freezes and kills.
+     */
+    @Test
+    public void secondProcessWithoutTheOptionsLeavesTheStateAlone() throws Exception {
+        start(config("1.0", ANR, LOW_MEMORY_KILL));
+        android.end(ANR, "", true);
+        android.end(LOW_MEMORY_KILL, "", true);
+        countly.stop();
+        Context context = TestUtils.getContext();
+        context.getSharedPreferences("COUNTLY_STORE", Context.MODE_PRIVATE).edit().commit();
+        SecondProcessService.runOnce(context);
+        //what the second process wrote is read again, as a new start of the app does
+        context.getSharedPreferences("COUNTLY_STORE", Context.MODE_MULTI_PROCESS);
+        context.getSharedPreferences(CountlyStore.exitsFileName(), Context.MODE_MULTI_PROCESS);
+
+        start(config("2.0", ANR, LOW_MEMORY_KILL));
+        Assert.assertEquals(Arrays.asList("ANR", "LMK"), crashTypes());
+        for (Map<String, String> request : crashRequests()) {
+            Assert.assertEquals("1.0", new JSONObject(request.get("crash")).getString("_app_version"));
+        }
+    }
+
+    /**
+     * Starts with an undecided user count as starts with the option: kills in them wait for the decision, each with the version
+     * that ended.
+     */
+    @Test
+    public void killsWaitingAcrossUpdatesKeepTheirVersions() throws Exception {
+        for (String version : new String[] { "1.0", "2.0", "3.0" }) {
+            start(config(version, LOW_MEMORY_KILL).setRequiresConsent(true).enableTempConsentMode());
+            if (!version.equals("3.0")) {
+                android.end(LOW_MEMORY_KILL, "", true);
+            }
+        }
+        countly.consent().giveConsentAll();
+        waitForBackgroundWork();
+
+        List<String> versions = new ArrayList<>();
+        for (Map<String, String> request : crashRequests()) {
+            versions.add(new JSONObject(request.get("crash")).getString("_app_version"));
+        }
+        Assert.assertEquals(Arrays.asList("1.0", "2.0"), versions);
     }
 
     /**
@@ -365,7 +413,7 @@ public class ModuleCrashLowMemoryKillTests {
                     newer.add(record);
                 }
             }
-            return newer.subList(Math.max(0, newer.size() - limit), newer.size());
+            return newer.subList(0, Math.min(limit, newer.size()));
         }
     }
 }

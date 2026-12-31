@@ -565,32 +565,33 @@ class ConnectionQueue implements RequestQueueProvider {
      * @throws IllegalStateException if context, app key, store, or server URL have not been set
      */
     public void sendCrashReport(@NonNull final String crashData, final boolean nonFatalCrash) {
-        sendCrashReport(crashData, nonFatalCrash, UtilsTime.getCurrentInstant());
+        sendCrashReport(crashData, !nonFatalCrash, UtilsTime.getCurrentInstant(), null);
     }
 
     @Override
-    public void sendCrashReport(@NonNull String crashData, boolean nonFatalCrash, long timestampMs) {
-        sendCrashReport(crashData, nonFatalCrash, UtilsTime.Instant.get(timestampMs));
+    public boolean sendCrashReport(@NonNull String crashData, long timestampMs, @Nullable DeviceId.Snapshot filedUnder) {
+        return sendCrashReport(crashData, true, UtilsTime.Instant.get(timestampMs), filedUnder);
     }
 
-    private void sendCrashReport(@NonNull String crashData, boolean nonFatalCrash, @NonNull UtilsTime.Instant instant) {
+    private boolean sendCrashReport(@NonNull String crashData, boolean writeInSync, @NonNull UtilsTime.Instant instant, @Nullable DeviceId.Snapshot filedUnder) {
         if (!checkInternalState()) {
-            return;
+            return false;
         }
         L.d("[Connection Queue] sendCrashReport");
 
         if (!consentProvider.getConsent(Countly.CountlyFeatureNames.crashes)) {
             L.d("[Connection Queue] request ignored, 'crashes' consent not given");
-            return;
+            return true;
         }
 
-        final String data = prepareCommonRequestDataShort(instant) + localTimeParams(instant)
-            + "&crash=" + UtilsNetworking.urlEncodeString(crashData);
+        final String commonData = filedUnder == null ? prepareCommonRequestDataShort(instant) : prepareCommonRequestDataShort(instant, filedUnder);
+        final String data = commonData + localTimeParams(instant) + "&crash=" + UtilsNetworking.urlEncodeString(crashData);
 
-        //in case of a fatal crash, write it in sync to shared preferences
-        addRequestToQueue(data, !nonFatalCrash, null);
+        //written in sync for a fatal crash, as the app is about to end
+        addRequestToQueue(data, writeInSync, null);
 
         tick();
+        return true;
     }
 
     /** Queues one 'sdk_logs' batch. Consent is checked by the caller, which holds the lines back until it is given. */

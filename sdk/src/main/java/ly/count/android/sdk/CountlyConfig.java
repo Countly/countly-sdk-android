@@ -571,6 +571,9 @@ public class CountlyConfig {
      * deletes it. Remote config, content, feedback, star rating and push wait for the consent. The decision is not stored,
      * so give or remove the consent after every init. After a device ID change without merge the next user has not decided
      * yet.
+     * ANR and low memory kill reports of earlier runs wait for the decision too, also across starts, as Android keeps their
+     * records. With one of these reports turned on, the SDK stores the time of a start and the version of the app before
+     * the decision.
      * Has an effect only while consent is required. With this option consent is given and removed for all features at
      * once only. Off by default.
      *
