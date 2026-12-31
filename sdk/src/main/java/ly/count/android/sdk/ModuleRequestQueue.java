@@ -161,6 +161,22 @@ public class ModuleRequestQueue extends ModuleBase implements BaseInfoProvider {
         }
     }
 
+    /**
+     * Adds events to the event queue, written together. The queue is sent each time it is full, as when they come one by one
+     *
+     * @param events the events, in the order they were recorded in
+     */
+    void addToEventQueue(@NonNull List<Event> events) {
+        int next = 0;
+        while (next < events.size()) {
+            int room = Math.max(1, _cly.EVENT_QUEUE_SIZE_THRESHOLD - storageProvider.getEventQueueSize());
+            int end = Math.min(events.size(), next + room);
+            _cly.countlyStore.addEvents(events.subList(next, end));
+            sendEventsIfNeeded(false);
+            next = end;
+        }
+    }
+
     boolean isHttpPostForcedInternal() {
         return _cly.isHttpPostForced;
     }

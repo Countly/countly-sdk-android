@@ -97,10 +97,15 @@ final class SessionReplayController {
     // a rage click that began before this is another user's, or can have words that are hidden by now
     private long clicksSince;
     private int generation;
+    // where the finger was last, in dp
+    private int fingerX;
+    private int fingerY;
 
     private final SessionReplayTouches touches = new SessionReplayTouches(new SessionReplayTouches.Listener() {
         @Override public void onPointer(float x, float y, int kind, long timestamp) {
-            addToCurrentChunk(currentChunk == null ? null : currentChunk.pointer, timestamp, Math.round(x), Math.round(y), kind);
+            fingerX = Math.round(x);
+            fingerY = Math.round(y);
+            addToCurrentChunk(currentChunk == null ? null : currentChunk.pointer, timestamp, fingerX, fingerY, kind);
         }
     });
 
@@ -280,6 +285,11 @@ final class SessionReplayController {
                     closeOpenRecordings();
                     stopCapture();
                     studyEndedIdle = false;
+                }
+                DeviceIdentity deviceId = host.deviceId();
+                if (deviceId != null) {
+                    // through the pack thread, as a merge, so that what was recorded before goes first
+                    sender.onPackThread(() -> uploader.useDeviceId(deviceId.id));
                 }
                 applyCaptureState();
             }
@@ -750,9 +760,11 @@ final class SessionReplayController {
         keptChunks.open(recording, now);
         host.log().d("[SessionReplayController] a recording was triggered, trigger: [" + type + "], recording: [" + recording.id + "], keptChunkCount: [" + keptCount + "]");
         recordStartOfRecording(recording);
+        List<SessionReplayClick> clicks = new ArrayList<>();
         for (SessionReplayChunk chunk : recording.chunks) {
-            recordClicks(chunk.clicks);
+            clicks.addAll(chunk.clicks);
         }
+        recordClicks(clicks);
 
         long after = Math.max(0, Math.min(settings().after, settings().maxDuration));
         final int scheduledGeneration = generation;
@@ -880,7 +892,7 @@ final class SessionReplayController {
         runGuarded(() -> {
             SessionReplayOpenChunk chunk = currentChunk;
             // while the screen can not be read, the scene read last can show what is hidden since then
-            String words = recorder == null || chunk == null || chunk.frames.isEmpty() ? null : recorder.wordsOn(element);
+            String words = recorder == null || chunk == null || chunk.frames.isEmpty() ? null : recorder.wordsOn(element, fingerX, fingerY);
             if (words != null) {
                 segmentation.put("txt", words);
             }
@@ -922,15 +934,13 @@ final class SessionReplayController {
         }
     }
 
-    /** Records the clicks that are not recorded yet, when chunks can be sent and only for the user who made them */
+    /** Records the clicks that are not recorded yet, when chunks can be sent and only for the user who made them, in the app they were made in */
     private void recordClicks(@NonNull final List<SessionReplayClick> clicks) {
         final String streamOfUser = stream;
+        final String appKey = capturedAppKey;
         sendSoon(Collections.<SessionReplayChunk>emptyList(), () -> {
-            if (!streamOfUser.equals(stream)) {
-                return;
-            }
-            for (SessionReplayClick click : clicks) {
-                click.record(host);
+            if (streamOfUser.equals(stream) && Objects.equals(appKey, host.appKey())) {
+                SessionReplayClick.record(clicks, host);
             }
         });
     }

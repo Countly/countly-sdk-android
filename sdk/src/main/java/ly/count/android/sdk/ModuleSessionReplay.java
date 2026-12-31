@@ -8,6 +8,8 @@ import android.view.Window;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import java.io.File;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -242,6 +244,10 @@ final class ModuleSessionReplay extends ModuleBase {
         }
 
         @Override public void recordEvent(@NonNull String key, @NonNull Map<String, Object> segmentation, long timestampMs) {
+            recordEvents(key, Collections.singletonList(segmentation), Collections.singletonList(timestampMs));
+        }
+
+        @Override public void recordEvents(@NonNull String key, @NonNull List<Map<String, Object>> segmentations, @NonNull List<Long> timestampsMs) {
             if (!isLive() || !consentProvider.getConsent(Countly.CountlyFeatureNames.sessionReplay)) {
                 return;
             }
@@ -250,18 +256,24 @@ final class ModuleSessionReplay extends ModuleBase {
                 return;
             }
 
-            EventQueueProvider eventQueue = _cly.config_ != null ? _cly.config_.eventQueueProvider : null;
             SafeIDGenerator idGenerator = _cly.config_ != null ? _cly.config_.safeEventIDGenerator : null;
-            if (eventQueue == null || idGenerator == null) {
+            ModuleRequestQueue requestQueueModule = _cly.moduleRequestQueue;
+            if (idGenerator == null || requestQueueModule == null) {
                 return;
             }
 
-            UtilsTime.Instant instant = UtilsTime.Instant.get(Math.max(0, timestampMs));
-            eventQueue.recordEventToEventQueue(key, segmentation, 1, 0, 0, instant.timestampMs, instant.hour, instant.dow, idGenerator.GenerateValue(), null, viewIdProvider.getCurrentViewId(), null);
-            ModuleRequestQueue requestQueueModule = _cly.moduleRequestQueue;
-            if (requestQueueModule != null) {
-                requestQueueModule.sendEventsIfNeeded(false);
+            List<Event> events = new ArrayList<>();
+            for (int index = 0; index < segmentations.size(); index++) {
+                UtilsTime.Instant instant = UtilsTime.Instant.get(Math.max(0, timestampsMs.get(index)));
+                Event event = new Event(key, instant.timestampMs, instant.hour, instant.dow);
+                event.segmentation = segmentations.get(index);
+                event.count = 1;
+                event.id = idGenerator.GenerateValue();
+                event.cvid = viewIdProvider.getCurrentViewId();
+                events.add(event);
             }
+            L.d("[ModuleSessionReplay] recordEvents, key: [" + key + "], count: [" + events.size() + "]");
+            requestQueueModule.addToEventQueue(events);
         }
 
         @Override public void setRecordingStream(@Nullable String stream) {

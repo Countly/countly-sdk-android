@@ -5,6 +5,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.RestrictTo;
 import java.io.File;
+import java.util.List;
 import java.util.Map;
 import ly.count.android.sdk.ModuleLog;
 import org.json.JSONObject;
@@ -75,6 +76,15 @@ public interface SessionReplayHost {
      * @param timestampMs when it happened, in milliseconds since the epoch
      */
     void recordEvent(@NonNull String key, @NonNull Map<String, Object> segmentation, long timestampMs);
+
+    /**
+     * Records several events of one key as {@link #recordEvent(String, Map, long)} records each of them, but written together.
+     *
+     * @param key the key of the events
+     * @param segmentations the segmentation of each event, in the order they are recorded in
+     * @param timestampsMs when each of them happened, in milliseconds since the epoch
+     */
+    void recordEvents(@NonNull String key, @NonNull List<Map<String, Object>> segmentations, @NonNull List<Long> timestampsMs);
 
     /**
      * Names the stream that is recorded in the requests the SDK creates from now on.

@@ -196,6 +196,8 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
     long lastServerConfigFetchTimestamp = -1;
     private final boolean serverConfigRequestsDisabled;
     private final boolean hasSessionReplay;
+    //how often another user went on in this run, which tells an answer to the user before
+    private int usersSoFar;
 
     // REQUEST COMPRESSION
     private final boolean requestCompressionEnabled;
@@ -998,22 +1000,44 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
     }
 
     /**
-     * The study a user records for is one the server chose for them: the next user of the device asks for their own.
+     * The study a user records for is one the server chose for them: the next user of the device asks for their own. It is
+     * also taken out of the stored settings, which the next start uses until the server answers.
      */
     @Override
     void deviceIdChanged(boolean withoutMerge) {
+        if (!withoutMerge) {
+            return;
+        }
+        usersSoFar++;
         JSONObject settings = sessionReplaySettings.get();
-        if (!withoutMerge || settings == null || !settings.has("rec_st")) {
+        if (settings == null || !settings.has(keyRRecordingStudy)) {
             return;
         }
         try {
             JSONObject others = new JSONObject(settings.toString());
-            others.remove("rec_st");
+            others.remove(keyRRecordingStudy);
             sessionReplaySettings.set(others);
+            String stored = storageProvider.getServerConfig();
+            if (stored != null) {
+                JSONObject behaviorSettings = new JSONObject(stored);
+                removeStudy(behaviorSettings);
+                storageProvider.setServerConfig(behaviorSettings.toString());
+            }
         } catch (JSONException e) {
             sessionReplaySettings.set(null);
         }
         fetchConfigFromServer(_cly.config_);
+    }
+
+    /**
+     * Leaves the study of Session Replay out of behavior settings: the server chose it for the user who asked for them
+     *
+     * @param behaviorSettings the settings as the server answers them
+     * @return true when they had one
+     */
+    private static boolean removeStudy(@NonNull JSONObject behaviorSettings) {
+        JSONObject settings = behaviorSettings.optJSONObject(keyRConfig);
+        return settings != null && settings.remove(keyRRecordingStudy) != null;
     }
 
     /**
@@ -1060,6 +1084,7 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
         final long fetchStartNs = System.nanoTime();
         final DeviceId.Snapshot requestedFor = deviceIdProvider.getDeviceIdInstance().snapshot();
         final int mergesAtRequest = connectionTestMergesSoFar();
+        final int usersAtRequest = usersSoFar;
         //this module is built before the request queue module, so its own baseInfoProvider is not set
         final BaseInfoProvider baseInfo = _cly.baseInfoProvider;
         final String requestedForAppKey = baseInfo.getAppKey();
@@ -1089,7 +1114,7 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
 
                 long fetchLatencyMs = (System.nanoTime() - fetchStartNs) / 1_000_000L;
                 noteRequestCompressionSupport(checkResponse, requestedFromServerUrl);
-                applyConfigResponse(config, checkResponse, requestedFor, mergesAtRequest, fetchLatencyMs);
+                applyConfigResponse(config, checkResponse, requestedFor, mergesAtRequest, usersAtRequest, fetchLatencyMs);
             }
         }, L);
     }
@@ -1114,16 +1139,18 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
 
     /**
      * Stores and uses the settings of an answer, then runs the connection test if the server armed it. When the device ID
-     * changed since the request and log gathering is still undecided, the settings are requested again.
+     * changed since the request and log gathering is still undecided, the settings are requested again, and also when the
+     * answer had a study for the user before, which is left out.
      * The caller holds the instance lock.
      *
      * @param config the config of this instance
      * @param checkResponse the SDK behavior settings answer
      * @param requestedFor the device ID the settings were requested for and its type
      * @param mergesAtRequest value of 'connectionTestMergesSoFar' when the settings were requested
+     * @param usersAtRequest value of 'usersSoFar' when the settings were requested
      * @param fetchLatencyMs how long the server took to answer
      */
-    private void applyConfigResponse(@NonNull CountlyConfig config, @NonNull JSONObject checkResponse, @NonNull DeviceId.Snapshot requestedFor, int mergesAtRequest, long fetchLatencyMs) {
+    private void applyConfigResponse(@NonNull CountlyConfig config, @NonNull JSONObject checkResponse, @NonNull DeviceId.Snapshot requestedFor, int mergesAtRequest, int usersAtRequest, long fetchLatencyMs) {
         //read only here, from a live response, and stripped before the config is cached
         boolean connectionTestArmed = extractConnectionTestFlag(checkResponse);
 
@@ -1133,6 +1160,7 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
             L.d("[ModuleConfiguration] fetchConfigFromServer, the device ID changed since the request, its log gathering directive is ignored");
         }
 
+        final boolean hadStudyOfUserBefore = hasSessionReplay && usersAtRequest != usersSoFar && removeStudy(checkResponse);
         saveAndStoreDownloadedConfig(checkResponse);
         updateConfigVariables(config, checkResponse, sameDevice);
         notifyBehaviorSettingsSettled(latestRetrievedConfigurationFull != null);
@@ -1144,8 +1172,8 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
             L.d("[ModuleConfiguration] fetchConfigFromServer, the device ID was changed with merge since the request, skipping the connection test armed for it");
         }
 
-        if (!sameDevice && currentVLogGatheringState == LogGatheringState.UNDECIDED) {
-            L.d("[ModuleConfiguration] fetchConfigFromServer, log gathering is still undecided, fetching again for the current device ID");
+        if (hadStudyOfUserBefore || !sameDevice && currentVLogGatheringState == LogGatheringState.UNDECIDED) {
+            L.d("[ModuleConfiguration] fetchConfigFromServer, log gathering is still undecided or the answer had a study for the user before, fetching again for the current device ID");
             fetchConfigFromServer(config);
         }
     }

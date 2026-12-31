@@ -121,12 +121,22 @@ final class ReplayHarness {
      * @param view the view
      */
     void tap(@NonNull View view) throws Exception {
+        tap(view, view);
+    }
+
+    /**
+     * Taps the middle of a view as a finger would, where another one takes the tap.
+     *
+     * @param view the view under the finger
+     * @param reacting the view the SDK finds, as it reacts to the tap
+     */
+    void tap(@NonNull View view, @NonNull View reacting) throws Exception {
         int[] location = onMain(() -> {
             int[] onScreen = new int[2];
             view.getLocationOnScreen(onScreen);
             return new int[] { onScreen[0] + view.getWidth() / 2, onScreen[1] + view.getHeight() / 2 };
         });
-        activity.tapped = view;
+        activity.tapped = reacting;
         long down = SystemClock.uptimeMillis();
         instrumentation.sendPointerSync(MotionEvent.obtain(down, down, MotionEvent.ACTION_DOWN, location[0], location[1], 0));
         instrumentation.sendPointerSync(MotionEvent.obtain(down, down + 50, MotionEvent.ACTION_UP, location[0], location[1], 0));

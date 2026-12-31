@@ -1,6 +1,7 @@
 package ly.count.android.sdk.sessionreplay;
 
 import androidx.annotation.NonNull;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import ly.count.android.sdk.internal.SessionReplayHost;
@@ -30,11 +31,19 @@ final class SessionReplayClick {
         this.timestamp = timestamp;
     }
 
-    /** Records the click as an event, unless it is already or was dropped */
-    void record(@NonNull SessionReplayHost host) {
-        if (!isDone) {
-            isDone = true;
-            host.recordEvent(EVENT_KEY, segmentation, timestamp);
+    /** Records clicks as events, all at once, but for those that are recorded already or were dropped */
+    static void record(@NonNull List<SessionReplayClick> clicks, @NonNull SessionReplayHost host) {
+        List<Map<String, Object>> segmentations = new ArrayList<>();
+        List<Long> timestamps = new ArrayList<>();
+        for (SessionReplayClick click : clicks) {
+            if (!click.isDone) {
+                click.isDone = true;
+                segmentations.add(click.segmentation);
+                timestamps.add(click.timestamp);
+            }
+        }
+        if (!segmentations.isEmpty()) {
+            host.recordEvents(EVENT_KEY, segmentations, timestamps);
         }
     }
 

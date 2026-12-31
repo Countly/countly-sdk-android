@@ -915,6 +915,25 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
     }
 
     /**
+     * Adds events to the local store as {@link #addEvent(Event)} adds each of them, but with one write.
+     *
+     * @param added the events, in the order they were recorded in
+     */
+    void addEvents(@NonNull final List<Event> added) {
+        if (configurationProvider != null && !configurationProvider.getTrackingEnabled()) {
+            L.w("[CountlyStore] addEvents, Tracking config is disabled, the events will not be added to the event queue.");
+            recordLogCode("w505", added.size());
+            return;
+        }
+
+        synchronized (this) {
+            final List<Event> events = getEventList();
+            events.addAll(added.subList(0, Math.max(0, Math.min(added.size(), MAX_EVENTS - events.size()))));
+            writeEventDataToStorage(joinEvents(events, DELIMITER, pcc, L));
+        }
+    }
+
+    /**
      * set the new value in event data storage
      *
      * @param eventData

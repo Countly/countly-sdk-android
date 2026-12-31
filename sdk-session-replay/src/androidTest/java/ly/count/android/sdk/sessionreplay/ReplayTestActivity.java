@@ -19,6 +19,8 @@ public class ReplayTestActivity extends Activity {
     final List<Boolean> tapsAskedFor = new CopyOnWriteArrayList<>();
     /** The view the next tap is on */
     @Nullable volatile View tapped;
+    /** What comes right after a tap, before anything else on the main thread */
+    volatile Runnable afterTap = () -> { };
     /** For each tap, the words the controller gave for it */
     final List<String> words = new CopyOnWriteArrayList<>();
     private boolean isAskedFor;
@@ -40,6 +42,7 @@ public class ReplayTestActivity extends Activity {
                 segmentation.put("type", "click");
                 segmentation.put("sel", tapped.getClass().getSimpleName());
                 words.add(current.onTap(tapped, segmentation, System.currentTimeMillis()));
+                afterTap.run();
             }
         }
         return super.dispatchTouchEvent(event);

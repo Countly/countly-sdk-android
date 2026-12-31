@@ -30,6 +30,8 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -940,6 +942,61 @@ public class SessionReplayTests {
             }
             harness.finish();
             TestFiles.deleteRecursively(host.directory);
+        }
+    }
+
+    /** The device IDs the chunks of a recording wait to be sent under, or none before its last one is stored */
+    @NonNull private static Set<String> waitingUnder(@NonNull FakeHost host, @Nullable String recording) {
+        Set<String> deviceIds = new TreeSet<>();
+        boolean isWhole = false;
+        File[] files = new File(host.directory, "queue").listFiles((folder, name) -> name.endsWith(".srjob"));
+        for (File file : files != null ? files : new File[0]) {
+            JSONObject header = SessionReplayChunkFiles.readHeader(file);
+            if (header != null && header.optString("rid").equals(recording)) {
+                deviceIds.add(header.optString("device_id"));
+                isWhole |= header.optBoolean("final");
+            }
+        }
+        return isWhole ? deviceIds : Collections.<String>emptySet();
+    }
+
+    /**
+     * A merge is over once its first device ID is in use again, also after the offline mode: what is recorded then is sent
+     * under it, and what was recorded before the merge still under the second one
+     */
+    @Test
+    public void merge_isOverOnceItsDeviceIdIsInUseAgain() throws Exception {
+        final ReplayHarness harness = new ReplayHarness();
+        try {
+            for (boolean isOfflineBetween : new boolean[] { false, true }) {
+                final FakeHost host = new FakeHost();
+                host.deviceId = "guest";
+                host.networking = false;
+                host.settings = new JSONObject().put("rec", true).put("rec_sr", 1).put("rec_a", 60);
+                final SessionReplayController controller = harness.start(host);
+                String before = harness.onMain(() -> controller.sendRecording("test"));
+                String after = harness.onMain(() -> {
+                    host.deviceId = "jane";
+                    controller.onDeviceIdMerged("guest", FakeHost.given("jane"));
+                    controller.onDeviceIdChanged(false);
+                    if (isOfflineBetween) {
+                        host.deviceId = null;
+                        controller.onDeviceIdChanged(true);
+                    }
+                    host.deviceId = "guest";
+                    controller.onDeviceIdChanged(true);
+                    String recording = controller.sendRecording("test");
+                    controller.stop();
+                    return recording;
+                });
+                ReplayHarness.waitUntil("both recordings wait", () -> !waitingUnder(host, before).isEmpty() && !waitingUnder(host, after).isEmpty());
+                Assert.assertEquals("offline between: " + isOfflineBetween, Collections.singleton("jane"), waitingUnder(host, before));
+                Assert.assertEquals("offline between: " + isOfflineBetween, Collections.singleton("guest"), waitingUnder(host, after));
+                shutdownOnMain(controller, true);
+                TestFiles.deleteRecursively(host.directory);
+            }
+        } finally {
+            harness.finish();
         }
     }
 

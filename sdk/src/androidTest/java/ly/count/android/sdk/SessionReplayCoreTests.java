@@ -15,8 +15,10 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import ly.count.android.sdk.internal.DeviceIdentity;
@@ -187,6 +189,96 @@ public class SessionReplayCoreTests {
             } finally {
                 countly.halt();
             }
+        }
+    }
+
+    /** Whether the settings in use have a study, and whether the stored ones have, which the next start uses */
+    private static String studyInUseAndStored(@NonNull Countly countly) throws JSONException {
+        JSONObject inUse = countly.moduleConfiguration.sessionReplaySettings.get();
+        JSONObject stored = new JSONObject(countly.countlyStore.getServerConfig()).getJSONObject("c");
+        Assert.assertTrue("the other settings stay", inUse.getBoolean("rec") && stored.getBoolean("rec"));
+        return inUse.has("rec_st") + " " + stored.has("rec_st");
+    }
+
+    /** The server chooses a study for one user: the next one has none, also at the next start. A merge keeps the user, and so the study */
+    @Test
+    public void theStudyOfAUser_isNotTheOneOfTheNext() throws JSONException {
+        for (boolean isMerge : new boolean[] { true, false }) {
+            CountlyConfig config = TestUtils.createBaseConfig().disableHealthCheck().setSessionReplayHooks(new RecordingHooks())
+                .setSDKBehaviorSettings("{\"v\":2,\"t\":1,\"c\":{\"rec\":true,\"rec_st\":{\"id\":\"study\"}}}");
+            // such as the one of a proxy: an answer without settings
+            config.immediateRequestGenerator = ModuleConfigurationTests.createIRGForSpecificResponse("{\"result\":\"Success\"}");
+            Countly countly = new Countly();
+            try {
+                countly.init(config);
+                Assert.assertEquals("true true", studyInUseAndStored(countly));
+                if (isMerge) {
+                    countly.deviceId().changeWithMerge("same user");
+                } else {
+                    countly.deviceId().changeWithoutMerge("next user");
+                }
+                Assert.assertEquals(isMerge ? "true true" : "false false", studyInUseAndStored(countly));
+            } finally {
+                countly.halt();
+            }
+        }
+    }
+
+    /**
+     * An answer to the user before brings the next one no study, and they ask for their own when it had one, but not in the
+     * offline mode. After a merge it is an answer to the same user
+     */
+    @Test
+    public void anAnswerToTheUserBefore_bringsNoStudy() throws JSONException {
+        String withStudy = "{\"v\":2,\"t\":1,\"c\":{\"rec\":true,\"rec_st\":{\"id\":\"study\"}}}";
+        String without = "{\"v\":2,\"t\":1,\"c\":{\"rec\":true}}";
+        Object[][] ways = { { "next", withStudy, "false false", 1 }, { "next", without, "false false", 0 }, { "offline", withStudy, "false false", 0 }, { "merge", withStudy, "true true", 0 } };
+        for (Object[] way : ways) {
+            List<ImmediateRequestMaker.InternalImmediateRequestCallback> asked = new ArrayList<>();
+            CountlyConfig config = TestUtils.createBaseConfig().disableHealthCheck().setSessionReplayHooks(new RecordingHooks());
+            config.immediateRequestGenerator = SdkLogGatheringTests.createHeldIRG(asked);
+            Countly countly = new Countly();
+            try {
+                countly.init(config);
+                // the answer to the first request decides what is asked for once
+                asked.get(0).callback(new JSONObject(without));
+                countly.moduleConfiguration.fetchConfigFromServer(countly.config_);
+                Assert.assertEquals(2, asked.size());
+                if ("merge".equals(way[0])) {
+                    countly.deviceId().changeWithMerge("same user");
+                } else if ("offline".equals(way[0])) {
+                    countly.deviceId().enableTemporaryIdMode();
+                } else {
+                    countly.deviceId().changeWithoutMerge("next user");
+                }
+                asked.get(1).callback(new JSONObject((String) way[1]));
+                Assert.assertEquals(Arrays.toString(way), way[2], studyInUseAndStored(countly));
+                Assert.assertEquals(Arrays.toString(way), way[3], asked.size() - 2);
+                if (asked.size() == 3) {
+                    asked.get(2).callback(new JSONObject(withStudy));
+                    Assert.assertEquals("their own", "true true", studyInUseAndStored(countly));
+                    Assert.assertEquals(3, asked.size());
+                }
+            } finally {
+                countly.halt();
+            }
+        }
+    }
+
+    /** An app without the library does not ask for settings again when an answer to the user before has a study */
+    @Test
+    public void anAnswerToTheUserBefore_asksForNothingWithoutTheLibrary() throws JSONException {
+        List<ImmediateRequestMaker.InternalImmediateRequestCallback> asked = new ArrayList<>();
+        CountlyConfig config = TestUtils.createBaseConfig().disableHealthCheck();
+        config.immediateRequestGenerator = SdkLogGatheringTests.createHeldIRG(asked);
+        Countly countly = new Countly();
+        try {
+            countly.init(config);
+            countly.deviceId().changeWithoutMerge("next user");
+            asked.get(0).callback(new JSONObject("{\"v\":2,\"t\":1,\"c\":{\"rec\":true,\"rec_st\":{\"id\":\"study\"}}}"));
+            Assert.assertEquals(1, asked.size());
+        } finally {
+            countly.halt();
         }
     }
 
@@ -671,6 +763,69 @@ public class SessionReplayCoreTests {
                 countly.halt();
             }
         }
+    }
+
+    /** The timestamps of the events in each request and then of those in the queue, after the library recorded 25 clicks behind 3 events of the app */
+    private String recordedClicks(boolean isTogether, @NonNull AtomicInteger writes) throws JSONException {
+        RecordingHooks hooks = new RecordingHooks();
+        CountlyConfig config = TestUtils.createBaseConfig().setSessionReplayHooks(hooks).setEventQueueSizeToSend(10);
+        config.setCountlyStore(new CountlyStore(context, Mockito.mock(ModuleLog.class)) {
+            @Override void writeEventDataToStorage(String eventData) {
+                writes.incrementAndGet();
+                super.writeEventDataToStorage(eventData);
+            }
+        });
+        Countly countly = new Countly();
+        try {
+            countly.init(config);
+            for (int index = 0; index < 3; index++) {
+                countly.countlyStore.addEvent(new Event("app", index, 0, 0));
+            }
+            writes.set(0);
+            List<Map<String, Object>> clicks = new ArrayList<>();
+            List<Long> times = new ArrayList<>();
+            for (long time = 1000; time < 1025; time++) {
+                clicks.add(aClick());
+                times.add(time);
+            }
+            if (isTogether) {
+                hooks.hosts.get(0).recordEvents("[CLY]_action", clicks, times);
+            }
+            for (int index = 0; index < clicks.size() && !isTogether; index++) {
+                hooks.hosts.get(0).recordEvent("[CLY]_action", clicks.get(index), times.get(index));
+            }
+
+            StringBuilder told = new StringBuilder();
+            Set<String> ids = new HashSet<>();
+            for (Map<String, String> request : TestUtils.getCurrentRQ(countly)) {
+                JSONArray events = new JSONArray(request.containsKey("events") ? request.get("events") : "[]");
+                for (int index = 0; index < events.length(); index++) {
+                    told.append(events.getJSONObject(index).getLong("timestamp")).append(' ');
+                    ids.add(events.getJSONObject(index).optString("id"));
+                }
+                told.append(events.length() > 0 ? "| " : "");
+            }
+            for (Event event : countly.countlyStore.getEventList()) {
+                Assert.assertEquals(1, event.count);
+                Assert.assertEquals(aClick(), event.segmentation);
+                told.append(event.timestamp).append(' ');
+                ids.add(event.id);
+            }
+            Assert.assertEquals("each click has an ID of its own, the events of the app have none", 26, ids.size());
+            return told.toString();
+        } finally {
+            countly.halt();
+        }
+    }
+
+    /** Events the library records together are those it records one by one, and go out in the same requests, but the queue is not written for each of them */
+    @Test
+    public void eventsRecordedTogether_areTheSameWithFewerWrites() throws JSONException {
+        AtomicInteger writes = new AtomicInteger();
+        String told = recordedClicks(false, writes);
+        Assert.assertEquals("0 1 2 1000 1001 1002 1003 1004 1005 1006 | 1007 1008 1009 1010 1011 1012 1013 1014 1015 1016 | 1017 1018 1019 1020 1021 1022 1023 1024 ", told);
+        Assert.assertEquals(told, recordedClicks(true, writes));
+        Assert.assertEquals("the first two fill the queue", 3, writes.get());
     }
 
     /** A click event needs the clicks or scrolls consent, also with Session Replay, which hears of the ones that are recorded */

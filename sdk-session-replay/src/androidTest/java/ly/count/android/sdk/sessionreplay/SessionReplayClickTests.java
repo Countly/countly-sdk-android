@@ -1,9 +1,13 @@
 package ly.count.android.sdk.sessionreplay;
 
+import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -66,6 +70,17 @@ public class SessionReplayClickTests {
      * @return the button
      */
     @NonNull private Button tap(@NonNull String text) throws Exception {
+        return tap(text, () -> { });
+    }
+
+    /**
+     * Taps a new button, see {@link #tap(String)}.
+     *
+     * @param next what comes with the tap, in the same moment however slow the device is. It is run on the main thread
+     * @return the button
+     */
+    @NonNull private Button tap(@NonNull String text, @NonNull Runnable next) throws Exception {
+        harness.activity.afterTap = next;
         Button button = harness.onMain(() -> {
             Button made = new Button(harness.activity);
             made.setAllCaps(false);
@@ -92,13 +107,19 @@ public class SessionReplayClickTests {
      * @return what it tells after the call
      */
     @NonNull private Map<String, Object> rageClick(@NonNull String words, long firstTap, boolean recordedBySdk) throws Exception {
-        Map<String, Object> segmentation = new HashMap<>();
-        segmentation.put("type", "rage_click");
-        segmentation.put("txt", words);
+        Map<String, Object> segmentation = rageClickWith(words);
         harness.onMain(() -> {
             controller.onRageClick(segmentation, firstTap, recordedBySdk);
             return null;
         });
+        return segmentation;
+    }
+
+    /** What the SDK tells of a rage click whose first tap has these words */
+    @NonNull private static Map<String, Object> rageClickWith(@NonNull String words) {
+        Map<String, Object> segmentation = new HashMap<>();
+        segmentation.put("type", "rage_click");
+        segmentation.put("txt", words);
         return segmentation;
     }
 
@@ -274,6 +295,24 @@ public class SessionReplayClickTests {
         Assert.assertEquals(Arrays.<Object>asList("First", "Second", "Second"), clicks());
     }
 
+    /** The taps of all the chunks a trigger takes are recorded together, so that the main thread writes them once and not one by one */
+    @Test
+    public void aTrigger_recordsTheKeptTapsTogether() throws Exception {
+        start(triggerSettings());
+        tap("First");
+        tap("Second");
+        // the same user goes on, and the chunk ends
+        host.deviceId = "device-after";
+        harness.onMain(() -> {
+            controller.onDeviceIdChanged(false);
+            return null;
+        });
+        tap("Third");
+        trigger();
+        Assert.assertEquals(Arrays.<Object>asList("First", "Second", "Third"), clicks());
+        Assert.assertEquals("the start of the recording, then its taps", Arrays.asList(1, 3), host.eventCounts);
+    }
+
     /** A tap that is in a study and in two triggered recordings is recorded once */
     @Test
     public void aTapInSeveralRecordings_isRecordedOnce() throws Exception {
@@ -325,6 +364,24 @@ public class SessionReplayClickTests {
         }
     }
 
+    /** What was tapped before the app key changed is not recorded for the other app: neither what a trigger takes at once nor what still waits */
+    @Test
+    public void anotherApp_getsNoTapsOfTheAppBefore() throws Exception {
+        for (boolean isKept : new boolean[] { true, false }) {
+            host.appKey = "app-before";
+            start((isKept ? triggerSettings() : onlyAStudy()).put("rec_scr", new JSONArray("[{\"v\":\"Pin\",\"m\":\"all\"}]")));
+            tap("Other app", () -> {
+                host.appKey = "app-after";
+                if (isKept) {
+                    controller.sendRecording("test");
+                }
+            });
+            Thread.sleep(SessionReplayHiddenScreens.CHANGE_MS + 300);
+            Assert.assertEquals("kept: " + isKept, Collections.emptyList(), clicks());
+            controller.shutdown(true);
+        }
+    }
+
     /** Who wants the tap on a screen that turns out to be hidden */
     private enum Wanted { BY_A_STUDY, BY_A_TRIGGER_AFTER_THE_NAME, BY_A_TRIGGER_BEFORE_THE_NAME }
 
@@ -338,24 +395,30 @@ public class SessionReplayClickTests {
         for (Wanted wanted : Wanted.values()) {
             harness.viewName = "Home";
             start((wanted == Wanted.BY_A_STUDY ? onlyAStudy() : triggerSettings()).put("rec_scr", new JSONArray("[{\"v\":\"Pin\",\"m\":\"all\"}]")));
-            tap("Open");
+            List<Object> recordedAtOnce = new ArrayList<>();
+            tap("Open", () -> {
+                controller.onRageClick(rageClickWith("Open fast"), System.currentTimeMillis(), false);
+                recordedAtOnce.addAll(clicks());
+            });
+            Assert.assertEquals("they wait", Collections.emptyList(), recordedAtOnce);
             long tapped = System.currentTimeMillis();
-            rageClick("Open fast", tapped, false);
-            Assert.assertEquals("they wait", Collections.emptyList(), clicks());
             Thread.sleep(SessionReplayHiddenScreens.CHANGE_MS + 300);
 
             // drawn and tapped before the app names it
-            tap("Digit 5");
-            rageClick("Open and digit 5", tapped, false);
-            if (wanted == Wanted.BY_A_TRIGGER_BEFORE_THE_NAME) {
-                trigger();
-            }
-            name("Pin");
+            tap("Digit 5", () -> {
+                controller.onRageClick(rageClickWith("Open and digit 5"), tapped, false);
+                if (wanted == Wanted.BY_A_TRIGGER_BEFORE_THE_NAME) {
+                    controller.sendRecording("test");
+                }
+                harness.viewName = "Pin";
+                controller.onViewStarted("Pin");
+            });
             if (wanted == Wanted.BY_A_TRIGGER_AFTER_THE_NAME) {
                 trigger();
             }
-            Thread.sleep(SessionReplayHiddenScreens.CHANGE_MS + 300);
-            Assert.assertEquals(Arrays.<Object>asList("Open", "Open fast"), clicks());
+            List<?> waiting = field("waiting");
+            ReplayHarness.waitUntil("nothing waits any more", () -> harness.onMain(waiting::isEmpty));
+            Assert.assertEquals(wanted.name(), Arrays.<Object>asList("Open", "Open fast"), clicks());
             Assert.assertTrue(host.eventsWithKey("[CLY]_action").get(0).timestampMs <= tapped);
             controller.shutdown(true);
             host.events.clear();
@@ -411,10 +474,11 @@ public class SessionReplayClickTests {
         Assert.assertEquals(Collections.emptyList(), clicks());
     }
 
-    /** A clickable card without a look of its own: a title, an address, a masked text, a blocked one, and a field with typed text */
+    /** A small clickable card without a look of its own: a title, an address, a masked text, a blocked one, and a field with typed text */
     @NonNull private LinearLayout card() throws Exception {
         return harness.onMain(() -> {
             LinearLayout made = new LinearLayout(harness.activity);
+            made.setLayoutParams(new FrameLayout.LayoutParams(400, 500));
             made.setOrientation(LinearLayout.VERTICAL);
             made.setClickable(true);
             TextView masked = text("Secret");
@@ -430,19 +494,28 @@ public class SessionReplayClickTests {
         });
     }
 
+    /** A text that stands in the middle of its height, where a tap on it is */
     @NonNull private TextView text(@NonNull String shown) {
         TextView made = new TextView(harness.activity);
+        made.setGravity(Gravity.CENTER_VERTICAL);
         made.setText(shown);
         return made;
     }
 
     /** The words the recorder finds on a view of the screen, which it reads under the settings */
     @Nullable private String wordsOn(@NonNull View view, @NonNull JSONObject settings) throws Exception {
+        return wordsOn(view, view, settings);
+    }
+
+    /** The same when the finger is on the middle of another view */
+    @Nullable private String wordsOn(@NonNull View view, @NonNull View finger, @NonNull JSONObject settings) throws Exception {
         SessionReplayRecorder recorder = new SessionReplayRecorder();
         recorder.followTextSettings(SessionReplaySettings.resolve(settings, null, 0));
         return harness.onMain(() -> {
             recorder.captureFrame(Collections.singletonList(harness.activity.getWindow().getDecorView()), true, 1000L);
-            return recorder.wordsOn(view);
+            int[] corner = new int[2];
+            finger.getLocationOnScreen(corner);
+            return recorder.wordsOn(view, Math.round((corner[0] + finger.getWidth() / 2f) / recorder.density), Math.round((corner[1] + finger.getHeight() / 2f) / recorder.density));
         });
     }
 
@@ -492,10 +565,10 @@ public class SessionReplayClickTests {
         String words = harness.onMain(() -> {
             recorder.captureFrame(Collections.singletonList(harness.activity.getWindow().getDecorView()), true, 1000L);
             label.setText("Paid");
-            return recorder.wordsOn(label);
+            return recorder.wordsOn(label, 0, 0);
         });
         Assert.assertEquals("Pay now", words);
-        Assert.assertNull("a view the recording does not have", harness.onMain(() -> recorder.wordsOn(text("New"))));
+        Assert.assertNull("a view the recording does not have", harness.onMain(() -> recorder.wordsOn(text("New"), 0, 0)));
     }
 
     /** At most 64 characters, and no half one at the end */
@@ -515,17 +588,82 @@ public class SessionReplayClickTests {
         Assert.assertEquals(long63 + "b", wordsOn(label, new JSONObject().put("rec_mask", "inputs")));
     }
 
-    /** A background or a list that is tapped has not the words of what is in it */
+    /**
+     * A group that takes taps is a background when it covers half of the window, as one that closes the keyboard does: a tap has the
+     * words of the text under the finger, and none beside it. A tap on a smaller one is on all that is in it, and one on a group
+     * that takes no taps is on nothing in it
+     */
     @Test
-    public void aBackground_hasNoWords() throws Exception {
-        LinearLayout card = card();
-        harness.show(card);
+    public void aBackground_hasOnlyTheWordsUnderTheFinger() throws Exception {
+        start(onlyAStudy());
+        LinearLayout group = harness.onMain(() -> {
+            LinearLayout made = new LinearLayout(harness.activity);
+            made.setOrientation(LinearLayout.VERTICAL);
+            for (View view : new View[] { text("Order shipped"), new View(harness.activity), text("Details") }) {
+                made.addView(view, new LinearLayout.LayoutParams(400, 100));
+            }
+            return made;
+        });
+        String all = "Order shipped Details";
+        int half = (harness.activity.getWindow().getDecorView().getHeight() + 1) / 2;
+        Object[][] ways = { { true, half, Arrays.asList("Order shipped", null, "Details") }, { true, half - 1, Arrays.asList(all, all, all) }, { false, half, Arrays.asList(null, null, null) } };
+        for (Object[] way : ways) {
+            harness.onMain(() -> {
+                group.setClickable((boolean) way[0]);
+                group.setLayoutParams(new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (int) way[1]));
+                return null;
+            });
+            harness.show(group);
+            SessionReplayRecorder recorder = field("recorder");
+            ReplayHarness.waitUntil("the texts are read", () -> harness.onMain(() -> recorder.wordsOn(group.getChildAt(2), 0, 0)) != null);
+            for (int index = 0; index < group.getChildCount(); index++) {
+                harness.tap(group.getChildAt(index), group);
+            }
+            Assert.assertEquals("takes taps: " + way[0] + ", height: " + way[1], way[2], clicks());
+            host.events.clear();
+        }
+    }
+
+    /**
+     * The text under the finger is as the recording shows it, and in a list the one that is scrolled there. One that is scrolled out
+     * of the list is not under a finger beside the list
+     */
+    @Test
+    public void theTextUnderTheFinger_isTheOneTheRecordingShowsThere() throws Exception {
+        JSONObject settings = new JSONObject().put("rec_mask", "inputs");
+        LinearLayout background = card();
+        background.setLayoutParams(new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        harness.show(background);
+        List<String> words = new ArrayList<>();
+        for (int index = 0; index < background.getChildCount(); index++) {
+            words.add(wordsOn(background, background.getChildAt(index), settings));
+        }
+        Assert.assertEquals(Arrays.asList("Order shipped", "jane@example.com", null, null, null), words);
+
+        View above = harness.onMain(() -> new View(harness.activity));
+        ScrollView list = harness.onMain(() -> new ScrollView(harness.activity));
+        LinearLayout screen = harness.onMain(() -> {
+            LinearLayout rows = new LinearLayout(harness.activity);
+            rows.setOrientation(LinearLayout.VERTICAL);
+            for (int row = 0; row < 20; row++) {
+                rows.addView(text("Row " + row), new LinearLayout.LayoutParams(400, 200));
+            }
+            list.addView(rows);
+            list.setClickable(true);
+            LinearLayout made = new LinearLayout(harness.activity);
+            made.setOrientation(LinearLayout.VERTICAL);
+            made.setClickable(true);
+            made.addView(above, new LinearLayout.LayoutParams(400, 200));
+            made.addView(list, new LinearLayout.LayoutParams(400, 600));
+            return made;
+        });
+        harness.show(screen);
         harness.onMain(() -> {
-            card.setClickable(false);
+            list.scrollTo(0, 400);
             return null;
         });
-        Assert.assertNull(wordsOn(card, new JSONObject().put("rec_mask", "inputs")));
-        Assert.assertEquals("Order shipped", wordsOn(card.getChildAt(0), new JSONObject().put("rec_mask", "inputs")));
+        Assert.assertEquals("Row 3", wordsOn(list, settings));
+        Assert.assertNull("Row 1 would be there", wordsOn(screen, above, settings));
     }
 
     @SuppressWarnings("unchecked") @NonNull private <T> T field(@NonNull String name) throws Exception {

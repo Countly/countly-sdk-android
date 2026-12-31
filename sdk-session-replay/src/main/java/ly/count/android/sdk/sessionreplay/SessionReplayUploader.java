@@ -57,7 +57,7 @@ final class SessionReplayUploader {
     private long noAnswerSeconds;
     // the recordings that got no answer the last time, which go after the others
     private final Set<String> unanswered = new HashSet<>();
-    // the device IDs merged into another one in this run, for chunks recorded before the merge that come after it
+    // the device IDs merged into another one in this run and not used again, for chunks recorded before the merge that come after it
     private final Map<String, DeviceIdentity> mergedInto = new HashMap<>();
     private final long notReadyDelayMs;
     // nothing is sent before this time, so that the settings of this run can still drop a chunk that shows more than they allow
@@ -242,6 +242,16 @@ final class SessionReplayUploader {
                 }
             }
         });
+    }
+
+    /**
+     * A device ID is the one in use from now on. When it was merged into another one before, that is over: only the chunks
+     * added until now are sent under the other one.
+     *
+     * @param deviceId the device ID
+     */
+    void useDeviceId(@NonNull final String deviceId) {
+        execute(() -> mergedInto.remove(deviceId));
     }
 
     /**

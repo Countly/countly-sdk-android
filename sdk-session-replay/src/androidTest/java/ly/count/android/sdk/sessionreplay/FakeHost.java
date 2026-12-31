@@ -6,6 +6,7 @@ import androidx.annotation.Nullable;
 import androidx.test.platform.app.InstrumentationRegistry;
 import java.io.File;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -55,6 +56,8 @@ class FakeHost implements SessionReplayHost {
     final List<SentRequest> sentRequests = new ArrayList<>();
     private final AtomicInteger attempts = new AtomicInteger();
     final List<RecordedEvent> events = new ArrayList<>();
+    /** How many events were recorded together each time, oldest first */
+    final List<Integer> eventCounts = new ArrayList<>();
     final List<String> streams = new ArrayList<>();
     /** What a server answers that took a request */
     static final ServerAnswer TAKEN = new ServerAnswer(200, "{\"result\":\"Success\"}");
@@ -182,8 +185,15 @@ class FakeHost implements SessionReplayHost {
     }
 
     @Override public void recordEvent(@NonNull String key, @NonNull Map<String, Object> segmentation, long timestampMs) {
+        recordEvents(key, Collections.singletonList(segmentation), Collections.singletonList(timestampMs));
+    }
+
+    @Override public void recordEvents(@NonNull String key, @NonNull List<Map<String, Object>> segmentations, @NonNull List<Long> timestampsMs) {
         synchronized (events) {
-            events.add(new RecordedEvent(key, new HashMap<>(segmentation), timestampMs));
+            eventCounts.add(segmentations.size());
+            for (int index = 0; index < segmentations.size(); index++) {
+                events.add(new RecordedEvent(key, new HashMap<>(segmentations.get(index)), timestampsMs.get(index)));
+            }
         }
     }
 
