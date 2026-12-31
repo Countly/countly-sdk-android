@@ -928,6 +928,7 @@ public class ModuleCrashAnrTests {
         ofAnotherProcess.edit().putLong("ANR_HANDLED_UNTIL", 1).commit();
         Assert.assertTrue(storedOnDisk().contains("COUNTLY_EXITS_another_1"));
         countly.halt();
+        waitForBackgroundWork();
         Assert.assertFalse(storedOnDisk().contains("COUNTLY_EXITS_another_1"));
         Assert.assertEquals(0, TestUtils.getCountlyStore().getAnrHandledUntilMs());
     }

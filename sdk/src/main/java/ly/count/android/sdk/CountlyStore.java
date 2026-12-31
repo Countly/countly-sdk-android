@@ -208,11 +208,19 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
     }
 
     /**
-     * Erases what is known about the earlier runs Android ended, for every process of the app.
+     * Erases what is known about the earlier runs Android ended, for every process of the app: that of this one right away, the
+     * files of the others in the background.
      */
     private void clearExits() {
         exits().edit().clear().apply();
-        //the files of the other processes are deleted: preferences that are open here do not see what those processes wrote since
+        Utils.runInBackground(this::deleteExitsOfOtherProcesses);
+    }
+
+    /**
+     * Deletes the files the other processes have for {@link #exits()}. They are not cleared as preferences: those that are open
+     * here do not see what the other processes wrote since.
+     */
+    private void deleteExitsOfOtherProcesses() {
         File folder = new File(applicationContext_.getFilesDir().getParentFile(), "shared_prefs");
         String[] files = folder.list();
         if (files == null) {
@@ -221,7 +229,7 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
         String ownFile = exitsFileName() + ".xml";
         for (String file : files) {
             if (file.startsWith(PREFERENCES_EXITS) && !file.equals(ownFile) && !new File(folder, file).delete()) {
-                L.w("[CountlyStore] clearExits, could not delete [" + file + "]");
+                L.w("[CountlyStore] deleteExitsOfOtherProcesses, could not delete [" + file + "]");
             }
         }
     }
