@@ -188,11 +188,12 @@ public class ModuleCrash extends ModuleBase {
         }
 
         final Context context = _cly.context_;
+        final boolean undecided = consentProvider.isConsentUndecided();
         final boolean mayReport = configProvider.getCrashReportingEnabled() && consentProvider.getConsent(Countly.CountlyFeatureNames.crashes);
         Utils.runInBackground(() -> {
             for (ExitRecord.Reason reason : reasons) {
                 try {
-                    reportExits(reason, provider, context, mayReport);
+                    reportExits(reason, provider, context, mayReport, undecided);
                 } catch (RuntimeException e) {
                     L.w("[ModuleCrash] startExitReports, could not report the " + reason + " records of Android, [" + e + "]");
                 }
@@ -201,8 +202,8 @@ public class ModuleCrash extends ModuleBase {
     }
 
     /**
-     * The reasons the config turned on. Low memory kills wait while the user is undecided about the consent: what is recorded
-     * then is held in memory only, so a report would be lost when the app ends before the decision.
+     * The reasons the config turned on. Low memory kills are not read at all while the user is undecided about the consent. ANRs
+     * are, so that a freeze before the first decision counts, and {@link #reportExits} lets them wait.
      *
      * @param config the config of this instance
      * @return the reasons to report now
@@ -226,8 +227,10 @@ public class ModuleCrash extends ModuleBase {
      * @param provider gives the records of Android
      * @param context to read the metrics of the device
      * @param mayReport false to drop the records instead of sending them
+     * @param undecided true while the user has to decide about the consent. A report would be held in memory only and be lost
+     * when the app ends before the decision, so records wait for it
      */
-    private void reportExits(@NonNull ExitRecord.Reason reason, @NonNull ExitRecordProvider provider, @NonNull Context context, boolean mayReport) {
+    private void reportExits(@NonNull ExitRecord.Reason reason, @NonNull ExitRecordProvider provider, @NonNull Context context, boolean mayReport, boolean undecided) {
         if (crashHandlerDetached) {
             return;
         }
@@ -242,8 +245,13 @@ public class ModuleCrash extends ModuleBase {
             return;
         }
 
+        List<ExitRecord> records = provider.getRecordsAfter(reason, handledUntilMs, MAX_EXIT_REPORTS_PER_START);
+        if (undecided && !records.isEmpty()) {
+            return;
+        }
+
         String versionOfLastRun = getVersionOfLastRun(reason);
-        for (ExitRecord record : provider.getRecordsAfter(reason, handledUntilMs, MAX_EXIT_REPORTS_PER_START)) {
+        for (ExitRecord record : records) {
             if (crashHandlerDetached) {
                 return;
             }

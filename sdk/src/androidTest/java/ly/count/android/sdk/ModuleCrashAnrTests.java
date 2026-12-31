@@ -466,6 +466,56 @@ public class ModuleCrashAnrTests {
     }
 
     /**
+     * While the user is undecided about the consent the freeze waits, also when the app ends before the decision.
+     */
+    @Test
+    public void freezeWaitsForTheConsentDecision() throws Exception {
+        start(config("1.0"));
+        long frozeAt = android.freezeBeforeUpdate(REASON, TRACE);
+        start(undecidedConfig("2.0"));
+        start(undecidedConfig("2.0"));
+        Assert.assertEquals(0, crashRequests().size());
+
+        countly.consent().giveConsentAll();
+        waitForBackgroundWork();
+        Map<String, String> request = onlyCrashRequest();
+        Assert.assertEquals(String.valueOf(frozeAt), request.get("timestamp"));
+        Assert.assertEquals("1.0", new JSONObject(request.get("crash")).getString("_app_version"));
+
+        start(config("2.0"));
+        Assert.assertEquals(1, crashRequests().size());
+    }
+
+    /**
+     * When the user refuses the consent, the freeze that waited is dropped, also for a later start with consent.
+     */
+    @Test
+    public void freezeIsDroppedWhenTheUserRefuses() throws Exception {
+        start(config("1.0"));
+        android.freeze(REASON, TRACE, false);
+        start(undecidedConfig("1.0"));
+        countly.consent().removeConsentAll();
+        waitForBackgroundWork();
+        start(config("1.0"));
+        Assert.assertEquals(0, crashRequests().size());
+    }
+
+    /**
+     * Starts with an undecided user count as starts with the option: a freeze in the first of them is reported with the
+     * decision, with the version that froze.
+     */
+    @Test
+    public void freezeBeforeTheFirstConsentDecisionIsReported() throws Exception {
+        start(undecidedConfig("1.0"));
+        start(undecidedConfig("2.0"));
+        android.freezeBeforeUpdate(REASON, TRACE);
+        start(undecidedConfig("3.0"));
+        countly.consent().giveConsentAll();
+        waitForBackgroundWork();
+        Assert.assertEquals("2.0", new JSONObject(onlyCrashRequest().get("crash")).getString("_app_version"));
+    }
+
+    /**
      * Ends the run before, as the end of a process does, and starts the SDK on what it stored.
      */
     private void start(@NonNull CountlyConfig config) throws Exception {
@@ -482,6 +532,11 @@ public class ModuleCrashAnrTests {
         config.crashes.enableANRReporting();
         config.crashes.exitRecordProvider = android;
         return config;
+    }
+
+    /** The config of an app whose user still has to decide about the consent. */
+    private CountlyConfig undecidedConfig(@NonNull String appVersion) {
+        return config(appVersion).setRequiresConsent(true).enableTempConsentMode();
     }
 
     private static void waitForBackgroundWork() throws Exception {
