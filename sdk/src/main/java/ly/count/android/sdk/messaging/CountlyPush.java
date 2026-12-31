@@ -42,6 +42,7 @@ import androidx.annotation.Nullable;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.reflect.Proxy;
 import java.net.HttpURLConnection;
 import java.net.MalformedURLException;
 import java.net.URL;
@@ -325,7 +326,7 @@ public class CountlyPush {
     }
 
     /**
-     * Listens for push consent given and sends existing token to the server if any.
+     * Listens for push consent given and sends the existing token to the server, or asks the provider for one.
      */
     public static class ConsentBroadcastReceiver extends BroadcastReceiver {
         @Override
@@ -345,20 +346,15 @@ public class CountlyPush {
     }
 
     /**
-     * Retrieves current FCM token from FIREBASE_INSTANCEID_CLASS.
+     * Retrieves the current token of the given provider. Firebase gives its token later: it is only requested here, and
+     * goes to {@link #onTokenRefresh(String, Countly.CountlyMessagingProvider)} once it arrives.
      *
-     * @return token string or null if no token is currently available.
+     * @return token string or null if no token is currently available, always null for FCM
      */
     private static String getToken(@Nullable Context context, @Nullable Countly.CountlyMessagingProvider prov, @NonNull ModuleLog L) {
-        //todo this seems to be broken
         if (prov == Countly.CountlyMessagingProvider.FCM) {
-            try {
-                Object instance = UtilsMessaging.reflectiveCall(FIREBASE_INSTANCEID_CLASS, null, "getInstance", L);
-                return (String) UtilsMessaging.reflectiveCall(FIREBASE_INSTANCEID_CLASS, instance, "getToken", L);
-            } catch (Throwable logged) {
-                Countly.sharedInstance().L.e("[CountlyPush, getToken] Couldn't get token for Countly FCM", logged);
-                return null;
-            }
+            requestFcmToken(FIREBASE_MESSAGING_CLASS, L);
+            return null;
         } else if (prov == Countly.CountlyMessagingProvider.HMS) {
             try {
                 Object config = UtilsMessaging.reflectiveCallStrict(HUAWEI_CONFIG_CLASS, null, "fromContext", L, context, Context.class);
@@ -388,6 +384,66 @@ public class CountlyPush {
         } else {
             Countly.sharedInstance().L.e("[CountlyPush, getToken] Message provider is neither FCM or HMS, aborting");
             return null;
+        }
+    }
+
+    /**
+     * Asks Firebase for the current token and hands it to {@link #onTokenRefresh(String, Countly.CountlyMessagingProvider)}
+     * when it arrives. Anything that goes wrong is only logged.
+     *
+     * @param messagingClass name of the FirebaseMessaging class
+     * @param L logger
+     */
+    static void requestFcmToken(@NonNull String messagingClass, @NonNull ModuleLog L) {
+        try {
+            //the names used here are kept in consumer-rules.pro
+            Class<?> messaging = Class.forName(messagingClass);
+            Object tokenTask = messaging.getMethod("getToken").invoke(messaging.getMethod("getInstance").invoke(null));
+
+            //methods are looked up on the public Task class, the class of the task itself is not public
+            Class<?> taskClass = Class.forName(TASK_CLASS);
+            Class<?> listenerClass = Class.forName(TASK_LISTENER_CLASS);
+            Object listener = Proxy.newProxyInstance(listenerClass.getClassLoader(), new Class<?>[] { listenerClass }, (proxy, method, args) -> {
+                switch (method.getName()) {
+                    case "onComplete":
+                        onFcmTokenTaskComplete(taskClass, args[0], L);
+                        return null;
+                    case "equals":
+                        return proxy == args[0];
+                    case "hashCode":
+                        return System.identityHashCode(proxy);
+                    default:
+                        return "CountlyPush token listener";
+                }
+            });
+            taskClass.getMethod("addOnCompleteListener", listenerClass).invoke(tokenTask, listener);
+        } catch (Throwable logged) {
+            L.e("[CountlyPush, requestFcmToken] Couldn't request the FCM token", logged);
+        }
+    }
+
+    /**
+     * Passes the token of a finished Firebase task on. A failed task and an empty token are only logged.
+     *
+     * @param taskClass the Task class
+     * @param task the finished task
+     * @param L logger
+     */
+    private static void onFcmTokenTaskComplete(@NonNull Class<?> taskClass, @NonNull Object task, @NonNull ModuleLog L) {
+        try {
+            if (!Boolean.TRUE.equals(taskClass.getMethod("isSuccessful").invoke(task))) {
+                L.w("[CountlyPush, onFcmTokenTaskComplete] Firebase couldn't get a token", (Throwable) taskClass.getMethod("getException").invoke(task));
+                return;
+            }
+
+            String token = (String) taskClass.getMethod("getResult").invoke(task);
+            if (token == null || token.isEmpty()) {
+                L.w("[CountlyPush, onFcmTokenTaskComplete] Firebase returned an empty token, ignoring it");
+                return;
+            }
+            onTokenRefresh(token, Countly.CountlyMessagingProvider.FCM);
+        } catch (Throwable logged) {
+            L.e("[CountlyPush, onFcmTokenTaskComplete] Couldn't read the FCM token", logged);
         }
     }
 
@@ -976,7 +1032,8 @@ public class CountlyPush {
     }
 
     static final String FIREBASE_MESSAGING_CLASS = "com.google.firebase.messaging.FirebaseMessaging";
-    static final String FIREBASE_INSTANCEID_CLASS = "com.google.firebase.iid.FirebaseInstanceId";
+    static final String TASK_CLASS = "com.google.android.gms.tasks.Task";
+    static final String TASK_LISTENER_CLASS = "com.google.android.gms.tasks.OnCompleteListener";
 
     static final String HUAWEI_MESSAGING_CLASS = "com.huawei.hms.push.HmsMessageService";
     static final String HUAWEI_CONFIG_CLASS = "com.huawei.agconnect.config.AGConnectServicesConfig";
