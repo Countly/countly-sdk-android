@@ -2051,6 +2051,8 @@ public class Countly {
                 L.flushGatheredLogs();
             }
 
+            moduleRemoteConfig.checkDownloadHeldForMerge();
+
             requestQueueProvider.tick();
         }
     }

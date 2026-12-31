@@ -478,6 +478,8 @@ public class CountlyConfig {
      * Calling this would enable automatic download triggers for remote config.
      * This way the SDK would automatically initiate remote config download at specific points.
      * For example, those include: the SDK finished initializing, device ID is changed, consent is given
+     * After a device ID change with merge the download starts, and the download callbacks are called, once the merge
+     * request was sent, which takes until the device is online
      *
      * @return Returns the same config object for convenient linking
      */

@@ -31,6 +31,7 @@ public class FailedRequestCooldownTests {
 
     private final List<Attempt> attempts = new CopyOnWriteArrayList<>();
     private volatile MockResponse answer = SUCCESS;
+    private volatile boolean failNextMerge = false;
     private MockWebServer server;
     private Countly countly;
 
@@ -41,7 +42,12 @@ public class FailedRequestCooldownTests {
         server = new MockWebServer();
         server.setDispatcher(new Dispatcher() {
             @NonNull @Override public MockResponse dispatch(@NonNull RecordedRequest request) {
-                attempts.add(new Attempt(request.getBody().readUtf8()));
+                Attempt attempt = new Attempt(request.getBody().readUtf8());
+                attempts.add(attempt);
+                if (failNextMerge && attempt.body.contains("&old_device_id=")) {
+                    failNextMerge = false;
+                    return SERVER_ERROR;
+                }
                 return answer;
             }
         });
@@ -181,6 +187,34 @@ public class FailedRequestCooldownTests {
     }
 
     /**
+     * The server creates a user for the first request of an ID it does not know, so the automatic remote config download
+     * after a change with merge waits for the merge request, through a cool-down and through a failure of that request
+     */
+    @Test
+    public void remoteConfigDownload_waitsForTheMergeRequest() throws Exception {
+        init(config().setFailedRequestCooldown(2).enableRemoteConfigAutomaticTriggers());
+        waitForAttempts(1);
+        answer = SERVER_ERROR;
+        countly.events().recordEvent("first");
+        waitForAttempts(2);
+
+        failNextMerge = true;
+        countly.deviceId().changeWithMerge("merged_user");
+        Thread.sleep(500);
+        countly.onTimer();
+        answer = SUCCESS;
+        waitUntil("no download for the merged user", () -> !indexesOf("&device_id=merged_user&", "&method=rc").isEmpty());
+        Thread.sleep(500);
+
+        List<Integer> merges = indexesOf("&device_id=merged_user&", "&old_device_id=");
+        List<Integer> downloads = indexesOf("&device_id=merged_user&", "&method=rc");
+        Assert.assertEquals(attempts.toString(), 2, merges.size());
+        Assert.assertEquals(attempts.toString(), 1, downloads.size());
+        Assert.assertTrue(attempts.toString(), downloads.get(0) > merges.get(1));
+        Assert.assertEquals(attempts.toString(), merges.get(0), indexesOf("&device_id=merged_user&").get(0));
+    }
+
+    /**
      * 60 seconds unless the app says otherwise, and a value below 1 is ignored with a warning: the value from before stays
      */
     @Test
@@ -206,6 +240,21 @@ public class FailedRequestCooldownTests {
             }
         }));
         return warnings;
+    }
+
+    /** Where in the order of arrival the requests are that contain all the given texts. */
+    private @NonNull List<Integer> indexesOf(@NonNull String... texts) {
+        List<Integer> indexes = new ArrayList<>();
+        for (int i = 0; i < attempts.size(); i++) {
+            boolean containsAll = true;
+            for (String text : texts) {
+                containsAll &= attempts.get(i).body.contains(text);
+            }
+            if (containsAll) {
+                indexes.add(i);
+            }
+        }
+        return indexes;
     }
 
     private void init(@NonNull CountlyConfig config) {

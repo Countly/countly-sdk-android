@@ -57,6 +57,8 @@ import org.json.JSONObject;
  */
 class ConnectionQueue implements RequestQueueProvider {
     static final String GLOBAL_RC_CALLBACK = "global_request_callback";
+    /** Only a request that merges the previous device ID into the new one has it: values are URL encoded, so none can hold it. */
+    private static final String MERGE_REQUEST_TAG = "&old_device_id=";
     private ExecutorService executor_;
     private Context context_;
     private Future<?> connectionProcessorFuture_;
@@ -373,7 +375,7 @@ class ConnectionQueue implements RequestQueueProvider {
         //the merge is filed under the new ID, which is always one the developer gave
         String data = prepareCommonRequestData(new DeviceId.Snapshot(deviceId, DeviceIdType.DEVELOPER_SUPPLIED));
 
-        data += "&old_device_id=" + UtilsNetworking.urlEncodeString(oldDeviceId);
+        data += MERGE_REQUEST_TAG + UtilsNetworking.urlEncodeString(oldDeviceId);
 
         addRequestToQueue(data, false, null, ModuleAgents.RequestKind.IDENTITY_OR_CONSENT);
         tick();
@@ -1273,11 +1275,19 @@ class ConnectionQueue implements RequestQueueProvider {
      */
     void removeSentRequest() {
         final SharedSending shared = sharedSending;
+        final String removed;
         synchronized (shared) {
-            if (processorStop_.equals(shared.sender) && shared.requestOnItsWay != null) {
-                storageProvider.removeRequest(shared.requestOnItsWay);
-                shared.requestOnItsWay = null;
+            if (!processorStop_.equals(shared.sender) || shared.requestOnItsWay == null) {
+                return;
             }
+            removed = shared.requestOnItsWay;
+            storageProvider.removeRequest(removed);
+            shared.requestOnItsWay = null;
+        }
+
+        ModuleRemoteConfig remoteConfigModule = cly != null ? cly.moduleRemoteConfig : null;
+        if (remoteConfigModule != null && removed.contains(MERGE_REQUEST_TAG)) {
+            remoteConfigModule.checkDownloadHeldForMerge();
         }
     }
 
@@ -1358,6 +1368,18 @@ class ConnectionQueue implements RequestQueueProvider {
         }
 
         return storageProvider.heldRequestsContain(temporaryIdTag);
+    }
+
+    @Override
+    public boolean queueContainsMergeRequest(@NonNull String deviceId) {
+        String appKeyTag = "app_key=" + UtilsNetworking.urlEncodeString(baseInfoProvider.getAppKey()) + "&";
+        String deviceIdTag = "&device_id=" + UtilsNetworking.urlEncodeString(deviceId) + "&";
+        for (String storedRequest : storageProvider.getRequests()) {
+            if (storedRequest.contains(MERGE_REQUEST_TAG) && storedRequest.contains(deviceIdTag) && storedRequest.contains(appKeyTag)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

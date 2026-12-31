@@ -1,5 +1,7 @@
 package ly.count.android.sdk;
 
+import android.os.Handler;
+import android.os.Looper;
 import android.text.TextUtils;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -31,6 +33,9 @@ public class ModuleRemoteConfig extends ModuleBase {
     //how often the device ID changed, which unlike the ID also shows a change and a change back. Written under remoteConfigLock and
     //read without it: a download call holds the instance lock, and storing an answer holds remoteConfigLock while the log listener runs
     private final AtomicInteger deviceIdChangeCount = new AtomicInteger(0);
+
+    //set while an automatic download waits for the merge request of the current device ID. Written under the instance lock
+    private volatile boolean downloadHeldForMerge = false;
 
     //if set to true, it will automatically download remote configs on module startup
     boolean automaticDownloadTriggersEnabled;
@@ -433,6 +438,9 @@ public class ModuleRemoteConfig extends ModuleBase {
             CacheOrClearRCValuesIfNeeded();
         }
 
+        //what waited was for the previous ID
+        downloadHeldForMerge = false;
+
         if (automaticDownloadTriggersEnabled && consentProvider.getConsent(Countly.CountlyFeatureNames.remoteConfig)) {
             updateRemoteConfigAfterIdChange = true;
         }
@@ -471,12 +479,66 @@ public class ModuleRemoteConfig extends ModuleBase {
         }
     }
 
+    /**
+     * Like {@link #RCAutomaticDownloadTrigger(boolean)}, but the download waits while the merge request of the current
+     * device ID is in the queue. The server creates a user for the first request of an ID it does not know, so a
+     * download that arrives first makes the merge join two users instead of moving one.
+     *
+     * @param cacheClearOldValues true to clear the stored values first, or mark them as cached with value caching
+     */
+    void automaticDownloadAfterMerge(boolean cacheClearOldValues) {
+        if (cacheClearOldValues) {
+            CacheOrClearRCValuesIfNeeded();
+        }
+
+        if (automaticDownloadTriggersEnabled && consentProvider.getConsent(Countly.CountlyFeatureNames.remoteConfig)) {
+            //set before the queue is read, so that a merge request that leaves it meanwhile finds the download waiting
+            downloadHeldForMerge = true;
+            startDownloadHeldForMerge();
+        } else {
+            L.v("[RemoteConfig] automaticDownloadAfterMerge, no automatic download");
+        }
+    }
+
+    /**
+     * Has the download that waits for a merge request started when that request left the queue. Called when one was
+     * sent, and on every timer tick, as the queue can also be cleared or trimmed. The download starts on the main thread,
+     * where the app gets its download callbacks: these calls come from the threads that send the queue and run the timer.
+     */
+    void checkDownloadHeldForMerge() {
+        if (downloadHeldForMerge) {
+            new Handler(Looper.getMainLooper()).post(this::startDownloadHeldForMerge);
+        }
+    }
+
+    /**
+     * Starts the waiting download, unless it still has to wait. With networking turned off no request reaches the server,
+     * so it does not wait and reports that to the download callbacks. The instance lock is held, so that the device ID
+     * and the consent do not change between the checks and the request.
+     */
+    private void startDownloadHeldForMerge() {
+        synchronized (_cly) {
+            if (!downloadHeldForMerge || halted) {
+                return;
+            }
+
+            String deviceId = deviceIdProvider.getDeviceId();
+            if (deviceId != null && configProvider.getNetworkingEnabled() && requestQueueProvider.queueContainsMergeRequest(deviceId)) {
+                L.d("[RemoteConfig] startDownloadHeldForMerge, the download waits until the device ID merge request is sent");
+                return;
+            }
+
+            downloadHeldForMerge = false;
+            RCAutomaticDownloadTrigger(false);
+        }
+    }
+
     @Override
     void onConsentChanged(@NonNull final List<String> consentChangeDelta, final boolean newConsent, @NonNull final ModuleConsent.ConsentChangeSource changeSource) {
         if (consentChangeDelta.contains(Countly.CountlyFeatureNames.remoteConfig) && changeSource == ChangeConsentCall && newConsent) {
             L.d("[RemoteConfig] onConsentChanged, Consent given, will update RC values");
             //if consent was just given trigger automatic RC download if needed
-            RCAutomaticDownloadTrigger(false);
+            automaticDownloadAfterMerge(false);
         }
     }
 
@@ -493,7 +555,7 @@ public class ModuleRemoteConfig extends ModuleBase {
 
         if (updateRemoteConfigAfterIdChange) {
             updateRemoteConfigAfterIdChange = false;
-            RCAutomaticDownloadTrigger(false);
+            automaticDownloadAfterMerge(false);
         }
     }
 
