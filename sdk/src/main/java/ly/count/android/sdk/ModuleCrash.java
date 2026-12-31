@@ -53,10 +53,11 @@ public class ModuleCrash extends ModuleBase {
     //Set when we could not unlink; the handler then only delegates. Volatile: crashes hit any thread.
     private volatile boolean crashHandlerDetached = false;
 
-    //whose runs the records of Android are about, null to file the reports under the current device ID
-    private volatile @Nullable DeviceId.Snapshot userOfEarlierRuns = null;
+    //whose runs the records of Android are about, null to file the reports under the current device ID. This one and the next are
+    //read and written under the monitor of the instance only
+    private @Nullable DeviceId.Snapshot userOfEarlierRuns = null;
     //true once another user followed the one of the earlier runs, whose device ID no later merge changes
-    private volatile boolean anotherUserFollowed = false;
+    private boolean anotherUserFollowed = false;
 
     @Nullable
     Map<String, Object> customCrashSegments = null;
@@ -199,7 +200,7 @@ public class ModuleCrash extends ModuleBase {
             for (ExitRecord.Reason reason : reasons) {
                 try {
                     reportExits(reason, provider, context, mayReport, undecided);
-                } catch (Throwable e) {
+                } catch (RuntimeException e) {
                     L.w("[ModuleCrash] startExitReports, could not report the " + reason + " records of Android, [" + e + "]");
                 }
             }

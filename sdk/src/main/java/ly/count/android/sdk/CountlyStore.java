@@ -213,12 +213,12 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
     private void clearExits() {
         exits().edit().clear().apply();
         //the files of the other processes are deleted: preferences that are open here do not see what those processes wrote since
-        String ownFile = exitsFileName() + ".xml";
         File folder = new File(applicationContext_.getFilesDir().getParentFile(), "shared_prefs");
         String[] files = folder.list();
         if (files == null) {
             return;
         }
+        String ownFile = exitsFileName() + ".xml";
         for (String file : files) {
             if (file.startsWith(PREFERENCES_EXITS) && !file.equals(ownFile) && !new File(folder, file).delete()) {
                 L.w("[CountlyStore] clearExits, could not delete [" + file + "]");
