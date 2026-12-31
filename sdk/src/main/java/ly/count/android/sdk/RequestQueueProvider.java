@@ -33,10 +33,11 @@ interface RequestQueueProvider {
      *
      * @param crashData the crash as a JSON object
      * @param timestampMs when it happened, in milliseconds since the epoch
+     * @param filedUnder the device ID and type to file the report under, null for the current ones
      * @return false if the queue refused it because the SDK was stopped, and the caller still owns the report. True also when it
      * is dropped, as the consent is missing or tracking is off
      */
-    boolean sendCrashReport(@NonNull String crashData, long timestampMs);
+    boolean sendCrashReport(@NonNull String crashData, long timestampMs, @Nullable DeviceId.Snapshot filedUnder);
 
     /**
      * @return true if the batch was queued, false if the queue refused it and the caller still owns the lines

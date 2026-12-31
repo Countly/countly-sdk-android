@@ -53,6 +53,11 @@ public class ModuleCrash extends ModuleBase {
     //Set when we could not unlink; the handler then only delegates. Volatile: crashes hit any thread.
     private volatile boolean crashHandlerDetached = false;
 
+    //whose runs the records of Android are about, null to file the reports under the current device ID
+    private volatile @Nullable DeviceId.Snapshot userOfEarlierRuns = null;
+    //true once another user followed the one of the earlier runs, whose device ID no later merge changes
+    private volatile boolean anotherUserFollowed = false;
+
     @Nullable
     Map<String, Object> customCrashSegments = null;
 
@@ -165,9 +170,9 @@ public class ModuleCrash extends ModuleBase {
     }
 
     /**
-     * Starts the report of the earlier runs Android ended, for the given reasons. Whether they may be reported is
-     * decided here, on the thread of init, so that a consent given right after it changes nothing. A consent that is removed
-     * before a report is queued still drops the report.
+     * Starts the report of the earlier runs Android ended, for the given reasons. Whether they may be reported and whose runs
+     * they were is decided here, on the thread of init, so that a consent given right after it changes nothing and another user
+     * right after it does not get them. A consent that is removed before a report is queued still drops the report.
      *
      * @param config the config of this instance
      * @param reasons the reasons to report
@@ -186,6 +191,10 @@ public class ModuleCrash extends ModuleBase {
         final Context context = _cly.context_;
         final boolean undecided = consentProvider.isConsentUndecided();
         final boolean mayReport = configProvider.getCrashReportingEnabled() && consentProvider.getConsent(Countly.CountlyFeatureNames.crashes);
+        //init finishes again once consent is given, and by then the device ID can be another user's
+        if (userOfEarlierRuns == null && !anotherUserFollowed) {
+            userOfEarlierRuns = currentUser();
+        }
         Utils.runInBackground(() -> {
             for (ExitRecord.Reason reason : reasons) {
                 try {
@@ -195,6 +204,13 @@ public class ModuleCrash extends ModuleBase {
                 }
             }
         });
+    }
+
+    /**
+     * @return the current device ID and its type, null for the temporary one: the real one can replace it before the report
+     */
+    private @Nullable DeviceId.Snapshot currentUser() {
+        return deviceIdProvider.isTemporaryIdEnabled() ? null : deviceIdProvider.getDeviceIdInstance().snapshot();
     }
 
     /**
@@ -349,10 +365,10 @@ public class ModuleCrash extends ModuleBase {
             L.w("[ModuleCrash] reportExit, dropping a " + reason + " report that failed, [" + e + "]");
         }
 
-        //a teardown holds this lock too, so it does not come between the queue and the handled time. The crash filter runs before
-        //it, as it is code of the app
+        //a teardown and a device ID change hold this lock too, so neither comes between the user of the report, the queue and the
+        //handled time. The crash filter runs before it, as it is code of the app
         synchronized (_cly) {
-            if (crashDataString != null && (crashHandlerDetached || !requestQueueProvider.sendCrashReport(crashDataString, record.timestampMs))) {
+            if (crashDataString != null && (crashHandlerDetached || !requestQueueProvider.sendCrashReport(crashDataString, record.timestampMs, userOfEarlierRuns))) {
                 return false;
             }
             //only now, a report that is not in the queue yet would be lost with the process
@@ -786,12 +802,18 @@ public class ModuleCrash extends ModuleBase {
         }
     }
 
-    /** Drops the breadcrumbs of the previous user, so that no crash of the next one has them. */
+    /**
+     * Drops the breadcrumbs of the previous user, so that no crash of the next one has them. After a merge the user of the
+     * earlier runs has the current device ID, and a report under the old one would bring that user back.
+     */
     @Override
     void deviceIdChanged(boolean withoutMerge) {
         if (withoutMerge) {
             L.d("[ModuleCrash] deviceIdChanged, the device ID changed without merge, dropping the breadcrumbs");
             breadcrumbHelper.clearBreadcrumbs();
+            anotherUserFollowed = true;
+        } else if (!anotherUserFollowed) {
+            userOfEarlierRuns = currentUser();
         }
     }
 

@@ -573,6 +573,43 @@ public class ModuleCrashAnrTests {
     }
 
     /**
+     * Another user right after init does not get the freeze of the one before, also when reading the records takes time.
+     */
+    @Test
+    public void freezeIsFiledUnderTheUserWhoHadIt() throws Exception {
+        start(config("1.0").setDeviceId("first"));
+        android.freeze(REASON, TRACE, false);
+        startAndMeanwhile(config("1.0"), () -> countly.deviceId().changeWithoutMerge("second"));
+        Assert.assertEquals("first", onlyCrashRequest().get("device_id"));
+    }
+
+    /**
+     * After a merge right after init the freeze goes to the merged user, as the old device ID no longer has one.
+     */
+    @Test
+    public void freezeFollowsAMerge() throws Exception {
+        start(config("1.0").setDeviceId("first"));
+        android.freeze(REASON, TRACE, false);
+        startAndMeanwhile(config("1.0"), () -> countly.deviceId().changeWithMerge("second"));
+        Assert.assertEquals("second", onlyCrashRequest().get("device_id"));
+    }
+
+    /**
+     * When the consent is given and another user follows and accepts too, all right after init, the freeze stays with its user.
+     */
+    @Test
+    public void freezeStaysWithItsUserWhenTheNextOneAcceptsToo() throws Exception {
+        start(config("1.0").setDeviceId("first"));
+        android.freeze(REASON, TRACE, false);
+        startAndMeanwhile(undecidedConfig("1.0"), () -> {
+            countly.consent().giveConsentAll();
+            countly.deviceId().changeWithoutMerge("second");
+            countly.consent().giveConsentAll();
+        });
+        Assert.assertEquals("first", onlyCrashRequest().get("device_id"));
+    }
+
+    /**
      * A freeze from while the clock was ahead is not reported at every other start, and does not hide the ones after it.
      */
     @Test
@@ -606,6 +643,60 @@ public class ModuleCrashAnrTests {
     }
 
     /**
+     * The user who gets a real device ID right after init, accepts and is followed by another one keeps the freeze.
+     */
+    @Test
+    public void freezeStaysWithTheUserWhoFollowedTheTemporaryId() throws Exception {
+        start(config("1.0").setDeviceId(null).enableTemporaryDeviceIdMode());
+        android.freeze(REASON, TRACE, false);
+        startAndMeanwhile(undecidedConfig("1.0").setDeviceId(null).enableTemporaryDeviceIdMode(), () -> {
+            countly.deviceId().setID("first");
+            countly.consent().giveConsentAll();
+            countly.deviceId().changeWithoutMerge("second");
+            countly.consent().giveConsentAll();
+        });
+        Assert.assertEquals("first", onlyCrashRequest().get("device_id"));
+    }
+
+    /**
+     * A merge at the moment a freeze is queued goes behind it: a report under the old device ID after the merge would bring the
+     * old user back.
+     */
+    @Test
+    public void mergeWaitsForTheReportThatIsBeingQueued() throws Exception {
+        start(config("1.0").setDeviceId("first"));
+        android.freeze(REASON, TRACE, false);
+        List<Thread> merging = Collections.synchronizedList(new ArrayList<>());
+        CountlyConfig config = config("1.0");
+        config.setLogListener((message, level) -> {
+            if (message.contains("[Connection Queue] sendCrashReport") && merging.isEmpty()) {
+                Thread merge = new Thread(() -> countly.deviceId().changeWithMerge("second"));
+                merging.add(merge);
+                merge.start();
+                try {
+                    //ends early when nothing keeps the device ID from being changed now
+                    merge.join(TimeUnit.SECONDS.toMillis(2));
+                } catch (InterruptedException e) {
+                    throw new IllegalStateException(e);
+                }
+            }
+        });
+        start(config);
+        Assert.assertEquals(1, merging.size());
+        merging.get(0).join(TimeUnit.SECONDS.toMillis(10));
+
+        List<String> order = new ArrayList<>();
+        for (Map<String, String> request : TestUtils.getCurrentRQ()) {
+            if (request.containsKey("crash")) {
+                order.add("freeze of " + request.get("device_id"));
+            } else if (request.containsKey("old_device_id")) {
+                order.add("merge of " + request.get("old_device_id"));
+            }
+        }
+        Assert.assertEquals(Arrays.asList("freeze of first", "merge of first"), order);
+    }
+
+    /**
      * A crash filter that fails as the SDK was stopped meanwhile does not cost the report, the next start sends it.
      */
     @Test
@@ -633,6 +724,45 @@ public class ModuleCrashAnrTests {
         Assert.assertEquals(Arrays.asList(1, 2, 3), AndroidExitRecords.oldestFirst(Arrays.asList(5, 4, 3, 2, 1), 3));
         Assert.assertEquals(Arrays.asList(4, 5), AndroidExitRecords.oldestFirst(Arrays.asList(5, 4), 3));
         Assert.assertEquals(Collections.emptyList(), AndroidExitRecords.oldestFirst(new ArrayList<Integer>(), 3));
+    }
+
+    /**
+     * The merge of a later user does not take over the freeze of the user before.
+     */
+    @Test
+    public void freezeStaysWithItsUserWhenALaterOneIsMerged() throws Exception {
+        start(config("1.0").setDeviceId("first"));
+        android.freeze(REASON, TRACE, false);
+        startAndMeanwhile(config("1.0"), () -> {
+            countly.deviceId().changeWithoutMerge("second");
+            countly.deviceId().changeWithMerge("third");
+        });
+        Assert.assertEquals("first", onlyCrashRequest().get("device_id"));
+    }
+
+    /**
+     * After a merge the freeze stays with the merged user when another one follows.
+     */
+    @Test
+    public void freezeStaysWithTheMergedUserWhenAnotherFollows() throws Exception {
+        start(config("1.0").setDeviceId("first"));
+        android.freeze(REASON, TRACE, false);
+        startAndMeanwhile(config("1.0"), () -> {
+            countly.deviceId().changeWithMerge("member");
+            countly.deviceId().changeWithoutMerge("other");
+        });
+        Assert.assertEquals("member", onlyCrashRequest().get("device_id"));
+    }
+
+    /**
+     * When the temporary device ID ends right after init, the freeze is not left behind under it.
+     */
+    @Test
+    public void freezeIsNotFiledUnderATemporaryIdThatEnded() throws Exception {
+        start(config("1.0").setDeviceId(null).enableTemporaryDeviceIdMode());
+        android.freeze(REASON, TRACE, false);
+        startAndMeanwhile(config("1.0").setDeviceId(null).enableTemporaryDeviceIdMode(), () -> countly.deviceId().changeWithoutMerge("real"));
+        Assert.assertEquals("real", onlyCrashRequest().get("device_id"));
     }
 
     /**
@@ -856,6 +986,19 @@ public class ModuleCrashAnrTests {
         }
         countly = new Countly();
         countly.init(config);
+        waitForBackgroundWork();
+    }
+
+    /**
+     * Starts the SDK as {@link #start(CountlyConfig)} does, and does something before Android gives its records.
+     */
+    private void startAndMeanwhile(@NonNull CountlyConfig config, @NonNull Runnable meanwhile) throws Exception {
+        android.holdBack = new CountDownLatch(1);
+        countly.stop();
+        countly = new Countly();
+        countly.init(config);
+        meanwhile.run();
+        android.holdBack.countDown();
         waitForBackgroundWork();
     }
 
