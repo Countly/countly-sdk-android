@@ -401,7 +401,8 @@ public class ModuleCrashAnrTests {
     public void clockSetBackStartsAgainFromNow() throws Exception {
         long inTheFuture = System.currentTimeMillis() + TimeUnit.DAYS.toMillis(30);
         start(config("1.0"));
-        TestUtils.getCountlyStore().setAnrState(inTheFuture, "1.0");
+        Utils.runInBackground(() -> TestUtils.getCountlyStore().setAnrState(inTheFuture, "1.0"));
+        waitForBackgroundWork();
         start(config("1.0"));
         Assert.assertTrue(TestUtils.getCountlyStore().getAnrHandledUntilMs() < inTheFuture);
 
