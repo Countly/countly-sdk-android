@@ -198,6 +198,8 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
     private final boolean hasSessionReplay;
     //how often another user went on in this run, which tells an answer to the user before
     private int usersSoFar;
+    //whether the study of the user before was dropped, so that the user now asks for one of their own
+    private boolean isStudyDropped;
 
     // REQUEST COMPRESSION
     private final boolean requestCompressionEnabled;
@@ -1000,8 +1002,8 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
     }
 
     /**
-     * The study a user records for is one the server chose for them: the next user of the device asks for their own. It is
-     * also taken out of the stored settings, which the next start uses until the server answers.
+     * The study a user records for is one the server chose for them, so it is dropped when another user goes on, also from the
+     * stored settings, which the next start uses until the server answers. See {@link #fetchStudyOfNextUser()}
      */
     @Override
     void deviceIdChanged(boolean withoutMerge) {
@@ -1026,7 +1028,18 @@ class ModuleConfiguration extends ModuleBase implements ConfigurationProvider {
         } catch (JSONException e) {
             sessionReplaySettings.set(null);
         }
-        fetchConfigFromServer(_cly.config_);
+        isStudyDropped = true;
+    }
+
+    /**
+     * Requests the settings after the study of the user before was dropped, for one of the user who is there now. To be called
+     * once every module knows of the change: a user who is undecided about the consent asks only after the decision
+     */
+    void fetchStudyOfNextUser() {
+        if (isStudyDropped) {
+            isStudyDropped = false;
+            fetchConfigFromServer(_cly.config_);
+        }
     }
 
     /**

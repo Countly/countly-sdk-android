@@ -261,6 +261,9 @@ public class ModuleDeviceId extends ModuleBase implements OpenUDIDProvider, Devi
             L.w("[ModuleDeviceId] changeDeviceIdWithoutMerge, the ratings module is gone, not clearing the star rating session count");
         }
         _cly.notifyDeviceIdChange(true);
+        if (configurationModule != null) {
+            configurationModule.fetchStudyOfNextUser();
+        }
     }
 
     /**

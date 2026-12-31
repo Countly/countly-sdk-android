@@ -265,6 +265,27 @@ public class SessionReplayCoreTests {
         }
     }
 
+    /** In temporary consent mode nothing leaves before a user decides: the next one asks for a study of their own only after that */
+    @Test
+    public void theNextUser_asksForTheirOwnStudyOnceTheyDecided() {
+        List<ImmediateRequestMaker.InternalImmediateRequestCallback> asked = new ArrayList<>();
+        CountlyConfig config = TestUtils.createBaseConfig().disableHealthCheck().setSessionReplayHooks(new RecordingHooks()).setRequiresConsent(true).enableTempConsentMode()
+            .setSDKBehaviorSettings("{\"v\":2,\"t\":1,\"c\":{\"rec\":true,\"rec_st\":{\"id\":\"study\"}}}");
+        config.immediateRequestGenerator = SdkLogGatheringTests.createHeldIRG(asked);
+        Countly countly = new Countly();
+        try {
+            countly.init(config);
+            countly.consent().giveConsentAll();
+            Assert.assertEquals("the first user", 1, asked.size());
+            countly.deviceId().changeWithoutMerge("next user");
+            Assert.assertEquals("the next one before the decision", 1, asked.size());
+            countly.consent().giveConsentAll();
+            Assert.assertEquals("and after it", 2, asked.size());
+        } finally {
+            countly.halt();
+        }
+    }
+
     /** An app without the library does not ask for settings again when an answer to the user before has a study */
     @Test
     public void anAnswerToTheUserBefore_asksForNothingWithoutTheLibrary() throws JSONException {
