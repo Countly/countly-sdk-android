@@ -1003,6 +1003,11 @@ public class Countly {
                 L.d("[Init] Drop older requests threshold set to:[" + config.dropAgeHours + "] hours");
             }
 
+            if (config.failedRequestCooldownRejected) {
+                L.w("[Init] a failed request cool-down below '1' second was provided and ignored, using [" + config.failedRequestCooldown + "] seconds");
+                L.trackLogCode("w121");
+            }
+
             if (connectionQueue_ == null) {
                 L.e("[Init] SDK failed to initialize because the connection queue failed to be created");
                 return this;
@@ -1193,6 +1198,7 @@ public class Countly {
                 }
             }
             connectionQueue_.setConnectionFactory(config.connectionFactory);
+            connectionQueue_.failedRequestCooldownSeconds = config.failedRequestCooldown;
             connectionQueue_.setBaseInfoProvider(config.baseInfoProvider);
             connectionQueue_.setDeviceId(config.deviceIdProvider);
             connectionQueue_.setRequestHeaderCustomValues(requestHeaderCustomValues);

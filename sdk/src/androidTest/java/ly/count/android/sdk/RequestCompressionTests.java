@@ -356,7 +356,7 @@ public class RequestCompressionTests {
 
     private CountlyConfig config(@NonNull String serverUrl) {
         return TestUtils.createBaseConfig().setServerURL(serverUrl).setHttpPostForced(true)
-            .setTrackOrientationChanges(false).enableManualSessionControl();
+            .setTrackOrientationChanges(false).enableManualSessionControl().setFailedRequestCooldown(1);
     }
 
     /** Queues a direct request that carries the given marker and payload, and asks the queue to send it. */

@@ -853,7 +853,7 @@ public class ChangeServerUrlAndAppKeyTests {
 
     /** The base config for the given server, with orientation tracking off and the immediate requests captured. */
     private CountlyConfig config(@NonNull String serverUrl) {
-        CountlyConfig config = TestUtils.createBaseConfig().setServerURL(serverUrl).setTrackOrientationChanges(false);
+        CountlyConfig config = TestUtils.createBaseConfig().setServerURL(serverUrl).setTrackOrientationChanges(false).setFailedRequestCooldown(1);
         config.immediateRequestGenerator = irg;
         return config;
     }

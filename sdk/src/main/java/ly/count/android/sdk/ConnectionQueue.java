@@ -65,6 +65,10 @@ class ConnectionQueue implements RequestQueueProvider {
     private ConnectionFactory connectionFactory_;
     private final ScheduledExecutorService backoffScheduler_ = Executors.newSingleThreadScheduledExecutor();
     private final AtomicBoolean backoff_ = new AtomicBoolean(false);
+    /** How long this queue sends nothing after a failed request, in seconds. */
+    int failedRequestCooldownSeconds = 60;
+    /** When the running cool-down ends, on the clock of {@link UtilsTime#monotonicTimeMs()}, null when none runs. Guarded by this. */
+    private @Nullable Long failedRequestCooldownEndMs_ = null;
     /** Set once the owning instance tore this queue down; no processor starts on it after that. */
     private final AtomicBoolean tornDown_ = new AtomicBoolean(false);
     /** Set when this queue's processor has to stop before its next request, see {@link #claimStorage(String)}. */
@@ -1131,6 +1135,14 @@ class ConnectionQueue implements RequestQueueProvider {
             L.i("[ConnectionQueue] tick, currently backed off, skipping tick");
             return;
         }
+        if (failedRequestCooldownEndMs_ != null) {
+            long remainingMs = failedRequestCooldownEndMs_ - UtilsTime.monotonicTimeMs();
+            if (remainingMs > 0) {
+                L.d("[ConnectionQueue] tick, the cool-down after a failed request runs for another [" + remainingMs + "] ms, skipping tick");
+                return;
+            }
+            failedRequestCooldownEndMs_ = null;
+        }
 
         boolean rqEmpty = isRequestQueueEmpty(); // this is a heavy operation, do it only once. Why heavy? reading storage
         boolean cpDoneIfOngoing = connectionProcessorFuture_ != null && connectionProcessorFuture_.isDone();
@@ -1153,6 +1165,36 @@ class ConnectionQueue implements RequestQueueProvider {
                 globalCallback.onRQFinished();
             }
         }
+    }
+
+    /**
+     * Holds this queue back after a failed request, and tries the same request again when the cool-down is over.
+     */
+    synchronized void startFailedRequestCooldown() {
+        if (tornDown_.get()) {
+            return;
+        }
+        L.d("[ConnectionQueue] startFailedRequestCooldown, a request failed, trying it again in [" + failedRequestCooldownSeconds + "] seconds");
+        final Long endMs = UtilsTime.monotonicTimeMs() + failedRequestCooldownSeconds * 1000L;
+        failedRequestCooldownEndMs_ = endMs;
+        try {
+            backoffScheduler_.schedule(() -> endFailedRequestCooldown(endMs), failedRequestCooldownSeconds, TimeUnit.SECONDS);
+        } catch (RejectedExecutionException e) {
+            L.d("[ConnectionQueue] startFailedRequestCooldown, this queue is being torn down, no retry is scheduled");
+        }
+    }
+
+    /**
+     * Ends a cool-down and sends the queue again. The scheduler's clock stands still in deep sleep, so a tick may have
+     * ended that cool-down already and a later failure started another one, which stays.
+     *
+     * @param endMs the end of the cool-down this call belongs to
+     */
+    private synchronized void endFailedRequestCooldown(@NonNull Long endMs) {
+        if (endMs.equals(failedRequestCooldownEndMs_)) {
+            failedRequestCooldownEndMs_ = null;
+        }
+        tick();
     }
 
     public ConnectionProcessor createConnectionProcessor() {

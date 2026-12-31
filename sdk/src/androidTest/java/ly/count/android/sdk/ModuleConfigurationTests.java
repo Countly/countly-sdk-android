@@ -186,7 +186,7 @@ public class ModuleConfigurationTests {
         sc.networking(false).sessionTracking(false).customEventTracking(false).viewTracking(false)
             .crashReporting(false).locationTracking(false).contentZone(false).refreshContentZone(false).tracking(false).consentRequired(false);
 
-        int[] counts = setupTest_allFeatures(sc.buildJson());
+        int[] counts = setupTest_allFeatures(sc);
 
         Assert.assertEquals(0, TestUtils.getCurrentRQ().length);
         Assert.assertEquals(0, TestUtils.getCountlyStore().getEventQueueSize());
@@ -216,7 +216,7 @@ public class ModuleConfigurationTests {
         ServerConfigBuilder sc = new ServerConfigBuilder();
         sc.consentRequired(true);
 
-        int[] counts = setupTest_allFeatures(sc.buildJson());
+        int[] counts = setupTest_allFeatures(sc);
 
         Assert.assertEquals(2, TestUtils.getCurrentRQ().length);
         Assert.assertEquals(0, countlyStore.getEventQueueSize());
@@ -245,7 +245,7 @@ public class ModuleConfigurationTests {
     public void sessionsDisabled_allFeatures() throws JSONException, InterruptedException {
         ServerConfigBuilder sc = new ServerConfigBuilder();
         sc.sessionTracking(false);
-        int[] counts = setupTest_allFeatures(sc.buildJson());
+        int[] counts = setupTest_allFeatures(sc);
 
         Assert.assertEquals(0, TestUtils.getCurrentRQ().length);
         Assert.assertEquals(0, TestUtils.getCountlyStore().getEventQueueSize());
@@ -289,7 +289,7 @@ public class ModuleConfigurationTests {
     public void crashReportingDisabled_allFeatures() throws JSONException, InterruptedException {
         ServerConfigBuilder sc = new ServerConfigBuilder();
         sc.crashReporting(false);
-        int[] counts = setupTest_allFeatures(sc.buildJson());
+        int[] counts = setupTest_allFeatures(sc);
 
         Assert.assertEquals(0, TestUtils.getCurrentRQ().length);
         Assert.assertEquals(0, TestUtils.getCountlyStore().getEventQueueSize());
@@ -335,7 +335,7 @@ public class ModuleConfigurationTests {
     public void viewTrackingDisabled_allFeatures() throws JSONException, InterruptedException {
         ServerConfigBuilder sc = new ServerConfigBuilder();
         sc.viewTracking(false);
-        int[] counts = setupTest_allFeatures(sc.buildJson());
+        int[] counts = setupTest_allFeatures(sc);
 
         Assert.assertEquals(0, TestUtils.getCurrentRQ().length);
         Assert.assertEquals(0, TestUtils.getCountlyStore().getEventQueueSize());
@@ -380,7 +380,7 @@ public class ModuleConfigurationTests {
     public void customEventTrackingDisabled_allFeatures() throws JSONException, InterruptedException {
         ServerConfigBuilder sc = new ServerConfigBuilder();
         sc.customEventTracking(false);
-        int[] counts = setupTest_allFeatures(sc.buildJson());
+        int[] counts = setupTest_allFeatures(sc);
 
         Assert.assertEquals(0, TestUtils.getCurrentRQ().length);
         Assert.assertEquals(0, TestUtils.getCountlyStore().getEventQueueSize());
@@ -434,7 +434,7 @@ public class ModuleConfigurationTests {
     public void locationTrackingDisabled_allFeatures() throws JSONException, InterruptedException {
         ServerConfigBuilder sc = new ServerConfigBuilder();
         sc.locationTracking(false);
-        int[] counts = setupTest_allFeatures(sc.buildJson());
+        int[] counts = setupTest_allFeatures(sc);
 
         Assert.assertEquals(1, TestUtils.getCurrentRQ().length);
         Assert.assertEquals(0, countlyStore.getEventQueueSize());
@@ -476,7 +476,7 @@ public class ModuleConfigurationTests {
     public void trackingDisabled_allFeatures() throws JSONException, InterruptedException {
         ServerConfigBuilder sc = new ServerConfigBuilder();
         sc.tracking(false);
-        int[] counts = setupTest_allFeatures(sc.buildJson());
+        int[] counts = setupTest_allFeatures(sc);
 
         Assert.assertEquals(0, TestUtils.getCurrentRQ().length);
         Assert.assertEquals(0, countlyStore.getEventQueueSize());
@@ -777,7 +777,7 @@ public class ModuleConfigurationTests {
         ServerConfigBuilder serverConfigBuilder = new ServerConfigBuilder()
             .defaults();
 
-        Countly.sharedInstance().init(TestUtils.createIRGeneratorConfig(createIRGForSpecificResponse(serverConfigBuilder.build())));
+        Countly.sharedInstance().init(TestUtils.createIRGeneratorConfig(createIRGForSpecificResponse(serverConfigBuilder.build())).setFailedRequestCooldown(1));
         Countly.sharedInstance().onStartInternal(null);
         ModuleLog mockLog = Mockito.mock(ModuleLog.class);
 
@@ -795,14 +795,14 @@ public class ModuleConfigurationTests {
 
         Assert.assertEquals(3, TestUtils.getCurrentRQ().length); //first begin + orientation + first end session
 
-        Countly.sharedInstance().init(TestUtils.createIRGeneratorConfig(createIRGForSpecificResponse(serverConfigBuilder.build())));
+        Countly.sharedInstance().init(TestUtils.createIRGeneratorConfig(createIRGForSpecificResponse(serverConfigBuilder.build())).setFailedRequestCooldown(1));
         Countly.sharedInstance().onStartInternal(null);
         Thread.sleep(1000);
         Assert.assertFalse(Countly.sharedInstance().moduleConfiguration.getNetworkingEnabled());
 
         Assert.assertEquals(4, TestUtils.getCurrentRQ().length); //first begin + orientation + first end session + second begin
         Countly.sharedInstance().requestQueue().attemptToSendStoredRequests();
-        Thread.sleep(1000);
+        Thread.sleep(1500);
 
         Mockito.verify(mockLog, Mockito.atLeastOnce()).w("[ConnectionProcessor] run, Networking config is disabled, request queue skipped");
     }
@@ -1182,7 +1182,8 @@ public class ModuleConfigurationTests {
         builder.validateAgainst(countly);
     }
 
-    private int[] setupTest_allFeatures(JSONObject serverConfig) {
+    private int[] setupTest_allFeatures(ServerConfigBuilder sc) throws JSONException {
+        final JSONObject serverConfig = sc.buildJson();
         final int[] counts = { 0, 0, 0, 0, 0 };
         CountlyConfig countlyConfig = TestUtils.createBaseConfig().setLoggingEnabled(false).enableManualSessionControl();
         countlyConfig.immediateRequestGenerator = new ImmediateRequestGenerator() {
@@ -1218,6 +1219,10 @@ public class ModuleConfigurationTests {
                 return null;
             }
         };
+        if (sc.refreshContentZone() && sc.networking() && !sc.consentRequired()) {
+            // the requests fail before the refresh, which has to send them
+            countlyConfig.setFailedRequestCooldown(1);
+        }
         countlyConfig.setServerURL(TestUtils.commonURL);
         countlyConfig.metricProviderOverride = new MockedMetricProvider();
         Countly.sharedInstance().init(countlyConfig);
@@ -1286,7 +1291,8 @@ public class ModuleConfigurationTests {
 
             Countly.sharedInstance().contents().refreshContentZone(); // will add one more content immediate request
 
-            Thread.sleep(1000);
+            // the queue is sent once the cool-down after the failed requests is over
+            Thread.sleep(2500);
         } catch (IOException e) {
             throw new RuntimeException(e);
         }
@@ -1430,7 +1436,7 @@ public class ModuleConfigurationTests {
     private void base_allFeatures(Consumer<ServerConfigBuilder> consumer, int hc, int fc, int rc, int cc, int scc) throws JSONException, InterruptedException {
         ServerConfigBuilder sc = new ServerConfigBuilder();
         consumer.accept(sc);
-        int[] counts = setupTest_allFeatures(sc.buildJson());
+        int[] counts = setupTest_allFeatures(sc);
 
         Assert.assertEquals(0, TestUtils.getCurrentRQ().length);
         Assert.assertEquals(0, TestUtils.getCountlyStore().getEventQueueSize());
