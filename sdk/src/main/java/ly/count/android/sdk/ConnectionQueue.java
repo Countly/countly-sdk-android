@@ -561,15 +561,15 @@ class ConnectionQueue implements RequestQueueProvider {
      * @throws IllegalStateException if context, app key, store, or server URL have not been set
      */
     public void sendCrashReport(@NonNull final String crashData, final boolean nonFatalCrash) {
-        sendCrashReport(crashData, nonFatalCrash, UtilsTime.getCurrentInstant());
+        sendCrashReport(crashData, !nonFatalCrash, UtilsTime.getCurrentInstant());
     }
 
     @Override
-    public boolean sendCrashReport(@NonNull String crashData, boolean nonFatalCrash, long timestampMs) {
-        return sendCrashReport(crashData, nonFatalCrash, UtilsTime.Instant.get(timestampMs));
+    public boolean sendCrashReport(@NonNull String crashData, long timestampMs) {
+        return sendCrashReport(crashData, true, UtilsTime.Instant.get(timestampMs));
     }
 
-    private boolean sendCrashReport(@NonNull String crashData, boolean nonFatalCrash, @NonNull UtilsTime.Instant instant) {
+    private boolean sendCrashReport(@NonNull String crashData, boolean writeInSync, @NonNull UtilsTime.Instant instant) {
         if (!checkInternalState()) {
             return false;
         }
@@ -583,8 +583,8 @@ class ConnectionQueue implements RequestQueueProvider {
         final String data = prepareCommonRequestDataShort(instant) + localTimeParams(instant)
             + "&crash=" + UtilsNetworking.urlEncodeString(crashData);
 
-        //in case of a fatal crash, write it in sync to shared preferences
-        addRequestToQueue(data, !nonFatalCrash, null);
+        //written in sync for a fatal crash, as the app is about to end
+        addRequestToQueue(data, writeInSync, null);
 
         tick();
         return true;

@@ -181,31 +181,32 @@ public class ModuleCrashLowMemoryKillTests {
     }
 
     /**
-     * When the report of one kill fails, here in the crash filter of the app, the kills reported before it are not sent again
-     * at the next start, and the ones after it still are, with the version that ended.
+     * When the report of one kill or freeze ends in an error, here in the crash filter of the app, the same start still reports
+     * the others, each with the version that ended, and no later start sends any of them again.
      */
     @Test
     public void failedReportNeitherRepeatsNorBlocksTheOthers() throws Exception {
-        start(config("1.0", LOW_MEMORY_KILL));
+        start(config("1.0", ANR, LOW_MEMORY_KILL));
+        android.end(ANR, "fails", true);
         long first = android.end(LOW_MEMORY_KILL, "first", true);
         android.end(LOW_MEMORY_KILL, "fails", true);
         long last = android.end(LOW_MEMORY_KILL, "last", true);
         for (int i = 0; i < 3; i++) {
-            CountlyConfig config = config("2.0", LOW_MEMORY_KILL);
+            CountlyConfig config = config("2.0", ANR, LOW_MEMORY_KILL);
             config.crashes.setGlobalCrashFilterCallback(crash -> {
                 if (crash.getBreadcrumbs().contains("fails")) {
-                    throw new IllegalStateException("filter of the app");
+                    throw new StackOverflowError("filter of the app");
                 }
                 return false;
             });
             start(config);
-        }
 
-        List<Map<String, String>> requests = crashRequests();
-        Assert.assertEquals(2, requests.size());
-        Assert.assertEquals(String.valueOf(first), requests.get(0).get("timestamp"));
-        Assert.assertEquals(String.valueOf(last), requests.get(1).get("timestamp"));
-        Assert.assertEquals("1.0", new JSONObject(requests.get(1).get("crash")).getString("_app_version"));
+            List<Map<String, String>> requests = crashRequests();
+            Assert.assertEquals("start " + i, 2, requests.size());
+            Assert.assertEquals(String.valueOf(first), requests.get(0).get("timestamp"));
+            Assert.assertEquals(String.valueOf(last), requests.get(1).get("timestamp"));
+            Assert.assertEquals("1.0", new JSONObject(requests.get(1).get("crash")).getString("_app_version"));
+        }
     }
 
     /**
@@ -412,7 +413,7 @@ public class ModuleCrashLowMemoryKillTests {
                     newer.add(record);
                 }
             }
-            return newer.subList(Math.max(0, newer.size() - limit), newer.size());
+            return newer.subList(0, Math.min(limit, newer.size()));
         }
     }
 }

@@ -424,8 +424,8 @@ public class ModuleCrashAnrTests {
     }
 
     /**
-     * When the report of one freeze fails, here in the crash filter of the app, the freezes reported before it are not sent
-     * again at the next start, and the ones after it still are, with the version that froze.
+     * When the report of one freeze fails, here in the crash filter of the app, the same start still reports the others, each
+     * with the version that froze, and no later start sends any of them again.
      */
     @Test
     public void failedReportNeitherRepeatsNorBlocksTheOthers() throws Exception {
@@ -442,13 +442,119 @@ public class ModuleCrashAnrTests {
                 return false;
             });
             start(config);
+            Assert.assertEquals("start " + i, Arrays.asList(String.valueOf(first), String.valueOf(last)), timesOfFreezes());
         }
+        Assert.assertEquals(Arrays.asList("1.0", "1.0"), versionsOfFreezes());
+    }
 
-        List<Map<String, String>> requests = crashRequests();
-        Assert.assertEquals(2, requests.size());
-        Assert.assertEquals(String.valueOf(first), requests.get(0).get("timestamp"));
-        Assert.assertEquals(String.valueOf(last), requests.get(1).get("timestamp"));
-        Assert.assertEquals("1.0", new JSONObject(requests.get(1).get("crash")).getString("_app_version"));
+    /**
+     * Up to when the freezes are handled is stored once the report is in the queue, and is on the disk right away. An app that
+     * ends at any moment neither loses the report nor sends it at every start.
+     */
+    @Test
+    public void handledTimeIsOnTheDiskRightAfterTheReport() throws Exception {
+        start(config("1.0"));
+        long frozeAt = android.freeze(REASON, TRACE, false);
+        List<Integer> reportsBefore = new ArrayList<>();
+        List<String> onDisk = new ArrayList<>();
+        CountlyConfig config = config("1.0");
+        config.setCountlyStore(new CountlyStore(TestUtils.getContext(), new ModuleLog(), false) {
+            @Override
+            public void setAnrState(long handledUntilMs, @NonNull String appVersions) {
+                int reports = crashRequests().size();
+                super.setAnrState(handledUntilMs, appVersions);
+                if (handledUntilMs == frozeAt) {
+                    reportsBefore.add(reports);
+                    try {
+                        onDisk.add(storedOnDisk());
+                    } catch (Exception e) {
+                        throw new IllegalStateException(e);
+                    }
+                }
+            }
+        });
+        start(config);
+        Assert.assertEquals(Collections.singletonList(1), reportsBefore);
+        Assert.assertTrue(onDisk.get(0), onDisk.get(0).contains("\"" + frozeAt + "\""));
+    }
+
+    /**
+     * When the queue fails to take the report, as when the SDK is stopped at that moment, the next start sends it.
+     */
+    @Test
+    public void freezeTheQueueFailedToTakeIsReportedAtTheNextStart() throws Exception {
+        start(config("1.0"));
+        long frozeAt = android.freeze(REASON, TRACE, false);
+        CountlyConfig config = config("1.0");
+        config.setCountlyStore(new CountlyStore(TestUtils.getContext(), new ModuleLog(), false) {
+            @Override
+            public synchronized void addRequest(@NonNull String requestStr, boolean writeInSync) {
+                if (requestStr.contains("&crash=")) {
+                    throw new IllegalStateException("stopped");
+                }
+                super.addRequest(requestStr, writeInSync);
+            }
+        });
+        start(config);
+        Assert.assertEquals(0, crashRequests().size());
+
+        start(config("1.0"));
+        Assert.assertEquals(Collections.singletonList(String.valueOf(frozeAt)), timesOfFreezes());
+    }
+
+    /**
+     * A start reports every freeze that waits, the oldest first, also when there are more than are read at once.
+     */
+    @Test
+    public void allWaitingFreezesAreReportedAtOnce() throws Exception {
+        start(config("1.0"));
+        List<String> frozeAt = new ArrayList<>();
+        for (int i = 0; i < 5; i++) {
+            frozeAt.add(String.valueOf(android.freeze(REASON, TRACE, false)));
+        }
+        start(config("1.0"));
+        Assert.assertEquals(frozeAt, timesOfFreezes());
+        start(config("1.0"));
+        Assert.assertEquals(frozeAt, timesOfFreezes());
+    }
+
+    /**
+     * A report is written to the disk before its freeze counts as handled, also when the crash filter made it a nonfatal one.
+     */
+    @Test
+    public void nonfatalReportIsWrittenRightAway() throws Exception {
+        start(config("1.0"));
+        android.freeze(REASON, TRACE, false);
+        List<Boolean> inSync = new ArrayList<>();
+        CountlyConfig config = config("1.0");
+        config.crashes.setGlobalCrashFilterCallback(crash -> {
+            crash.setFatal(false);
+            return false;
+        });
+        config.setCountlyStore(new CountlyStore(TestUtils.getContext(), new ModuleLog(), false) {
+            @Override
+            public synchronized void addRequest(@NonNull String requestStr, boolean writeInSync) {
+                if (requestStr.contains("&crash=")) {
+                    inSync.add(writeInSync);
+                }
+                super.addRequest(requestStr, writeInSync);
+            }
+        });
+        start(config);
+        Assert.assertEquals(Collections.singletonList(true), inSync);
+    }
+
+    /**
+     * A start without a new freeze and without an update leaves the storage as it is.
+     */
+    @Test
+    public void startWithoutNewsStoresNothing() throws Exception {
+        start(config("1.0"));
+        String versions = TestUtils.getCountlyStore().getAnrAppVersion();
+        long handledUntilMs = TestUtils.getCountlyStore().getAnrHandledUntilMs();
+        start(config("1.0"));
+        Assert.assertEquals(versions, TestUtils.getCountlyStore().getAnrAppVersion());
+        Assert.assertEquals(handledUntilMs, TestUtils.getCountlyStore().getAnrHandledUntilMs());
     }
 
     /**
@@ -464,6 +570,69 @@ public class ModuleCrashAnrTests {
         Assert.assertEquals("v21", history.versionAt(2199));
         Assert.assertEquals("v22", history.versionAt(2200));
         Assert.assertEquals("v30", history.versionAt(9999));
+    }
+
+    /**
+     * A freeze from while the clock was ahead is not reported at every other start, and does not hide the ones after it.
+     */
+    @Test
+    public void freezeInTheFutureWaitsForTheClock() throws Exception {
+        start(config("1.0"));
+        List<String> frozeAt = new ArrayList<>();
+        ExitRecord future = new ExitRecord(System.currentTimeMillis() + TimeUnit.HOURS.toMillis(1), false, false, REASON, TRACE);
+        for (int i = 0; i < 3; i++) {
+            android.records.remove(future);
+            frozeAt.add(String.valueOf(android.freeze(REASON, TRACE, false)));
+            android.records.add(future);
+            start(config("1.0"));
+        }
+        Assert.assertEquals(frozeAt, timesOfFreezes());
+    }
+
+    /**
+     * Once the clock reached the time of a freeze from while it was ahead, the freeze is reported.
+     */
+    @Test
+    public void freezeInTheFutureIsReportedOnceTheClockIsThere() throws Exception {
+        start(config("1.0"));
+        long future = System.currentTimeMillis() + TimeUnit.SECONDS.toMillis(5);
+        android.records.add(new ExitRecord(future, false, false, REASON, TRACE));
+        start(config("1.0"));
+        Assert.assertEquals(0, crashRequests().size());
+
+        Thread.sleep(Math.max(0, future - System.currentTimeMillis()) + 10);
+        start(config("1.0"));
+        Assert.assertEquals(Collections.singletonList(String.valueOf(future)), timesOfFreezes());
+    }
+
+    /**
+     * A crash filter that fails as the SDK was stopped meanwhile does not cost the report, the next start sends it.
+     */
+    @Test
+    public void freezeIsKeptWhenTheFilterFailsAsTheSdkWasStopped() throws Exception {
+        start(config("1.0"));
+        long frozeAt = android.freeze(REASON, TRACE, false);
+        CountlyConfig config = config("1.0");
+        config.crashes.setGlobalCrashFilterCallback(crash -> {
+            countly.stop();
+            throw new IllegalStateException("the SDK is stopped");
+        });
+        start(config);
+        Assert.assertEquals(0, crashRequests().size());
+
+        start(config("1.0"));
+        Assert.assertEquals(Collections.singletonList(String.valueOf(frozeAt)), timesOfFreezes());
+    }
+
+    /**
+     * Android gives the newest record first. The SDK reads the oldest ones first, so that no later read skips one.
+     */
+    @Test
+    @SdkSuppress(minSdkVersion = Build.VERSION_CODES.R)
+    public void oldestRecordsAreReadFirst() {
+        Assert.assertEquals(Arrays.asList(1, 2, 3), AndroidExitRecords.oldestFirst(Arrays.asList(5, 4, 3, 2, 1), 3));
+        Assert.assertEquals(Arrays.asList(4, 5), AndroidExitRecords.oldestFirst(Arrays.asList(5, 4), 3));
+        Assert.assertEquals(Collections.emptyList(), AndroidExitRecords.oldestFirst(new ArrayList<Integer>(), 3));
     }
 
     /**
@@ -494,6 +663,7 @@ public class ModuleCrashAnrTests {
         start(undecidedConfig("2.0"));
         start(undecidedConfig("2.0"));
         Assert.assertEquals(0, crashRequests().size());
+        Assert.assertEquals("Android is asked once the user decided", Collections.emptyList(), android.askedAfter);
 
         countly.consent().giveConsentAll();
         waitForBackgroundWork();
@@ -550,11 +720,7 @@ public class ModuleCrashAnrTests {
         countly.consent().giveConsentAll();
         waitForBackgroundWork();
 
-        List<String> versions = new ArrayList<>();
-        for (Map<String, String> request : crashRequests()) {
-            versions.add(new JSONObject(request.get("crash")).getString("_app_version"));
-        }
-        Assert.assertEquals(Arrays.asList("1.0", "2.0", "3.0"), versions);
+        Assert.assertEquals(Arrays.asList("1.0", "2.0", "3.0"), versionsOfFreezes());
     }
 
     /**
@@ -582,6 +748,47 @@ public class ModuleCrashAnrTests {
     }
 
     /**
+     * A version that was stopped while it reported an earlier freeze is known all the same, so its own freeze is not reported as
+     * one of the version before.
+     */
+    @Test
+    public void freezeOfARunThatWasStoppedDuringAReportKeepsItsVersion() throws Exception {
+        start(config("1.0"));
+        android.freezeBeforeUpdate("first", TRACE);
+        CountlyConfig stopped = config("2.0");
+        stopped.crashes.setGlobalCrashFilterCallback(crash -> {
+            countly.stop();
+            return false;
+        });
+        start(stopped);
+        android.freezeBeforeUpdate("second", TRACE);
+        start(config("3.0"));
+        Assert.assertEquals(Arrays.asList("1.0", "2.0"), versionsOfFreezes());
+    }
+
+    /**
+     * Once the app stopped the SDK its crash filter is not called for the freezes that are left, the next start reports them.
+     */
+    @Test
+    public void crashFilterIsNotCalledAfterTheSdkWasStopped() throws Exception {
+        start(config("1.0"));
+        android.freeze(REASON, TRACE, false);
+        long second = android.freeze(REASON, TRACE, false);
+        List<CrashData> filtered = new ArrayList<>();
+        CountlyConfig config = config("1.0");
+        config.crashes.setGlobalCrashFilterCallback(crash -> {
+            filtered.add(crash);
+            countly.stop();
+            return true;
+        });
+        start(config);
+        Assert.assertEquals(1, filtered.size());
+
+        start(config("1.0"));
+        Assert.assertEquals(Collections.singletonList(String.valueOf(second)), timesOfFreezes());
+    }
+
+    /**
      * Every process of the app has its own file about its earlier runs, and halt() erases all of them.
      */
     @Test
@@ -592,6 +799,34 @@ public class ModuleCrashAnrTests {
         Assert.assertTrue(storedOnDisk().contains("COUNTLY_EXITS_another_1"));
         countly.halt();
         Assert.assertFalse(storedOnDisk().contains("COUNTLY_EXITS_another_1"));
+        Assert.assertEquals(0, TestUtils.getCountlyStore().getAnrHandledUntilMs());
+    }
+
+    /**
+     * When the app erases the SDK on another thread at the moment the background work stores its state, nothing is left of it.
+     */
+    @Test
+    public void nothingIsLeftWhenTheSdkIsErasedWhileItStores() throws Exception {
+        List<Thread> halting = Collections.synchronizedList(new ArrayList<>());
+        CountlyConfig config = config("1.0");
+        config.setCountlyStore(new CountlyStore(TestUtils.getContext(), new ModuleLog(), false) {
+            @Override
+            public void setAnrState(long handledUntilMs, @NonNull String appVersions) {
+                Thread halt = new Thread(() -> countly.halt());
+                halting.add(halt);
+                halt.start();
+                try {
+                    //ends early when nothing keeps the storage from being erased now
+                    halt.join(TimeUnit.SECONDS.toMillis(2));
+                } catch (InterruptedException e) {
+                    throw new IllegalStateException(e);
+                }
+                super.setAnrState(handledUntilMs, appVersions);
+            }
+        });
+        start(config);
+        Assert.assertEquals(1, halting.size());
+        halting.get(0).join(TimeUnit.SECONDS.toMillis(10));
         Assert.assertEquals(0, TestUtils.getCountlyStore().getAnrHandledUntilMs());
     }
 
@@ -648,6 +883,22 @@ public class ModuleCrashAnrTests {
             }
         }
         return requests;
+    }
+
+    private static List<String> timesOfFreezes() {
+        List<String> times = new ArrayList<>();
+        for (Map<String, String> request : crashRequests()) {
+            times.add(request.get("timestamp"));
+        }
+        return times;
+    }
+
+    private static List<String> versionsOfFreezes() throws JSONException {
+        List<String> versions = new ArrayList<>();
+        for (Map<String, String> request : crashRequests()) {
+            versions.add(new JSONObject(request.get("crash")).getString("_app_version"));
+        }
+        return versions;
     }
 
     /** What the files about the earlier runs hold on the disk, which is all that is left when the process ends now. */
@@ -721,7 +972,7 @@ public class ModuleCrashAnrTests {
                     newer.add(record);
                 }
             }
-            return newer.subList(Math.max(0, newer.size() - limit), newer.size());
+            return newer.subList(0, Math.min(limit, newer.size()));
         }
     }
 }

@@ -14,7 +14,8 @@ import java.io.InputStreamReader;
 import java.io.Reader;
 import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
-import java.util.LinkedList;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -35,7 +36,7 @@ class AndroidExitRecords implements ExitRecordProvider {
 
     @Override
     public @NonNull List<ExitRecord> getRecordsAfter(@NonNull ExitRecord.Reason reason, long timestampMs, int limit) {
-        LinkedList<ExitRecord> records = new LinkedList<>();
+        List<ExitRecord> records = new ArrayList<>();
         if (reason == ExitRecord.Reason.LOW_MEMORY_KILL && !ActivityManager.isLowMemoryKillReportSupported()) {
             L.i("[AndroidExitRecords] getRecordsAfter, this device does not record low memory kills");
             return records;
@@ -45,18 +46,34 @@ class AndroidExitRecords implements ExitRecordProvider {
             return records;
         }
         String process = Application.getProcessName();
-        long appUpdatedAtMs = appUpdatedAtMs();
+        List<ApplicationExitInfo> exits = new ArrayList<>();
         //Android returns the newest record first
         for (ApplicationExitInfo exit : manager.getHistoricalProcessExitReasons(null, 0, 0)) {
-            if (records.size() >= limit || exit.getTimestamp() <= timestampMs) {
+            if (exit.getTimestamp() <= timestampMs) {
                 break;
             }
             if (isFor(reason, exit.getReason(), exit.getImportance()) && process.equals(exit.getProcessName())) {
-                String description = exit.getDescription();
-                records.addFirst(new ExitRecord(exit.getTimestamp(), !wasVisible(exit.getImportance()), exit.getTimestamp() < appUpdatedAtMs, description == null ? "" : description, readTrace(exit)));
+                exits.add(exit);
             }
         }
+
+        long appUpdatedAtMs = appUpdatedAtMs();
+        for (ApplicationExitInfo exit : oldestFirst(exits, limit)) {
+            String description = exit.getDescription();
+            records.add(new ExitRecord(exit.getTimestamp(), !wasVisible(exit.getImportance()), exit.getTimestamp() < appUpdatedAtMs, description == null ? "" : description, readTrace(exit)));
+        }
         return records;
+    }
+
+    /**
+     * @param newestFirst records in the order of Android
+     * @param limit the most records to return
+     * @return the oldest ones of them, the oldest first
+     */
+    static @NonNull <T> List<T> oldestFirst(@NonNull List<T> newestFirst, int limit) {
+        List<T> oldest = new ArrayList<>(newestFirst.subList(Math.max(0, newestFirst.size() - limit), newestFirst.size()));
+        Collections.reverse(oldest);
+        return oldest;
     }
 
     private long appUpdatedAtMs() {

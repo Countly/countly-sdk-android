@@ -24,8 +24,8 @@ public class ModuleCrash extends ModuleBase {
 
     private static final int MAX_STACK_TRACE_LENGTH = 20_000;
 
-    //an app that freezes or runs out of memory at every start must not fill the request queue, the limit is per reason
-    private static final int MAX_EXIT_REPORTS_PER_START = 3;
+    //a record can hold a trace of a million characters, so only a few are in memory at once
+    private static final int EXIT_RECORDS_PER_READ = 3;
 
     private static final String LOW_MEMORY_KILL_TITLE = "Low Memory Kill (LMK)";
 
@@ -165,18 +165,14 @@ public class ModuleCrash extends ModuleBase {
     }
 
     /**
-     * Starts the report of the earlier runs Android ended, for the given reasons. Whether they may be reported
-     * is decided here, on the thread of init, so that a consent the app gives right after init does not depend on timing.
+     * Starts the report of the earlier runs Android ended, for the given reasons. Whether they may be reported is
+     * decided here, on the thread of init, so that a consent given right after it changes nothing. A consent that is removed
+     * before a report is queued still drops the report.
      *
      * @param config the config of this instance
      * @param reasons the reasons to report
      */
     private void startExitReports(@NonNull CountlyConfig config, @NonNull List<ExitRecord.Reason> reasons) {
-        if (!_cly.storageNamespace_.isEmpty()) {
-            L.w("[ModuleCrash] startExitReports, the records belong to the whole process, so only the default instance reports them");
-            return;
-        }
-
         final ExitRecordProvider provider;
         if (config.crashes.exitRecordProvider != null) {
             provider = config.crashes.exitRecordProvider;
@@ -194,7 +190,7 @@ public class ModuleCrash extends ModuleBase {
             for (ExitRecord.Reason reason : reasons) {
                 try {
                     reportExits(reason, provider, context, mayReport, undecided);
-                } catch (RuntimeException e) {
+                } catch (Throwable e) {
                     L.w("[ModuleCrash] startExitReports, could not report the " + reason + " records of Android, [" + e + "]");
                 }
             }
@@ -203,7 +199,7 @@ public class ModuleCrash extends ModuleBase {
 
     /**
      * Clears the state of the reasons the config left off: turned on again later, they must not report what happened while they
-     * were off. It is read in the background, as its file is opened for nothing else.
+     * were off. Reading it can wait for the storage, so it is done in the background.
      *
      * @param config the config of this instance
      */
@@ -212,9 +208,11 @@ public class ModuleCrash extends ModuleBase {
         final boolean lowMemoryKillsOff = !config.crashes.reportLowMemoryKills;
         Utils.runInBackground(() -> {
             if (anrsOff && storageProvider.getAnrHandledUntilMs() != 0) {
+                L.d("[ModuleCrash] forgetExitsOfReasonsTurnedOff, ANR reports are off, forgetting up to when they were sent");
                 storageProvider.setAnrState(0, "");
             }
             if (lowMemoryKillsOff && storageProvider.getLowMemoryKillHandledUntilMs() != 0) {
+                L.d("[ModuleCrash] forgetExitsOfReasonsTurnedOff, low memory kill reports are off, forgetting up to when they were sent");
                 storageProvider.setLowMemoryKillState(0, "");
             }
         });
@@ -244,7 +242,7 @@ public class ModuleCrash extends ModuleBase {
      * @param context to read the metrics of the device
      * @param mayReport false to drop the records instead of sending them
      * @param undecided true while the user has to decide about the consent. A report would be held in memory only and be lost
-     * when the app ends before the decision, so records wait for it
+     * when the app ends before the decision, so the records wait for it
      */
     private void reportExits(@NonNull ExitRecord.Reason reason, @NonNull ExitRecordProvider provider, @NonNull Context context, boolean mayReport, boolean undecided) {
         if (crashHandlerDetached) {
@@ -254,31 +252,35 @@ public class ModuleCrash extends ModuleBase {
         long handledUntilMs = getHandledUntilMs(reason);
         long nowMs = System.currentTimeMillis();
         String versionOfThisRun = deviceInfo.getAppVersionWithOverride(context, metricOverride);
-        AppVersionHistory onlyThisVersion = new AppVersionHistory("").add(nowMs, versionOfThisRun);
         if (handledUntilMs <= 0 || handledUntilMs > nowMs) {
             //the first start with reports for this reason, or the clock was set back
-            storeExitState(reason, nowMs, onlyThisVersion);
+            storeExitState(reason, nowMs, new AppVersionHistory("").add(nowMs, versionOfThisRun));
             return;
         }
 
-        AppVersionHistory versions = getAppVersions(reason);
-        List<ExitRecord> records = provider.getRecordsAfter(reason, handledUntilMs, MAX_EXIT_REPORTS_PER_START);
-        if (undecided && !records.isEmpty()) {
-            storeExitState(reason, handledUntilMs, versions.add(nowMs, versionOfThisRun));
+        AppVersionHistory versions = getAppVersions(reason).add(nowMs, versionOfThisRun);
+        if (undecided || !mayReport) {
+            L.d("[ModuleCrash] reportExits, the " + reason + " records of Android " + (undecided ? "wait until the user decided about the consent" : "are dropped, crashes may not be reported"));
+            storeExitState(reason, undecided ? handledUntilMs : nowMs, versions);
             return;
         }
 
-        for (ExitRecord record : records) {
-            //before the report, so that one that fails is not tried again and the ones sent before it are not sent twice
-            storeExitState(reason, record.timestampMs, versions);
-            String version = record.beforeAppUpdate ? versions.versionAt(record.timestampMs) : versionOfThisRun;
-            if (mayReport && !reportExit(reason, record, version, context)) {
-                takeBackExitState(reason, record.timestampMs, handledUntilMs, versions);
-                return;
+        storeExitState(reason, handledUntilMs, versions);
+        List<ExitRecord> records;
+        do {
+            records = provider.getRecordsAfter(reason, handledUntilMs, EXIT_RECORDS_PER_READ);
+            for (ExitRecord record : records) {
+                if (record.timestampMs > nowMs) {
+                    L.d("[ModuleCrash] reportExits, the clock was set back since the run ended, its record waits until the clock is there again");
+                    return;
+                }
+                if (!reportExit(reason, record, versions, versionOfThisRun, context)) {
+                    L.d("[ModuleCrash] reportExits, the SDK was stopped, the next start reports the " + reason + " records that are left");
+                    return;
+                }
+                handledUntilMs = record.timestampMs;
             }
-            handledUntilMs = record.timestampMs;
-        }
-        storeExitState(reason, handledUntilMs, onlyThisVersion);
+        } while (records.size() == EXIT_RECORDS_PER_READ);
     }
 
     /**
@@ -291,65 +293,85 @@ public class ModuleCrash extends ModuleBase {
 
     /**
      * @param reason why the runs ended
-     * @return the versions of the app that ran since the records for the reason were handled
+     * @return the versions of the app that ran since the first start that read the records for the reason
      */
     private @NonNull AppVersionHistory getAppVersions(@NonNull ExitRecord.Reason reason) {
         return new AppVersionHistory(reason == ExitRecord.Reason.ANR ? storageProvider.getAnrAppVersion() : storageProvider.getLowMemoryKillAppVersion());
     }
 
     /**
-     * Stores up to when the records for one reason are handled, unless the instance was stopped: its storage may be erased.
+     * Stores up to when the records for one reason are handled, unless halt() erased the storage: a teardown holds the same lock
+     * for its whole length.
      *
      * @param reason why the runs ended
      * @param handledUntilMs records up to this time are handled, in milliseconds since the epoch
      * @param versions the versions of the app that later records belong to
      */
     private void storeExitState(@NonNull ExitRecord.Reason reason, long handledUntilMs, @NonNull AppVersionHistory versions) {
-        if (!crashHandlerDetached) {
-            writeExitState(reason, handledUntilMs, versions);
+        synchronized (_cly) {
+            if (crashHandlerDetached && getHandledUntilMs(reason) == 0) {
+                return;
+            }
+            if (reason == ExitRecord.Reason.ANR) {
+                storageProvider.setAnrState(handledUntilMs, versions.toString());
+            } else {
+                storageProvider.setLowMemoryKillState(handledUntilMs, versions.toString());
+            }
         }
     }
 
     /**
-     * Leaves a record to the next start, because the SDK was stopped before its report was queued. When the storage was erased
-     * with that, it stays empty.
+     * Sends one run that Android ended as an unhandled crash, unless the crash filter drops it, and stores that it is handled. A
+     * report that can not be built, for example as the crash filter fails, is dropped too: it would fail again at every start.
      *
-     * @param reason why the runs ended
-     * @param storedMs what was stored for the record, in milliseconds since the epoch
-     * @param handledUntilMs records up to this time are handled, in milliseconds since the epoch
-     * @param versions the versions of the app that later records belong to
+     * @param reason why the run ended
+     * @param record what Android recorded about the run
+     * @param versions the versions of the app that ran
+     * @param versionOfThisRun the version of the app that runs now
+     * @param context to read the metrics of the device
+     * @return false when the SDK was stopped before the report was queued, so that the record is left to the next start
      */
-    private void takeBackExitState(@NonNull ExitRecord.Reason reason, long storedMs, long handledUntilMs, @NonNull AppVersionHistory versions) {
-        if (getHandledUntilMs(reason) == storedMs) {
-            writeExitState(reason, handledUntilMs, versions);
+    private boolean reportExit(@NonNull ExitRecord.Reason reason, @NonNull ExitRecord record, @NonNull AppVersionHistory versions, @NonNull String versionOfThisRun, @NonNull Context context) {
+        if (crashHandlerDetached) {
+            return false;
         }
+
+        String crashDataString = null;
+        try {
+            CrashData crashData = prepareExitReport(reason, record, record.beforeAppUpdate ? versions.versionAt(record.timestampMs) : versionOfThisRun, context);
+            if (!crashFilterCheck(crashData, false)) {
+                crashDataString = Utils.jsonText(deviceInfo.getCrashDataJSON(crashData, false), L);
+            }
+        } catch (Throwable e) {
+            if (crashHandlerDetached) {
+                return false;
+            }
+            L.w("[ModuleCrash] reportExit, dropping a " + reason + " report that failed, [" + e + "]");
+        }
+
+        //a teardown holds this lock too, so it does not come between the queue and the handled time. The crash filter runs before
+        //it, as it is code of the app
+        synchronized (_cly) {
+            if (crashDataString != null && (crashHandlerDetached || !requestQueueProvider.sendCrashReport(crashDataString, record.timestampMs))) {
+                return false;
+            }
+            //only now, a report that is not in the queue yet would be lost with the process
+            storeExitState(reason, record.timestampMs, versions);
+        }
+        if (crashDataString != null) {
+            healthTracker.recordUsage("crashes", "record:a");
+        }
+        return true;
     }
 
     /**
-     * Writes what {@link #storeExitState} was given, also after the instance was stopped.
-     *
-     * @param reason why the runs ended
-     * @param handledUntilMs records up to this time are handled, in milliseconds since the epoch
-     * @param versions the versions of the app that later records belong to
-     */
-    private void writeExitState(@NonNull ExitRecord.Reason reason, long handledUntilMs, @NonNull AppVersionHistory versions) {
-        if (reason == ExitRecord.Reason.ANR) {
-            storageProvider.setAnrState(handledUntilMs, versions.toString());
-        } else {
-            storageProvider.setLowMemoryKillState(handledUntilMs, versions.toString());
-        }
-    }
-
-    /**
-     * Sends one run that Android ended as an unhandled crash, unless the crash filter drops it.
-     *
      * @param reason why the run ended
      * @param record what Android recorded about the run
      * @param appVersion the version of the app that ended
      * @param context to read the metrics of the device
-     * @return false when the SDK was stopped before the report was queued
+     * @return the report of the run, as the crash filter gets it
      */
-    private boolean reportExit(@NonNull ExitRecord.Reason reason, @NonNull ExitRecord record, @NonNull String appVersion, @NonNull Context context) {
+    private @NonNull CrashData prepareExitReport(@NonNull ExitRecord.Reason reason, @NonNull ExitRecord record, @NonNull String appVersion, @NonNull Context context) {
         String type;
         String stackTrace;
         List<String> notes;
@@ -357,7 +379,7 @@ public class ModuleCrash extends ModuleBase {
             AnrTrace trace = new AnrTrace(record);
             type = "ANR";
             stackTrace = UtilsInternalLimits.applyInternalLimitsToStackTraces(withinMaxLength(trace.stackTrace(recordAllThreads, _cly.sdkInternalLimits_)),
-                _cly.sdkInternalLimits_.maxStackTraceLineLength, "[ModuleCrash] reportExit", L);
+                _cly.sdkInternalLimits_.maxStackTraceLineLength, "[ModuleCrash] prepareExitReport", L);
             notes = trace.notes();
         } else {
             type = "LMK";
@@ -372,17 +394,7 @@ public class ModuleCrash extends ModuleBase {
         metrics.put("_app_version", appVersion);
         metrics.put("_background", Boolean.toString(record.inBackground));
         metrics.put("_type", type);
-
-        CrashData crashData = new CrashData(stackTrace, prepareCrashSegmentation(null), notes, metrics, true);
-        if (crashFilterCheck(crashData, false)) {
-            return true;
-        }
-        String crashDataString = Utils.jsonText(deviceInfo.getCrashDataJSON(crashData, false), L);
-        boolean queued = requestQueueProvider.sendCrashReport(crashDataString, !crashData.getFatal(), record.timestampMs);
-        if (queued) {
-            healthTracker.recordUsage("crashes", "record:a");
-        }
-        return queued;
+        return new CrashData(stackTrace, prepareCrashSegmentation(null), notes, metrics, true);
     }
 
     private CrashData prepareCrashData(@NonNull String error, final boolean handled, final boolean isNativeCrash, @Nullable Map<String, Object> customSegmentation) {
@@ -699,10 +711,14 @@ public class ModuleCrash extends ModuleBase {
         // resolved even while the server configuration disables crash reporting, as it can enable it later
         Utils.runInBackground(deviceInfo::prefetchDiskBackedMetrics);
 
-        forgetExitsOfReasonsTurnedOff(config);
         List<ExitRecord.Reason> exitReasons = exitReasonsToReport(config);
-        if (!exitReasons.isEmpty()) {
-            startExitReports(config, exitReasons);
+        if (_cly.storageNamespace_.isEmpty()) {
+            forgetExitsOfReasonsTurnedOff(config);
+            if (!exitReasons.isEmpty()) {
+                startExitReports(config, exitReasons);
+            }
+        } else if (!exitReasons.isEmpty()) {
+            L.w("[ModuleCrash] initFinished, the records of Android belong to the whole process, so only the default instance reports them");
         }
 
         //enable unhandled crash reporting
