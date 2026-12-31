@@ -215,6 +215,43 @@ public class FailedRequestCooldownTests {
     }
 
     /**
+     * A refresh enters the content zone once the stored requests are sent, unless the app exited the zone or another user
+     * came meanwhile. When the app entered the zone again after the exit, content is asked for then and by the refresh
+     */
+    @Test
+    public void refreshContentZone_doesNotUndoAnExitDuringTheCooldown() throws Exception {
+        List<Runnable> meanwhile = Arrays.asList(
+            () -> {
+            },
+            () -> countly.contents().exitContentZone(),
+            () -> countly.deviceId().changeWithoutMerge("next_user"),
+            () -> {
+                countly.contents().exitContentZone();
+                countly.contents().enterContentZone();
+            });
+        List<Integer> contentRequests = Arrays.asList(1, 0, 0, 2);
+
+        for (int i = 0; i < meanwhile.size(); i++) {
+            attempts.clear();
+            TestUtils.getCountlyStore().clear();
+            answer = SERVER_ERROR;
+            init(config().setFailedRequestCooldown(2));
+            countly.moduleContent.CONTENT_START_DELAY_MS = 0;
+            countly.events().recordEvent("first");
+            waitForAttempts(1);
+
+            countly.contents().refreshContentZone();
+            meanwhile.get(i).run();
+            answer = SUCCESS;
+            waitUntil("the queue is not empty", () -> TestUtils.getCountlyStore().getRequests().length == 0);
+            Thread.sleep(1500);
+
+            Assert.assertEquals(i + " " + attempts, (int) contentRequests.get(i), indexesOf("&method=queue").size());
+            countly.halt();
+        }
+    }
+
+    /**
      * 60 seconds unless the app says otherwise, and a value below 1 is ignored with a warning: the value from before stays
      */
     @Test

@@ -706,8 +706,13 @@ public class ModuleContent extends ModuleBase {
             exitContentZoneInternal();
         }
 
+        final int exitsAtRefresh = contentZoneExitCount.get();
         requestQueueProvider.registerInternalGlobalRequestCallbackAction(new Runnable() {
             @Override public void run() {
+                if (exitsAtRefresh != contentZoneExitCount.get() && !contentZoneWanted.get()) {
+                    L.d("[ModuleContent] refreshContentZone, the content zone was exited while the stored requests were sent, not entering it again");
+                    return;
+                }
                 enterContentZoneInternal(null, 0, null);
             }
         });

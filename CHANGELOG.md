@@ -39,6 +39,7 @@
 * Mitigated an issue where the location stayed off after SDK behavior settings turned location tracking on again.
 * Mitigated an issue where remote config values or content requested for one user could reach the next one when the device ID changed before the server answered.
 * Mitigated an issue where the automatic remote config download after a device ID change with merge could reach the server before the merge, so the server joined two users instead of moving one. The download, and its callbacks, now wait until the merge is sent.
+* Mitigated an issue where "exitContentZone()" or a device ID change without merge did not cancel a "refreshContentZone()" that was still sending the stored requests.
 * Mitigated an issue where a failed request was retried whenever new data was recorded and on every update timer tick, so an unreachable or failing server was contacted again and again. The SDK now waits for the cool-down of `setFailedRequestCooldown(int)`, 60 seconds by default.
 * Mitigated an issue where requests recorded in temporary device ID mode created a separate user when the device ID given later had characters such as "+" or "&".
 * Mitigated an issue where a request could be sent twice when the app keys in the queue were changed, temporary device ID mode ended, or the SDK was started again after "stop()".
