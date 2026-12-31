@@ -645,8 +645,11 @@ public class ModuleCrash extends ModuleBase {
         // resolved even while the server configuration disables crash reporting, as it can enable it later
         Utils.runInBackground(deviceInfo::prefetchDiskBackedMetrics);
 
+        //turned on again later, a reason must not report what happened while it was off
+        if (!config.crashes.reportAnrs && storageProvider.getAnrHandledUntilMs() != 0) {
+            storageProvider.setAnrState(0, "");
+        }
         if (!config.crashes.reportLowMemoryKills && storageProvider.getLowMemoryKillHandledUntilMs() != 0) {
-            //turned on again later, it must not report the kills from while it was off
             storageProvider.setLowMemoryKillState(0, "");
         }
         List<ExitRecord.Reason> exitReasons = exitReasonsToReport(config);

@@ -448,6 +448,24 @@ public class ModuleCrashAnrTests {
     }
 
     /**
+     * A version of the app without the option forgets the state, so a later one with it does not report the freezes in between.
+     */
+    @Test
+    public void freezesWhileTheOptionWasOffAreNotReported() throws Exception {
+        start(config("1.0"));
+        CountlyConfig withoutTheOption = TestUtils.createBaseConfig();
+        withoutTheOption.crashes.exitRecordProvider = android;
+        start(withoutTheOption);
+        android.freezeBeforeUpdate(REASON, TRACE);
+        start(config("3.0"));
+        Assert.assertEquals(0, crashRequests().size());
+
+        android.freeze(REASON, TRACE, false);
+        start(config("3.0"));
+        Assert.assertEquals("3.0", new JSONObject(onlyCrashRequest().get("crash")).getString("_app_version"));
+    }
+
+    /**
      * Ends the run before, as the end of a process does, and starts the SDK on what it stored.
      */
     private void start(@NonNull CountlyConfig config) throws Exception {
