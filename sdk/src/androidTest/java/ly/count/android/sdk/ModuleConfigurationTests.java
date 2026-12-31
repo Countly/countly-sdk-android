@@ -2084,33 +2084,71 @@ public class ModuleConfigurationTests {
     }
 
     /**
-     * Tests that user property cache limit enforcement removes oldest properties when exceeded.
-     * When more custom properties are set than the limit, oldest ones should be removed.
+     * Starts the shared instance with a user property cache limit from the server
+     *
+     * @param limit the "upcl" value the server answers with
+     * @return the user profile interface of the started instance
      */
-    @Test
-    public void userPropertyCacheLimit_enforcesLimitOnSetProperties() throws JSONException {
-        // Set a small cache limit
+    private ModuleUserProfile.UserProfile initWithUserPropertyCacheLimit(int limit) throws JSONException {
         CountlyConfig countlyConfig = TestUtils.createBaseConfig().enableManualSessionControl();
         countlyConfig.immediateRequestGenerator = createIRGForSpecificResponse(
-            new ServerConfigBuilder().defaults().userPropertyCacheLimit(3).build()
+            new ServerConfigBuilder().defaults().userPropertyCacheLimit(limit).build()
         );
         Countly.sharedInstance().init(countlyConfig);
+        Assert.assertEquals(limit, Countly.sharedInstance().moduleConfiguration.getUserPropertyCacheLimit());
+        return Countly.sharedInstance().userProfile();
+    }
 
-        Assert.assertEquals(3, Countly.sharedInstance().moduleConfiguration.getUserPropertyCacheLimit());
+    /**
+     * Properties set one by one are saved when they reach the limit, and the ones after it wait for the next save, so
+     * all of them are sent
+     */
+    @Test
+    public void userPropertyCacheLimit_savesWhenReached() throws JSONException {
+        ModuleUserProfile.UserProfile userProfile = initWithUserPropertyCacheLimit(5);
 
-        // Set more properties than the limit
-        Map<String, Object> properties = new ConcurrentHashMap<>();
-        properties.put("prop1", "value1");
-        properties.put("prop2", "value2");
-        properties.put("prop3", "value3");
-        properties.put("prop4", "value4");
-        properties.put("prop5", "value5");
+        for (int i = 1; i <= 4; i++) {
+            userProfile.setProperty("p" + i, i);
+        }
+        TestUtils.assertRQSize(0);
 
-        Countly.sharedInstance().userProfile().setProperties(properties);
+        for (int i = 5; i <= 8; i++) {
+            userProfile.setProperty("p" + i, i);
+        }
+        ModuleUserProfileTests.validateUserProfileRequest(0, 1, TestUtils.map(), TestUtils.map("p1", 1, "p2", 2, "p3", 3, "p4", 4, "p5", 5));
 
-        // Only 3 properties should remain (the limit)
-        Assert.assertNotNull(Countly.sharedInstance().moduleUserProfile.custom);
-        Assert.assertEquals(3, Countly.sharedInstance().moduleUserProfile.custom.size());
+        userProfile.save();
+        ModuleUserProfileTests.validateUserProfileRequest(1, 2, TestUtils.map(), TestUtils.map("p6", 6, "p7", 7, "p8", 8));
+    }
+
+    /**
+     * One call with more properties than the limit is saved as a whole
+     */
+    @Test
+    public void userPropertyCacheLimit_oneCallOverTheLimitIsSavedWhole() throws JSONException {
+        ModuleUserProfile.UserProfile userProfile = initWithUserPropertyCacheLimit(3);
+        Map<String, Object> properties = TestUtils.map("prop1", "value1", "prop2", "value2", "prop3", "value3", "prop4", "value4", "prop5", "value5");
+
+        userProfile.setProperties(properties);
+
+        ModuleUserProfileTests.validateUserProfileRequest(TestUtils.map(), properties);
+        userProfile.save();
+        TestUtils.assertRQSize(1);
+    }
+
+    /**
+     * The events recorded before the limit is reached are sent before the properties
+     */
+    @Test
+    public void userPropertyCacheLimit_sendsRecordedEventsFirst() throws JSONException {
+        ModuleUserProfile.UserProfile userProfile = initWithUserPropertyCacheLimit(1);
+
+        Countly.sharedInstance().events().recordEvent("before");
+        TestUtils.assertRQSize(0);
+        userProfile.setProperty("prop1", "value1");
+
+        Assert.assertTrue(TestUtils.getCurrentRQ()[0].get("events").contains("before"));
+        ModuleUserProfileTests.validateUserProfileRequest(1, 2, TestUtils.map(), TestUtils.map("prop1", "value1"));
     }
 
     /**
@@ -2142,88 +2180,47 @@ public class ModuleConfigurationTests {
     }
 
     /**
-     * Tests that named properties are not affected by user property cache limit.
-     * Named properties (name, email, etc.) should be separate from custom properties limit.
+     * Named properties are pending changes like the custom ones, so they count towards the limit too
      */
     @Test
-    public void userPropertyCacheLimit_namedPropertiesNotAffected() throws JSONException {
-        // Set a small cache limit for custom properties
-        CountlyConfig countlyConfig = TestUtils.createBaseConfig().enableManualSessionControl();
-        countlyConfig.immediateRequestGenerator = createIRGForSpecificResponse(
-            new ServerConfigBuilder().defaults().userPropertyCacheLimit(2).build()
-        );
-        Countly.sharedInstance().init(countlyConfig);
+    public void userPropertyCacheLimit_countsNamedProperties() throws JSONException {
+        ModuleUserProfile.UserProfile userProfile = initWithUserPropertyCacheLimit(4);
 
-        // Set named properties plus custom properties exceeding limit
-        Map<String, Object> properties = new ConcurrentHashMap<>();
-        properties.put("name", "John Doe");
-        properties.put("email", "john@example.com");
-        properties.put("username", "johndoe");
-        properties.put("custom1", "value1");
-        properties.put("custom2", "value2");
-        properties.put("custom3", "value3");
+        userProfile.setProperty("name", "John Doe");
+        userProfile.setProperty("byear", 1990);
+        userProfile.setProperty("custom1", "value1");
+        TestUtils.assertRQSize(0);
+        userProfile.setProperty("email", "john@example.com");
 
-        Countly.sharedInstance().userProfile().setProperties(properties);
-
-        // Named properties should be set regardless of limit
-        Assert.assertEquals("John Doe", Countly.sharedInstance().moduleUserProfile.name);
-        Assert.assertEquals("john@example.com", Countly.sharedInstance().moduleUserProfile.email);
-        Assert.assertEquals("johndoe", Countly.sharedInstance().moduleUserProfile.username);
-
-        // Custom properties should be limited to 2
-        Assert.assertNotNull(Countly.sharedInstance().moduleUserProfile.custom);
-        Assert.assertEquals(2, Countly.sharedInstance().moduleUserProfile.custom.size());
+        ModuleUserProfileTests.validateUserProfileRequest(TestUtils.map("name", "John Doe", "byear", 1990, "email", "john@example.com"), TestUtils.map("custom1", "value1"));
     }
 
     /**
-     * Tests that cache limit enforcement works across multiple setProperties calls.
+     * The changes of several setProperties calls count together
      */
     @Test
-    public void userPropertyCacheLimit_enforcesAcrossMultipleCalls() throws JSONException {
-        CountlyConfig countlyConfig = TestUtils.createBaseConfig().enableManualSessionControl();
-        countlyConfig.immediateRequestGenerator = createIRGForSpecificResponse(
-            new ServerConfigBuilder().defaults().userPropertyCacheLimit(3).build()
-        );
-        Countly.sharedInstance().init(countlyConfig);
+    public void userPropertyCacheLimit_countsAcrossMultipleCalls() throws JSONException {
+        ModuleUserProfile.UserProfile userProfile = initWithUserPropertyCacheLimit(3);
 
-        // First call - add 2 properties
-        Map<String, Object> props1 = new ConcurrentHashMap<>();
-        props1.put("prop1", "value1");
-        props1.put("prop2", "value2");
-        Countly.sharedInstance().userProfile().setProperties(props1);
+        userProfile.setProperties(TestUtils.map("prop1", "value1", "prop2", "value2"));
+        TestUtils.assertRQSize(0);
+        userProfile.setProperties(TestUtils.map("prop3", "value3", "prop4", "value4"));
 
-        Assert.assertEquals(2, Countly.sharedInstance().moduleUserProfile.custom.size());
-
-        // Second call - add 2 more (total 4, but limit is 3)
-        Map<String, Object> props2 = new ConcurrentHashMap<>();
-        props2.put("prop3", "value3");
-        props2.put("prop4", "value4");
-        Countly.sharedInstance().userProfile().setProperties(props2);
-
-        // Should be limited to 3
-        Assert.assertEquals(3, Countly.sharedInstance().moduleUserProfile.custom.size());
+        ModuleUserProfileTests.validateUserProfileRequest(TestUtils.map(), TestUtils.map("prop1", "value1", "prop2", "value2", "prop3", "value3", "prop4", "value4"));
     }
 
     /**
-     * Tests that cache limit of 1 only keeps one property.
+     * A limit of 1 saves every change at once
      */
     @Test
     public void userPropertyCacheLimit_limitOfOne() throws JSONException {
-        CountlyConfig countlyConfig = TestUtils.createBaseConfig().enableManualSessionControl();
-        countlyConfig.immediateRequestGenerator = createIRGForSpecificResponse(
-            new ServerConfigBuilder().defaults().userPropertyCacheLimit(1).build()
-        );
-        Countly.sharedInstance().init(countlyConfig);
+        ModuleUserProfile.UserProfile userProfile = initWithUserPropertyCacheLimit(1);
 
-        Map<String, Object> properties = new ConcurrentHashMap<>();
-        properties.put("prop1", "value1");
-        properties.put("prop2", "value2");
-        properties.put("prop3", "value3");
+        userProfile.setProperty("prop1", "value1");
+        userProfile.setProperty("prop2", "value2");
 
-        Countly.sharedInstance().userProfile().setProperties(properties);
-
-        // Only 1 property should remain
-        Assert.assertEquals(1, Countly.sharedInstance().moduleUserProfile.custom.size());
+        ModuleUserProfileTests.validateUserProfileRequest(0, 2, TestUtils.map(), TestUtils.map("prop1", "value1"));
+        ModuleUserProfileTests.validateUserProfileRequest(1, 2, TestUtils.map(), TestUtils.map("prop2", "value2"));
     }
 
     /**
@@ -2253,151 +2250,53 @@ public class ModuleConfigurationTests {
     }
 
     /**
-     * Tests that cache limit is enforced on modification operations (incrementBy).
-     * When using incrementBy on multiple properties exceeding the limit, oldest should be removed.
+     * Modifiers are saved when their keys reach the limit, none of them is dropped
      */
     @Test
-    public void userPropertyCacheLimit_enforcesOnIncrementBy() throws JSONException {
-        CountlyConfig countlyConfig = TestUtils.createBaseConfig().enableManualSessionControl();
-        countlyConfig.immediateRequestGenerator = createIRGForSpecificResponse(
-            new ServerConfigBuilder().defaults().userPropertyCacheLimit(2).build()
-        );
-        Countly.sharedInstance().init(countlyConfig);
+    public void userPropertyCacheLimit_savesModifiers() throws JSONException {
+        ModuleUserProfile.UserProfile userProfile = initWithUserPropertyCacheLimit(3);
 
-        // Add multiple increment operations exceeding the limit
-        Countly.sharedInstance().userProfile().incrementBy("counter1", 1);
-        Assert.assertEquals(1, Countly.sharedInstance().moduleUserProfile.customMods.size());
+        userProfile.incrementBy("counter", 1);
+        userProfile.multiply("multiplier", 2);
+        TestUtils.assertRQSize(0);
+        userProfile.push("array", "item");
+        userProfile.saveMax("maxValue", 100);
 
-        Countly.sharedInstance().userProfile().incrementBy("counter2", 2);
-        Assert.assertEquals(2, Countly.sharedInstance().moduleUserProfile.customMods.size());
-
-        Countly.sharedInstance().userProfile().incrementBy("counter3", 3);
-        // Should be limited to 2
-        Assert.assertEquals(2, Countly.sharedInstance().moduleUserProfile.customMods.size());
-
-        Countly.sharedInstance().userProfile().incrementBy("counter4", 4);
-        // Still limited to 2
-        Assert.assertEquals(2, Countly.sharedInstance().moduleUserProfile.customMods.size());
+        ModuleUserProfileTests.validateUserProfileRequest(0, 1, TestUtils.map(), TestUtils.map("counter", new JSONObject().put("$inc", 1), "multiplier", new JSONObject().put("$mul", 2), "array", new JSONObject().put("$push", "item")));
+        userProfile.save();
+        ModuleUserProfileTests.validateUserProfileRequest(1, 2, TestUtils.map(), TestUtils.map("maxValue", new JSONObject().put("$max", 100)));
     }
 
     /**
-     * Tests that cache limit is enforced on multiply operations.
-     */
-    @Test
-    public void userPropertyCacheLimit_enforcesOnMultiply() throws JSONException {
-        CountlyConfig countlyConfig = TestUtils.createBaseConfig().enableManualSessionControl();
-        countlyConfig.immediateRequestGenerator = createIRGForSpecificResponse(
-            new ServerConfigBuilder().defaults().userPropertyCacheLimit(2).build()
-        );
-        Countly.sharedInstance().init(countlyConfig);
-
-        Countly.sharedInstance().userProfile().multiply("value1", 2);
-        Countly.sharedInstance().userProfile().multiply("value2", 3);
-        Countly.sharedInstance().userProfile().multiply("value3", 4);
-
-        // Should be limited to 2
-        Assert.assertEquals(2, Countly.sharedInstance().moduleUserProfile.customMods.size());
-    }
-
-    /**
-     * Tests that cache limit is enforced on push operations.
-     */
-    @Test
-    public void userPropertyCacheLimit_enforcesOnPush() throws JSONException {
-        CountlyConfig countlyConfig = TestUtils.createBaseConfig().enableManualSessionControl();
-        countlyConfig.immediateRequestGenerator = createIRGForSpecificResponse(
-            new ServerConfigBuilder().defaults().userPropertyCacheLimit(2).build()
-        );
-        Countly.sharedInstance().init(countlyConfig);
-
-        Countly.sharedInstance().userProfile().push("array1", "item1");
-        Countly.sharedInstance().userProfile().push("array2", "item2");
-        Countly.sharedInstance().userProfile().push("array3", "item3");
-
-        // Should be limited to 2
-        Assert.assertEquals(2, Countly.sharedInstance().moduleUserProfile.customMods.size());
-    }
-
-    /**
-     * Tests that cache limit is enforced on mixed modification operations.
-     */
-    @Test
-    public void userPropertyCacheLimit_enforcesOnMixedMods() throws JSONException {
-        CountlyConfig countlyConfig = TestUtils.createBaseConfig().enableManualSessionControl();
-        countlyConfig.immediateRequestGenerator = createIRGForSpecificResponse(
-            new ServerConfigBuilder().defaults().userPropertyCacheLimit(3).build()
-        );
-        Countly.sharedInstance().init(countlyConfig);
-
-        Countly.sharedInstance().userProfile().incrementBy("counter", 1);
-        Countly.sharedInstance().userProfile().multiply("multiplier", 2);
-        Countly.sharedInstance().userProfile().push("array", "item");
-        Countly.sharedInstance().userProfile().saveMax("maxValue", 100);
-        Countly.sharedInstance().userProfile().saveMin("minValue", 1);
-
-        // Should be limited to 3
-        Assert.assertEquals(3, Countly.sharedInstance().moduleUserProfile.customMods.size());
-    }
-
-    /**
-     * Tests that updating the same property doesn't increase count.
+     * Changes of the same key are combined, so they count as one
      */
     @Test
     public void userPropertyCacheLimit_samePropertyUpdateDoesNotIncreaseCount() throws JSONException {
-        CountlyConfig countlyConfig = TestUtils.createBaseConfig().enableManualSessionControl();
-        countlyConfig.immediateRequestGenerator = createIRGForSpecificResponse(
-            new ServerConfigBuilder().defaults().userPropertyCacheLimit(2).build()
-        );
-        Countly.sharedInstance().init(countlyConfig);
+        ModuleUserProfile.UserProfile userProfile = initWithUserPropertyCacheLimit(3);
 
-        // Increment same property multiple times
-        Countly.sharedInstance().userProfile().incrementBy("counter", 1);
-        Assert.assertEquals(1, Countly.sharedInstance().moduleUserProfile.customMods.size());
+        userProfile.incrementBy("counter", 1);
+        userProfile.incrementBy("counter", 2);
+        userProfile.incrementBy("counter", 3);
+        userProfile.setProperty("prop1", "old");
+        userProfile.setProperty("prop1", "new");
+        TestUtils.assertRQSize(0);
+        userProfile.incrementBy("otherCounter", 1);
 
-        Countly.sharedInstance().userProfile().incrementBy("counter", 2);
-        Assert.assertEquals(1, Countly.sharedInstance().moduleUserProfile.customMods.size());
-
-        Countly.sharedInstance().userProfile().incrementBy("counter", 3);
-        Assert.assertEquals(1, Countly.sharedInstance().moduleUserProfile.customMods.size());
-
-        // Add a different property
-        Countly.sharedInstance().userProfile().incrementBy("otherCounter", 1);
-        Assert.assertEquals(2, Countly.sharedInstance().moduleUserProfile.customMods.size());
+        ModuleUserProfileTests.validateUserProfileRequest(TestUtils.map(), TestUtils.map("counter", new JSONObject().put("$inc", 6), "prop1", "new", "otherCounter", new JSONObject().put("$inc", 1)));
     }
 
     /**
-     * Tests that custom properties and customMods have separate limits.
-     * Both should respect the same cache limit independently.
+     * Set properties and modifiers count together
      */
     @Test
-    public void userPropertyCacheLimit_separateLimitsForCustomAndMods() throws JSONException {
-        CountlyConfig countlyConfig = TestUtils.createBaseConfig().enableManualSessionControl();
-        countlyConfig.immediateRequestGenerator = createIRGForSpecificResponse(
-            new ServerConfigBuilder().defaults().userPropertyCacheLimit(2).build()
-        );
-        Countly.sharedInstance().init(countlyConfig);
+    public void userPropertyCacheLimit_countsPropertiesAndModifiersTogether() throws JSONException {
+        ModuleUserProfile.UserProfile userProfile = initWithUserPropertyCacheLimit(2);
 
-        // Add properties via setProperties
-        Map<String, Object> properties = new ConcurrentHashMap<>();
-        properties.put("prop1", "value1");
-        properties.put("prop2", "value2");
-        properties.put("prop3", "value3");
-        Countly.sharedInstance().userProfile().setProperties(properties);
+        userProfile.setProperty("prop1", "value1");
+        TestUtils.assertRQSize(0);
+        userProfile.incrementBy("counter1", 1);
 
-        // Custom should be limited to 2
-        Assert.assertEquals(2, Countly.sharedInstance().moduleUserProfile.custom.size());
-
-        // Add modifications
-        Countly.sharedInstance().userProfile().incrementBy("counter1", 1);
-        Countly.sharedInstance().userProfile().incrementBy("counter2", 2);
-        Countly.sharedInstance().userProfile().incrementBy("counter3", 3);
-
-        // CustomMods should also be limited to 2
-        Assert.assertEquals(2, Countly.sharedInstance().moduleUserProfile.customMods.size());
-
-        // Both limits are independent
-        Assert.assertEquals(2, Countly.sharedInstance().moduleUserProfile.custom.size());
-        Assert.assertEquals(2, Countly.sharedInstance().moduleUserProfile.customMods.size());
+        ModuleUserProfileTests.validateUserProfileRequest(TestUtils.map(), TestUtils.map("prop1", "value1", "counter1", new JSONObject().put("$inc", 1)));
     }
 
     // ================ Filter Configuration Parsing Tests ================

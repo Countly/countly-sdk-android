@@ -22,6 +22,7 @@
   * "setAgentBehavior(true)" there also reports touches that software injected into the app's activities on Android 12 and later. It needs the "clicks" and "sessions" consents. A person who controls the phone through a screen mirroring tool is reported as well.
 
 * Mitigated an issue where only the last call was sent when a user property modifier, such as "incrementBy", was called more than once for the same key.
+* Mitigated an issue where user properties were lost when more of them were waiting than the user property cache limit of the SDK behavior settings. The SDK now saves them when the limit is reached.
 * Mitigated an issue where the duration of a view was wrong after SDK behavior settings turned view tracking off and on again.
 * Mitigated an issue where pausing a view in the background recorded a second end for it.
 * Mitigated an issue where segmentation added to a running view was lost when the view restarted on returning to the foreground.

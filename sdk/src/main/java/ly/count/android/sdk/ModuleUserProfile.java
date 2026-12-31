@@ -230,7 +230,7 @@ public class ModuleUserProfile extends ModuleBase {
 
             JSONObject pending = customMods == null ? null : customMods.get(truncatedKey);
             if (pending != null && pending.has(mod) && combineModifier(pending, mod, valueAdded)) {
-                onUserPropertiesChanged(customMods);
+                onUserPropertiesChanged();
                 return;
             }
             if (pending != null || (custom != null && custom.containsKey(truncatedKey))) {
@@ -244,7 +244,7 @@ public class ModuleUserProfile extends ModuleBase {
             JSONObject ob = new JSONObject();
             ob.put(mod, valueAdded);
             customMods.put(truncatedKey, ob);
-            onUserPropertiesChanged(customMods);
+            onUserPropertiesChanged();
         } catch (JSONException e) {
             L.e("[ModuleUserProfile] modifyCustomData, the change could not be stored, " + e);
         }
@@ -445,27 +445,46 @@ public class ModuleUserProfile extends ModuleBase {
         }
 
         custom.putAll(dataCustomFields);
-        onUserPropertiesChanged(custom);
+        onUserPropertiesChanged();
     }
 
-    private void onUserPropertiesChanged(Map<String, ?> sourceMap) {
-        applyUserPropertyCacheLimit(sourceMap);
+    /**
+     * Sends the recorded events before the pending changes, and saves the changes once there are as many as the user
+     * property cache limit ("upcl") of the SDK behavior settings
+     */
+    private void onUserPropertiesChanged() {
         isSynced = false;
         ModuleRequestQueue requestQueueModule = sibling(_cly.moduleRequestQueue);
         if (requestQueueModule != null && storageProvider.getEventQueueSize() > 0) {
             requestQueueModule.sendEventsIfNeeded(true);
         }
+
+        int cacheLimit = configProvider.getUserPropertyCacheLimit();
+        if (pendingChangeCount() >= cacheLimit) {
+            L.d("[ModuleUserProfile] onUserPropertiesChanged, the pending changes reached the user property cache limit of [" + cacheLimit + "], saving them");
+            saveInternal();
+        }
     }
 
-    private void applyUserPropertyCacheLimit(Map<String, ?> map) {
-        int cacheLimit = configProvider.getUserPropertyCacheLimit();
-        while (map.size() > cacheLimit) {
-            Iterator<String> iterator = map.keySet().iterator();
-            if (iterator.hasNext()) {
-                iterator.next();
-                iterator.remove();
+    /**
+     * The number of properties with a pending change: the named ones, the custom ones and the ones with a modifier
+     *
+     * @return the number of pending changes
+     */
+    private int pendingChangeCount() {
+        int count = byear == 0 ? 0 : 1;
+        for (String namedValue : new String[] { name, username, email, org, phone, picture, picturePath, gender }) {
+            if (namedValue != null) {
+                count++;
             }
         }
+        if (custom != null) {
+            count += custom.size();
+        }
+        if (customMods != null) {
+            count += customMods.size();
+        }
+        return count;
     }
 
     /**
