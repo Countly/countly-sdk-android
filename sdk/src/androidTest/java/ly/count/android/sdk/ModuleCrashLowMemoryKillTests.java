@@ -2,6 +2,7 @@ package ly.count.android.sdk;
 
 import android.app.ActivityManager.RunningAppProcessInfo;
 import android.app.ApplicationExitInfo;
+import android.content.Context;
 import android.os.Build;
 import androidx.annotation.NonNull;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -251,6 +252,29 @@ public class ModuleCrashLowMemoryKillTests {
         android.end(LOW_MEMORY_KILL, "", false);
         start(config("3.0", LOW_MEMORY_KILL));
         Assert.assertEquals(Collections.singletonList("LMK"), crashTypes());
+    }
+
+    /**
+     * A second process of the app that starts the SDK without the options has records of its own, so it leaves alone what the
+     * first one stored about its freezes and kills.
+     */
+    @Test
+    public void secondProcessWithoutTheOptionsLeavesTheStateAlone() throws Exception {
+        start(config("1.0", ANR, LOW_MEMORY_KILL));
+        android.end(ANR, "", true);
+        android.end(LOW_MEMORY_KILL, "", true);
+        countly.stop();
+        Context context = TestUtils.getContext();
+        context.getSharedPreferences("COUNTLY_STORE", Context.MODE_PRIVATE).edit().commit();
+        SecondProcessService.runOnce(context);
+        //what the second process wrote is read again, as a new start of the app does
+        context.getSharedPreferences("COUNTLY_STORE", Context.MODE_MULTI_PROCESS);
+
+        start(config("2.0", ANR, LOW_MEMORY_KILL));
+        Assert.assertEquals(Arrays.asList("ANR", "LMK"), crashTypes());
+        for (Map<String, String> request : crashRequests()) {
+            Assert.assertEquals("1.0", new JSONObject(request.get("crash")).getString("_app_version"));
+        }
     }
 
     /**

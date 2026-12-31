@@ -202,6 +202,25 @@ public class ModuleCrash extends ModuleBase {
     }
 
     /**
+     * Clears the state of the reasons the config left off: turned on again later, they must not report what happened while they
+     * were off. It is read in the background, as its file is opened for nothing else.
+     *
+     * @param config the config of this instance
+     */
+    private void forgetExitsOfReasonsTurnedOff(@NonNull CountlyConfig config) {
+        final boolean anrsOff = !config.crashes.reportAnrs;
+        final boolean lowMemoryKillsOff = !config.crashes.reportLowMemoryKills;
+        Utils.runInBackground(() -> {
+            if (anrsOff && storageProvider.getAnrHandledUntilMs() != 0) {
+                storageProvider.setAnrState(0, "");
+            }
+            if (lowMemoryKillsOff && storageProvider.getLowMemoryKillHandledUntilMs() != 0) {
+                storageProvider.setLowMemoryKillState(0, "");
+            }
+        });
+    }
+
+    /**
      * The reasons the config turned on. Low memory kills are not read at all while the user is undecided about the consent. ANRs
      * are, so that a freeze before the first decision counts, and {@link #reportExits} lets them wait.
      *
@@ -653,13 +672,7 @@ public class ModuleCrash extends ModuleBase {
         // resolved even while the server configuration disables crash reporting, as it can enable it later
         Utils.runInBackground(deviceInfo::prefetchDiskBackedMetrics);
 
-        //turned on again later, a reason must not report what happened while it was off
-        if (!config.crashes.reportAnrs && storageProvider.getAnrHandledUntilMs() != 0) {
-            storageProvider.setAnrState(0, "");
-        }
-        if (!config.crashes.reportLowMemoryKills && storageProvider.getLowMemoryKillHandledUntilMs() != 0) {
-            storageProvider.setLowMemoryKillState(0, "");
-        }
+        forgetExitsOfReasonsTurnedOff(config);
         List<ExitRecord.Reason> exitReasons = exitReasonsToReport(config);
         if (!exitReasons.isEmpty()) {
             startExitReports(config, exitReasons);
