@@ -420,6 +420,34 @@ public class ModuleCrashAnrTests {
     }
 
     /**
+     * When the report of one freeze fails, here in the crash filter of the app, the freezes reported before it are not sent
+     * again at the next start, and the ones after it still are, with the version that froze.
+     */
+    @Test
+    public void failedReportNeitherRepeatsNorBlocksTheOthers() throws Exception {
+        start(config("1.0"));
+        long first = android.freezeBeforeUpdate("first", TRACE);
+        android.freezeBeforeUpdate("fails", TRACE);
+        long last = android.freezeBeforeUpdate("last", TRACE);
+        for (int i = 0; i < 3; i++) {
+            CountlyConfig config = config("2.0");
+            config.crashes.setGlobalCrashFilterCallback(crash -> {
+                if (crash.getBreadcrumbs().contains("fails")) {
+                    throw new IllegalStateException("filter of the app");
+                }
+                return false;
+            });
+            start(config);
+        }
+
+        List<Map<String, String>> requests = crashRequests();
+        Assert.assertEquals(2, requests.size());
+        Assert.assertEquals(String.valueOf(first), requests.get(0).get("timestamp"));
+        Assert.assertEquals(String.valueOf(last), requests.get(1).get("timestamp"));
+        Assert.assertEquals("1.0", new JSONObject(requests.get(1).get("crash")).getString("_app_version"));
+    }
+
+    /**
      * Ends the run before, as the end of a process does, and starts the SDK on what it stored.
      */
     private void start(@NonNull CountlyConfig config) throws Exception {

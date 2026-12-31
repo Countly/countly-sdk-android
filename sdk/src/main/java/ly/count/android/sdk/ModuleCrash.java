@@ -247,10 +247,8 @@ public class ModuleCrash extends ModuleBase {
             if (crashHandlerDetached) {
                 return;
             }
-            if (reason == ExitRecord.Reason.LOW_MEMORY_KILL) {
-                //before the report, so that one that fails is not tried again and the ones sent before it are not sent twice
-                storeExitState(reason, record.timestampMs, versionOfLastRun);
-            }
+            //before the report, so that one that fails is not tried again and the ones sent before it are not sent twice
+            storeExitState(reason, record.timestampMs, versionOfLastRun);
             if (mayReport) {
                 reportExit(reason, record, record.beforeAppUpdate ? versionOfLastRun : versionOfThisRun, context);
             }
