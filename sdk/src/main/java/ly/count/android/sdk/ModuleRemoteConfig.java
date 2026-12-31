@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import ly.count.android.sdk.internal.RemoteConfigHelper;
 import ly.count.android.sdk.internal.RemoteConfigValueStore;
@@ -35,7 +36,7 @@ public class ModuleRemoteConfig extends ModuleBase {
     private final AtomicInteger deviceIdChangeCount = new AtomicInteger(0);
 
     //set while an automatic download waits for the merge request of the current device ID. Written under the instance lock
-    private volatile boolean downloadHeldForMerge = false;
+    private final AtomicBoolean downloadHeldForMerge = new AtomicBoolean(false);
 
     //if set to true, it will automatically download remote configs on module startup
     boolean automaticDownloadTriggersEnabled;
@@ -439,7 +440,7 @@ public class ModuleRemoteConfig extends ModuleBase {
         }
 
         //what waited was for the previous ID
-        downloadHeldForMerge = false;
+        downloadHeldForMerge.set(false);
 
         if (automaticDownloadTriggersEnabled && consentProvider.getConsent(Countly.CountlyFeatureNames.remoteConfig)) {
             updateRemoteConfigAfterIdChange = true;
@@ -493,7 +494,7 @@ public class ModuleRemoteConfig extends ModuleBase {
 
         if (automaticDownloadTriggersEnabled && consentProvider.getConsent(Countly.CountlyFeatureNames.remoteConfig)) {
             //set before the queue is read, so that a merge request that leaves it meanwhile finds the download waiting
-            downloadHeldForMerge = true;
+            downloadHeldForMerge.set(true);
             startDownloadHeldForMerge();
         } else {
             L.v("[RemoteConfig] automaticDownloadAfterMerge, no automatic download");
@@ -506,7 +507,7 @@ public class ModuleRemoteConfig extends ModuleBase {
      * where the app gets its download callbacks: these calls come from the threads that send the queue and run the timer.
      */
     void checkDownloadHeldForMerge() {
-        if (downloadHeldForMerge) {
+        if (downloadHeldForMerge.get()) {
             new Handler(Looper.getMainLooper()).post(this::startDownloadHeldForMerge);
         }
     }
@@ -518,7 +519,7 @@ public class ModuleRemoteConfig extends ModuleBase {
      */
     private void startDownloadHeldForMerge() {
         synchronized (_cly) {
-            if (!downloadHeldForMerge || halted) {
+            if (!downloadHeldForMerge.get() || halted) {
                 return;
             }
 
@@ -528,7 +529,7 @@ public class ModuleRemoteConfig extends ModuleBase {
                 return;
             }
 
-            downloadHeldForMerge = false;
+            downloadHeldForMerge.set(false);
             RCAutomaticDownloadTrigger(false);
         }
     }
