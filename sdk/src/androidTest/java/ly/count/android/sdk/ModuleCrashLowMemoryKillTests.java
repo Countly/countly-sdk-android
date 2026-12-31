@@ -278,6 +278,28 @@ public class ModuleCrashLowMemoryKillTests {
     }
 
     /**
+     * Starts with an undecided user count as starts with the option: kills in them wait for the decision, each with the version
+     * that ended.
+     */
+    @Test
+    public void killsWaitingAcrossUpdatesKeepTheirVersions() throws Exception {
+        for (String version : new String[] { "1.0", "2.0", "3.0" }) {
+            start(config(version, LOW_MEMORY_KILL).setRequiresConsent(true).enableTempConsentMode());
+            if (!version.equals("3.0")) {
+                android.end(LOW_MEMORY_KILL, "", true);
+            }
+        }
+        countly.consent().giveConsentAll();
+        waitForBackgroundWork();
+
+        List<String> versions = new ArrayList<>();
+        for (Map<String, String> request : crashRequests()) {
+            versions.add(new JSONObject(request.get("crash")).getString("_app_version"));
+        }
+        Assert.assertEquals(Arrays.asList("1.0", "2.0"), versions);
+    }
+
+    /**
      * Only kills the user saw count: Android ends apps in the background to free memory all the time. An ANR counts always.
      */
     @Test

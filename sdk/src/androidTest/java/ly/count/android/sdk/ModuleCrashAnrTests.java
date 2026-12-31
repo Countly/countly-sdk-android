@@ -516,6 +516,29 @@ public class ModuleCrashAnrTests {
     }
 
     /**
+     * Freezes of two versions that wait for the consent decision are each reported with the version that froze.
+     */
+    @Test
+    public void freezesWaitingAcrossUpdatesKeepTheirVersions() throws Exception {
+        start(config("1.0"));
+        android.freezeBeforeUpdate("first", TRACE);
+        start(undecidedConfig("2.0"));
+        start(undecidedConfig("2.0"));
+        android.freezeBeforeUpdate("second", TRACE);
+        start(undecidedConfig("3.0"));
+        android.freeze("third", TRACE, false);
+        start(undecidedConfig("3.0"));
+        countly.consent().giveConsentAll();
+        waitForBackgroundWork();
+
+        List<String> versions = new ArrayList<>();
+        for (Map<String, String> request : crashRequests()) {
+            versions.add(new JSONObject(request.get("crash")).getString("_app_version"));
+        }
+        Assert.assertEquals(Arrays.asList("1.0", "2.0", "3.0"), versions);
+    }
+
+    /**
      * Ends the run before, as the end of a process does, and starts the SDK on what it stored.
      */
     private void start(@NonNull CountlyConfig config) throws Exception {

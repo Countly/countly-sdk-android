@@ -1366,8 +1366,8 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
     }
 
     @Override
-    public void setAnrState(long handledUntilMs, @NonNull String appVersion) {
-        putText(preferencesExits_.edit(), PREFERENCE_ANR_APP_VERSION, appVersion).putLong(PREFERENCE_ANR_HANDLED_UNTIL, handledUntilMs).apply();
+    public void setAnrState(long handledUntilMs, @NonNull String appVersions) {
+        putText(preferencesExits_.edit(), PREFERENCE_ANR_APP_VERSION, appVersions).putLong(PREFERENCE_ANR_HANDLED_UNTIL, handledUntilMs).apply();
     }
 
     @Override
@@ -1381,8 +1381,8 @@ public class CountlyStore implements StorageProvider, EventQueueProvider {
     }
 
     @Override
-    public void setLowMemoryKillState(long handledUntilMs, @NonNull String appVersion) {
-        putText(preferencesExits_.edit(), PREFERENCE_LOW_MEMORY_KILL_APP_VERSION, appVersion).putLong(PREFERENCE_LOW_MEMORY_KILL_HANDLED_UNTIL, handledUntilMs).apply();
+    public void setLowMemoryKillState(long handledUntilMs, @NonNull String appVersions) {
+        putText(preferencesExits_.edit(), PREFERENCE_LOW_MEMORY_KILL_APP_VERSION, appVersions).putLong(PREFERENCE_LOW_MEMORY_KILL_HANDLED_UNTIL, handledUntilMs).apply();
     }
 
     @Override

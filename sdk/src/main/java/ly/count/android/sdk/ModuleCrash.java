@@ -221,18 +221,15 @@ public class ModuleCrash extends ModuleBase {
     }
 
     /**
-     * The reasons the config turned on. Low memory kills are not read at all while the user is undecided about the consent. ANRs
-     * are, so that a freeze before the first decision counts, and {@link #reportExits} lets them wait.
-     *
      * @param config the config of this instance
-     * @return the reasons to report now
+     * @return the reasons the config turned on
      */
-    private @NonNull List<ExitRecord.Reason> exitReasonsToReport(@NonNull CountlyConfig config) {
+    private static @NonNull List<ExitRecord.Reason> exitReasonsToReport(@NonNull CountlyConfig config) {
         List<ExitRecord.Reason> reasons = new ArrayList<>();
         if (config.crashes.reportAnrs) {
             reasons.add(ExitRecord.Reason.ANR);
         }
-        if (config.crashes.reportLowMemoryKills && !consentProvider.isConsentUndecided()) {
+        if (config.crashes.reportLowMemoryKills) {
             reasons.add(ExitRecord.Reason.LOW_MEMORY_KILL);
         }
         return reasons;
@@ -255,36 +252,31 @@ public class ModuleCrash extends ModuleBase {
         }
 
         long handledUntilMs = getHandledUntilMs(reason);
-        String versionOfThisRun = deviceInfo.getAppVersionWithOverride(context, metricOverride);
-
         long nowMs = System.currentTimeMillis();
+        String versionOfThisRun = deviceInfo.getAppVersionWithOverride(context, metricOverride);
+        AppVersionHistory onlyThisVersion = new AppVersionHistory("").add(nowMs, versionOfThisRun);
         if (handledUntilMs <= 0 || handledUntilMs > nowMs) {
             //the first start with reports for this reason, or the clock was set back
-            storeExitState(reason, nowMs, versionOfThisRun);
+            storeExitState(reason, nowMs, onlyThisVersion);
             return;
         }
 
+        AppVersionHistory versions = getAppVersions(reason);
         List<ExitRecord> records = provider.getRecordsAfter(reason, handledUntilMs, MAX_EXIT_REPORTS_PER_START);
         if (undecided && !records.isEmpty()) {
+            storeExitState(reason, handledUntilMs, versions.add(nowMs, versionOfThisRun));
             return;
         }
 
-        String versionOfLastRun = getVersionOfLastRun(reason);
         for (ExitRecord record : records) {
-            if (crashHandlerDetached) {
-                return;
-            }
             //before the report, so that one that fails is not tried again and the ones sent before it are not sent twice
-            storeExitState(reason, record.timestampMs, versionOfLastRun);
-            if (mayReport) {
-                reportExit(reason, record, record.beforeAppUpdate ? versionOfLastRun : versionOfThisRun, context);
+            storeExitState(reason, record.timestampMs, versions);
+            if (mayReport && !crashHandlerDetached) {
+                reportExit(reason, record, record.beforeAppUpdate ? versions.versionAt(record.timestampMs) : versionOfThisRun, context);
             }
-            handledUntilMs = Math.max(handledUntilMs, record.timestampMs);
+            handledUntilMs = record.timestampMs;
         }
-
-        if (!crashHandlerDetached) {
-            storeExitState(reason, handledUntilMs, versionOfThisRun);
-        }
+        storeExitState(reason, handledUntilMs, onlyThisVersion);
     }
 
     /**
@@ -297,24 +289,27 @@ public class ModuleCrash extends ModuleBase {
 
     /**
      * @param reason why the runs ended
-     * @return the version of the app in the last run that read the records for the reason, "" when there was none
+     * @return the versions of the app that ran since the records for the reason were handled
      */
-    private @NonNull String getVersionOfLastRun(@NonNull ExitRecord.Reason reason) {
-        return reason == ExitRecord.Reason.ANR ? storageProvider.getAnrAppVersion() : storageProvider.getLowMemoryKillAppVersion();
+    private @NonNull AppVersionHistory getAppVersions(@NonNull ExitRecord.Reason reason) {
+        return new AppVersionHistory(reason == ExitRecord.Reason.ANR ? storageProvider.getAnrAppVersion() : storageProvider.getLowMemoryKillAppVersion());
     }
 
     /**
-     * Stores up to when the records for one reason are handled.
+     * Stores up to when the records for one reason are handled, unless the instance was stopped: its storage may be erased.
      *
      * @param reason why the runs ended
      * @param handledUntilMs records up to this time are handled, in milliseconds since the epoch
-     * @param appVersion the version of the app in this run
+     * @param versions the versions of the app that later records belong to
      */
-    private void storeExitState(@NonNull ExitRecord.Reason reason, long handledUntilMs, @NonNull String appVersion) {
+    private void storeExitState(@NonNull ExitRecord.Reason reason, long handledUntilMs, @NonNull AppVersionHistory versions) {
+        if (crashHandlerDetached) {
+            return;
+        }
         if (reason == ExitRecord.Reason.ANR) {
-            storageProvider.setAnrState(handledUntilMs, appVersion);
+            storageProvider.setAnrState(handledUntilMs, versions.toString());
         } else {
-            storageProvider.setLowMemoryKillState(handledUntilMs, appVersion);
+            storageProvider.setLowMemoryKillState(handledUntilMs, versions.toString());
         }
     }
 
