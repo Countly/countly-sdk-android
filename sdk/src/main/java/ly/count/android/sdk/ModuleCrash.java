@@ -271,8 +271,10 @@ public class ModuleCrash extends ModuleBase {
         for (ExitRecord record : records) {
             //before the report, so that one that fails is not tried again and the ones sent before it are not sent twice
             storeExitState(reason, record.timestampMs, versions);
-            if (mayReport && !crashHandlerDetached) {
-                reportExit(reason, record, record.beforeAppUpdate ? versions.versionAt(record.timestampMs) : versionOfThisRun, context);
+            String version = record.beforeAppUpdate ? versions.versionAt(record.timestampMs) : versionOfThisRun;
+            if (mayReport && !reportExit(reason, record, version, context)) {
+                takeBackExitState(reason, record.timestampMs, handledUntilMs, versions);
+                return;
             }
             handledUntilMs = record.timestampMs;
         }
@@ -303,9 +305,34 @@ public class ModuleCrash extends ModuleBase {
      * @param versions the versions of the app that later records belong to
      */
     private void storeExitState(@NonNull ExitRecord.Reason reason, long handledUntilMs, @NonNull AppVersionHistory versions) {
-        if (crashHandlerDetached) {
-            return;
+        if (!crashHandlerDetached) {
+            writeExitState(reason, handledUntilMs, versions);
         }
+    }
+
+    /**
+     * Leaves a record to the next start, because the SDK was stopped before its report was queued. When the storage was erased
+     * with that, it stays empty.
+     *
+     * @param reason why the runs ended
+     * @param storedMs what was stored for the record, in milliseconds since the epoch
+     * @param handledUntilMs records up to this time are handled, in milliseconds since the epoch
+     * @param versions the versions of the app that later records belong to
+     */
+    private void takeBackExitState(@NonNull ExitRecord.Reason reason, long storedMs, long handledUntilMs, @NonNull AppVersionHistory versions) {
+        if (getHandledUntilMs(reason) == storedMs) {
+            writeExitState(reason, handledUntilMs, versions);
+        }
+    }
+
+    /**
+     * Writes what {@link #storeExitState} was given, also after the instance was stopped.
+     *
+     * @param reason why the runs ended
+     * @param handledUntilMs records up to this time are handled, in milliseconds since the epoch
+     * @param versions the versions of the app that later records belong to
+     */
+    private void writeExitState(@NonNull ExitRecord.Reason reason, long handledUntilMs, @NonNull AppVersionHistory versions) {
         if (reason == ExitRecord.Reason.ANR) {
             storageProvider.setAnrState(handledUntilMs, versions.toString());
         } else {
@@ -320,8 +347,9 @@ public class ModuleCrash extends ModuleBase {
      * @param record what Android recorded about the run
      * @param appVersion the version of the app that ended
      * @param context to read the metrics of the device
+     * @return false when the SDK was stopped before the report was queued
      */
-    private void reportExit(@NonNull ExitRecord.Reason reason, @NonNull ExitRecord record, @NonNull String appVersion, @NonNull Context context) {
+    private boolean reportExit(@NonNull ExitRecord.Reason reason, @NonNull ExitRecord record, @NonNull String appVersion, @NonNull Context context) {
         String type;
         String stackTrace;
         List<String> notes;
@@ -346,11 +374,15 @@ public class ModuleCrash extends ModuleBase {
         metrics.put("_type", type);
 
         CrashData crashData = new CrashData(stackTrace, prepareCrashSegmentation(null), notes, metrics, true);
-        if (!crashFilterCheck(crashData, false)) {
-            String crashDataString = Utils.jsonText(deviceInfo.getCrashDataJSON(crashData, false), L);
-            requestQueueProvider.sendCrashReport(crashDataString, !crashData.getFatal(), record.timestampMs);
+        if (crashFilterCheck(crashData, false)) {
+            return true;
+        }
+        String crashDataString = Utils.jsonText(deviceInfo.getCrashDataJSON(crashData, false), L);
+        boolean queued = requestQueueProvider.sendCrashReport(crashDataString, !crashData.getFatal(), record.timestampMs);
+        if (queued) {
             healthTracker.recordUsage("crashes", "record:a");
         }
+        return queued;
     }
 
     private CrashData prepareCrashData(@NonNull String error, final boolean handled, final boolean isNativeCrash, @Nullable Map<String, Object> customSegmentation) {

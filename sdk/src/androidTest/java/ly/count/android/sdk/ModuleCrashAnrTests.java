@@ -539,6 +539,47 @@ public class ModuleCrashAnrTests {
     }
 
     /**
+     * When the app stops the SDK while a freeze is being reported, the next start reports it, and those after it, once.
+     */
+    @Test
+    public void freezeIsReportedAfterTheSdkWasStoppedDuringTheReport() throws Exception {
+        start(config("1.0"));
+        long first = android.freeze(REASON, TRACE, false);
+        long second = android.freeze(REASON, TRACE, false);
+        CountlyConfig config = config("1.0");
+        config.crashes.setGlobalCrashFilterCallback(crash -> {
+            countly.stop();
+            return false;
+        });
+        start(config);
+        Assert.assertEquals(0, crashRequests().size());
+
+        start(config("1.0"));
+        start(config("1.0"));
+        List<Map<String, String>> requests = crashRequests();
+        Assert.assertEquals(2, requests.size());
+        Assert.assertEquals(String.valueOf(first), requests.get(0).get("timestamp"));
+        Assert.assertEquals(String.valueOf(second), requests.get(1).get("timestamp"));
+    }
+
+    /**
+     * When the app erases the SDK while a freeze is being reported, nothing about it is stored again.
+     */
+    @Test
+    public void nothingIsStoredAfterTheSdkWasErasedDuringTheReport() throws Exception {
+        start(config("1.0"));
+        android.freeze(REASON, TRACE, false);
+        CountlyConfig config = config("1.0");
+        config.crashes.setGlobalCrashFilterCallback(crash -> {
+            countly.halt();
+            return false;
+        });
+        start(config);
+        Assert.assertEquals(0, crashRequests().size());
+        Assert.assertEquals(0, TestUtils.getCountlyStore().getAnrHandledUntilMs());
+    }
+
+    /**
      * Ends the run before, as the end of a process does, and starts the SDK on what it stored.
      */
     private void start(@NonNull CountlyConfig config) throws Exception {
@@ -591,9 +632,11 @@ public class ModuleCrashAnrTests {
 
         /**
          * Adds a record of a run that froze now, in the version of the app that is still installed at the next start.
+         *
+         * @return when it froze
          */
-        void freeze(@NonNull String description, @NonNull String trace, boolean inBackground) throws InterruptedException {
-            add(description, trace, inBackground, false);
+        long freeze(@NonNull String description, @NonNull String trace, boolean inBackground) throws InterruptedException {
+            return add(description, trace, inBackground, false);
         }
 
         /**

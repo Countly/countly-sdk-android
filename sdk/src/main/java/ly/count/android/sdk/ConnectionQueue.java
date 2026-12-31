@@ -565,19 +565,19 @@ class ConnectionQueue implements RequestQueueProvider {
     }
 
     @Override
-    public void sendCrashReport(@NonNull String crashData, boolean nonFatalCrash, long timestampMs) {
-        sendCrashReport(crashData, nonFatalCrash, UtilsTime.Instant.get(timestampMs));
+    public boolean sendCrashReport(@NonNull String crashData, boolean nonFatalCrash, long timestampMs) {
+        return sendCrashReport(crashData, nonFatalCrash, UtilsTime.Instant.get(timestampMs));
     }
 
-    private void sendCrashReport(@NonNull String crashData, boolean nonFatalCrash, @NonNull UtilsTime.Instant instant) {
+    private boolean sendCrashReport(@NonNull String crashData, boolean nonFatalCrash, @NonNull UtilsTime.Instant instant) {
         if (!checkInternalState()) {
-            return;
+            return false;
         }
         L.d("[Connection Queue] sendCrashReport");
 
         if (!consentProvider.getConsent(Countly.CountlyFeatureNames.crashes)) {
             L.d("[Connection Queue] request ignored, 'crashes' consent not given");
-            return;
+            return true;
         }
 
         final String data = prepareCommonRequestDataShort(instant) + localTimeParams(instant)
@@ -587,6 +587,7 @@ class ConnectionQueue implements RequestQueueProvider {
         addRequestToQueue(data, !nonFatalCrash, null);
 
         tick();
+        return true;
     }
 
     /** Queues one 'sdk_logs' batch. Consent is checked by the caller, which holds the lines back until it is given. */

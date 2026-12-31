@@ -33,8 +33,9 @@ interface RequestQueueProvider {
      * @param crashData the crash as a JSON object
      * @param nonFatalCrash false when the crash ended the app
      * @param timestampMs when it happened, in milliseconds since the epoch
+     * @return false if the queue refused it because the SDK was stopped, and the caller still owns the report
      */
-    void sendCrashReport(@NonNull String crashData, boolean nonFatalCrash, long timestampMs);
+    boolean sendCrashReport(@NonNull String crashData, boolean nonFatalCrash, long timestampMs);
 
     /**
      * @return true if the batch was queued, false if the queue refused it and the caller still owns the lines
