@@ -452,6 +452,21 @@ public class ModuleCrashAnrTests {
     }
 
     /**
+     * The history of the versions keeps the last ten, however often the app is updated.
+     */
+    @Test
+    public void historyKeepsTheLastVersions() {
+        AppVersionHistory history = new AppVersionHistory("");
+        for (int i = 1; i <= 30; i++) {
+            history = new AppVersionHistory(history.add(i * 100, "v" + i).toString());
+        }
+        Assert.assertEquals("v21", history.versionAt(0));
+        Assert.assertEquals("v21", history.versionAt(2199));
+        Assert.assertEquals("v22", history.versionAt(2200));
+        Assert.assertEquals("v30", history.versionAt(9999));
+    }
+
+    /**
      * A version of the app without the option forgets the state, so a later one with it does not report the freezes in between.
      */
     @Test

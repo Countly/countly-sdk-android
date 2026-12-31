@@ -8,6 +8,8 @@ import org.json.JSONException;
  * Which version of the app ran from when on, the oldest first. Tells the version of a run that ended before the app was updated.
  */
 class AppVersionHistory {
+    private static final int MAX_VERSIONS = 10;
+
     /** The time a version started, in milliseconds since the epoch, followed by the version, and so on for each version. */
     private final JSONArray starts;
 
@@ -25,7 +27,7 @@ class AppVersionHistory {
     }
 
     /**
-     * Adds a start of the app, unless the version is the one that ran before.
+     * Adds a start of the app, unless the version is the one that ran before. Only the last versions are kept.
      *
      * @param sinceMs when the app started, in milliseconds since the epoch
      * @param version the version that started
@@ -34,6 +36,9 @@ class AppVersionHistory {
     @NonNull AppVersionHistory add(long sinceMs, @NonNull String version) {
         if (starts.length() == 0 || !version.equals(starts.optString(starts.length() - 1))) {
             starts.put(sinceMs).put(version);
+        }
+        while (starts.length() > 2 * MAX_VERSIONS) {
+            starts.remove(0);
         }
         return this;
     }
