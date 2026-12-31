@@ -15,11 +15,17 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import ly.count.android.sdk.Countly;
+import ly.count.android.sdk.ModuleLog;
 import org.junit.After;
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 
 @RunWith(AndroidJUnit4.class)
 public class PushTests {
@@ -427,5 +433,17 @@ public class PushTests {
         act.putStringArrayListExtra(CountlyPush.ALLOWED_CLASS_NAMES, new ArrayList<>(Arrays.asList(CountlyPushActivity.class.getName())));
         act.putStringArrayListExtra(CountlyPush.ALLOWED_PACKAGE_NAMES, new ArrayList<>(Arrays.asList(ctx().getPackageName())));
         Assert.assertNotNull(CountlyPushActivity.validatePushIntent(ctx(), act, null, ctx().getPackageName()));
+    }
+
+    /**
+     * An app without Firebase: asking for the token is logged as an error and nothing is thrown.
+     */
+    @Test
+    public void requestFcmToken_withoutFirebase_isOnlyLogged() {
+        ModuleLog log = mock(ModuleLog.class);
+
+        CountlyPush.requestFcmToken("com.example.NoFirebaseMessaging", log);
+
+        verify(log).e(anyString(), any(ClassNotFoundException.class));
     }
 }

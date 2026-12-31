@@ -16,3 +16,19 @@
 # it, and R8 reports the dangling reference whenever any lambda (the SDK has some) is in the build. Lambdas
 # are rewritten to plain classes, so nothing touches it at runtime; this only silences the bogus report.
 -dontwarn java.lang.invoke.MethodHandleInfo
+
+# CountlyPush asks Firebase for the push token by name when the app has not handed one over. Firebase ships no rules
+# that keep these names. Apps without Firebase are not affected.
+-keepclassmembers class com.google.firebase.messaging.FirebaseMessaging {
+  public static com.google.firebase.messaging.FirebaseMessaging getInstance();
+  public com.google.android.gms.tasks.Task getToken();
+}
+-keep class com.google.android.gms.tasks.Task {
+  public com.google.android.gms.tasks.Task addOnCompleteListener(com.google.android.gms.tasks.OnCompleteListener);
+  public boolean isSuccessful();
+  public java.lang.Object getResult();
+  public java.lang.Exception getException();
+}
+-keep interface com.google.android.gms.tasks.OnCompleteListener {
+  public void onComplete(com.google.android.gms.tasks.Task);
+}

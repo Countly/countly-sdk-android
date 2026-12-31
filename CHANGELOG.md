@@ -73,6 +73,7 @@
 * Mitigated an issue where presenting a feedback widget could crash the app when its preflight request could not be prepared.
 * Mitigated an issue where the star rating dialog brought back the status and navigation bars over a full screen activity.
 * Mitigated an issue where the dialog of a push with a picture left out the push's text in landscape orientation.
+* Mitigated an issue where giving push consent sent no Firebase token when the app had not passed one to the SDK since it started.
 * Mitigated an issue where "disableSDKLoggingInProduction()" did not turn off the logging that the app had turned on with "setLoggingEnabled".
 * Mitigated an issue where the SDK connection test reached the SDK's own endpoints with GET only, so a network that blocks POST requests was reported as reachable.
 
