@@ -341,6 +341,7 @@ public class ly.count.android.sdk.CountlyConfig {
   public synchronized ly.count.android.sdk.CountlyConfig setDirectAttribution(java.lang.String, java.lang.String);
   public synchronized ly.count.android.sdk.CountlyConfig setDisableLocation();
   public synchronized ly.count.android.sdk.CountlyConfig setEventQueueSizeToSend(int);
+  public synchronized ly.count.android.sdk.CountlyConfig setFailedRequestCooldown(int);
   public synchronized ly.count.android.sdk.CountlyConfig setGlobalViewSegmentation(java.util.Map<java.lang.String, java.lang.Object>);
   public synchronized ly.count.android.sdk.CountlyConfig setHttpPostForced(boolean);
   public synchronized ly.count.android.sdk.CountlyConfig setIfStarRatingDialogIsCancellable(boolean);

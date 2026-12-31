@@ -20,6 +20,7 @@
   * "Countly.sharedInstance().agents().setAgent(label)" reports the app's own verdict that an AI agent drives it. Passing null clears it, and an empty label is ignored.
   * The new "agents" config group has "setAgentSignals(false)", which turns the metric off, and "setIgnoreAgents(true)", which stops sending data while a test device, an injected touch or the app's label is seen.
   * "setAgentBehavior(true)" there also reports touches that software injected into the app's activities on Android 12 and later. It needs the "clicks" and "sessions" consents. A person who controls the phone through a screen mirroring tool is reported as well.
+* Added a new configuration option `setFailedRequestCooldown(int)` that sets how many seconds the SDK waits after a failed request before it tries the same request again. The default is 60 seconds and the minimum is 1.
 
 * Mitigated an issue where only the last call was sent when a user property modifier, such as "incrementBy", was called more than once for the same key.
 * Mitigated an issue where user properties were lost when more of them were waiting than the user property cache limit of the SDK behavior settings. The SDK now saves them when the limit is reached.
@@ -37,6 +38,7 @@
 * Mitigated an issue where users still got a location from their IP address after SDK behavior settings turned location tracking off.
 * Mitigated an issue where the location stayed off after SDK behavior settings turned location tracking on again.
 * Mitigated an issue where remote config values or content requested for one user could reach the next one when the device ID changed before the server answered.
+* Mitigated an issue where a failed request was retried whenever new data was recorded and on every update timer tick, so an unreachable or failing server was contacted again and again. The SDK now waits for the cool-down of `setFailedRequestCooldown(int)`, 60 seconds by default.
 * Mitigated an issue where requests recorded in temporary device ID mode created a separate user when the device ID given later had characters such as "+" or "&".
 * Mitigated an issue where a request could be sent twice when the app keys in the queue were changed, temporary device ID mode ended, or the SDK was started again after "stop()".
 * Mitigated an issue where data recorded with public key pinning and an "http" server URL was lost. It now waits until the server URL is an "https" one.

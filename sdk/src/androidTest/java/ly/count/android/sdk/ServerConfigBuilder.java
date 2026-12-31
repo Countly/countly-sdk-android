@@ -344,6 +344,11 @@ class ServerConfigBuilder {
         return val == null || (boolean) val;
     }
 
+    boolean consentRequired() {
+        Object val = config.get(keyRConsentRequired);
+        return val != null && (boolean) val;
+    }
+
     boolean networking() {
         Object val = config.get(keyRNetworking);
         return val == null || (boolean) val;

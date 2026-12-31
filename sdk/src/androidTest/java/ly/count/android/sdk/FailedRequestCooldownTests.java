@@ -1,0 +1,249 @@
+package ly.count.android.sdk;
+
+import androidx.annotation.NonNull;
+import androidx.test.ext.junit.runners.AndroidJUnit4;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CopyOnWriteArrayList;
+import okhttp3.mockwebserver.Dispatcher;
+import okhttp3.mockwebserver.MockResponse;
+import okhttp3.mockwebserver.MockWebServer;
+import okhttp3.mockwebserver.RecordedRequest;
+import okhttp3.mockwebserver.SocketPolicy;
+import org.junit.After;
+import org.junit.Assert;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+
+/**
+ * The cool-down after a failed request, against a local server: nothing starts an earlier attempt, the same request is
+ * tried again after it, and a success leaves no wait behind.
+ */
+@RunWith(AndroidJUnit4.class)
+public class FailedRequestCooldownTests {
+    private static final MockResponse SUCCESS = new MockResponse().setResponseCode(200).setBody("{\"result\":\"Success\"}");
+    private static final MockResponse SERVER_ERROR = new MockResponse().setResponseCode(500).setBody("Internal Server Error");
+
+    private final List<Attempt> attempts = new CopyOnWriteArrayList<>();
+    private volatile MockResponse answer = SUCCESS;
+    private MockWebServer server;
+    private Countly countly;
+
+    @Before
+    public void setUp() throws IOException {
+        Countly.sharedInstance().halt();
+        TestUtils.getCountlyStore().clear();
+        server = new MockWebServer();
+        server.setDispatcher(new Dispatcher() {
+            @NonNull @Override public MockResponse dispatch(@NonNull RecordedRequest request) {
+                attempts.add(new Attempt(request.getBody().readUtf8()));
+                return answer;
+            }
+        });
+        server.start();
+    }
+
+    @After
+    public void tearDown() throws IOException {
+        if (countly != null) {
+            countly.halt();
+        }
+        server.shutdown();
+    }
+
+    /**
+     * Newly queued requests and timer ticks leave a failing server alone until the cool-down is over. Then the request
+     * that failed goes first, on its own, without a new request or a tick.
+     */
+    @Test
+    public void queuedRequestsAndTimerTicks_waitForTheCooldown() throws Exception {
+        answer = SERVER_ERROR;
+        init(config().setFailedRequestCooldown(4));
+
+        countly.events().recordEvent("first");
+        waitForAttempts(1);
+
+        for (int i = 0; i < 5; i++) {
+            Thread.sleep(300);
+            countly.events().recordEvent("queued_" + i);
+            countly.onTimer();
+        }
+        Assert.assertEquals(attempts.toString(), 1, attempts.size());
+        Assert.assertEquals(6, TestUtils.getCountlyStore().getRequests().length);
+
+        answer = SUCCESS;
+        waitForAttempts(7);
+
+        long waitedMs = attempts.get(1).timeMs - attempts.get(0).timeMs;
+        Assert.assertTrue("tried again after " + waitedMs + " ms", waitedMs >= 4000 && waitedMs < 8000);
+        Assert.assertTrue(attempts.get(0).body.contains("first"));
+        Assert.assertTrue(attempts.get(1).body.contains("first"));
+        for (int i = 0; i < 5; i++) {
+            Assert.assertTrue(attempts.get(i + 2).body.contains("queued_" + i));
+        }
+    }
+
+    /**
+     * A second failure starts a cool-down of its own
+     */
+    @Test
+    public void everyFailure_startsACooldown() throws Exception {
+        answer = SERVER_ERROR;
+        init(config().setFailedRequestCooldown(2));
+
+        countly.events().recordEvent("first");
+        for (int i = 0; i < 25; i++) {
+            Thread.sleep(200);
+            countly.onTimer();
+        }
+
+        Assert.assertTrue(attempts.toString(), attempts.size() == 2 || attempts.size() == 3);
+        for (int i = 1; i < attempts.size(); i++) {
+            Assert.assertTrue(attempts.toString(), attempts.get(i).timeMs - attempts.get(i - 1).timeMs >= 2000);
+        }
+    }
+
+    /**
+     * After a success requests go out right away again, with the cool-down long enough to show a leftover
+     */
+    @Test
+    public void afterASuccess_requestsAreSentRightAway() throws Exception {
+        answer = SERVER_ERROR;
+        init(config().setFailedRequestCooldown(3));
+        countly.events().recordEvent("first");
+        waitForAttempts(1);
+        answer = SUCCESS;
+        waitForAttempts(2);
+        waitUntil("the queue is not empty", () -> TestUtils.getCountlyStore().getRequests().length == 0);
+
+        for (int i = 0; i < 3; i++) {
+            Thread.sleep(200);
+            long recordedMs = UtilsTime.monotonicTimeMs();
+            countly.events().recordEvent("next_" + i);
+            waitForAttempts(3 + i);
+            long tookMs = attempts.get(2 + i).timeMs - recordedMs;
+            Assert.assertTrue("sent after " + tookMs + " ms", tookMs < 1500);
+        }
+    }
+
+    /**
+     * Everything the guide counts as a failure starts the cool-down: a status outside 2xx, 4xx included, a body that is
+     * not a JSON object with "result", and a timeout
+     */
+    @Test
+    public void everyKindOfFailure_startsTheCooldown() throws Exception {
+        List<MockResponse> failures = Arrays.asList(
+            new MockResponse().setResponseCode(302),
+            new MockResponse().setResponseCode(400).setBody("{\"result\":\"App does not exist\"}"),
+            new MockResponse().setResponseCode(503),
+            new MockResponse().setResponseCode(200),
+            new MockResponse().setResponseCode(200).setBody("<html></html>"),
+            new MockResponse().setResponseCode(200).setBody("{\"other\":1}"),
+            new MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE));
+
+        for (MockResponse failure : failures) {
+            attempts.clear();
+            answer = failure;
+            init(config().setRequestTimeoutDuration(1));
+
+            countly.events().recordEvent("first");
+            waitForAttempts(1);
+            for (int i = 0; i < 5; i++) {
+                Thread.sleep(400);
+                countly.onTimer();
+            }
+
+            Assert.assertEquals(failure.getStatus() + " " + attempts, 1, attempts.size());
+            Assert.assertEquals(1, TestUtils.getCountlyStore().getRequests().length);
+            countly.halt();
+        }
+    }
+
+    /**
+     * A halted instance tries nothing again when its cool-down would be over
+     */
+    @Test
+    public void halt_endsTheCooldownWithoutARetry() throws Exception {
+        answer = SERVER_ERROR;
+        init(config().setFailedRequestCooldown(1));
+        countly.events().recordEvent("first");
+        waitForAttempts(1);
+
+        countly.halt();
+        Thread.sleep(2000);
+
+        Assert.assertEquals(attempts.toString(), 1, attempts.size());
+    }
+
+    /**
+     * 60 seconds unless the app says otherwise, and a value below 1 is ignored with a warning: the value from before stays
+     */
+    @Test
+    public void config_defaultAndInvalidValues() {
+        Assert.assertEquals(60, new CountlyConfig().failedRequestCooldown);
+        Assert.assertEquals(1, new CountlyConfig().setFailedRequestCooldown(1).failedRequestCooldown);
+        Assert.assertEquals(60, new CountlyConfig().setFailedRequestCooldown(0).failedRequestCooldown);
+        Assert.assertEquals(5, new CountlyConfig().setFailedRequestCooldown(5).setFailedRequestCooldown(-1).failedRequestCooldown);
+
+        Assert.assertTrue(warningsOfInit(config().setFailedRequestCooldown(0)).toString().contains("cool-down below '1' second"));
+        Assert.assertEquals(60, countly.connectionQueue_.failedRequestCooldownSeconds);
+        countly.halt();
+        Assert.assertFalse(warningsOfInit(config().setFailedRequestCooldown(7)).toString().contains("cool-down below '1' second"));
+        Assert.assertEquals(7, countly.connectionQueue_.failedRequestCooldownSeconds);
+    }
+
+    /** Starts the instance under test with the given config and returns the warnings its init logged. */
+    private List<String> warningsOfInit(@NonNull CountlyConfig config) {
+        final List<String> warnings = Collections.synchronizedList(new ArrayList<>());
+        init(config.setLogListener((message, level) -> {
+            if (level == ModuleLog.LogLevel.Warning) {
+                warnings.add(message);
+            }
+        }));
+        return warnings;
+    }
+
+    private void init(@NonNull CountlyConfig config) {
+        countly = new Countly().init(config);
+    }
+
+    /** A config that sends every event as its own POST request to the local server, and nothing else. */
+    private @NonNull CountlyConfig config() {
+        return TestUtils.createBaseConfig().setServerURL("http://localhost:" + server.getPort()).setHttpPostForced(true).setEventQueueSizeToSend(1)
+            .enableManualSessionControl().setTrackOrientationChanges(false).disableHealthCheck().disableSDKBehaviorSettingsUpdates();
+    }
+
+    private void waitForAttempts(int count) throws Exception {
+        waitUntil("expected " + count + " attempts", () -> attempts.size() >= count);
+    }
+
+    /** Waits up to 15 seconds for the condition to hold. */
+    private void waitUntil(@NonNull String message, @NonNull Callable<Boolean> condition) throws Exception {
+        for (int i = 0; i < 300; i++) {
+            if (condition.call()) {
+                return;
+            }
+            Thread.sleep(50);
+        }
+        Assert.fail(message + ", got " + attempts);
+    }
+
+    /** A request as it reached the local server, with the time it did. */
+    private static class Attempt {
+        final long timeMs = UtilsTime.monotonicTimeMs();
+        final String body;
+
+        Attempt(@NonNull String body) {
+            this.body = body;
+        }
+
+        @NonNull @Override public String toString() {
+            return "{" + timeMs + " ms, " + body + "}";
+        }
+    }
+}

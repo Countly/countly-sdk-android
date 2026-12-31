@@ -222,6 +222,9 @@ public class CountlyConfig {
     boolean sdkBehaviorSettingsRequestsDisabled = false;
     boolean requestCompressionEnabled = false;
     int requestTimeoutDuration = 30; // in seconds
+    int failedRequestCooldown = 60; // in seconds
+    // Set when a cool-down below the minimum was given and ignored, so that init, which has the logger, can warn about it
+    boolean failedRequestCooldownRejected = false;
 
     // If set to true, immediate requests will use serial AsyncTask executor instead of the thread pool
     boolean useSerialExecutor = false;
@@ -1041,6 +1044,24 @@ public class CountlyConfig {
             tempRequestTimeoutDuration = 1;
         }
         this.requestTimeoutDuration = tempRequestTimeoutDuration;
+        return this;
+    }
+
+    /**
+     * Set how long the SDK waits after a failed request before it tries the same request again, in seconds.
+     * Requests recorded in the meantime are queued and do not start an earlier attempt.
+     * Minimum value is "1" second, a lower value is ignored with a warning
+     * Default value is "60" seconds
+     *
+     * @param failedRequestCooldown The wait after a failed request in seconds
+     * @return Returns the same config object for convenient linking
+     */
+    public synchronized CountlyConfig setFailedRequestCooldown(int failedRequestCooldown) {
+        if (failedRequestCooldown < 1) {
+            failedRequestCooldownRejected = true;
+            return this;
+        }
+        this.failedRequestCooldown = failedRequestCooldown;
         return this;
     }
 

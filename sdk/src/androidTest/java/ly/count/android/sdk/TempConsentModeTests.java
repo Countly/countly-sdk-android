@@ -720,7 +720,7 @@ public class TempConsentModeTests {
         server.reachable.set(false);
         start(config());
         visit();
-        server.reachable.set(true);
+        serverComesBack();
         sendRecorded();
 
         checkSent(earlierRunAnd());
@@ -735,7 +735,7 @@ public class TempConsentModeTests {
         start(config());
         visit();
         removeAll();
-        server.reachable.set(true);
+        serverComesBack();
         sendRecorded();
 
         checkSent(earlierRunAnd("consent refused", "location erased"));
@@ -844,7 +844,7 @@ public class TempConsentModeTests {
             recordCustomRequest(number);
         }
         giveAll();
-        server.reachable.set(true);
+        serverComesBack();
         sendRecorded();
 
         checkSent("custom 4", "custom 5", "custom 6", "custom 7", "consent given");
@@ -1857,6 +1857,7 @@ public class TempConsentModeTests {
             .setDeviceId(DEVICE_ID)
             .setRequiresConsent(true)
             .setTrackOrientationChanges(false)
+            .setFailedRequestCooldown(1)
             .setLoggingEnabled(true)
             .setMetricProvider(new MockedMetricProvider())
             .setConnectionFactory(at);
@@ -2106,6 +2107,12 @@ public class TempConsentModeTests {
         settle();
         countly.requestQueue().attemptToSendStoredRequests();
         settle();
+    }
+
+    /** Makes the server reachable again and waits until the cool-down after the failed request ended and the queue was sent. */
+    private void serverComesBack() throws InterruptedException {
+        server.reachable.set(true);
+        Assert.assertTrue("the queue was not sent", waitUntil(() -> countly.countlyStore.getRequests().length == 0));
     }
 
     /** Takes the app to the background. */
