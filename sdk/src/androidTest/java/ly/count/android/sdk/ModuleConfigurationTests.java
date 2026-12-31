@@ -1391,21 +1391,7 @@ public class ModuleConfigurationTests {
         final List<String> requestedFor = new ArrayList<>();
         final List<ImmediateRequestMaker.InternalImmediateRequestCallback> pending = new ArrayList<>();
         CountlyConfig config = TestUtils.createBaseConfig("deviceBeforeMerge");
-        config.immediateRequestGenerator = new ImmediateRequestGenerator() {
-            @Override public ImmediateRequestI CreateImmediateRequestMaker() {
-                return (requestData, customEndpoint, cp, requestShouldBeDelayed, networkingIsEnabled, callback, log) -> {
-                    if (requestData.contains("&method=sc")) {
-                        java.util.regex.Matcher id = java.util.regex.Pattern.compile("device_id=([^&]*)").matcher(requestData);
-                        requestedFor.add(id.find() ? UtilsNetworking.urlDecodeString(id.group(1)) : "");
-                        pending.add(callback);
-                    }
-                };
-            }
-
-            @Override public ImmediateRequestI CreatePreflightRequestMaker() {
-                return null;
-            }
-        };
+        config.immediateRequestGenerator = settingsRequestRecorder(requestedFor, pending);
         Countly countly = new Countly().init(config);
         Assert.assertEquals(1, pending.size());
 
@@ -1422,6 +1408,66 @@ public class ModuleConfigurationTests {
         Assert.assertEquals("gather_after_merge", countly.moduleConfiguration.getLogGatheringId());
         Assert.assertEquals(2, pending.size());
         countly.halt();
+    }
+
+    /**
+     * The server can have other settings for another user, so after a device ID change without merge they are requested
+     * once under the new device ID. A change with merge keeps the user, the same device ID changes nothing, and in
+     * temporary device ID mode the request waits for the end of the mode.
+     */
+    @Test
+    public void settings_areRequestedAgainForTheNextUser() {
+        final List<String> requestedFor = new ArrayList<>();
+        CountlyConfig config = TestUtils.createBaseConfig("firstUser");
+        config.immediateRequestGenerator = settingsRequestRecorder(requestedFor, new ArrayList<>());
+        Countly countly = new Countly().init(config);
+
+        countly.deviceId().changeWithoutMerge("nextUser");
+        countly.deviceId().changeWithoutMerge("nextUser");
+        countly.deviceId().changeWithMerge("sameUser");
+        Assert.assertEquals(java.util.Arrays.asList("firstUser", "nextUser"), requestedFor);
+
+        countly.deviceId().enableTemporaryIdMode();
+        Assert.assertEquals(2, requestedFor.size());
+        countly.deviceId().changeWithoutMerge("userAfterTemporaryMode");
+        Assert.assertEquals(java.util.Arrays.asList("firstUser", "nextUser", "userAfterTemporaryMode"), requestedFor);
+        countly.halt();
+    }
+
+    /** An app that turned off the requests for the settings sends none for the next user either. */
+    @Test
+    public void settings_areNotRequestedForTheNextUser_whenTheAppTurnedTheRequestsOff() {
+        final List<String> requestedFor = new ArrayList<>();
+        CountlyConfig config = TestUtils.createBaseConfig("firstUser").disableSDKBehaviorSettingsUpdates();
+        config.immediateRequestGenerator = settingsRequestRecorder(requestedFor, new ArrayList<>());
+        Countly countly = new Countly().init(config);
+        countly.deviceId().changeWithoutMerge("nextUser");
+        Assert.assertEquals(Collections.emptyList(), requestedFor);
+        countly.halt();
+    }
+
+    /**
+     * Records the requests for the settings and sends nothing.
+     *
+     * @param requestedFor gets the device ID of each request
+     * @param pending gets the callback of each request, for the test to answer it
+     */
+    private static ImmediateRequestGenerator settingsRequestRecorder(@NonNull List<String> requestedFor, @NonNull List<ImmediateRequestMaker.InternalImmediateRequestCallback> pending) {
+        return new ImmediateRequestGenerator() {
+            @Override public ImmediateRequestI CreateImmediateRequestMaker() {
+                return (requestData, customEndpoint, cp, requestShouldBeDelayed, networkingIsEnabled, callback, log) -> {
+                    if (requestData.contains("&method=sc")) {
+                        java.util.regex.Matcher id = java.util.regex.Pattern.compile("device_id=([^&]*)").matcher(requestData);
+                        requestedFor.add(id.find() ? UtilsNetworking.urlDecodeString(id.group(1)) : "");
+                        pending.add(callback);
+                    }
+                };
+            }
+
+            @Override public ImmediateRequestI CreatePreflightRequestMaker() {
+                return null;
+            }
+        };
     }
 
     private static void validateEventInRQ(String eventName, Map<String, Object> segmentation, int idx, int rqCount, int eventIdx, int eventCount) throws JSONException {

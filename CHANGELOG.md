@@ -31,6 +31,7 @@
 * Mitigated an issue where a consent requirement turned on or off in SDK behavior settings took effect only in part while the SDK was running.
 * Mitigated an issue where a running session did not end when SDK behavior settings turned session tracking or automatic session tracking off.
 * Mitigated an issue where the consents of the previous user could apply to the next one after a device ID change without merge.
+* Mitigated an issue where SDK behavior settings were not requested for the next user after a device ID change without merge.
 * Mitigated an issue where timed events could be recorded without the "events" consent, or for the next user after a device ID change without merge.
 * Mitigated an issue where the location of the config was not used when the "location" consent was given after initialization.
 * Mitigated an issue where disabling the location before its consent was given had no effect once the consent was given.
