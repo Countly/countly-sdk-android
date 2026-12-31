@@ -348,6 +348,8 @@ public class ModuleCrash extends ModuleBase {
      * @param context to read the metrics of the device
      * @return false when the SDK was stopped before the report was queued, so that the record is left to the next start
      */
+    //the crash filter is code of the app, and an error in it must cost this report only
+    @SuppressWarnings("PMD.AvoidCatchingThrowable")
     private boolean reportExit(@NonNull ExitRecord.Reason reason, @NonNull ExitRecord record, @NonNull AppVersionHistory versions, @NonNull String versionOfThisRun, @NonNull Context context) {
         if (crashHandlerDetached) {
             return false;
