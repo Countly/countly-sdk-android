@@ -275,7 +275,8 @@ public class FailedRequestCooldownTests {
     }
 
     /**
-     * 60 seconds unless the app says otherwise, and a value below 1 is ignored with a warning: the value from before stays
+     * 60 seconds unless the app says otherwise, and a value below 1 is ignored with a warning that names it: the value
+     * from before stays. Init logs the value in use
      */
     @Test
     public void config_defaultAndInvalidValues() {
@@ -284,22 +285,22 @@ public class FailedRequestCooldownTests {
         Assert.assertEquals(60, new CountlyConfig().setFailedRequestCooldown(0).failedRequestCooldown);
         Assert.assertEquals(5, new CountlyConfig().setFailedRequestCooldown(5).setFailedRequestCooldown(-1).failedRequestCooldown);
 
-        Assert.assertTrue(warningsOfInit(config().setFailedRequestCooldown(0)).toString().contains("cool-down below '1' second"));
+        String log = logOfInit(config().setFailedRequestCooldown(-3));
+        Assert.assertTrue(log, log.contains("Warning [Init] setFailedRequestCooldown, the provided [-3] seconds"));
+        Assert.assertTrue(log, log.contains("Info [Init] failed request cool-down set to [60] seconds"));
         Assert.assertEquals(60, countly.connectionQueue_.failedRequestCooldownSeconds);
         countly.halt();
-        Assert.assertFalse(warningsOfInit(config().setFailedRequestCooldown(7)).toString().contains("cool-down below '1' second"));
+        log = logOfInit(config().setFailedRequestCooldown(7));
+        Assert.assertFalse(log, log.contains("setFailedRequestCooldown"));
+        Assert.assertTrue(log, log.contains("Info [Init] failed request cool-down set to [7] seconds"));
         Assert.assertEquals(7, countly.connectionQueue_.failedRequestCooldownSeconds);
     }
 
-    /** Starts the instance under test with the given config and returns the warnings its init logged. */
-    private List<String> warningsOfInit(@NonNull CountlyConfig config) {
-        final List<String> warnings = Collections.synchronizedList(new ArrayList<>());
-        init(config.setLogListener((message, level) -> {
-            if (level == ModuleLog.LogLevel.Warning) {
-                warnings.add(message);
-            }
-        }));
-        return warnings;
+    /** Starts the instance under test with the given config and returns what its init logged, each line after its level. */
+    private @NonNull String logOfInit(@NonNull CountlyConfig config) {
+        final List<String> lines = Collections.synchronizedList(new ArrayList<>());
+        init(config.setLogListener((message, level) -> lines.add(level + " " + message)));
+        return lines.toString();
     }
 
     /** Where in the order of arrival the requests are that contain all the given texts. */

@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.Application;
 import android.content.Context;
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -223,8 +224,8 @@ public class CountlyConfig {
     boolean requestCompressionEnabled = false;
     int requestTimeoutDuration = 30; // in seconds
     int failedRequestCooldown = 60; // in seconds
-    // Set when a cool-down below the minimum was given and ignored, so that init, which has the logger, can warn about it
-    boolean failedRequestCooldownRejected = false;
+    // A cool-down below the minimum that was given and ignored, so that init, which has the logger, can warn about it
+    @Nullable Integer rejectedFailedRequestCooldown = null;
 
     // If set to true, immediate requests will use serial AsyncTask executor instead of the thread pool
     boolean useSerialExecutor = false;
@@ -1063,7 +1064,7 @@ public class CountlyConfig {
      */
     public synchronized CountlyConfig setFailedRequestCooldown(int failedRequestCooldown) {
         if (failedRequestCooldown < 1) {
-            failedRequestCooldownRejected = true;
+            rejectedFailedRequestCooldown = failedRequestCooldown;
             return this;
         }
         this.failedRequestCooldown = failedRequestCooldown;

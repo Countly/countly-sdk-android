@@ -1003,10 +1003,11 @@ public class Countly {
                 L.d("[Init] Drop older requests threshold set to:[" + config.dropAgeHours + "] hours");
             }
 
-            if (config.failedRequestCooldownRejected) {
-                L.w("[Init] a failed request cool-down below '1' second was provided and ignored, using [" + config.failedRequestCooldown + "] seconds");
+            if (config.rejectedFailedRequestCooldown != null) {
+                L.w("[Init] setFailedRequestCooldown, the provided [" + config.rejectedFailedRequestCooldown + "] seconds are below the minimum of '1' and ignored");
                 L.trackLogCode("w121");
             }
+            L.i("[Init] failed request cool-down set to [" + config.failedRequestCooldown + "] seconds");
 
             if (connectionQueue_ == null) {
                 L.e("[Init] SDK failed to initialize because the connection queue failed to be created");
