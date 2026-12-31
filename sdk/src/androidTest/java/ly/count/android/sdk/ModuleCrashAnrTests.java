@@ -1,9 +1,12 @@
 package ly.count.android.sdk;
 
+import android.content.Context;
+import android.content.SharedPreferences;
 import android.os.Build;
 import androidx.annotation.NonNull;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.filters.SdkSuppress;
+import java.io.File;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Calendar;
@@ -11,6 +14,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Scanner;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -563,6 +567,20 @@ public class ModuleCrashAnrTests {
     }
 
     /**
+     * Every process of the app has its own file about its earlier runs, and halt() erases all of them.
+     */
+    @Test
+    public void haltErasesWhatIsKnownAboutEveryProcess() throws Exception {
+        start(config("1.0"));
+        SharedPreferences ofAnotherProcess = TestUtils.getContext().getSharedPreferences("COUNTLY_EXITS_another_1", Context.MODE_PRIVATE);
+        ofAnotherProcess.edit().putLong("ANR_HANDLED_UNTIL", 1).commit();
+        Assert.assertTrue(storedOnDisk().contains("COUNTLY_EXITS_another_1"));
+        countly.halt();
+        Assert.assertFalse(storedOnDisk().contains("COUNTLY_EXITS_another_1"));
+        Assert.assertEquals(0, TestUtils.getCountlyStore().getAnrHandledUntilMs());
+    }
+
+    /**
      * When the app erases the SDK while a freeze is being reported, nothing about it is stored again.
      */
     @Test
@@ -615,6 +633,18 @@ public class ModuleCrashAnrTests {
             }
         }
         return requests;
+    }
+
+    /** What the files about the earlier runs hold on the disk, which is all that is left when the process ends now. */
+    private static String storedOnDisk() throws Exception {
+        StringBuilder text = new StringBuilder();
+        File[] files = new File(TestUtils.getContext().getFilesDir().getParentFile(), "shared_prefs").listFiles((dir, name) -> name.startsWith("COUNTLY_EXITS"));
+        for (File file : files == null ? new File[0] : files) {
+            try (Scanner scanner = new Scanner(file, "UTF-8").useDelimiter("\\A")) {
+                text.append(file.getName()).append(": ").append(scanner.hasNext() ? scanner.next() : "").append('\n');
+            }
+        }
+        return text.toString();
     }
 
     private static Map<String, String> onlyCrashRequest() throws JSONException {

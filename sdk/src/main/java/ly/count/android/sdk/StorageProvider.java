@@ -114,7 +114,8 @@ interface StorageProvider {
     int takeAutomaticCrashCount();
 
     /**
-     * Stores up to when the ANR records of Android were handled and which versions of the app ran since, in one write.
+     * Stores up to when the ANR records of Android were handled and which versions of the app ran, in one write that is on the
+     * disk when the call returns.
      *
      * @param handledUntilMs records up to this time are handled, in milliseconds since the epoch
      * @param appVersions the {@link AppVersionHistory} that later records belong to
@@ -132,7 +133,8 @@ interface StorageProvider {
     @NonNull String getAnrAppVersion();
 
     /**
-     * Stores up to when the low memory kills Android recorded were handled and which versions of the app ran since, in one write.
+     * Stores up to when the low memory kills Android recorded were handled and which versions of the app ran, in one write that
+     * is on the disk when the call returns.
      *
      * @param handledUntilMs records up to this time are handled, in milliseconds since the epoch
      * @param appVersions the {@link AppVersionHistory} that later records belong to

@@ -269,6 +269,7 @@ public class ModuleCrashLowMemoryKillTests {
         SecondProcessService.runOnce(context);
         //what the second process wrote is read again, as a new start of the app does
         context.getSharedPreferences("COUNTLY_STORE", Context.MODE_MULTI_PROCESS);
+        context.getSharedPreferences(CountlyStore.exitsFileName(), Context.MODE_MULTI_PROCESS);
 
         start(config("2.0", ANR, LOW_MEMORY_KILL));
         Assert.assertEquals(Arrays.asList("ANR", "LMK"), crashTypes());
