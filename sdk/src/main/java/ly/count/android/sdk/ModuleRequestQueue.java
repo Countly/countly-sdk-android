@@ -464,7 +464,11 @@ public class ModuleRequestQueue extends ModuleBase implements BaseInfoProvider {
         }
 
         if (remoteConfigModule != null) {
-            remoteConfigModule.automaticDownloadAfterMerge(clearRemoteConfig);
+            if (clearRemoteConfig) {
+                remoteConfigModule.automaticDownloadAfterAppKeyChange();
+            } else {
+                remoteConfigModule.automaticDownloadAfterMerge();
+            }
         }
 
         requestQueueProvider.tick();

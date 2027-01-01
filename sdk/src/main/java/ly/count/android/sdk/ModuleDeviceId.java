@@ -139,7 +139,7 @@ public class ModuleDeviceId extends ModuleBase implements OpenUDIDProvider, Devi
 
         //update remote config_ values if automatic update is enabled
         if (remoteConfigModule != null) {
-            remoteConfigModule.RCAutomaticDownloadTrigger(false);
+            remoteConfigModule.automaticDownloadAfterMerge();
         } else {
             L.w("[ModuleDeviceId] exitTemporaryIdMode, the remote config module is gone, not triggering a download");
         }

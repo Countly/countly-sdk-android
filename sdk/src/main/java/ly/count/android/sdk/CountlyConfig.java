@@ -480,7 +480,9 @@ public class CountlyConfig {
      * This way the SDK would automatically initiate remote config download at specific points.
      * For example, those include: the SDK finished initializing, device ID is changed, consent is given
      * After a device ID change with merge the download starts, and the download callbacks are called, once the merge
-     * request was sent, which takes until the device is online
+     * request was sent, also when that is only after a restart. This can take long: while the device is offline, during the
+     * cool-down after a failed request or a backoff, or while the server refuses an earlier request. So do not let the app
+     * wait for the callback without a time limit. While networking is turned off, the callbacks get an error
      *
      * @return Returns the same config object for convenient linking
      */

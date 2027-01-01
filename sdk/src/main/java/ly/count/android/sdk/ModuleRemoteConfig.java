@@ -37,6 +37,8 @@ public class ModuleRemoteConfig extends ModuleBase {
 
     //set while an automatic download waits for the merge request of the current device ID. Written under the instance lock
     private final AtomicBoolean downloadHeldForMerge = new AtomicBoolean(false);
+    //set once the download callbacks heard that networking is turned off while the download waits
+    private final AtomicBoolean networkingOffReported = new AtomicBoolean(false);
 
     //if set to true, it will automatically download remote configs on module startup
     boolean automaticDownloadTriggersEnabled;
@@ -481,24 +483,49 @@ public class ModuleRemoteConfig extends ModuleBase {
     }
 
     /**
-     * Like {@link #RCAutomaticDownloadTrigger(boolean)}, but the download waits while the merge request of the current
-     * device ID is in the queue. The server creates a user for the first request of an ID it does not know, so a
-     * download that arrives first makes the merge join two users instead of moving one.
-     *
-     * @param cacheClearOldValues true to clear the stored values first, or mark them as cached with value caching
+     * Like {@link #RCAutomaticDownloadTrigger(boolean)} without clearing, but the download waits while the merge request
+     * of the current device ID is in the queue. The server creates a user for the first request of an ID it does not know,
+     * so a download that arrives first makes the merge join two users instead of moving one.
      */
-    void automaticDownloadAfterMerge(boolean cacheClearOldValues) {
-        if (cacheClearOldValues) {
-            CacheOrClearRCValuesIfNeeded();
-        }
-
-        if (automaticDownloadTriggersEnabled && consentProvider.getConsent(Countly.CountlyFeatureNames.remoteConfig)) {
-            //set before the queue is read, so that a merge request that leaves it meanwhile finds the download waiting
-            downloadHeldForMerge.set(true);
+    void automaticDownloadAfterMerge() {
+        if (holdAutomaticDownload()) {
             startDownloadHeldForMerge();
-        } else {
-            L.v("[RemoteConfig] automaticDownloadAfterMerge, no automatic download");
         }
+    }
+
+    /**
+     * Clears the values of the app before, or marks them as cached with value caching, and downloads the ones of the new
+     * app. The download starts in the main thread's next loop: an app that moves its stored requests to the new key with
+     * {@link ModuleRequestQueue.RequestQueue#overwriteAppKeys()} does so right after the change, and a merge request
+     * among them has to go first.
+     */
+    void automaticDownloadAfterAppKeyChange() {
+        CacheOrClearRCValuesIfNeeded();
+        if (holdAutomaticDownload()) {
+            new Handler(Looper.getMainLooper()).post(this::startDownloadHeldForMerge);
+        }
+    }
+
+    /**
+     * Marks an automatic download as waiting, before the queue is read, so that a merge request that leaves the queue
+     * meanwhile finds it.
+     *
+     * @return false when there is no automatic download, because the triggers are off or the consent is missing
+     */
+    private boolean holdAutomaticDownload() {
+        if (!automaticDownloadTriggersEnabled || !consentProvider.getConsent(Countly.CountlyFeatureNames.remoteConfig)) {
+            L.v("[RemoteConfig] holdAutomaticDownload, no automatic download");
+            return false;
+        }
+        networkingOffReported.set(false);
+        downloadHeldForMerge.set(true);
+        return true;
+    }
+
+    /** @return true while the merge request of the current device ID is in the queue */
+    private boolean mergeRequestIsQueued() {
+        String deviceId = deviceIdProvider.getDeviceId();
+        return deviceId != null && requestQueueProvider.queueContainsMergeRequest(deviceId);
     }
 
     /**
@@ -507,15 +534,20 @@ public class ModuleRemoteConfig extends ModuleBase {
      * where the app gets its download callbacks: these calls come from the threads that send the queue and run the timer.
      */
     void checkDownloadHeldForMerge() {
-        if (downloadHeldForMerge.get()) {
-            new Handler(Looper.getMainLooper()).post(this::startDownloadHeldForMerge);
+        if (!downloadHeldForMerge.get()) {
+            return;
         }
+        boolean nothingToReport = configProvider.getNetworkingEnabled() || networkingOffReported.get();
+        if (nothingToReport && mergeRequestIsQueued()) {
+            return;
+        }
+        new Handler(Looper.getMainLooper()).post(this::startDownloadHeldForMerge);
     }
 
     /**
-     * Starts the waiting download, unless it still has to wait. With networking turned off no request reaches the server,
-     * so it does not wait and reports that to the download callbacks. The instance lock is held, so that the device ID
-     * and the consent do not change between the checks and the request.
+     * Starts the waiting download, unless it still has to wait. While networking is turned off, the download callbacks
+     * hear of the failure once, and the download goes on waiting, as the server can turn networking on again. The instance
+     * lock is held, so that the device ID and the consent do not change between the checks and the request.
      */
     private void startDownloadHeldForMerge() {
         synchronized (_cly) {
@@ -523,14 +555,14 @@ public class ModuleRemoteConfig extends ModuleBase {
                 return;
             }
 
-            String deviceId = deviceIdProvider.getDeviceId();
-            if (deviceId != null && configProvider.getNetworkingEnabled() && requestQueueProvider.queueContainsMergeRequest(deviceId)) {
+            if (!mergeRequestIsQueued()) {
+                downloadHeldForMerge.set(false);
+                RCAutomaticDownloadTrigger(false);
+            } else if (!configProvider.getNetworkingEnabled() && networkingOffReported.compareAndSet(false, true)) {
+                RCAutomaticDownloadTrigger(false);
+            } else {
                 L.d("[RemoteConfig] startDownloadHeldForMerge, the download waits until the device ID merge request is sent");
-                return;
             }
-
-            downloadHeldForMerge.set(false);
-            RCAutomaticDownloadTrigger(false);
         }
     }
 
@@ -539,7 +571,7 @@ public class ModuleRemoteConfig extends ModuleBase {
         if (consentChangeDelta.contains(Countly.CountlyFeatureNames.remoteConfig) && changeSource == ChangeConsentCall && newConsent) {
             L.d("[RemoteConfig] onConsentChanged, Consent given, will update RC values");
             //if consent was just given trigger automatic RC download if needed
-            automaticDownloadAfterMerge(false);
+            automaticDownloadAfterMerge();
         }
     }
 
@@ -556,7 +588,7 @@ public class ModuleRemoteConfig extends ModuleBase {
 
         if (updateRemoteConfigAfterIdChange) {
             updateRemoteConfigAfterIdChange = false;
-            automaticDownloadAfterMerge(false);
+            automaticDownloadAfterMerge();
         }
     }
 
@@ -566,7 +598,11 @@ public class ModuleRemoteConfig extends ModuleBase {
         if (automaticDownloadStarted) {
             L.d("[RemoteConfig] initFinished, an automatic download already started during init, not starting another");
         } else if (!deviceIdProvider.isTemporaryIdEnabled()) {
-            RCAutomaticDownloadTrigger(false);
+            automaticDownloadAfterMerge();
+            if (downloadHeldForMerge.get()) {
+                //with manual sessions nothing else in init sends the merge request that an earlier run left
+                requestQueueProvider.tick();
+            }
         }
     }
 

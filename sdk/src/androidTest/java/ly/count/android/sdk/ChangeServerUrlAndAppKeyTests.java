@@ -4,6 +4,7 @@ import android.app.Activity;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
 import java.io.IOException;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -420,6 +421,7 @@ public class ChangeServerUrlAndAppKeyTests {
         irg.requests.clear();
         irg.rcAnswer = null;
         countly.requestQueue().changeAppKey(NEW_APP_KEY);
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync();
 
         Assert.assertEquals(1, irg.matching("/o/sdk?", "method=sc", "app_key=" + NEW_APP_KEY).size());
         Assert.assertEquals(1, irg.matching("/o/sdk?", "method=rc", "app_key=" + NEW_APP_KEY).size());
@@ -474,6 +476,7 @@ public class ChangeServerUrlAndAppKeyTests {
         irg.defer = false;
         irg.rcAnswer = new JSONObject().put("new_key", "new_value");
         countly.requestQueue().changeAppKey(NEW_APP_KEY);
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync();
         Assert.assertEquals("new_value", countly.remoteConfig().getValue("new_key").value);
 
         Assert.assertEquals(1, irg.answerDeferred("method=sc", new ServerConfigBuilder().tracking(false).buildJson()));
