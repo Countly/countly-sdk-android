@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.json.JSONException;
 import org.json.JSONObject;
 import org.junit.After;
@@ -20,8 +21,11 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.mockito.ArgumentCaptor;
 
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -484,6 +488,44 @@ public class ModuleContentTests {
         Countly countly = initForContentOnItsWay();
         changeWhileContentIsOnItsWay(countly, () -> countly.contents().refreshContentZone());
         Assert.assertTrue(isContentWaitingToBeShown(countly));
+    }
+
+    /**
+     * An exit from another thread, at the moment a waiting refresh enters the zone, comes after it and is not undone. The
+     * consent check is the step of the entry where the other thread starts here.
+     */
+    @Test
+    public void exitWhileARefreshEntersTheZone_isNotUndone() throws Exception {
+        Countly countly = initForContentOnItsWay();
+        ModuleContent module = countly.moduleContent;
+        Thread exit = new Thread(() -> countly.contents().exitContentZone());
+        AtomicBoolean armed = new AtomicBoolean(false);
+        ConsentProvider consent = mock(ConsentProvider.class);
+        when(consent.getConsent(anyString())).thenAnswer(invocation -> {
+            if (armed.compareAndSet(true, false)) {
+                exit.start();
+                exit.join(1000);
+            }
+            return true;
+        });
+        List<Runnable> actions = new ArrayList<>();
+        RequestQueueProvider queue = mock(RequestQueueProvider.class);
+        doAnswer(invocation -> {
+            actions.add(invocation.getArgument(0));
+            return null;
+        }).when(queue).registerInternalGlobalRequestCallbackAction(any(Runnable.class));
+        module.consentProvider = consent;
+        module.requestQueueProvider = queue;
+
+        countly.contents().refreshContentZone();
+        Assert.assertEquals(1, actions.size());
+        armed.set(true);
+        actions.get(0).run();
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+        exit.join(5000);
+
+        Assert.assertFalse("the refresh did not enter the zone", armed.get());
+        Assert.assertFalse(readShouldFetchContents(module));
     }
 
     /**

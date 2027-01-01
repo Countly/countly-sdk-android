@@ -709,16 +709,29 @@ public class ModuleContent extends ModuleBase {
         final int exitsAtRefresh = contentZoneExitCount.get();
         requestQueueProvider.registerInternalGlobalRequestCallbackAction(new Runnable() {
             @Override public void run() {
-                if (exitsAtRefresh != contentZoneExitCount.get() && !contentZoneWanted.get()) {
-                    L.d("[ModuleContent] refreshContentZone, the content zone was exited while the stored requests were sent, not entering it again");
-                    return;
-                }
-                enterContentZoneInternal(null, 0, null);
+                //not here: this can run under the monitor of the queue, where taking the instance lock can deadlock
+                triggerHandler.post(() -> enterContentZoneAfterRefresh(exitsAtRefresh));
             }
         });
         ModuleRequestQueue requestQueueModule = sibling(_cly.moduleRequestQueue);
         if (requestQueueModule != null) {
             requestQueueModule.attemptToSendStoredRequestsInternal();
+        }
+    }
+
+    /**
+     * Enters the content zone once the stored requests of a refresh were sent, unless the app exited it since the refresh
+     * and does not want it. The instance lock is held, so that an exit comes before or after this.
+     *
+     * @param exitsAtRefresh value of 'contentZoneExitCount' when the refresh was called
+     */
+    private void enterContentZoneAfterRefresh(int exitsAtRefresh) {
+        synchronized (_cly) {
+            if (exitsAtRefresh != contentZoneExitCount.get() && !contentZoneWanted.get()) {
+                L.d("[ModuleContent] enterContentZoneAfterRefresh, the content zone was exited while the stored requests were sent, not entering it again");
+                return;
+            }
+            enterContentZoneInternal(null, 0, null);
         }
     }
 
@@ -1007,6 +1020,8 @@ public class ModuleContent extends ModuleBase {
          * Triggers a manual refresh of the content zone.
          * This method forces an update by fetching the latest content,
          * ensuring the user receives the most up-to-date information.
+         * The stored requests are sent first, so during the cool-down after a failed request this waits until it is over,
+         * see {@link CountlyConfig#setFailedRequestCooldown(int)}.
          */
         public void refreshContentZone() {
             if (!consentProvider.getConsent(Countly.CountlyFeatureNames.content)) {
