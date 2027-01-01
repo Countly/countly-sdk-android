@@ -489,7 +489,7 @@ public class ModuleRemoteConfig extends ModuleBase {
      */
     void automaticDownloadAfterMerge() {
         if (holdAutomaticDownload()) {
-            startDownloadHeldForMerge();
+            startDownloadHeldForMerge(false);
         }
     }
 
@@ -502,7 +502,7 @@ public class ModuleRemoteConfig extends ModuleBase {
     void automaticDownloadAfterAppKeyChange() {
         CacheOrClearRCValuesIfNeeded();
         if (holdAutomaticDownload()) {
-            new Handler(Looper.getMainLooper()).post(this::startDownloadHeldForMerge);
+            new Handler(Looper.getMainLooper()).post(() -> startDownloadHeldForMerge(false));
         }
     }
 
@@ -529,8 +529,8 @@ public class ModuleRemoteConfig extends ModuleBase {
     }
 
     /**
-     * Has the download that waits for a merge request started when that request left the queue. Called when one was
-     * sent, and on every timer tick, as the queue can also be cleared or trimmed. The download starts on the main thread,
+     * Has the download that waits for a merge request started when that request left the queue, or report once that
+     * networking is turned off. Called when a merge request was sent, and on every timer tick, as the queue can also be cleared or trimmed. The download starts on the main thread,
      * where the app gets its download callbacks: these calls come from the threads that send the queue and run the timer.
      */
     void checkDownloadHeldForMerge() {
@@ -540,7 +540,7 @@ public class ModuleRemoteConfig extends ModuleBase {
         if (configProvider.getNetworkingEnabled() ? mergeRequestIsQueued() : networkingOffReported.get()) {
             return;
         }
-        new Handler(Looper.getMainLooper()).post(this::startDownloadHeldForMerge);
+        new Handler(Looper.getMainLooper()).post(() -> startDownloadHeldForMerge(true));
     }
 
     /**
@@ -548,22 +548,24 @@ public class ModuleRemoteConfig extends ModuleBase {
      * hear of the failure once, and the download goes on waiting, also when the merge request leaves the queue meanwhile,
      * as the server can turn networking on again. The instance lock is held, so that the device ID and the consent do not
      * change between the checks and the request.
+     *
+     * @param waitedBefore true when the download already waited, so it goes on waiting for networking without a merge request
      */
-    private void startDownloadHeldForMerge() {
+    private void startDownloadHeldForMerge(boolean waitedBefore) {
         synchronized (_cly) {
             if (!downloadHeldForMerge.get() || halted) {
                 return;
             }
 
             boolean networkingOff = !configProvider.getNetworkingEnabled();
-            boolean waits = mergeRequestIsQueued() || (networkingOff && networkingOffReported.get());
+            boolean waits = mergeRequestIsQueued() || (networkingOff && (waitedBefore || networkingOffReported.get()));
             if (!waits) {
                 downloadHeldForMerge.set(false);
                 RCAutomaticDownloadTrigger(false);
             } else if (networkingOff && networkingOffReported.compareAndSet(false, true)) {
                 RCAutomaticDownloadTrigger(false);
             } else {
-                L.d("[RemoteConfig] startDownloadHeldForMerge, the download waits until the device ID merge request is sent");
+                L.d("[RemoteConfig] startDownloadHeldForMerge, the download waits until networking is on and no device ID merge request is queued");
             }
         }
     }

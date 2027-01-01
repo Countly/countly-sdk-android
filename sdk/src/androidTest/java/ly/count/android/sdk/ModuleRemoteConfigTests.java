@@ -1090,6 +1090,38 @@ public class ModuleRemoteConfigTests {
     }
 
     /**
+     * A download that waited for the merge request goes on waiting when networking is turned off and that request leaves
+     * the queue before the failure was reported
+     */
+    @Test
+    public void automaticDownload_mergeRequestLeavesBeforeNetworkingOffIsReported_stillWaits() {
+        List<Boolean> networkingAtDownload = new CopyOnWriteArrayList<>();
+        List<RequestResult> results = new CopyOnWriteArrayList<>();
+        CountlyConfig config = configThatHoldsDownloads(new CopyOnWriteArrayList<>());
+        config.immediateRequestGenerator = createIRGThatFailsDownloadsWithoutNetworking(networkingAtDownload);
+        config.RemoteConfigRegisterGlobalCallback((rResult, rError, fullValueUpdate, downloadedValues) -> results.add(rResult));
+        Countly countly = new Countly().init(config);
+        ConfigurationProvider settings = mock(ConfigurationProvider.class, delegatesTo(countly.moduleRemoteConfig.configProvider));
+        AtomicBoolean networking = new AtomicBoolean(true);
+        doAnswer(invocation -> networking.get()).when(settings).getNetworkingEnabled();
+        countly.moduleRemoteConfig.configProvider = settings;
+        countly.connectionQueue_.configProvider = settings;
+        networkingAtDownload.clear();
+
+        countly.deviceId().changeWithMerge("bob");
+        networking.set(false);
+        countlyStore.replaceRequests(new String[0]);
+        timerTick(countly);
+        timerTick(countly);
+        Assert.assertEquals(Collections.singletonList(RequestResult.Error), results);
+
+        networking.set(true);
+        timerTick(countly);
+        Assert.assertEquals(Arrays.asList(false, true), networkingAtDownload);
+        countly.halt();
+    }
+
+    /**
      * A merge request that an earlier run left in the queue goes before the automatic download of init, and before the
      * one that leaving temporary ID mode starts
      */
