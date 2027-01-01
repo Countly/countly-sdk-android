@@ -40,6 +40,9 @@ public class ModuleRemoteConfig extends ModuleBase {
     //set once the download callbacks heard that networking is turned off while the download waits
     private final AtomicBoolean networkingOffReported = new AtomicBoolean(false);
 
+    //how long after init a merge request that an earlier run left is sent, in milliseconds
+    private static final long STORED_MERGE_REQUEST_DELAY_MS = 1000;
+
     //if set to true, it will automatically download remote configs on module startup
     boolean automaticDownloadTriggersEnabled;
 
@@ -604,9 +607,9 @@ public class ModuleRemoteConfig extends ModuleBase {
         } else if (!deviceIdProvider.isTemporaryIdEnabled()) {
             automaticDownloadAfterMerge();
             if (downloadHeldForMerge.get()) {
-                //init itself may queue nothing, and then nothing else sends the merge request that an earlier run left.
-                //Not inside init, as the app can change the server URL or the request headers right after it
-                new Handler(Looper.getMainLooper()).post(requestQueueProvider::tick);
+                //init itself may queue nothing, and then only the update timer sends the merge request that an earlier run
+                //left. Not at once, as the app can change the server URL or the request headers after init, on any thread
+                new Handler(Looper.getMainLooper()).postDelayed(requestQueueProvider::tick, STORED_MERGE_REQUEST_DELAY_MS);
             }
         }
     }

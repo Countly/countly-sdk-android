@@ -218,31 +218,39 @@ public class FailedRequestCooldownTests {
 
     /**
      * Init sends a merge request that an earlier run left, before the automatic download, without a timer tick. It does
-     * so after the app's next call, so a server URL changed right after init is the one in use
+     * so after the app's next call, so a server URL changed right after init is the one in use, on the main thread and on
+     * another one
      */
     @Test
     public void mergeRequestOfAnEarlierRun_isSentAfterInit() throws Exception {
-        try (MockWebServer oldServer = new MockWebServer()) {
-            oldServer.start();
-            storeMergeRequestOfAnEarlierRun();
-            InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
-                init(config().setDeviceId("merged_user").enableRemoteConfigAutomaticTriggers().setServerURL("http://localhost:" + oldServer.getPort()));
-                try {
-                    Thread.sleep(500);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
+        for (boolean onMainThread : new boolean[] { true, false }) {
+            try (MockWebServer oldServer = new MockWebServer()) {
+                oldServer.start();
+                storeMergeRequestOfAnEarlierRun();
+                Runnable initAndChangeUrl = () -> {
+                    init(config().setDeviceId("merged_user").enableRemoteConfigAutomaticTriggers().setServerURL("http://localhost:" + oldServer.getPort()));
+                    try {
+                        Thread.sleep(300);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                    countly.requestQueue().changeServerUrl("http://localhost:" + server.getPort());
+                };
+                if (onMainThread) {
+                    InstrumentationRegistry.getInstrumentation().runOnMainSync(initAndChangeUrl);
+                } else {
+                    initAndChangeUrl.run();
                 }
-                countly.requestQueue().changeServerUrl("http://localhost:" + server.getPort());
-            });
-            waitUntil("no download", () -> !indexesOf("&method=rc").isEmpty());
+                waitUntil("no download", () -> !indexesOf("&method=rc").isEmpty());
 
-            Assert.assertEquals(0, oldServer.getRequestCount());
-            Assert.assertEquals(Collections.singletonList(0), indexesOf("&old_device_id=before"));
-            Assert.assertEquals(1, indexesOf("&method=rc").size());
+                Assert.assertEquals("on main thread: " + onMainThread, 0, oldServer.getRequestCount());
+                Assert.assertEquals(Collections.singletonList(0), indexesOf("&old_device_id=before"));
+                Assert.assertEquals(1, indexesOf("&method=rc").size());
+            }
+            countly.halt();
+            attempts.clear();
         }
 
-        countly.halt();
-        attempts.clear();
         storeMergeRequestOfAnEarlierRun();
         init(config().setDeviceId("merged_user").enableRemoteConfigAutomaticTriggers());
         waitUntil("no download", () -> !indexesOf("&method=rc").isEmpty());
