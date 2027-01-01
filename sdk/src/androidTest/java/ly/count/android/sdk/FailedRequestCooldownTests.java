@@ -259,21 +259,38 @@ public class FailedRequestCooldownTests {
 
     /**
      * An instance that is removed and created again, while its merge request is on its way, downloads once the answer
-     * arrived and does not wait for the timer
+     * arrived and does not wait for the timer, also while the one before is still in its teardown
      */
     @Test
     public void instanceCreatedAgain_downloadsWhenTheMergeRequestOfTheOneBeforeIsAnswered() throws Exception {
+        for (boolean inTeardown : new boolean[] { false, true }) {
+            attempts.clear();
+            createInstanceAgainDuringItsMerge(inTeardown);
+        }
+    }
+
+    /**
+     * Removes a named instance while its merge request is on its way, creates it again and expects its download.
+     *
+     * @param inTeardown true to leave the remote config module of the removed one in place, as in the middle of a teardown
+     */
+    private void createInstanceAgainDuringItsMerge(boolean inTeardown) throws Exception {
         String name = "created_again";
         try {
-            Countly.instance(name).init(config().setDeviceId("before").enableRemoteConfigAutomaticTriggers());
+            Countly before = Countly.instance(name).init(config().setDeviceId("before").enableRemoteConfigAutomaticTriggers());
+            ModuleRemoteConfig moduleBefore = before.moduleRemoteConfig;
             waitForAttempts(1);
-            answer = new MockResponse().setResponseCode(200).setBody("{\"result\":\"Success\"}").setHeadersDelay(2, TimeUnit.SECONDS);
+            answer = new MockResponse().setResponseCode(200).setBody("{\"result\":\"Success\"}").setHeadersDelay(4, TimeUnit.SECONDS);
             Countly.instance(name).deviceId().changeWithMerge("merged_user");
             waitUntil("no merge request", () -> !indexesOf("&old_device_id=before").isEmpty());
             answer = SUCCESS;
 
             Countly.removeInstance(name);
-            Countly.instance(name).init(config().enableRemoteConfigAutomaticTriggers());
+            if (inTeardown) {
+                before.moduleRemoteConfig = moduleBefore;
+            }
+            Countly again = Countly.instance(name).init(config().enableRemoteConfigAutomaticTriggers());
+            Assert.assertEquals("the merge request was answered too early", 1, again.countlyStore.getRequests().length);
             waitUntil("no download", () -> !indexesOf("&device_id=merged_user&", "&method=rc").isEmpty());
             Assert.assertEquals(attempts.toString(), 1, indexesOf("&old_device_id=before").size());
         } finally {

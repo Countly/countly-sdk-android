@@ -1290,12 +1290,21 @@ class ConnectionQueue implements RequestQueueProvider {
         if (cly == null || !removed.contains(MERGE_REQUEST_TAG)) {
             return;
         }
-        ModuleRemoteConfig remoteConfigModule = cly.moduleRemoteConfig;
-        if (remoteConfigModule == null) {
-            //this instance was removed while its request was on its way, and the one created since then may wait for it
-            Countly successor = Countly.getInstance(cly.instanceName_);
-            remoteConfigModule = successor != null ? successor.moduleRemoteConfig : null;
+        tellThatMergeRequestWasSent(cly);
+        //this instance can have been removed while its request was on its way, and the one created since then waits for it
+        Countly registered = Countly.getInstance(cly.instanceName_);
+        if (registered != null && registered != cly) {
+            tellThatMergeRequestWasSent(registered);
         }
+    }
+
+    /**
+     * Has the automatic remote config download of an instance started when it waited for a merge request.
+     *
+     * @param instance the instance to tell, which can be in its teardown
+     */
+    private static void tellThatMergeRequestWasSent(@NonNull Countly instance) {
+        ModuleRemoteConfig remoteConfigModule = instance.moduleRemoteConfig;
         if (remoteConfigModule != null) {
             remoteConfigModule.checkDownloadHeldForMerge();
         }
