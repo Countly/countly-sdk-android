@@ -1,6 +1,7 @@
 package ly.count.android.sdk;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -8,6 +9,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import ly.count.android.sdk.internal.RemoteConfigHelper;
 import ly.count.android.sdk.internal.RemoteConfigValueStore;
@@ -21,6 +23,8 @@ import org.junit.runner.RunWith;
 
 import static ly.count.android.sdk.RemoteConfigValueStoreTests.rcArrIntoJSON;
 import static ly.count.android.sdk.RemoteConfigValueStoreTests.rcEStr;
+import static org.mockito.AdditionalAnswers.delegatesTo;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 
 @RunWith(AndroidJUnit4.class)
@@ -189,7 +193,10 @@ public class ModuleRemoteConfigTests {
             }
 
             countly.deviceId().changeWithMerge("dd");
-            Assert.assertEquals(++intendedCount, triggerCounter[0]);//changing device ID with merging should create a request
+            Assert.assertEquals(intendedCount, triggerCounter[0]);//changing device ID with merging waits for the merge request
+            countlyStore.replaceRequests(new String[0]);
+            timerTick(countly);
+            Assert.assertEquals(++intendedCount, triggerCounter[0]);//and creates a request once that one left the queue
 
             countly.deviceId().changeWithoutMerge("dd11");
             if (a == 0) {
@@ -909,6 +916,8 @@ public class ModuleRemoteConfigTests {
                 Assert.assertEquals(label + ", init starts a download", 1, pending.size());
 
                 idChange.getValue().accept(countly);
+                countlyStore.replaceRequests(new String[0]);
+                timerTick(countly);
                 Assert.assertEquals(label + ", the change starts a download", 2, pending.size());
                 Assert.assertTrue(label + ":[" + requests.get(0) + "]", requests.get(0).contains("device_id=alice"));
                 Assert.assertTrue(label + ":[" + requests.get(1) + "]", requests.get(1).contains("device_id=bob"));
@@ -958,6 +967,249 @@ public class ModuleRemoteConfigTests {
         plan = countly.remoteConfig().getValue("plan");
         Assert.assertEquals("free", plan.value);
         Assert.assertTrue(plan.isCurrentUsersData);
+    }
+
+    /**
+     * The automatic download waits only for the merge request of the current user
+     * - it starts once, on the main thread, when that request left the queue
+     * - a change without merge starts it right away, although the earlier merge request still waits
+     * - so does a new app key, in the next loop of the main thread, as the merge request belongs to the app before
+     */
+    @Test
+    public void automaticDownload_waitsForTheMergeRequestOfTheCurrentUser() {
+        List<String> requests = new CopyOnWriteArrayList<>();
+        Countly countly = new Countly().init(configThatHoldsDownloads(requests));
+        Assert.assertEquals(1, requests.size());
+
+        countly.deviceId().changeWithMerge("bob");
+        timerTick(countly);
+        Assert.assertEquals(1, requests.size());
+
+        countly.deviceId().changeWithoutMerge("carol");
+        Assert.assertEquals(2, requests.size());
+        Assert.assertTrue(requests.get(1), requests.get(1).contains("device_id=carol&"));
+
+        countly.deviceId().changeWithMerge("dave & co");
+        timerTick(countly);
+        Assert.assertEquals(2, requests.size());
+        countly.requestQueue().flushQueues();
+        timerTick(countly);
+        timerTick(countly);
+        Assert.assertEquals(3, requests.size());
+        Assert.assertTrue(requests.get(2), requests.get(2).contains("device_id=" + UtilsNetworking.urlEncodeString("dave & co") + "&"));
+
+        countly.deviceId().changeWithMerge("erin");
+        Assert.assertEquals(3, requests.size());
+        countly.requestQueue().changeAppKey("other_key");
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+        Assert.assertEquals(4, requests.size());
+        Assert.assertTrue(requests.get(3), requests.get(3).contains("app_key=other_key&device_id=erin&"));
+        timerTick(countly);
+        Assert.assertEquals(4, requests.size());
+        countly.halt();
+    }
+
+    /**
+     * A download that waits for the merge request does not start after the consent was removed or the instance was
+     * halted. Consent given meanwhile waits too
+     */
+    @Test
+    public void automaticDownload_waitingForTheMergeRequest_followsConsentAndHalt() {
+        List<String> requests = new CopyOnWriteArrayList<>();
+        String[] remoteConfig = { Countly.CountlyFeatureNames.remoteConfig };
+        Countly countly = new Countly().init(configThatHoldsDownloads(requests).setRequiresConsent(true).setConsentEnabled(remoteConfig));
+        Assert.assertEquals(1, requests.size());
+
+        countly.deviceId().changeWithMerge("bob");
+        countly.consent().removeConsentAll();
+        countlyStore.replaceRequests(new String[0]);
+        timerTick(countly);
+        Assert.assertEquals(1, requests.size());
+
+        countly.deviceId().changeWithMerge("carol");
+        countly.consent().giveConsent(remoteConfig);
+        Assert.assertEquals(1, requests.size());
+        countlyStore.replaceRequests(new String[0]);
+        timerTick(countly);
+        Assert.assertEquals(2, requests.size());
+
+        countly.deviceId().changeWithMerge("dave");
+        ModuleRemoteConfig module = countly.moduleRemoteConfig;
+        countly.halt();
+        countlyStore.replaceRequests(new String[0]);
+        module.checkDownloadHeldForMerge();
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+        Assert.assertEquals(2, requests.size());
+    }
+
+    /**
+     * While networking is turned off, the download callbacks hear once that the download failed. It still waits for the
+     * merge request, and starts when the server turned networking on again and that request was sent
+     */
+    @Test
+    public void automaticDownload_withNetworkingOff_reportsOnceAndStillWaits() {
+        for (boolean offAtTheChange : new boolean[] { true, false }) {
+            countlyStore.clear();
+            List<Boolean> networkingAtDownload = new CopyOnWriteArrayList<>();
+            List<RequestResult> results = new CopyOnWriteArrayList<>();
+            CountlyConfig config = configThatHoldsDownloads(new CopyOnWriteArrayList<>());
+            config.immediateRequestGenerator = createIRGThatFailsDownloadsWithoutNetworking(networkingAtDownload);
+            config.RemoteConfigRegisterGlobalCallback((rResult, rError, fullValueUpdate, downloadedValues) -> results.add(rResult));
+            Countly countly = new Countly().init(config);
+            //stubbed before the sending thread can call it
+            ConfigurationProvider settings = mock(ConfigurationProvider.class, delegatesTo(countly.moduleRemoteConfig.configProvider));
+            countly.moduleRemoteConfig.configProvider = settings;
+            countly.connectionQueue_.configProvider = settings;
+            networkingAtDownload.clear();
+
+            AtomicBoolean networking = new AtomicBoolean(!offAtTheChange);
+            doAnswer(invocation -> networking.get()).when(settings).getNetworkingEnabled();
+            countly.deviceId().changeWithMerge("bob");
+            networking.set(false);
+            timerTick(countly);
+            timerTick(countly);
+            Assert.assertEquals(Collections.singletonList(false), networkingAtDownload);
+            Assert.assertEquals(Collections.singletonList(RequestResult.Error), results);
+
+            networking.set(true);
+            countly.moduleRemoteConfig.checkDownloadHeldForMerge();
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+            Assert.assertEquals(1, networkingAtDownload.size());
+
+            networking.set(false);
+            countlyStore.replaceRequests(new String[0]);
+            timerTick(countly);
+            Assert.assertEquals("no second error when the merge request left the queue", 1, results.size());
+
+            networking.set(true);
+            countly.moduleRemoteConfig.checkDownloadHeldForMerge();
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+            Assert.assertEquals(Arrays.asList(false, true), networkingAtDownload);
+            countly.halt();
+        }
+    }
+
+    /**
+     * A download that waited for the merge request goes on waiting when networking is turned off and that request leaves
+     * the queue before the failure was reported, and when the server URL changes meanwhile
+     */
+    @Test
+    public void automaticDownload_mergeRequestLeavesBeforeNetworkingOffIsReported_stillWaits() {
+        List<Boolean> networkingAtDownload = new CopyOnWriteArrayList<>();
+        List<RequestResult> results = new CopyOnWriteArrayList<>();
+        CountlyConfig config = configThatHoldsDownloads(new CopyOnWriteArrayList<>());
+        config.immediateRequestGenerator = createIRGThatFailsDownloadsWithoutNetworking(networkingAtDownload);
+        config.RemoteConfigRegisterGlobalCallback((rResult, rError, fullValueUpdate, downloadedValues) -> results.add(rResult));
+        Countly countly = new Countly().init(config);
+        ConfigurationProvider settings = mock(ConfigurationProvider.class, delegatesTo(countly.moduleRemoteConfig.configProvider));
+        AtomicBoolean networking = new AtomicBoolean(true);
+        doAnswer(invocation -> networking.get()).when(settings).getNetworkingEnabled();
+        countly.moduleRemoteConfig.configProvider = settings;
+        countly.connectionQueue_.configProvider = settings;
+        networkingAtDownload.clear();
+
+        countly.deviceId().changeWithMerge("bob");
+        networking.set(false);
+        countlyStore.replaceRequests(new String[0]);
+        timerTick(countly);
+        timerTick(countly);
+        Assert.assertEquals(Collections.singletonList(RequestResult.Error), results);
+
+        countly.requestQueue().changeServerUrl("http://other.test.count.ly");
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+        Assert.assertEquals("one more error for the changed server URL", 2, results.size());
+
+        networking.set(true);
+        timerTick(countly);
+        Assert.assertEquals(Arrays.asList(false, false, true), networkingAtDownload);
+        countly.halt();
+    }
+
+    /**
+     * A merge request that an earlier run left in the queue goes before the automatic download of init, and before the
+     * one that leaving temporary ID mode starts
+     */
+    @Test
+    public void automaticDownload_waitsForAStoredMergeRequest_atInitAndAfterTemporaryIdMode() {
+        String merge = "app_key=appkey&device_id=bob&t=0&old_device_id=alice&timestamp=1";
+        List<String> requests = new CopyOnWriteArrayList<>();
+        countlyStore.replaceRequests(new String[] { merge });
+        Countly countly = new Countly().init(configThatHoldsDownloads(requests).setDeviceId("bob"));
+        timerTick(countly);
+        Assert.assertTrue(requests.toString(), requests.isEmpty());
+        countlyStore.replaceRequests(new String[0]);
+        timerTick(countly);
+        Assert.assertEquals(1, requests.size());
+
+        countly.deviceId().enableTemporaryIdMode();
+        countlyStore.replaceRequests(new String[] { merge });
+        countly.deviceId().changeWithoutMerge("bob");
+        timerTick(countly);
+        Assert.assertEquals(1, requests.size());
+        countlyStore.replaceRequests(new String[0]);
+        timerTick(countly);
+        Assert.assertEquals(2, requests.size());
+        Assert.assertTrue(requests.get(1), requests.get(1).contains("device_id=bob&"));
+        countly.halt();
+    }
+
+    /**
+     * An app that moves its stored requests to the new app key right after changing it, takes a waiting merge request
+     * along, so the download for the new app waits for it
+     */
+    @Test
+    public void automaticDownload_afterAnAppKeyChange_waitsForAMergeRequestThatIsTakenAlong() {
+        List<String> requests = new CopyOnWriteArrayList<>();
+        Countly countly = new Countly().init(configThatHoldsDownloads(requests));
+        countly.deviceId().changeWithMerge("bob");
+        Assert.assertEquals(1, requests.size());
+
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+            countly.requestQueue().changeAppKey("other_key");
+            countly.requestQueue().overwriteAppKeys();
+        });
+        timerTick(countly);
+        Assert.assertEquals(requests.toString(), 1, requests.size());
+
+        countlyStore.replaceRequests(new String[0]);
+        timerTick(countly);
+        Assert.assertEquals(2, requests.size());
+        Assert.assertTrue(requests.get(1), requests.get(1).contains("app_key=other_key&device_id=bob&"));
+        countly.halt();
+    }
+
+    /** Creates a generator that answers a download with nothing while networking is off, and notes for each whether it was on. */
+    private static ImmediateRequestGenerator createIRGThatFailsDownloadsWithoutNetworking(List<Boolean> networkingAtDownload) {
+        return new ImmediateRequestGenerator() {
+            @Override public ImmediateRequestI CreateImmediateRequestMaker() {
+                return (requestData, customEndpoint, cp, requestShouldBeDelayed, networkingIsEnabled, callback, log) -> {
+                    if (requestData.contains("method=rc")) {
+                        networkingAtDownload.add(networkingIsEnabled);
+                        if (!networkingIsEnabled) {
+                            callback.callback(null);
+                        }
+                    }
+                };
+            }
+
+            @Override public ImmediateRequestI CreatePreflightRequestMaker() {
+                return (requestData, customEndpoint, cp, requestShouldBeDelayed, networkingIsEnabled, callback, log) -> {
+                };
+            }
+        };
+    }
+
+    /** A config with automatic download triggers that keeps the request data of the downloads instead of sending them. */
+    private static CountlyConfig configThatHoldsDownloads(List<String> requests) {
+        CountlyConfig config = new CountlyConfig(TestUtils.getContext(), "appkey", "http://test.count.ly").setDeviceId("alice").setLoggingEnabled(true).enableRemoteConfigAutomaticTriggers();
+        config.immediateRequestGenerator = createIRGThatHoldsDownloads(new CopyOnWriteArrayList<>(), requests);
+        return config;
+    }
+
+    /** Runs the update timer once, and what it posts to the main thread. */
+    private static void timerTick(Countly countly) {
+        countly.onTimer();
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync();
     }
 
     /**

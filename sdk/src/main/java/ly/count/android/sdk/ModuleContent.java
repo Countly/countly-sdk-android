@@ -27,6 +27,9 @@ public class ModuleContent extends ModuleBase {
     private final ImmediateRequestGenerator iRGenerator;
     Content contentInterface;
     CountlyTimer countlyTimer;
+    //guards the state and the timer of the content zone, so that an exit comes before or after an entry. A refresh enters
+    //on the thread that sends the queue, which must not wait for the instance lock, so nothing here may wait for another one
+    private final Object contentZoneLock = new Object();
     private boolean shouldFetchContents = false;
     private boolean isCurrentlyInContentZone = false;
     private int zoneTimerInterval;
@@ -311,8 +314,10 @@ public class ModuleContent extends ModuleBase {
                 return;
             }
 
-            shouldFetchContents = false; // disable fetching contents until the next time, this will disable the timer fetching
-            isCurrentlyInContentZone = true;
+            synchronized (contentZoneLock) {
+                shouldFetchContents = false; // disable fetching contents until the next time, this will disable the timer fetching
+                isCurrentlyInContentZone = true;
+            }
 
             Activity heldActivity = getCurrentActivity();
             if (heldActivity != null && !heldActivity.isFinishing()) {
@@ -324,65 +329,74 @@ public class ModuleContent extends ModuleBase {
         }
     }
 
+    /**
+     * Enters the content zone and starts its timer. An exit or another entry comes before or after this.
+     *
+     * @param categories not used for now
+     * @param initialDelayMS how long to wait before the first content request
+     * @param callbackOnFailure called when a content request brought no content
+     */
     private void enterContentZoneInternal(@Nullable String[] categories, final int initialDelayMS, @Nullable Runnable callbackOnFailure) {
-        if (!webViewEnabled) {
-            L.d("[ModuleContent] enterContentZoneInternal, WebView is disabled via configuration, skipping");
-            return;
-        }
+        synchronized (contentZoneLock) {
+            if (!webViewEnabled) {
+                L.d("[ModuleContent] enterContentZoneInternal, WebView is disabled via configuration, skipping");
+                return;
+            }
 
-        if (!consentProvider.getConsent(Countly.CountlyFeatureNames.content)) {
-            L.w("[ModuleContent] enterContentZoneInternal, Consent is not granted, skipping");
-            return;
-        }
+            if (!consentProvider.getConsent(Countly.CountlyFeatureNames.content)) {
+                L.w("[ModuleContent] enterContentZoneInternal, Consent is not granted, skipping");
+                return;
+            }
 
-        if (deviceIdProvider.isTemporaryIdEnabled()) {
-            L.w("[ModuleContent] enterContentZoneInternal, temporary device ID is enabled, skipping");
-            return;
-        }
+            if (deviceIdProvider.isTemporaryIdEnabled()) {
+                L.w("[ModuleContent] enterContentZoneInternal, temporary device ID is enabled, skipping");
+                return;
+            }
 
-        if (isCurrentlyInContentZone) {
-            L.w("[ModuleContent] enterContentZoneInternal, already in content zone, skipping");
-            return;
-        }
+            if (isCurrentlyInContentZone) {
+                L.w("[ModuleContent] enterContentZoneInternal, already in content zone, skipping");
+                return;
+            }
 
-        shouldFetchContents = true;
-        contentZoneWanted.set(true);
-        contentZoneExited.set(false);
+            shouldFetchContents = true;
+            contentZoneWanted.set(true);
+            contentZoneExited.set(false);
 
-        String[] validCategories;
+            String[] validCategories;
 
-        if (categories == null) {
-            L.w("[ModuleContent] enterContentZoneInternal, categories is null, providing empty array");
-            validCategories = new String[] {};
-        } else {
-            validCategories = categories;
-        }
+            if (categories == null) {
+                L.w("[ModuleContent] enterContentZoneInternal, categories is null, providing empty array");
+                validCategories = new String[] {};
+            } else {
+                validCategories = categories;
+            }
 
-        L.d("[ModuleContent] enterContentZoneInternal, categories: [" + Arrays.toString(validCategories) + "]");
+            L.d("[ModuleContent] enterContentZoneInternal, categories: [" + Arrays.toString(validCategories) + "]");
 
-        int contentInitialDelay = initialDelayMS;
-        long sdkStartTime = UtilsTime.currentTimestampMs() - Countly.applicationStart;
-        if (sdkStartTime < CONTENT_START_DELAY_MS) {
-            contentInitialDelay += CONTENT_START_DELAY_MS;
-        }
+            int contentInitialDelay = initialDelayMS;
+            long sdkStartTime = UtilsTime.currentTimestampMs() - Countly.applicationStart;
+            if (sdkStartTime < CONTENT_START_DELAY_MS) {
+                contentInitialDelay += CONTENT_START_DELAY_MS;
+            }
 
-        if (countlyTimer != null) { // for tests, in normal conditions this should never be null here
-            countlyTimer.startTimer(zoneTimerInterval, contentInitialDelay, new Runnable() {
-                @Override public void run() {
-                    L.d("[ModuleContent] enterContentZoneInternal, waitForDelay: [" + waitForDelay + "], shouldFetchContents: [" + shouldFetchContents + "], categories: [" + Arrays.toString(validCategories) + "]");
-                    if (waitForDelay > 0) {
-                        waitForDelay--;
-                        return;
+            if (countlyTimer != null) { // for tests, in normal conditions this should never be null here
+                countlyTimer.startTimer(zoneTimerInterval, contentInitialDelay, new Runnable() {
+                    @Override public void run() {
+                        L.d("[ModuleContent] enterContentZoneInternal, waitForDelay: [" + waitForDelay + "], shouldFetchContents: [" + shouldFetchContents + "], categories: [" + Arrays.toString(validCategories) + "]");
+                        if (waitForDelay > 0) {
+                            waitForDelay--;
+                            return;
+                        }
+
+                        if (!shouldFetchContents) {
+                            L.w("[ModuleContent] enterContentZoneInternal, shouldFetchContents is false, skipping");
+                            return;
+                        }
+
+                        fetchContentsInternal(validCategories, callbackOnFailure, null);
                     }
-
-                    if (!shouldFetchContents) {
-                        L.w("[ModuleContent] enterContentZoneInternal, shouldFetchContents is false, skipping");
-                        return;
-                    }
-
-                    fetchContentsInternal(validCategories, callbackOnFailure, null);
-                }
-            }, L);
+                }, L);
+            }
         }
     }
 
@@ -582,8 +596,10 @@ public class ModuleContent extends ModuleBase {
         triggersHalted.set(true);
         triggerHandler.removeCallbacksAndMessages(null);
         contentInterface = null;
-        countlyTimer.stopTimer(L);
-        countlyTimer = null;
+        synchronized (contentZoneLock) {
+            countlyTimer.stopTimer(L);
+            countlyTimer = null;
+        }
         if (contentOverlay != null) {
             contentOverlay.destroy();
             contentOverlay = null;
@@ -596,10 +612,7 @@ public class ModuleContent extends ModuleBase {
     void onConsentChanged(@NonNull final List<String> consentChangeDelta, final boolean newConsent, @NonNull final ModuleConsent.ConsentChangeSource changeSource) {
         L.d("[ModuleContent] onConsentChanged, consentChangeDelta: [" + consentChangeDelta + "], newConsent: [" + newConsent + "], changeSource: [" + changeSource + "]");
         if (consentChangeDelta.contains(Countly.CountlyFeatureNames.content) && !newConsent) {
-            if (contentZoneWanted.get()) {
-                contentZoneExited.set(true);
-            }
-            exitContentZoneAndDropRequested();
+            exitContentZoneAndDropRequested(false);
             if (consentProvider.isConsentUndecided()) {
                 //on the main thread, like all content trigger state
                 triggerHandler.post(earlyTriggers::clear);
@@ -611,10 +624,7 @@ public class ModuleContent extends ModuleBase {
     void deviceIdChanged(boolean withoutMerge) {
         L.d("[ModuleContent] deviceIdChanged, withoutMerge: [" + withoutMerge + "]");
         if (withoutMerge) {
-            if (contentZoneWanted.get()) {
-                contentZoneExited.set(true);
-            }
-            exitContentZoneAndDropRequested();
+            exitContentZoneAndDropRequested(false);
         }
     }
 
@@ -641,28 +651,52 @@ public class ModuleContent extends ModuleBase {
     /**
      * Exits the content zone, and has content that is still on its way dropped when it arrives. A refresh does not use
      * this: it exits the zone only to enter it again, and dropped content may not be offered a second time.
+     *
+     * @param byTheApp true when the app exits the zone, which counts as an exit also when the zone was not wanted
      */
-    private void exitContentZoneAndDropRequested() {
+    private void exitContentZoneAndDropRequested(boolean byTheApp) {
         synchronized (_cly) {
-            contentZoneExitCount.incrementAndGet();
-            exitContentZoneInternal();
+            synchronized (contentZoneLock) {
+                if (byTheApp || contentZoneWanted.get()) {
+                    contentZoneExited.set(true);
+                }
+                contentZoneExitCount.incrementAndGet();
+                stopContentZone();
+            }
+            removeContent();
         }
     }
 
     private void exitContentZoneInternal() {
-        shouldFetchContents = false;
-        contentZoneWanted.set(false);
-        CountlyTimer timer = countlyTimer;
-        if (timer != null) {
-            //null after a halt, when an interface the app kept still reaches this module
-            timer.stopTimer(L);
+        stopContentZone();
+        removeContent();
+    }
+
+    /**
+     * Resets the state of the content zone and stops its timer. An entry comes before or after this.
+     */
+    private void stopContentZone() {
+        synchronized (contentZoneLock) {
+            shouldFetchContents = false;
+            contentZoneWanted.set(false);
+            CountlyTimer timer = countlyTimer;
+            if (timer != null) {
+                //null after a halt, when an interface the app kept still reaches this module
+                timer.stopTimer(L);
+            }
+            waitForDelay = 0;
+            isCurrentlyInContentZone = false;
         }
-        waitForDelay = 0;
+    }
+
+    /**
+     * Removes content that is on the screen or waits for an activity.
+     */
+    private void removeContent() {
         if (contentOverlay != null) {
             contentOverlay.destroy();
             contentOverlay = null;
         }
-        isCurrentlyInContentZone = false;
         pendingContentConfigs = null;
     }
 
@@ -697,23 +731,39 @@ public class ModuleContent extends ModuleBase {
             return;
         }
 
-        if (isCurrentlyInContentZone) {
-            L.w("[ModuleContent] refreshContentZone, already in content zone, skipping");
-            return;
-        }
-
-        if (!shouldFetchContents) {
-            exitContentZoneInternal();
-        }
-
-        requestQueueProvider.registerInternalGlobalRequestCallbackAction(new Runnable() {
-            @Override public void run() {
-                enterContentZoneInternal(null, 0, null);
+        final int exitsAtRefresh;
+        synchronized (_cly) {
+            if (isCurrentlyInContentZone) {
+                L.w("[ModuleContent] refreshContentZone, already in content zone, skipping");
+                return;
             }
-        });
+
+            if (!shouldFetchContents) {
+                exitContentZoneInternal();
+            }
+
+            exitsAtRefresh = contentZoneExitCount.get();
+        }
+        requestQueueProvider.registerInternalGlobalRequestCallbackAction(() -> enterContentZoneUnlessExited(exitsAtRefresh));
         ModuleRequestQueue requestQueueModule = sibling(_cly.moduleRequestQueue);
         if (requestQueueModule != null) {
             requestQueueModule.attemptToSendStoredRequestsInternal();
+        }
+    }
+
+    /**
+     * Enters the content zone, unless it was exited since that was decided, and the app did not enter it again itself. An
+     * exit comes before or after this.
+     *
+     * @param exitsBefore value of 'contentZoneExitCount' when the entry was decided
+     */
+    private void enterContentZoneUnlessExited(int exitsBefore) {
+        synchronized (contentZoneLock) {
+            if (exitsBefore != contentZoneExitCount.get() && !contentZoneWanted.get()) {
+                L.d("[ModuleContent] enterContentZoneUnlessExited, the content zone was exited meanwhile, not entering it");
+                return;
+            }
+            enterContentZoneInternal(null, 0, null);
         }
     }
 
@@ -814,19 +864,23 @@ public class ModuleContent extends ModuleBase {
      */
     private void settleEarlyTriggers(boolean answered) {
         boolean firstAnswer = answered && !behaviorSettingsSettled.get();
-        behaviorSettingsSettled.set(true);
         if (!firstAnswer) {
+            behaviorSettingsSettled.set(true);
             earlyTriggers.clear();
             return;
         }
         List<ContentTriggers.Trigger> early = new ArrayList<>(earlyTriggers);
         earlyTriggers.clear();
 
+        //read before the checks: the app can exit the zone on another thread before the entry
+        int exitsBefore = contentZoneExitCount.get();
         ModuleConfiguration configurationModule = sibling(_cly.moduleConfiguration);
         if (configurationModule != null && !configurationModule.behaviorSettingsStoredAtInit && configProvider.getContentZoneEnabled() && !contentZoneWanted.get() && !contentZoneExited.get()) {
             L.d("[ModuleContent] settleEarlyTriggers, no behavior settings were stored at init, and the first answer has 'ecz' on, entering the content zone");
-            enterContentZoneInternal(null, 0, null);
+            enterContentZoneUnlessExited(exitsBefore);
         }
+        //after the entry: a trigger that another thread records meanwhile is checked when the zone is entered
+        behaviorSettingsSettled.set(true);
 
         for (ContentTriggers.Trigger trigger : early) {
             if (ContentTriggers.match(configProvider.getContentTriggers(), contentZoneWanted.get(), configProvider.getJourneyTriggerEvents(), configProvider.getJourneyTriggerViews(), trigger) != null) {
@@ -977,8 +1031,7 @@ public class ModuleContent extends ModuleBase {
                 return;
             }
 
-            contentZoneExited.set(true);
-            exitContentZoneAndDropRequested();
+            exitContentZoneAndDropRequested(true);
         }
 
         /**
@@ -1002,6 +1055,8 @@ public class ModuleContent extends ModuleBase {
          * Triggers a manual refresh of the content zone.
          * This method forces an update by fetching the latest content,
          * ensuring the user receives the most up-to-date information.
+         * The stored requests are sent first, so during the cool-down after a failed request this waits until it is over,
+         * see {@link CountlyConfig#setFailedRequestCooldown(int)}.
          */
         public void refreshContentZone() {
             if (!consentProvider.getConsent(Countly.CountlyFeatureNames.content)) {

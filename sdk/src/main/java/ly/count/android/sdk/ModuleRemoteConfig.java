@@ -1,5 +1,7 @@
 package ly.count.android.sdk;
 
+import android.os.Handler;
+import android.os.Looper;
 import android.text.TextUtils;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -9,6 +11,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import ly.count.android.sdk.internal.RemoteConfigHelper;
 import ly.count.android.sdk.internal.RemoteConfigValueStore;
@@ -31,6 +34,16 @@ public class ModuleRemoteConfig extends ModuleBase {
     //how often the device ID changed, which unlike the ID also shows a change and a change back. Written under remoteConfigLock and
     //read without it: a download call holds the instance lock, and storing an answer holds remoteConfigLock while the log listener runs
     private final AtomicInteger deviceIdChangeCount = new AtomicInteger(0);
+
+    //set while an automatic download waits for the merge request of the current device ID. Written under the instance lock
+    private final AtomicBoolean downloadHeldForMerge = new AtomicBoolean(false);
+    //set once the download callbacks heard that networking is turned off while the download waits
+    private final AtomicBoolean networkingOffReported = new AtomicBoolean(false);
+    //true once the held download had to wait, so that it also waits for networking. Used under the instance lock
+    private boolean downloadWaited = false;
+
+    //how long after init a merge request that an earlier run left is sent, in milliseconds
+    private static final long STORED_MERGE_REQUEST_DELAY_MS = 1000;
 
     //if set to true, it will automatically download remote configs on module startup
     boolean automaticDownloadTriggersEnabled;
@@ -433,6 +446,10 @@ public class ModuleRemoteConfig extends ModuleBase {
             CacheOrClearRCValuesIfNeeded();
         }
 
+        //what waited was for the previous ID
+        downloadHeldForMerge.set(false);
+        downloadWaited = false;
+
         if (automaticDownloadTriggersEnabled && consentProvider.getConsent(Countly.CountlyFeatureNames.remoteConfig)) {
             updateRemoteConfigAfterIdChange = true;
         }
@@ -471,12 +488,98 @@ public class ModuleRemoteConfig extends ModuleBase {
         }
     }
 
+    /**
+     * Like {@link #RCAutomaticDownloadTrigger(boolean)} without clearing, but the download waits while the merge request
+     * of the current device ID is in the queue. The server creates a user for the first request of an ID it does not know,
+     * so a download that arrives first makes the merge join two users instead of moving one.
+     */
+    void automaticDownloadAfterMerge() {
+        if (holdAutomaticDownload()) {
+            startDownloadHeldForMerge();
+        }
+    }
+
+    /**
+     * Clears the values of the app before, or marks them as cached with value caching, and downloads the ones of the new
+     * app. The download starts in the main thread's next loop: an app that moves its stored requests to the new key with
+     * {@link ModuleRequestQueue.RequestQueue#overwriteAppKeys()} does so right after the change, and a merge request
+     * among them has to go first.
+     */
+    void automaticDownloadAfterAppKeyChange() {
+        CacheOrClearRCValuesIfNeeded();
+        if (holdAutomaticDownload()) {
+            new Handler(Looper.getMainLooper()).post(this::startDownloadHeldForMerge);
+        }
+    }
+
+    /**
+     * Marks an automatic download as waiting, before the queue is read, so that a merge request that leaves the queue
+     * meanwhile finds it.
+     *
+     * @return false when there is no automatic download, because the triggers are off or the consent is missing
+     */
+    private boolean holdAutomaticDownload() {
+        if (!automaticDownloadTriggersEnabled || !consentProvider.getConsent(Countly.CountlyFeatureNames.remoteConfig)) {
+            L.v("[RemoteConfig] holdAutomaticDownload, no automatic download");
+            return false;
+        }
+        networkingOffReported.set(false);
+        downloadHeldForMerge.set(true);
+        return true;
+    }
+
+    /** @return true while the merge request of the current device ID is in the queue */
+    private boolean mergeRequestIsQueued() {
+        String deviceId = deviceIdProvider.getDeviceId();
+        return deviceId != null && requestQueueProvider.queueContainsMergeRequest(deviceId);
+    }
+
+    /**
+     * Has the download that waits for a merge request started when that request left the queue, or report once that
+     * networking is turned off. Called when a merge request was sent, and on every timer tick, as the queue can also be
+     * cleared or trimmed. The download starts on the main thread, where the app gets its download callbacks: these calls
+     * come from the threads that send the queue and run the timer.
+     */
+    void checkDownloadHeldForMerge() {
+        if (!downloadHeldForMerge.get()) {
+            return;
+        }
+        if (configProvider.getNetworkingEnabled() ? mergeRequestIsQueued() : networkingOffReported.get()) {
+            return;
+        }
+        new Handler(Looper.getMainLooper()).post(this::startDownloadHeldForMerge);
+    }
+
+    /**
+     * Starts the waiting download, unless it still has to wait. While networking is turned off, the download callbacks
+     * hear of the failure once, and the download goes on waiting, also when the merge request leaves the queue meanwhile,
+     * as the server can turn networking on again. The instance lock is held, so that the device ID and the consent do not
+     * change between the checks and the request.
+     */
+    private void startDownloadHeldForMerge() {
+        synchronized (_cly) {
+            if (!downloadHeldForMerge.get() || halted) {
+                return;
+            }
+
+            boolean networkingOff = !configProvider.getNetworkingEnabled();
+            boolean waits = mergeRequestIsQueued() || (networkingOff && downloadWaited);
+            downloadWaited = waits;
+            downloadHeldForMerge.set(waits);
+            if (!waits || (networkingOff && networkingOffReported.compareAndSet(false, true))) {
+                RCAutomaticDownloadTrigger(false);
+            } else {
+                L.d("[RemoteConfig] startDownloadHeldForMerge, the download waits until networking is on and no device ID merge request is queued");
+            }
+        }
+    }
+
     @Override
     void onConsentChanged(@NonNull final List<String> consentChangeDelta, final boolean newConsent, @NonNull final ModuleConsent.ConsentChangeSource changeSource) {
         if (consentChangeDelta.contains(Countly.CountlyFeatureNames.remoteConfig) && changeSource == ChangeConsentCall && newConsent) {
             L.d("[RemoteConfig] onConsentChanged, Consent given, will update RC values");
             //if consent was just given trigger automatic RC download if needed
-            RCAutomaticDownloadTrigger(false);
+            automaticDownloadAfterMerge();
         }
     }
 
@@ -493,7 +596,7 @@ public class ModuleRemoteConfig extends ModuleBase {
 
         if (updateRemoteConfigAfterIdChange) {
             updateRemoteConfigAfterIdChange = false;
-            RCAutomaticDownloadTrigger(false);
+            automaticDownloadAfterMerge();
         }
     }
 
@@ -503,7 +606,12 @@ public class ModuleRemoteConfig extends ModuleBase {
         if (automaticDownloadStarted) {
             L.d("[RemoteConfig] initFinished, an automatic download already started during init, not starting another");
         } else if (!deviceIdProvider.isTemporaryIdEnabled()) {
-            RCAutomaticDownloadTrigger(false);
+            automaticDownloadAfterMerge();
+            if (downloadHeldForMerge.get()) {
+                //init itself may queue nothing, and then the merge request that an earlier run left waits for the update timer
+                //or new data. Not at once, as the app can change the server URL or the request headers after init, on any thread
+                new Handler(Looper.getMainLooper()).postDelayed(requestQueueProvider::tick, STORED_MERGE_REQUEST_DELAY_MS);
+            }
         }
     }
 

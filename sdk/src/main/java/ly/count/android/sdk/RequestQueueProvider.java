@@ -81,6 +81,12 @@ interface RequestQueueProvider {
     //todo these should be moved or replaced in the future
     boolean queueContainsTemporaryIdItems();
 
+    /**
+     * @param deviceId the ID the previous one is merged into
+     * @return true while a request that merges a previous device ID into the given one, for the current app key, is stored
+     */
+    boolean queueContainsMergeRequest(@NonNull String deviceId);
+
     void tick();
 
     ConnectionProcessor createConnectionProcessor();

@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.Application;
 import android.content.Context;
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -223,8 +224,8 @@ public class CountlyConfig {
     boolean requestCompressionEnabled = false;
     int requestTimeoutDuration = 30; // in seconds
     int failedRequestCooldown = 60; // in seconds
-    // Set when a cool-down below the minimum was given and ignored, so that init, which has the logger, can warn about it
-    boolean failedRequestCooldownRejected = false;
+    // A cool-down below the minimum that was given and ignored, so that init, which has the logger, can warn about it
+    @Nullable Integer rejectedFailedRequestCooldown = null;
 
     // If set to true, immediate requests will use serial AsyncTask executor instead of the thread pool
     boolean useSerialExecutor = false;
@@ -478,6 +479,10 @@ public class CountlyConfig {
      * Calling this would enable automatic download triggers for remote config.
      * This way the SDK would automatically initiate remote config download at specific points.
      * For example, those include: the SDK finished initializing, device ID is changed, consent is given
+     * After a device ID change with merge the download starts, and the download callbacks are called, once the merge
+     * request was sent, also when that is only after a restart. This can take long: while the device is offline, during the
+     * cool-down after a failed request or a backoff, or while the server refuses an earlier request. So do not let the app
+     * wait for the callback without a time limit. While networking is turned off, the callbacks get an error
      *
      * @return Returns the same config object for convenient linking
      */
@@ -910,6 +915,8 @@ public class CountlyConfig {
     /**
      * Add a log callback that will duplicate all logs done by the SDK.
      * For each message you will receive the message string and it's targeted log level.
+     * The callback can run on any thread, and while the SDK holds a lock. So it has to return quickly and must not call
+     * the SDK, which can block both for good.
      *
      * @param logCallback
      * @return Returns the same config object for convenient linking
@@ -1061,7 +1068,7 @@ public class CountlyConfig {
      */
     public synchronized CountlyConfig setFailedRequestCooldown(int failedRequestCooldown) {
         if (failedRequestCooldown < 1) {
-            failedRequestCooldownRejected = true;
+            rejectedFailedRequestCooldown = failedRequestCooldown;
             return this;
         }
         this.failedRequestCooldown = failedRequestCooldown;

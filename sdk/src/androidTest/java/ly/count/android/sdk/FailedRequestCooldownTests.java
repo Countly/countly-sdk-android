@@ -2,6 +2,7 @@ package ly.count.android.sdk;
 
 import androidx.annotation.NonNull;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -9,6 +10,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 import okhttp3.mockwebserver.Dispatcher;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
@@ -31,6 +33,7 @@ public class FailedRequestCooldownTests {
 
     private final List<Attempt> attempts = new CopyOnWriteArrayList<>();
     private volatile MockResponse answer = SUCCESS;
+    private volatile boolean failNextMerge = false;
     private MockWebServer server;
     private Countly countly;
 
@@ -41,7 +44,12 @@ public class FailedRequestCooldownTests {
         server = new MockWebServer();
         server.setDispatcher(new Dispatcher() {
             @NonNull @Override public MockResponse dispatch(@NonNull RecordedRequest request) {
-                attempts.add(new Attempt(request.getBody().readUtf8()));
+                Attempt attempt = new Attempt(request.getBody().readUtf8());
+                attempts.add(attempt);
+                if (failNextMerge && attempt.body.contains("&old_device_id=")) {
+                    failNextMerge = false;
+                    return SERVER_ERROR;
+                }
                 return answer;
             }
         });
@@ -181,7 +189,178 @@ public class FailedRequestCooldownTests {
     }
 
     /**
-     * 60 seconds unless the app says otherwise, and a value below 1 is ignored with a warning: the value from before stays
+     * The server creates a user for the first request of an ID it does not know, so the automatic remote config download
+     * after a change with merge waits for the merge request, through a cool-down and through a failure of that request
+     */
+    @Test
+    public void remoteConfigDownload_waitsForTheMergeRequest() throws Exception {
+        init(config().setFailedRequestCooldown(2).enableRemoteConfigAutomaticTriggers());
+        waitForAttempts(1);
+        answer = SERVER_ERROR;
+        countly.events().recordEvent("first");
+        waitForAttempts(2);
+
+        failNextMerge = true;
+        countly.deviceId().changeWithMerge("merged_user");
+        Thread.sleep(500);
+        countly.onTimer();
+        answer = SUCCESS;
+        waitUntil("no download for the merged user", () -> !indexesOf("&device_id=merged_user&", "&method=rc").isEmpty());
+        Thread.sleep(500);
+
+        List<Integer> merges = indexesOf("&device_id=merged_user&", "&old_device_id=");
+        List<Integer> downloads = indexesOf("&device_id=merged_user&", "&method=rc");
+        Assert.assertEquals(attempts.toString(), 2, merges.size());
+        Assert.assertEquals(attempts.toString(), 1, downloads.size());
+        Assert.assertTrue(attempts.toString(), downloads.get(0) > merges.get(1));
+        Assert.assertEquals(attempts.toString(), merges.get(0), indexesOf("&device_id=merged_user&").get(0));
+    }
+
+    /**
+     * Init sends a merge request that an earlier run left, before the automatic download, without a timer tick. It does
+     * so a second later, so a server URL changed right after init is the one in use, on the main thread and on another one
+     */
+    @Test
+    public void mergeRequestOfAnEarlierRun_isSentAfterInit() throws Exception {
+        for (boolean onMainThread : new boolean[] { true, false }) {
+            try (MockWebServer oldServer = new MockWebServer()) {
+                oldServer.start();
+                storeMergeRequestOfAnEarlierRun();
+                Runnable initAndChangeUrl = () -> {
+                    init(config().setDeviceId("merged_user").enableRemoteConfigAutomaticTriggers().setServerURL("http://localhost:" + oldServer.getPort()));
+                    try {
+                        Thread.sleep(100);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                    countly.requestQueue().changeServerUrl("http://localhost:" + server.getPort());
+                };
+                if (onMainThread) {
+                    InstrumentationRegistry.getInstrumentation().runOnMainSync(initAndChangeUrl);
+                } else {
+                    initAndChangeUrl.run();
+                }
+                waitUntil("no download", () -> !indexesOf("&method=rc").isEmpty());
+
+                Assert.assertEquals("on main thread: " + onMainThread, 0, oldServer.getRequestCount());
+                Assert.assertEquals(Collections.singletonList(0), indexesOf("&old_device_id=before"));
+                Assert.assertEquals(1, indexesOf("&method=rc").size());
+            }
+            countly.halt();
+            attempts.clear();
+        }
+
+        storeMergeRequestOfAnEarlierRun();
+        init(config().setDeviceId("merged_user").enableRemoteConfigAutomaticTriggers());
+        waitUntil("no download", () -> !indexesOf("&method=rc").isEmpty());
+        Assert.assertEquals(Collections.singletonList(0), indexesOf("&old_device_id=before"));
+    }
+
+    /**
+     * An instance that is removed and created again, while its merge request is on its way, downloads once the answer
+     * arrived and does not wait for the timer, also while the one before is still in its teardown
+     */
+    @Test
+    public void instanceCreatedAgain_downloadsWhenTheMergeRequestOfTheOneBeforeIsAnswered() throws Exception {
+        for (boolean inTeardown : new boolean[] { false, true }) {
+            attempts.clear();
+            createInstanceAgainDuringItsMerge(inTeardown);
+        }
+    }
+
+    /**
+     * Removes a named instance while its merge request is on its way, creates it again and expects its download.
+     *
+     * @param inTeardown true to leave the remote config module of the removed one in place, as in the middle of a teardown
+     */
+    private void createInstanceAgainDuringItsMerge(boolean inTeardown) throws Exception {
+        String name = "created_again";
+        try {
+            Countly before = Countly.instance(name).init(config().setDeviceId("before").enableRemoteConfigAutomaticTriggers());
+            ModuleRemoteConfig moduleBefore = before.moduleRemoteConfig;
+            waitForAttempts(1);
+            answer = new MockResponse().setResponseCode(200).setBody("{\"result\":\"Success\"}").setHeadersDelay(4, TimeUnit.SECONDS);
+            Countly.instance(name).deviceId().changeWithMerge("merged_user");
+            waitUntil("no merge request", () -> !indexesOf("&old_device_id=before").isEmpty());
+            answer = SUCCESS;
+
+            Countly.removeInstance(name);
+            if (inTeardown) {
+                before.moduleRemoteConfig = moduleBefore;
+            }
+            Countly again = Countly.instance(name).init(config().enableRemoteConfigAutomaticTriggers());
+            Assert.assertEquals("the merge request was answered too early", 1, again.countlyStore.getRequests().length);
+            waitUntil("no download", () -> !indexesOf("&device_id=merged_user&", "&method=rc").isEmpty());
+            Assert.assertEquals(attempts.toString(), 1, indexesOf("&old_device_id=before").size());
+        } finally {
+            Countly.instance(name).halt();
+            Countly.removeInstance(name);
+        }
+    }
+
+    /**
+     * A refresh enters the content zone once the stored requests are sent, unless the app exited the zone or another user
+     * came meanwhile. When the app entered the zone again after the exit, content is asked for then and by the refresh
+     */
+    @Test
+    public void refreshContentZone_doesNotUndoAnExitDuringTheCooldown() throws Exception {
+        List<Runnable> meanwhile = Arrays.asList(
+            () -> {
+            },
+            () -> countly.contents().exitContentZone(),
+            () -> countly.deviceId().changeWithoutMerge("next_user"),
+            () -> {
+                countly.contents().exitContentZone();
+                countly.contents().enterContentZone();
+            });
+        List<Integer> contentRequests = Arrays.asList(1, 0, 0, 2);
+
+        for (int i = 0; i < meanwhile.size(); i++) {
+            attempts.clear();
+            TestUtils.getCountlyStore().clear();
+            answer = SERVER_ERROR;
+            init(config().setFailedRequestCooldown(2));
+            countly.moduleContent.CONTENT_START_DELAY_MS = 0;
+            countly.events().recordEvent("first");
+            waitForAttempts(1);
+
+            countly.contents().refreshContentZone();
+            meanwhile.get(i).run();
+            answer = SUCCESS;
+            waitUntil("the queue is not empty", () -> TestUtils.getCountlyStore().getRequests().length == 0);
+            Thread.sleep(1500);
+
+            Assert.assertEquals(i + " " + attempts, (int) contentRequests.get(i), indexesOf("&method=queue").size());
+            countly.halt();
+        }
+    }
+
+    /**
+     * With nothing to send there is nothing to wait for, so a refresh enters the content zone right away. The cool-down
+     * goes on for what is recorded next
+     */
+    @Test
+    public void refreshContentZone_withAnEmptyQueue_doesNotWaitForTheCooldown() throws Exception {
+        answer = SERVER_ERROR;
+        init(config());
+        countly.moduleContent.CONTENT_START_DELAY_MS = 0;
+        countly.events().recordEvent("first");
+        waitForAttempts(1);
+        Thread.sleep(300);
+
+        countly.requestQueue().flushQueues();
+        countly.contents().refreshContentZone();
+        waitUntil("no content request", () -> !indexesOf("&method=queue").isEmpty());
+
+        countly.events().recordEvent("next");
+        Thread.sleep(500);
+        Assert.assertTrue(attempts.toString(), indexesOf("next").isEmpty());
+        Assert.assertEquals(1, TestUtils.getCountlyStore().getRequests().length);
+    }
+
+    /**
+     * 60 seconds unless the app says otherwise, and a value below 1 is ignored with a warning that names it: the value
+     * from before stays. Init logs the value in use
      */
     @Test
     public void config_defaultAndInvalidValues() {
@@ -190,22 +369,43 @@ public class FailedRequestCooldownTests {
         Assert.assertEquals(60, new CountlyConfig().setFailedRequestCooldown(0).failedRequestCooldown);
         Assert.assertEquals(5, new CountlyConfig().setFailedRequestCooldown(5).setFailedRequestCooldown(-1).failedRequestCooldown);
 
-        Assert.assertTrue(warningsOfInit(config().setFailedRequestCooldown(0)).toString().contains("cool-down below '1' second"));
+        String log = logOfInit(config().setFailedRequestCooldown(-3));
+        Assert.assertTrue(log, log.contains("Warning [Init] setFailedRequestCooldown, the provided [-3] seconds"));
+        Assert.assertTrue(log, log.contains("Info [Init] failed request cool-down set to [60] seconds"));
         Assert.assertEquals(60, countly.connectionQueue_.failedRequestCooldownSeconds);
         countly.halt();
-        Assert.assertFalse(warningsOfInit(config().setFailedRequestCooldown(7)).toString().contains("cool-down below '1' second"));
+        log = logOfInit(config().setFailedRequestCooldown(7));
+        Assert.assertFalse(log, log.contains("setFailedRequestCooldown"));
+        Assert.assertTrue(log, log.contains("Info [Init] failed request cool-down set to [7] seconds"));
         Assert.assertEquals(7, countly.connectionQueue_.failedRequestCooldownSeconds);
     }
 
-    /** Starts the instance under test with the given config and returns the warnings its init logged. */
-    private List<String> warningsOfInit(@NonNull CountlyConfig config) {
-        final List<String> warnings = Collections.synchronizedList(new ArrayList<>());
-        init(config.setLogListener((message, level) -> {
-            if (level == ModuleLog.LogLevel.Warning) {
-                warnings.add(message);
+    /** Starts the instance under test with the given config and returns what its init logged, each line after its level. */
+    private @NonNull String logOfInit(@NonNull CountlyConfig config) {
+        final List<String> lines = Collections.synchronizedList(new ArrayList<>());
+        init(config.setLogListener((message, level) -> lines.add(level + " " + message)));
+        return lines.toString();
+    }
+
+    /** Where in the order of arrival the requests are that contain all the given texts. */
+    private @NonNull List<Integer> indexesOf(@NonNull String... texts) {
+        List<Integer> indexes = new ArrayList<>();
+        for (int i = 0; i < attempts.size(); i++) {
+            boolean containsAll = true;
+            for (String text : texts) {
+                containsAll &= attempts.get(i).body.contains(text);
             }
-        }));
-        return warnings;
+            if (containsAll) {
+                indexes.add(i);
+            }
+        }
+        return indexes;
+    }
+
+    /** Leaves a merge request in the store, with the current data version, as a migration would rewrite the request. */
+    private void storeMergeRequestOfAnEarlierRun() {
+        TestUtils.getCountlyStore().setDataSchemaVersion(MigrationHelper.DATA_SCHEMA_VERSIONS);
+        TestUtils.getCountlyStore().replaceRequests(new String[] { "app_key=" + TestUtils.commonAppKey + "&device_id=merged_user&t=0&old_device_id=before&timestamp=1" });
     }
 
     private void init(@NonNull CountlyConfig config) {

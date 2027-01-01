@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.json.JSONException;
 import org.json.JSONObject;
 import org.junit.After;
@@ -20,8 +21,11 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.mockito.ArgumentCaptor;
 
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -484,6 +488,120 @@ public class ModuleContentTests {
         Countly countly = initForContentOnItsWay();
         changeWhileContentIsOnItsWay(countly, () -> countly.contents().refreshContentZone());
         Assert.assertTrue(isContentWaitingToBeShown(countly));
+    }
+
+    /**
+     * An exit from another thread, at the moment a waiting refresh enters the zone, comes after it and is not undone. The
+     * consent check is the step of the entry where the other thread starts here.
+     */
+    @Test
+    public void exitWhileARefreshEntersTheZone_isNotUndone() throws Exception {
+        Countly countly = initForContentOnItsWay();
+        ModuleContent module = countly.moduleContent;
+        Thread exit = new Thread(() -> countly.contents().exitContentZone());
+        AtomicBoolean armed = new AtomicBoolean(false);
+        ConsentProvider consent = mock(ConsentProvider.class);
+        when(consent.getConsent(anyString())).thenAnswer(invocation -> {
+            if (armed.compareAndSet(true, false)) {
+                exit.start();
+                exit.join(1000);
+            }
+            return true;
+        });
+        List<Runnable> actions = new ArrayList<>();
+        RequestQueueProvider queue = mock(RequestQueueProvider.class);
+        doAnswer(invocation -> {
+            actions.add(invocation.getArgument(0));
+            return null;
+        }).when(queue).registerInternalGlobalRequestCallbackAction(any(Runnable.class));
+        module.consentProvider = consent;
+        module.requestQueueProvider = queue;
+
+        countly.contents().refreshContentZone();
+        Assert.assertEquals(1, actions.size());
+        armed.set(true);
+        actions.get(0).run();
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+        exit.join(5000);
+
+        Assert.assertFalse("the refresh did not enter the zone", armed.get());
+        Assert.assertFalse(readShouldFetchContents(module));
+        java.lang.reflect.Field exited = ModuleContent.class.getDeclaredField("contentZoneExited");
+        exited.setAccessible(true);
+        Assert.assertTrue("the exit was forgotten", ((AtomicBoolean) exited.get(module)).get());
+    }
+
+    /**
+     * A preview that is closed after the app left the zone is no new entry, so a refresh that still waits for the stored
+     * requests does not bring the zone back.
+     */
+    @Test
+    public void exitAndAClosedPreviewDuringARefresh_keepTheZoneExited() throws Exception {
+        Countly countly = initForContentOnItsWay();
+        ModuleContent module = countly.moduleContent;
+        List<Runnable> actions = new ArrayList<>();
+        RequestQueueProvider queue = mock(RequestQueueProvider.class);
+        doAnswer(invocation -> {
+            actions.add(invocation.getArgument(0));
+            return null;
+        }).when(queue).registerInternalGlobalRequestCallbackAction(any(Runnable.class));
+        module.requestQueueProvider = queue;
+
+        countly.contents().refreshContentZone();
+        countly.contents().exitContentZone();
+        module.notifyAfterContentIsClosed();
+        Assert.assertEquals(1, actions.size());
+        actions.get(0).run();
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+
+        java.lang.reflect.Field wanted = ModuleContent.class.getDeclaredField("contentZoneWanted");
+        wanted.setAccessible(true);
+        Assert.assertFalse(((AtomicBoolean) wanted.get(module)).get());
+    }
+
+    /**
+     * The "ecz" entry of the first settings answer does not wait for the instance lock, so an exit that the app makes
+     * right after init comes after it and is not undone.
+     */
+    @Test
+    public void exitRightAfterTheFirstAnswer_isNotUndone() throws Exception {
+        Countly countly = initForContentOnItsWay();
+        afterTheFirstAnswerEnteredTheZone(countly, new ServerConfigBuilder().contentZone(true), () -> countly.contents().exitContentZone());
+
+        Assert.assertFalse(readShouldFetchContents(countly.moduleContent));
+    }
+
+    /**
+     * A content trigger that another thread records right after that entry starts a round.
+     */
+    @Test
+    public void triggerRightAfterTheFirstAnswer_counts() throws Exception {
+        Countly countly = initForContentOnItsWay();
+        JSONObject triggers = new JSONObject("{\"e\":[\"purchase\"]}");
+        afterTheFirstAnswerEnteredTheZone(countly, new ServerConfigBuilder().contentZone(true).contentTriggers(triggers), () -> countly.events().recordEvent("purchase"));
+
+        String gaps = TestUtils.getCountlyStore().getContentTriggerGaps();
+        Assert.assertTrue(gaps, gaps.contains("purchase"));
+    }
+
+    /**
+     * Answers the settings request while this thread holds the instance lock, as init does, and runs a call once the main
+     * thread entered the zone, which does not wait for that lock.
+     *
+     * @param settings the first settings answer, which has "ecz" on
+     * @param call what the app calls meanwhile
+     */
+    private void afterTheFirstAnswerEnteredTheZone(@NonNull Countly countly, @NonNull ServerConfigBuilder settings, @NonNull Runnable call) throws Exception {
+        ImmediateRequestMaker.InternalImmediateRequestCallback settingsCallback = capturedCallbacks.get(capturedEndpoints.indexOf("/o/sdk"));
+        synchronized (countly) {
+            settingsCallback.callback(new JSONObject(settings.build()));
+            for (int i = 0; i < 500 && !readShouldFetchContents(countly.moduleContent); i++) {
+                Thread.sleep(10);
+            }
+            Assert.assertTrue("the entry waits for the instance lock", readShouldFetchContents(countly.moduleContent));
+            call.run();
+        }
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync();
     }
 
     /**

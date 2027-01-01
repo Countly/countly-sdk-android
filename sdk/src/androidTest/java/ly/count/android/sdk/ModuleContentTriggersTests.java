@@ -2,6 +2,8 @@ package ly.count.android.sdk;
 
 import androidx.annotation.NonNull;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
@@ -60,6 +62,79 @@ public class ModuleContentTriggersTests {
      */
     interface TestBody {
         void run(@NonNull Countly countly) throws Exception;
+    }
+
+    /**
+     * A refresh with nothing to send enters the zone at once, so a trigger recorded right after it counts, also when a
+     * preview outside of the zone was closed before
+     */
+    @Test
+    public void triggerRightAfterARefresh_startsARound() throws Exception {
+        for (boolean afterAClosedPreview : new boolean[] { false, true }) {
+            runInOneMainThreadMessage(countly -> {
+                if (afterAClosedPreview) {
+                    countly.moduleContent.notifyAfterContentIsClosed();
+                }
+                countly.contents().refreshContentZone();
+                countly.events().recordEvent("purchase");
+            });
+            Assert.assertTrue(afterAClosedPreview + " " + receivedEvents, receivedEvents.toString().contains("purchase"));
+            Countly.sharedInstance().halt();
+        }
+    }
+
+    /**
+     * A refresh enters the zone as soon as the stored requests are sent, also while the main thread is busy, so a trigger
+     * recorded afterwards in the same main thread message counts
+     */
+    @Test
+    public void triggerOnceARefreshSentItsRequests_startsARound() throws Exception {
+        runInOneMainThreadMessage(countly -> {
+            countly.events().recordEvent("held");
+            countly.contents().refreshContentZone();
+            try {
+                Thread.sleep(2000);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            countly.events().recordEvent("purchase");
+        });
+        Assert.assertTrue(receivedEvents.toString(), receivedEvents.toString().contains("held"));
+        Assert.assertTrue(receivedEvents.toString(), receivedEvents.toString().contains("purchase"));
+    }
+
+    /**
+     * What is recorded before the app enters the zone is no trigger, also when the entry follows at once
+     */
+    @Test
+    public void triggerRightBeforeTheEntry_startsNoRound() throws Exception {
+        runInOneMainThreadMessage(countly -> {
+            countly.events().recordEvent("purchase");
+            countly.contents().enterContentZone();
+        });
+        Assert.assertTrue(received.toString(), received.contains(KIND_CONTENT));
+        Assert.assertEquals(Collections.emptyList(), receivedEvents);
+    }
+
+    /**
+     * Runs calls in one message of the main thread, with "purchase" as content trigger, the settings answer applied and
+     * empty queues, and waits for what they send
+     *
+     * @param calls the calls of the app
+     */
+    private void runInOneMainThreadMessage(@NonNull Consumer<Countly> calls) throws Exception {
+        runWithServer(new ServerConfigBuilder().contentTriggers(jt("e", new String[] { "purchase" })).build(), null, null, countly -> {
+            for (int i = 0; i < 100 && countly.moduleContent.configProvider.getContentTriggers() == null; i++) {
+                Thread.sleep(100);
+            }
+            Assert.assertNotNull("no settings answer", countly.moduleContent.configProvider.getContentTriggers());
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+            countly.requestQueue().flushQueues();
+            received.clear();
+            receivedEvents.clear();
+            InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> calls.accept(countly));
+            Thread.sleep(3000);
+        });
     }
 
     /**
@@ -486,6 +561,30 @@ public class ModuleContentTriggersTests {
         runWithServer(new ServerConfigBuilder().defaults().contentZone(true).build(), null, null, countly -> {
             Thread.sleep(1500);
             Assert.assertTrue(count(KIND_CONTENT) >= 1);
+        });
+    }
+
+    /**
+     * A preview that the user closed before the first answer arrived is no entry of the content zone, so that answer's
+     * "ecz" still enters it: a content trigger counts afterwards
+     */
+    @Test
+    public void ecz_firstStart_previewClosedBeforeTheAnswer_stillEntersTheZone() throws Exception {
+        String settings = new ServerConfigBuilder().contentZone(true).contentTriggers(jt("e", new String[] { "purchase" })).build();
+        runWithServer(settings, (kind, response) -> {
+            if (KIND_SC.equals(kind)) {
+                response.setHeadersDelay(3, TimeUnit.SECONDS);
+            }
+        }, null, countly -> {
+            Assert.assertNull("the answer came too early", countly.moduleContent.configProvider.getContentTriggers());
+            InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> countly.moduleContent.notifyAfterContentIsClosed());
+            for (int i = 0; i < 100 && countly.moduleContent.configProvider.getContentTriggers() == null; i++) {
+                Thread.sleep(100);
+            }
+            Thread.sleep(500);
+            countly.events().recordEvent("purchase");
+            Thread.sleep(2000);
+            Assert.assertTrue(receivedEvents.toString(), receivedEvents.toString().contains("purchase"));
         });
     }
 

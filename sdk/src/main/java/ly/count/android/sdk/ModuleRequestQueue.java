@@ -464,7 +464,11 @@ public class ModuleRequestQueue extends ModuleBase implements BaseInfoProvider {
         }
 
         if (remoteConfigModule != null) {
-            remoteConfigModule.RCAutomaticDownloadTrigger(clearRemoteConfig);
+            if (clearRemoteConfig) {
+                remoteConfigModule.automaticDownloadAfterAppKeyChange();
+            } else {
+                remoteConfigModule.automaticDownloadAfterMerge();
+            }
         }
 
         requestQueueProvider.tick();
@@ -536,7 +540,9 @@ public class ModuleRequestQueue extends ModuleBase implements BaseInfoProvider {
 
         /**
          * Combine all events in event queue into a request and
-         * attempt to process stored requests on demand
+         * attempt to process stored requests on demand.
+         * Nothing is sent while the backoff mechanism pauses the requests, or during the cool-down after a failed request,
+         * see {@link CountlyConfig#setFailedRequestCooldown(int)}. The requests go out when that wait is over.
          */
         public void attemptToSendStoredRequests() {
             synchronized (_cly) {
@@ -663,7 +669,9 @@ public class ModuleRequestQueue extends ModuleBase implements BaseInfoProvider {
          * consent state again, and the SDK behavior settings and the automatically triggered remote config are
          * fetched from it. The app key, salt and custom request headers stay. The URL is kept in memory only: the
          * next init uses the one in the config. Trailing "/" characters are removed. A null, empty or invalid URL is
-         * ignored, and so is an "http" URL while certificate or public key pinning is configured.
+         * ignored, and so is an "http" URL while certificate or public key pinning is configured. A running cool-down
+         * after a failed request, see {@link CountlyConfig#setFailedRequestCooldown(int)}, goes on: the queued
+         * requests go to the new server when it is over.
          *
          * @param serverUrl the new server URL, for example "https://your.server.ly"
          */
