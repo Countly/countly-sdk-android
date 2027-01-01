@@ -915,6 +915,8 @@ public class CountlyConfig {
     /**
      * Add a log callback that will duplicate all logs done by the SDK.
      * For each message you will receive the message string and it's targeted log level.
+     * The callback can run on any thread, and while the SDK holds a lock. So it has to return quickly and must not call
+     * the SDK, which can block both for good.
      *
      * @param logCallback
      * @return Returns the same config object for convenient linking
