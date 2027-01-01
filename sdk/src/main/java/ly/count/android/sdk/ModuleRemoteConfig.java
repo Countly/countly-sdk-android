@@ -537,8 +537,7 @@ public class ModuleRemoteConfig extends ModuleBase {
         if (!downloadHeldForMerge.get()) {
             return;
         }
-        boolean nothingToReport = configProvider.getNetworkingEnabled() || networkingOffReported.get();
-        if (nothingToReport && mergeRequestIsQueued()) {
+        if (configProvider.getNetworkingEnabled() ? mergeRequestIsQueued() : networkingOffReported.get()) {
             return;
         }
         new Handler(Looper.getMainLooper()).post(this::startDownloadHeldForMerge);
@@ -546,8 +545,9 @@ public class ModuleRemoteConfig extends ModuleBase {
 
     /**
      * Starts the waiting download, unless it still has to wait. While networking is turned off, the download callbacks
-     * hear of the failure once, and the download goes on waiting, as the server can turn networking on again. The instance
-     * lock is held, so that the device ID and the consent do not change between the checks and the request.
+     * hear of the failure once, and the download goes on waiting, also when the merge request leaves the queue meanwhile,
+     * as the server can turn networking on again. The instance lock is held, so that the device ID and the consent do not
+     * change between the checks and the request.
      */
     private void startDownloadHeldForMerge() {
         synchronized (_cly) {
@@ -555,10 +555,12 @@ public class ModuleRemoteConfig extends ModuleBase {
                 return;
             }
 
-            if (!mergeRequestIsQueued()) {
+            boolean networkingOff = !configProvider.getNetworkingEnabled();
+            boolean waits = mergeRequestIsQueued() || (networkingOff && networkingOffReported.get());
+            if (!waits) {
                 downloadHeldForMerge.set(false);
                 RCAutomaticDownloadTrigger(false);
-            } else if (!configProvider.getNetworkingEnabled() && networkingOffReported.compareAndSet(false, true)) {
+            } else if (networkingOff && networkingOffReported.compareAndSet(false, true)) {
                 RCAutomaticDownloadTrigger(false);
             } else {
                 L.d("[RemoteConfig] startDownloadHeldForMerge, the download waits until the device ID merge request is sent");

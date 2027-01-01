@@ -9,6 +9,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import ly.count.android.sdk.internal.RemoteConfigHelper;
 import ly.count.android.sdk.internal.RemoteConfigValueStore;
@@ -23,7 +24,7 @@ import org.junit.runner.RunWith;
 import static ly.count.android.sdk.RemoteConfigValueStoreTests.rcArrIntoJSON;
 import static ly.count.android.sdk.RemoteConfigValueStoreTests.rcEStr;
 import static org.mockito.AdditionalAnswers.delegatesTo;
-import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 
 @RunWith(AndroidJUnit4.class)
@@ -972,7 +973,7 @@ public class ModuleRemoteConfigTests {
      * The automatic download waits only for the merge request of the current user
      * - it starts once, on the main thread, when that request left the queue
      * - a change without merge starts it right away, although the earlier merge request still waits
-     * - so does a new app key, as the merge request belongs to the app before
+     * - so does a new app key, in the next loop of the main thread, as the merge request belongs to the app before
      */
     @Test
     public void automaticDownload_waitsForTheMergeRequestOfTheCurrentUser() {
@@ -1055,25 +1056,32 @@ public class ModuleRemoteConfigTests {
             config.immediateRequestGenerator = createIRGThatFailsDownloadsWithoutNetworking(networkingAtDownload);
             config.RemoteConfigRegisterGlobalCallback((rResult, rError, fullValueUpdate, downloadedValues) -> results.add(rResult));
             Countly countly = new Countly().init(config);
+            //stubbed before the sending thread can call it
             ConfigurationProvider settings = mock(ConfigurationProvider.class, delegatesTo(countly.moduleRemoteConfig.configProvider));
             countly.moduleRemoteConfig.configProvider = settings;
             countly.connectionQueue_.configProvider = settings;
             networkingAtDownload.clear();
 
-            doReturn(!offAtTheChange).when(settings).getNetworkingEnabled();
+            AtomicBoolean networking = new AtomicBoolean(!offAtTheChange);
+            doAnswer(invocation -> networking.get()).when(settings).getNetworkingEnabled();
             countly.deviceId().changeWithMerge("bob");
-            doReturn(false).when(settings).getNetworkingEnabled();
+            networking.set(false);
             timerTick(countly);
             timerTick(countly);
             Assert.assertEquals(Collections.singletonList(false), networkingAtDownload);
             Assert.assertEquals(Collections.singletonList(RequestResult.Error), results);
 
-            doReturn(true).when(settings).getNetworkingEnabled();
+            networking.set(true);
             countly.moduleRemoteConfig.checkDownloadHeldForMerge();
             InstrumentationRegistry.getInstrumentation().waitForIdleSync();
             Assert.assertEquals(1, networkingAtDownload.size());
 
+            networking.set(false);
             countlyStore.replaceRequests(new String[0]);
+            timerTick(countly);
+            Assert.assertEquals("no second error when the merge request left the queue", 1, results.size());
+
+            networking.set(true);
             countly.moduleRemoteConfig.checkDownloadHeldForMerge();
             InstrumentationRegistry.getInstrumentation().waitForIdleSync();
             Assert.assertEquals(Arrays.asList(false, true), networkingAtDownload);
