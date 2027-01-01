@@ -3,7 +3,6 @@ package ly.count.android.sdk;
 import android.app.Activity;
 import android.content.res.Configuration;
 import android.content.res.Resources;
-import android.os.Looper;
 import android.util.DisplayMetrics;
 import androidx.annotation.NonNull;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -561,65 +560,48 @@ public class ModuleContentTests {
     }
 
     /**
-     * The "ecz" entry of the first settings answer waits while another thread holds the instance lock, as init does. An
-     * exit that the app makes meanwhile is not undone.
+     * The "ecz" entry of the first settings answer does not wait for the instance lock, so an exit that the app makes
+     * right after init comes after it and is not undone.
      */
     @Test
-    public void exitWhileTheFirstAnswerEntersTheZone_isNotUndone() throws Exception {
+    public void exitRightAfterTheFirstAnswer_isNotUndone() throws Exception {
         Countly countly = initForContentOnItsWay();
-        whileTheFirstAnswerEntersTheZone(countly, new ServerConfigBuilder().contentZone(true), () -> countly.contents().exitContentZone());
+        afterTheFirstAnswerEnteredTheZone(countly, new ServerConfigBuilder().contentZone(true), () -> countly.contents().exitContentZone());
 
         Assert.assertFalse(readShouldFetchContents(countly.moduleContent));
     }
 
     /**
-     * A content trigger that another thread records while that entry waits starts a round.
+     * A content trigger that another thread records right after that entry starts a round.
      */
     @Test
-    public void triggerWhileTheFirstAnswerEntersTheZone_counts() throws Exception {
+    public void triggerRightAfterTheFirstAnswer_counts() throws Exception {
         Countly countly = initForContentOnItsWay();
         JSONObject triggers = new JSONObject("{\"e\":[\"purchase\"]}");
-        whileTheFirstAnswerEntersTheZone(countly, new ServerConfigBuilder().contentZone(true).contentTriggers(triggers), () -> countly.events().recordEvent("purchase"));
+        afterTheFirstAnswerEnteredTheZone(countly, new ServerConfigBuilder().contentZone(true).contentTriggers(triggers), () -> countly.events().recordEvent("purchase"));
 
         String gaps = TestUtils.getCountlyStore().getContentTriggerGaps();
         Assert.assertTrue(gaps, gaps.contains("purchase"));
     }
 
     /**
-     * Answers the settings request while this thread holds the instance lock, and runs a call once the main thread waits
-     * for that lock to enter the zone.
+     * Answers the settings request while this thread holds the instance lock, as init does, and runs a call once the main
+     * thread entered the zone, which does not wait for that lock.
      *
      * @param settings the first settings answer, which has "ecz" on
      * @param call what the app calls meanwhile
      */
-    private void whileTheFirstAnswerEntersTheZone(@NonNull Countly countly, @NonNull ServerConfigBuilder settings, @NonNull Runnable call) throws Exception {
+    private void afterTheFirstAnswerEnteredTheZone(@NonNull Countly countly, @NonNull ServerConfigBuilder settings, @NonNull Runnable call) throws Exception {
         ImmediateRequestMaker.InternalImmediateRequestCallback settingsCallback = capturedCallbacks.get(capturedEndpoints.indexOf("/o/sdk"));
-        Thread mainThread = Looper.getMainLooper().getThread();
         synchronized (countly) {
             settingsCallback.callback(new JSONObject(settings.build()));
-            for (int i = 0; i < 500 && mainThread.getState() != Thread.State.BLOCKED; i++) {
+            for (int i = 0; i < 500 && !readShouldFetchContents(countly.moduleContent); i++) {
                 Thread.sleep(10);
             }
-            Assert.assertEquals("the entry does not wait for the lock", Thread.State.BLOCKED, mainThread.getState());
+            Assert.assertTrue("the entry waits for the instance lock", readShouldFetchContents(countly.moduleContent));
             call.run();
         }
         InstrumentationRegistry.getInstrumentation().waitForIdleSync();
-    }
-
-    /**
-     * Two threads that enter the zone restart its timer one after the other, so an entry waits for the instance lock
-     */
-    @Test
-    public void enterContentZone_waitsForTheInstanceLock() throws Exception {
-        Countly countly = initForContentOnItsWay();
-        Thread enter = new Thread(() -> countly.contents().enterContentZone());
-        synchronized (countly) {
-            enter.start();
-            enter.join(500);
-            Assert.assertFalse(readShouldFetchContents(countly.moduleContent));
-        }
-        enter.join(5000);
-        Assert.assertTrue(readShouldFetchContents(countly.moduleContent));
     }
 
     /**

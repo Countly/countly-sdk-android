@@ -84,6 +84,26 @@ public class ModuleContentTriggersTests {
     }
 
     /**
+     * A refresh enters the zone as soon as the stored requests are sent, also while the main thread is busy, so a trigger
+     * recorded afterwards in the same main thread message counts
+     */
+    @Test
+    public void triggerOnceARefreshSentItsRequests_startsARound() throws Exception {
+        runInOneMainThreadMessage(countly -> {
+            countly.events().recordEvent("held");
+            countly.contents().refreshContentZone();
+            try {
+                Thread.sleep(2000);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            countly.events().recordEvent("purchase");
+        });
+        Assert.assertTrue(receivedEvents.toString(), receivedEvents.toString().contains("held"));
+        Assert.assertTrue(receivedEvents.toString(), receivedEvents.toString().contains("purchase"));
+    }
+
+    /**
      * What is recorded before the app enters the zone is no trigger, also when the entry follows at once
      */
     @Test

@@ -27,6 +27,9 @@ public class ModuleContent extends ModuleBase {
     private final ImmediateRequestGenerator iRGenerator;
     Content contentInterface;
     CountlyTimer countlyTimer;
+    //guards the state and the timer of the content zone, so that an exit comes before or after an entry. A refresh enters
+    //on the thread that sends the queue, which must not wait for the instance lock, so nothing here may wait for another one
+    private final Object contentZoneLock = new Object();
     private boolean shouldFetchContents = false;
     private boolean isCurrentlyInContentZone = false;
     private int zoneTimerInterval;
@@ -311,8 +314,10 @@ public class ModuleContent extends ModuleBase {
                 return;
             }
 
-            shouldFetchContents = false; // disable fetching contents until the next time, this will disable the timer fetching
-            isCurrentlyInContentZone = true;
+            synchronized (contentZoneLock) {
+                shouldFetchContents = false; // disable fetching contents until the next time, this will disable the timer fetching
+                isCurrentlyInContentZone = true;
+            }
 
             Activity heldActivity = getCurrentActivity();
             if (heldActivity != null && !heldActivity.isFinishing()) {
@@ -325,15 +330,14 @@ public class ModuleContent extends ModuleBase {
     }
 
     /**
-     * Enters the content zone and starts its timer. The instance lock is held, so that an exit or another entry comes
-     * before or after this. Not to be called under the monitor of the request queue.
+     * Enters the content zone and starts its timer. An exit or another entry comes before or after this.
      *
      * @param categories not used for now
      * @param initialDelayMS how long to wait before the first content request
      * @param callbackOnFailure called when a content request brought no content
      */
     private void enterContentZoneInternal(@Nullable String[] categories, final int initialDelayMS, @Nullable Runnable callbackOnFailure) {
-        synchronized (_cly) {
+        synchronized (contentZoneLock) {
             if (!webViewEnabled) {
                 L.d("[ModuleContent] enterContentZoneInternal, WebView is disabled via configuration, skipping");
                 return;
@@ -592,8 +596,10 @@ public class ModuleContent extends ModuleBase {
         triggersHalted.set(true);
         triggerHandler.removeCallbacksAndMessages(null);
         contentInterface = null;
-        countlyTimer.stopTimer(L);
-        countlyTimer = null;
+        synchronized (contentZoneLock) {
+            countlyTimer.stopTimer(L);
+            countlyTimer = null;
+        }
         if (contentOverlay != null) {
             contentOverlay.destroy();
             contentOverlay = null;
@@ -650,28 +656,47 @@ public class ModuleContent extends ModuleBase {
      */
     private void exitContentZoneAndDropRequested(boolean byTheApp) {
         synchronized (_cly) {
-            if (byTheApp || contentZoneWanted.get()) {
-                contentZoneExited.set(true);
+            synchronized (contentZoneLock) {
+                if (byTheApp || contentZoneWanted.get()) {
+                    contentZoneExited.set(true);
+                }
+                contentZoneExitCount.incrementAndGet();
+                stopContentZone();
             }
-            contentZoneExitCount.incrementAndGet();
-            exitContentZoneInternal();
+            removeContent();
         }
     }
 
     private void exitContentZoneInternal() {
-        shouldFetchContents = false;
-        contentZoneWanted.set(false);
-        CountlyTimer timer = countlyTimer;
-        if (timer != null) {
-            //null after a halt, when an interface the app kept still reaches this module
-            timer.stopTimer(L);
+        stopContentZone();
+        removeContent();
+    }
+
+    /**
+     * Resets the state of the content zone and stops its timer. An entry comes before or after this.
+     */
+    private void stopContentZone() {
+        synchronized (contentZoneLock) {
+            shouldFetchContents = false;
+            contentZoneWanted.set(false);
+            CountlyTimer timer = countlyTimer;
+            if (timer != null) {
+                //null after a halt, when an interface the app kept still reaches this module
+                timer.stopTimer(L);
+            }
+            waitForDelay = 0;
+            isCurrentlyInContentZone = false;
         }
-        waitForDelay = 0;
+    }
+
+    /**
+     * Removes content that is on the screen or waits for an activity.
+     */
+    private void removeContent() {
         if (contentOverlay != null) {
             contentOverlay.destroy();
             contentOverlay = null;
         }
-        isCurrentlyInContentZone = false;
         pendingContentConfigs = null;
     }
 
@@ -706,6 +731,7 @@ public class ModuleContent extends ModuleBase {
             return;
         }
 
+        final int exitsAtRefresh;
         synchronized (_cly) {
             if (isCurrentlyInContentZone) {
                 L.w("[ModuleContent] refreshContentZone, already in content zone, skipping");
@@ -716,31 +742,23 @@ public class ModuleContent extends ModuleBase {
                 exitContentZoneInternal();
             }
 
-            final int exitsAtRefresh = contentZoneExitCount.get();
-            requestQueueProvider.registerInternalGlobalRequestCallbackAction(() -> {
-                if (Thread.holdsLock(_cly)) {
-                    //nothing had to be sent, so this runs inside the refresh, and a trigger recorded right after it counts
-                    enterContentZoneUnlessExited(exitsAtRefresh);
-                } else {
-                    //not here: this can run under the monitor of the queue, where waiting for the instance lock can deadlock
-                    triggerHandler.post(() -> enterContentZoneUnlessExited(exitsAtRefresh));
-                }
-            });
-            ModuleRequestQueue requestQueueModule = sibling(_cly.moduleRequestQueue);
-            if (requestQueueModule != null) {
-                requestQueueModule.attemptToSendStoredRequestsInternal();
-            }
+            exitsAtRefresh = contentZoneExitCount.get();
+        }
+        requestQueueProvider.registerInternalGlobalRequestCallbackAction(() -> enterContentZoneUnlessExited(exitsAtRefresh));
+        ModuleRequestQueue requestQueueModule = sibling(_cly.moduleRequestQueue);
+        if (requestQueueModule != null) {
+            requestQueueModule.attemptToSendStoredRequestsInternal();
         }
     }
 
     /**
-     * Enters the content zone, unless it was exited since that was decided, and the app did not enter it again itself. The
-     * instance lock is held, so that an exit comes before or after this.
+     * Enters the content zone, unless it was exited since that was decided, and the app did not enter it again itself. An
+     * exit comes before or after this.
      *
      * @param exitsBefore value of 'contentZoneExitCount' when the entry was decided
      */
     private void enterContentZoneUnlessExited(int exitsBefore) {
-        synchronized (_cly) {
+        synchronized (contentZoneLock) {
             if (exitsBefore != contentZoneExitCount.get() && !contentZoneWanted.get()) {
                 L.d("[ModuleContent] enterContentZoneUnlessExited, the content zone was exited meanwhile, not entering it");
                 return;
@@ -854,14 +872,14 @@ public class ModuleContent extends ModuleBase {
         List<ContentTriggers.Trigger> early = new ArrayList<>(earlyTriggers);
         earlyTriggers.clear();
 
-        //read before the checks: init can hold the instance lock, and the app can exit the zone before the entry gets it
+        //read before the checks: the app can exit the zone on another thread before the entry
         int exitsBefore = contentZoneExitCount.get();
         ModuleConfiguration configurationModule = sibling(_cly.moduleConfiguration);
         if (configurationModule != null && !configurationModule.behaviorSettingsStoredAtInit && configProvider.getContentZoneEnabled() && !contentZoneWanted.get() && !contentZoneExited.get()) {
             L.d("[ModuleContent] settleEarlyTriggers, no behavior settings were stored at init, and the first answer has 'ecz' on, entering the content zone");
             enterContentZoneUnlessExited(exitsBefore);
         }
-        //after the entry, which can wait for the instance lock: a trigger recorded meanwhile is checked when the zone is entered
+        //after the entry: a trigger that another thread records meanwhile is checked when the zone is entered
         behaviorSettingsSettled.set(true);
 
         for (ContentTriggers.Trigger trigger : early) {
