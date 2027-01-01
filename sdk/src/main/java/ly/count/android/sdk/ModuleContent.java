@@ -706,7 +706,6 @@ public class ModuleContent extends ModuleBase {
             return;
         }
 
-        final int exitsAtRefresh;
         synchronized (_cly) {
             if (isCurrentlyInContentZone) {
                 L.w("[ModuleContent] refreshContentZone, already in content zone, skipping");
@@ -715,37 +714,35 @@ public class ModuleContent extends ModuleBase {
 
             if (!shouldFetchContents) {
                 exitContentZoneInternal();
-                if (webViewEnabled && !deviceIdProvider.isTemporaryIdEnabled()) {
-                    //wanted from now on, so that a content trigger counts while the stored requests are sent
-                    contentZoneWanted.set(true);
-                    contentZoneExited.set(false);
-                }
             }
 
-            exitsAtRefresh = contentZoneExitCount.get();
-        }
-        requestQueueProvider.registerInternalGlobalRequestCallbackAction(new Runnable() {
-            @Override public void run() {
-                //not here: this can run under the monitor of the queue, where taking the instance lock can deadlock
-                triggerHandler.post(() -> enterContentZoneAfterRefresh(exitsAtRefresh));
+            final int exitsAtRefresh = contentZoneExitCount.get();
+            requestQueueProvider.registerInternalGlobalRequestCallbackAction(() -> {
+                if (Thread.holdsLock(_cly)) {
+                    //nothing had to be sent, so this runs inside the refresh, and a trigger recorded right after it counts
+                    enterContentZoneUnlessExited(exitsAtRefresh);
+                } else {
+                    //not here: this can run under the monitor of the queue, where waiting for the instance lock can deadlock
+                    triggerHandler.post(() -> enterContentZoneUnlessExited(exitsAtRefresh));
+                }
+            });
+            ModuleRequestQueue requestQueueModule = sibling(_cly.moduleRequestQueue);
+            if (requestQueueModule != null) {
+                requestQueueModule.attemptToSendStoredRequestsInternal();
             }
-        });
-        ModuleRequestQueue requestQueueModule = sibling(_cly.moduleRequestQueue);
-        if (requestQueueModule != null) {
-            requestQueueModule.attemptToSendStoredRequestsInternal();
         }
     }
 
     /**
-     * Enters the content zone once the stored requests of a refresh were sent, unless the app exited it since the refresh
-     * and did not enter it again. The instance lock is held, so that an exit comes before or after this.
+     * Enters the content zone, unless it was exited since that was decided, and the app did not enter it again itself. The
+     * instance lock is held, so that an exit comes before or after this.
      *
-     * @param exitsAtRefresh value of 'contentZoneExitCount' when the refresh was called
+     * @param exitsBefore value of 'contentZoneExitCount' when the entry was decided
      */
-    private void enterContentZoneAfterRefresh(int exitsAtRefresh) {
+    private void enterContentZoneUnlessExited(int exitsBefore) {
         synchronized (_cly) {
-            if (exitsAtRefresh != contentZoneExitCount.get() && !shouldFetchContents) {
-                L.d("[ModuleContent] enterContentZoneAfterRefresh, the content zone was exited while the stored requests were sent, not entering it again");
+            if (exitsBefore != contentZoneExitCount.get() && !contentZoneWanted.get()) {
+                L.d("[ModuleContent] enterContentZoneUnlessExited, the content zone was exited meanwhile, not entering it");
                 return;
             }
             enterContentZoneInternal(null, 0, null);
@@ -858,7 +855,7 @@ public class ModuleContent extends ModuleBase {
         earlyTriggers.clear();
 
         ModuleConfiguration configurationModule = sibling(_cly.moduleConfiguration);
-        if (configurationModule != null && !configurationModule.behaviorSettingsStoredAtInit && configProvider.getContentZoneEnabled() && !shouldFetchContents && !contentZoneExited.get()) {
+        if (configurationModule != null && !configurationModule.behaviorSettingsStoredAtInit && configProvider.getContentZoneEnabled() && !contentZoneWanted.get() && !contentZoneExited.get()) {
             L.d("[ModuleContent] settleEarlyTriggers, no behavior settings were stored at init, and the first answer has 'ecz' on, entering the content zone");
             enterContentZoneInternal(null, 0, null);
         }

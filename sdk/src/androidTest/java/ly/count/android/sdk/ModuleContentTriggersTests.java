@@ -65,21 +65,20 @@ public class ModuleContentTriggersTests {
     }
 
     /**
-     * The app wants the zone from a refresh on, so a trigger recorded right after it counts
-     * - with nothing to send, when the refresh enters the zone in the next loop of the main thread
-     * - with a held event, when it enters the zone once the server answered
+     * A refresh with nothing to send enters the zone at once, so a trigger recorded right after it counts, also when a
+     * preview outside of the zone was closed before
      */
     @Test
     public void triggerRightAfterARefresh_startsARound() throws Exception {
-        for (boolean heldEvent : new boolean[] { false, true }) {
+        for (boolean afterAClosedPreview : new boolean[] { false, true }) {
             runInOneMainThreadMessage(countly -> {
-                if (heldEvent) {
-                    countly.events().recordEvent("held");
+                if (afterAClosedPreview) {
+                    countly.moduleContent.notifyAfterContentIsClosed();
                 }
                 countly.contents().refreshContentZone();
                 countly.events().recordEvent("purchase");
             });
-            Assert.assertTrue(heldEvent + " " + receivedEvents, receivedEvents.toString().contains("purchase"));
+            Assert.assertTrue(afterAClosedPreview + " " + receivedEvents, receivedEvents.toString().contains("purchase"));
             Countly.sharedInstance().halt();
         }
     }
@@ -542,6 +541,30 @@ public class ModuleContentTriggersTests {
         runWithServer(new ServerConfigBuilder().defaults().contentZone(true).build(), null, null, countly -> {
             Thread.sleep(1500);
             Assert.assertTrue(count(KIND_CONTENT) >= 1);
+        });
+    }
+
+    /**
+     * A preview that the user closed before the first answer arrived is no entry of the content zone, so that answer's
+     * "ecz" still enters it: a content trigger counts afterwards
+     */
+    @Test
+    public void ecz_firstStart_previewClosedBeforeTheAnswer_stillEntersTheZone() throws Exception {
+        String settings = new ServerConfigBuilder().contentZone(true).contentTriggers(jt("e", new String[] { "purchase" })).build();
+        runWithServer(settings, (kind, response) -> {
+            if (KIND_SC.equals(kind)) {
+                response.setHeadersDelay(3, TimeUnit.SECONDS);
+            }
+        }, null, countly -> {
+            Assert.assertNull("the answer came too early", countly.moduleContent.configProvider.getContentTriggers());
+            InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> countly.moduleContent.notifyAfterContentIsClosed());
+            for (int i = 0; i < 100 && countly.moduleContent.configProvider.getContentTriggers() == null; i++) {
+                Thread.sleep(100);
+            }
+            Thread.sleep(500);
+            countly.events().recordEvent("purchase");
+            Thread.sleep(2000);
+            Assert.assertTrue(receivedEvents.toString(), receivedEvents.toString().contains("purchase"));
         });
     }
 

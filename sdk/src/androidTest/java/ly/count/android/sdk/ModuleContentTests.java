@@ -532,6 +532,34 @@ public class ModuleContentTests {
     }
 
     /**
+     * A preview that is closed after the app left the zone is no new entry, so a refresh that still waits for the stored
+     * requests does not bring the zone back.
+     */
+    @Test
+    public void exitAndAClosedPreviewDuringARefresh_keepTheZoneExited() throws Exception {
+        Countly countly = initForContentOnItsWay();
+        ModuleContent module = countly.moduleContent;
+        List<Runnable> actions = new ArrayList<>();
+        RequestQueueProvider queue = mock(RequestQueueProvider.class);
+        doAnswer(invocation -> {
+            actions.add(invocation.getArgument(0));
+            return null;
+        }).when(queue).registerInternalGlobalRequestCallbackAction(any(Runnable.class));
+        module.requestQueueProvider = queue;
+
+        countly.contents().refreshContentZone();
+        countly.contents().exitContentZone();
+        module.notifyAfterContentIsClosed();
+        Assert.assertEquals(1, actions.size());
+        actions.get(0).run();
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+
+        java.lang.reflect.Field wanted = ModuleContent.class.getDeclaredField("contentZoneWanted");
+        wanted.setAccessible(true);
+        Assert.assertFalse(((AtomicBoolean) wanted.get(module)).get());
+    }
+
+    /**
      * Two threads that enter the zone restart its timer one after the other, so an entry waits for the instance lock
      */
     @Test
