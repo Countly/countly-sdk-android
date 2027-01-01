@@ -2,6 +2,7 @@ package ly.count.android.sdk;
 
 import androidx.annotation.NonNull;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
@@ -60,6 +61,24 @@ public class ModuleContentTriggersTests {
      */
     interface TestBody {
         void run(@NonNull Countly countly) throws Exception;
+    }
+
+    /**
+     * A trigger recorded right after a refresh counts, as the refresh enters the zone in the next loop of the main thread
+     */
+    @Test
+    public void triggerRightAfterARefresh_startsARound() throws Exception {
+        runWithServer(new ServerConfigBuilder().contentTriggers(jt("e", new String[] { "purchase" })).build(), null, null, countly -> {
+            Thread.sleep(1000);
+            countly.requestQueue().flushQueues();
+            received.clear();
+            InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+                countly.contents().refreshContentZone();
+                countly.events().recordEvent("purchase");
+            });
+            Thread.sleep(3000);
+            Assert.assertTrue(received.toString(), received.contains(KIND_EVENTS));
+        });
     }
 
     /**

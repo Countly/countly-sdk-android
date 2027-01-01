@@ -757,7 +757,8 @@ public class ModuleContent extends ModuleBase {
         if (triggersHalted.get()) {
             return;
         }
-        if (behaviorSettingsSettled.get() && ContentTriggers.match(configProvider.getContentTriggers(), contentZoneWanted.get(), configProvider.getJourneyTriggerEvents(), configProvider.getJourneyTriggerViews(), trigger) == null) {
+        //the zone counts as wanted here: a refresh may have posted its entry just before, and handleContentTrigger runs after it
+        if (behaviorSettingsSettled.get() && ContentTriggers.match(configProvider.getContentTriggers(), true, configProvider.getJourneyTriggerEvents(), configProvider.getJourneyTriggerViews(), trigger) == null) {
             return;
         }
         triggerHandler.post(() -> handleContentTrigger(trigger));
