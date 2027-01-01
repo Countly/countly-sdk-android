@@ -1091,7 +1091,7 @@ public class ModuleRemoteConfigTests {
 
     /**
      * A download that waited for the merge request goes on waiting when networking is turned off and that request leaves
-     * the queue before the failure was reported
+     * the queue before the failure was reported, and when the server URL changes meanwhile
      */
     @Test
     public void automaticDownload_mergeRequestLeavesBeforeNetworkingOffIsReported_stillWaits() {
@@ -1115,9 +1115,13 @@ public class ModuleRemoteConfigTests {
         timerTick(countly);
         Assert.assertEquals(Collections.singletonList(RequestResult.Error), results);
 
+        countly.requestQueue().changeServerUrl("http://other.test.count.ly");
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+        Assert.assertEquals("one more error for the changed server URL", 2, results.size());
+
         networking.set(true);
         timerTick(countly);
-        Assert.assertEquals(Arrays.asList(false, true), networkingAtDownload);
+        Assert.assertEquals(Arrays.asList(false, false, true), networkingAtDownload);
         countly.halt();
     }
 

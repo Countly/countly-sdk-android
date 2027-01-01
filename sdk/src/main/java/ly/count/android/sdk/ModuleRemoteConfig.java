@@ -39,6 +39,8 @@ public class ModuleRemoteConfig extends ModuleBase {
     private final AtomicBoolean downloadHeldForMerge = new AtomicBoolean(false);
     //set once the download callbacks heard that networking is turned off while the download waits
     private final AtomicBoolean networkingOffReported = new AtomicBoolean(false);
+    //true once the held download had to wait, so that it also waits for networking. Used under the instance lock
+    private boolean downloadWaited = false;
 
     //how long after init a merge request that an earlier run left is sent, in milliseconds
     private static final long STORED_MERGE_REQUEST_DELAY_MS = 1000;
@@ -446,6 +448,7 @@ public class ModuleRemoteConfig extends ModuleBase {
 
         //what waited was for the previous ID
         downloadHeldForMerge.set(false);
+        downloadWaited = false;
 
         if (automaticDownloadTriggersEnabled && consentProvider.getConsent(Countly.CountlyFeatureNames.remoteConfig)) {
             updateRemoteConfigAfterIdChange = true;
@@ -492,7 +495,7 @@ public class ModuleRemoteConfig extends ModuleBase {
      */
     void automaticDownloadAfterMerge() {
         if (holdAutomaticDownload()) {
-            startDownloadHeldForMerge(false);
+            startDownloadHeldForMerge();
         }
     }
 
@@ -505,7 +508,7 @@ public class ModuleRemoteConfig extends ModuleBase {
     void automaticDownloadAfterAppKeyChange() {
         CacheOrClearRCValuesIfNeeded();
         if (holdAutomaticDownload()) {
-            new Handler(Looper.getMainLooper()).post(() -> startDownloadHeldForMerge(false));
+            new Handler(Looper.getMainLooper()).post(this::startDownloadHeldForMerge);
         }
     }
 
@@ -533,8 +536,9 @@ public class ModuleRemoteConfig extends ModuleBase {
 
     /**
      * Has the download that waits for a merge request started when that request left the queue, or report once that
-     * networking is turned off. Called when a merge request was sent, and on every timer tick, as the queue can also be cleared or trimmed. The download starts on the main thread,
-     * where the app gets its download callbacks: these calls come from the threads that send the queue and run the timer.
+     * networking is turned off. Called when a merge request was sent, and on every timer tick, as the queue can also be
+     * cleared or trimmed. The download starts on the main thread, where the app gets its download callbacks: these calls
+     * come from the threads that send the queue and run the timer.
      */
     void checkDownloadHeldForMerge() {
         if (!downloadHeldForMerge.get()) {
@@ -543,7 +547,7 @@ public class ModuleRemoteConfig extends ModuleBase {
         if (configProvider.getNetworkingEnabled() ? mergeRequestIsQueued() : networkingOffReported.get()) {
             return;
         }
-        new Handler(Looper.getMainLooper()).post(() -> startDownloadHeldForMerge(true));
+        new Handler(Looper.getMainLooper()).post(this::startDownloadHeldForMerge);
     }
 
     /**
@@ -551,21 +555,18 @@ public class ModuleRemoteConfig extends ModuleBase {
      * hear of the failure once, and the download goes on waiting, also when the merge request leaves the queue meanwhile,
      * as the server can turn networking on again. The instance lock is held, so that the device ID and the consent do not
      * change between the checks and the request.
-     *
-     * @param waitedBefore true when the download already waited, so it goes on waiting for networking without a merge request
      */
-    private void startDownloadHeldForMerge(boolean waitedBefore) {
+    private void startDownloadHeldForMerge() {
         synchronized (_cly) {
             if (!downloadHeldForMerge.get() || halted) {
                 return;
             }
 
             boolean networkingOff = !configProvider.getNetworkingEnabled();
-            boolean waits = mergeRequestIsQueued() || (networkingOff && (waitedBefore || networkingOffReported.get()));
-            if (!waits) {
-                downloadHeldForMerge.set(false);
-                RCAutomaticDownloadTrigger(false);
-            } else if (networkingOff && networkingOffReported.compareAndSet(false, true)) {
+            boolean waits = mergeRequestIsQueued() || (networkingOff && downloadWaited);
+            downloadWaited = waits;
+            downloadHeldForMerge.set(waits);
+            if (!waits || (networkingOff && networkingOffReported.compareAndSet(false, true))) {
                 RCAutomaticDownloadTrigger(false);
             } else {
                 L.d("[RemoteConfig] startDownloadHeldForMerge, the download waits until networking is on and no device ID merge request is queued");
@@ -607,8 +608,8 @@ public class ModuleRemoteConfig extends ModuleBase {
         } else if (!deviceIdProvider.isTemporaryIdEnabled()) {
             automaticDownloadAfterMerge();
             if (downloadHeldForMerge.get()) {
-                //init itself may queue nothing, and then only the update timer sends the merge request that an earlier run
-                //left. Not at once, as the app can change the server URL or the request headers after init, on any thread
+                //init itself may queue nothing, and then the merge request that an earlier run left waits for the update timer
+                //or new data. Not at once, as the app can change the server URL or the request headers after init, on any thread
                 new Handler(Looper.getMainLooper()).postDelayed(requestQueueProvider::tick, STORED_MERGE_REQUEST_DELAY_MS);
             }
         }
