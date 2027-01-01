@@ -218,8 +218,7 @@ public class FailedRequestCooldownTests {
 
     /**
      * Init sends a merge request that an earlier run left, before the automatic download, without a timer tick. It does
-     * so after the app's next call, so a server URL changed right after init is the one in use, on the main thread and on
-     * another one
+     * so a second later, so a server URL changed right after init is the one in use, on the main thread and on another one
      */
     @Test
     public void mergeRequestOfAnEarlierRun_isSentAfterInit() throws Exception {
@@ -230,7 +229,7 @@ public class FailedRequestCooldownTests {
                 Runnable initAndChangeUrl = () -> {
                     init(config().setDeviceId("merged_user").enableRemoteConfigAutomaticTriggers().setServerURL("http://localhost:" + oldServer.getPort()));
                     try {
-                        Thread.sleep(300);
+                        Thread.sleep(100);
                     } catch (InterruptedException e) {
                         Thread.currentThread().interrupt();
                     }
