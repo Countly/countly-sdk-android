@@ -602,8 +602,9 @@ public class ModuleRemoteConfig extends ModuleBase {
         } else if (!deviceIdProvider.isTemporaryIdEnabled()) {
             automaticDownloadAfterMerge();
             if (downloadHeldForMerge.get()) {
-                //with manual sessions nothing else in init sends the merge request that an earlier run left
-                requestQueueProvider.tick();
+                //init itself may queue nothing, and then nothing else sends the merge request that an earlier run left.
+                //Not inside init, as the app can change the server URL or the request headers right after it
+                new Handler(Looper.getMainLooper()).post(requestQueueProvider::tick);
             }
         }
     }

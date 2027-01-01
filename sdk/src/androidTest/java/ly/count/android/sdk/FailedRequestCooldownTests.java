@@ -2,6 +2,7 @@ package ly.count.android.sdk;
 
 import androidx.annotation.NonNull;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -215,6 +216,39 @@ public class FailedRequestCooldownTests {
     }
 
     /**
+     * Init sends a merge request that an earlier run left, before the automatic download, without a timer tick. It does
+     * so after the app's next call, so a server URL changed right after init is the one in use
+     */
+    @Test
+    public void mergeRequestOfAnEarlierRun_isSentAfterInit() throws Exception {
+        try (MockWebServer oldServer = new MockWebServer()) {
+            oldServer.start();
+            storeMergeRequestOfAnEarlierRun();
+            InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+                init(config().setDeviceId("merged_user").enableRemoteConfigAutomaticTriggers().setServerURL("http://localhost:" + oldServer.getPort()));
+                try {
+                    Thread.sleep(500);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                countly.requestQueue().changeServerUrl("http://localhost:" + server.getPort());
+            });
+            waitUntil("no download", () -> !indexesOf("&method=rc").isEmpty());
+
+            Assert.assertEquals(0, oldServer.getRequestCount());
+            Assert.assertEquals(Collections.singletonList(0), indexesOf("&old_device_id=before"));
+            Assert.assertEquals(1, indexesOf("&method=rc").size());
+        }
+
+        countly.halt();
+        attempts.clear();
+        storeMergeRequestOfAnEarlierRun();
+        init(config().setDeviceId("merged_user").enableRemoteConfigAutomaticTriggers());
+        waitUntil("no download", () -> !indexesOf("&method=rc").isEmpty());
+        Assert.assertEquals(Collections.singletonList(0), indexesOf("&old_device_id=before"));
+    }
+
+    /**
      * A refresh enters the content zone once the stored requests are sent, unless the app exited the zone or another user
      * came meanwhile. When the app entered the zone again after the exit, content is asked for then and by the refresh
      */
@@ -316,6 +350,12 @@ public class FailedRequestCooldownTests {
             }
         }
         return indexes;
+    }
+
+    /** Leaves a merge request in the store, with the current data version, as a migration would rewrite the request. */
+    private void storeMergeRequestOfAnEarlierRun() {
+        TestUtils.getCountlyStore().setDataSchemaVersion(MigrationHelper.DATA_SCHEMA_VERSIONS);
+        TestUtils.getCountlyStore().replaceRequests(new String[] { "app_key=" + TestUtils.commonAppKey + "&device_id=merged_user&t=0&old_device_id=before&timestamp=1" });
     }
 
     private void init(@NonNull CountlyConfig config) {
