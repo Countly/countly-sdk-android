@@ -526,6 +526,25 @@ public class ModuleContentTests {
 
         Assert.assertFalse("the refresh did not enter the zone", armed.get());
         Assert.assertFalse(readShouldFetchContents(module));
+        java.lang.reflect.Field exited = ModuleContent.class.getDeclaredField("contentZoneExited");
+        exited.setAccessible(true);
+        Assert.assertTrue("the exit was forgotten", ((AtomicBoolean) exited.get(module)).get());
+    }
+
+    /**
+     * Two threads that enter the zone restart its timer one after the other, so an entry waits for the instance lock
+     */
+    @Test
+    public void enterContentZone_waitsForTheInstanceLock() throws Exception {
+        Countly countly = initForContentOnItsWay();
+        Thread enter = new Thread(() -> countly.contents().enterContentZone());
+        synchronized (countly) {
+            enter.start();
+            enter.join(500);
+            Assert.assertFalse(readShouldFetchContents(countly.moduleContent));
+        }
+        enter.join(5000);
+        Assert.assertTrue(readShouldFetchContents(countly.moduleContent));
     }
 
     /**
