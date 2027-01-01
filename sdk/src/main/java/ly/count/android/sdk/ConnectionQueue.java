@@ -1287,8 +1287,16 @@ class ConnectionQueue implements RequestQueueProvider {
             shared.requestOnItsWay = null;
         }
 
-        ModuleRemoteConfig remoteConfigModule = cly != null ? cly.moduleRemoteConfig : null;
-        if (remoteConfigModule != null && removed.contains(MERGE_REQUEST_TAG)) {
+        if (cly == null || !removed.contains(MERGE_REQUEST_TAG)) {
+            return;
+        }
+        ModuleRemoteConfig remoteConfigModule = cly.moduleRemoteConfig;
+        if (remoteConfigModule == null) {
+            //this instance was removed while its request was on its way, and the one created since then may wait for it
+            Countly successor = Countly.getInstance(cly.instanceName_);
+            remoteConfigModule = successor != null ? successor.moduleRemoteConfig : null;
+        }
+        if (remoteConfigModule != null) {
             remoteConfigModule.checkDownloadHeldForMerge();
         }
     }

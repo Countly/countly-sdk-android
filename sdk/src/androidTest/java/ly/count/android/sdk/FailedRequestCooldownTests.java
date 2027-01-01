@@ -10,6 +10,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 import okhttp3.mockwebserver.Dispatcher;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
@@ -246,6 +247,31 @@ public class FailedRequestCooldownTests {
         init(config().setDeviceId("merged_user").enableRemoteConfigAutomaticTriggers());
         waitUntil("no download", () -> !indexesOf("&method=rc").isEmpty());
         Assert.assertEquals(Collections.singletonList(0), indexesOf("&old_device_id=before"));
+    }
+
+    /**
+     * An instance that is removed and created again, while its merge request is on its way, downloads once the answer
+     * arrived and does not wait for the timer
+     */
+    @Test
+    public void instanceCreatedAgain_downloadsWhenTheMergeRequestOfTheOneBeforeIsAnswered() throws Exception {
+        String name = "created_again";
+        try {
+            Countly.instance(name).init(config().setDeviceId("before").enableRemoteConfigAutomaticTriggers());
+            waitForAttempts(1);
+            answer = new MockResponse().setResponseCode(200).setBody("{\"result\":\"Success\"}").setHeadersDelay(2, TimeUnit.SECONDS);
+            Countly.instance(name).deviceId().changeWithMerge("merged_user");
+            waitUntil("no merge request", () -> !indexesOf("&old_device_id=before").isEmpty());
+            answer = SUCCESS;
+
+            Countly.removeInstance(name);
+            Countly.instance(name).init(config().enableRemoteConfigAutomaticTriggers());
+            waitUntil("no download", () -> !indexesOf("&device_id=merged_user&", "&method=rc").isEmpty());
+            Assert.assertEquals(attempts.toString(), 1, indexesOf("&old_device_id=before").size());
+        } finally {
+            Countly.instance(name).halt();
+            Countly.removeInstance(name);
+        }
     }
 
     /**
