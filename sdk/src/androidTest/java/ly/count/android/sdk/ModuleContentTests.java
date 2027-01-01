@@ -3,6 +3,7 @@ package ly.count.android.sdk;
 import android.app.Activity;
 import android.content.res.Configuration;
 import android.content.res.Resources;
+import android.os.Looper;
 import android.util.DisplayMetrics;
 import androidx.annotation.NonNull;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -557,6 +558,52 @@ public class ModuleContentTests {
         java.lang.reflect.Field wanted = ModuleContent.class.getDeclaredField("contentZoneWanted");
         wanted.setAccessible(true);
         Assert.assertFalse(((AtomicBoolean) wanted.get(module)).get());
+    }
+
+    /**
+     * The "ecz" entry of the first settings answer waits while another thread holds the instance lock, as init does. An
+     * exit that the app makes meanwhile is not undone.
+     */
+    @Test
+    public void exitWhileTheFirstAnswerEntersTheZone_isNotUndone() throws Exception {
+        Countly countly = initForContentOnItsWay();
+        whileTheFirstAnswerEntersTheZone(countly, new ServerConfigBuilder().contentZone(true), () -> countly.contents().exitContentZone());
+
+        Assert.assertFalse(readShouldFetchContents(countly.moduleContent));
+    }
+
+    /**
+     * A content trigger that another thread records while that entry waits starts a round.
+     */
+    @Test
+    public void triggerWhileTheFirstAnswerEntersTheZone_counts() throws Exception {
+        Countly countly = initForContentOnItsWay();
+        JSONObject triggers = new JSONObject("{\"e\":[\"purchase\"]}");
+        whileTheFirstAnswerEntersTheZone(countly, new ServerConfigBuilder().contentZone(true).contentTriggers(triggers), () -> countly.events().recordEvent("purchase"));
+
+        String gaps = TestUtils.getCountlyStore().getContentTriggerGaps();
+        Assert.assertTrue(gaps, gaps.contains("purchase"));
+    }
+
+    /**
+     * Answers the settings request while this thread holds the instance lock, and runs a call once the main thread waits
+     * for that lock to enter the zone.
+     *
+     * @param settings the first settings answer, which has "ecz" on
+     * @param call what the app calls meanwhile
+     */
+    private void whileTheFirstAnswerEntersTheZone(@NonNull Countly countly, @NonNull ServerConfigBuilder settings, @NonNull Runnable call) throws Exception {
+        ImmediateRequestMaker.InternalImmediateRequestCallback settingsCallback = capturedCallbacks.get(capturedEndpoints.indexOf("/o/sdk"));
+        Thread mainThread = Looper.getMainLooper().getThread();
+        synchronized (countly) {
+            settingsCallback.callback(new JSONObject(settings.build()));
+            for (int i = 0; i < 500 && mainThread.getState() != Thread.State.BLOCKED; i++) {
+                Thread.sleep(10);
+            }
+            Assert.assertEquals("the entry does not wait for the lock", Thread.State.BLOCKED, mainThread.getState());
+            call.run();
+        }
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync();
     }
 
     /**

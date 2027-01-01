@@ -846,19 +846,23 @@ public class ModuleContent extends ModuleBase {
      */
     private void settleEarlyTriggers(boolean answered) {
         boolean firstAnswer = answered && !behaviorSettingsSettled.get();
-        behaviorSettingsSettled.set(true);
         if (!firstAnswer) {
+            behaviorSettingsSettled.set(true);
             earlyTriggers.clear();
             return;
         }
         List<ContentTriggers.Trigger> early = new ArrayList<>(earlyTriggers);
         earlyTriggers.clear();
 
+        //read before the checks: init can hold the instance lock, and the app can exit the zone before the entry gets it
+        int exitsBefore = contentZoneExitCount.get();
         ModuleConfiguration configurationModule = sibling(_cly.moduleConfiguration);
         if (configurationModule != null && !configurationModule.behaviorSettingsStoredAtInit && configProvider.getContentZoneEnabled() && !contentZoneWanted.get() && !contentZoneExited.get()) {
             L.d("[ModuleContent] settleEarlyTriggers, no behavior settings were stored at init, and the first answer has 'ecz' on, entering the content zone");
-            enterContentZoneInternal(null, 0, null);
+            enterContentZoneUnlessExited(exitsBefore);
         }
+        //after the entry, which can wait for the instance lock: a trigger recorded meanwhile is checked when the zone is entered
+        behaviorSettingsSettled.set(true);
 
         for (ContentTriggers.Trigger trigger : early) {
             if (ContentTriggers.match(configProvider.getContentTriggers(), contentZoneWanted.get(), configProvider.getJourneyTriggerEvents(), configProvider.getJourneyTriggerViews(), trigger) != null) {
