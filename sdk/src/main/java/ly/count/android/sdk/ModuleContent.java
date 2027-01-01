@@ -715,6 +715,11 @@ public class ModuleContent extends ModuleBase {
 
             if (!shouldFetchContents) {
                 exitContentZoneInternal();
+                if (webViewEnabled && !deviceIdProvider.isTemporaryIdEnabled()) {
+                    //wanted from now on, so that a content trigger counts while the stored requests are sent
+                    contentZoneWanted.set(true);
+                    contentZoneExited.set(false);
+                }
             }
 
             exitsAtRefresh = contentZoneExitCount.get();
@@ -733,13 +738,13 @@ public class ModuleContent extends ModuleBase {
 
     /**
      * Enters the content zone once the stored requests of a refresh were sent, unless the app exited it since the refresh
-     * and does not want it. The instance lock is held, so that an exit comes before or after this.
+     * and did not enter it again. The instance lock is held, so that an exit comes before or after this.
      *
      * @param exitsAtRefresh value of 'contentZoneExitCount' when the refresh was called
      */
     private void enterContentZoneAfterRefresh(int exitsAtRefresh) {
         synchronized (_cly) {
-            if (exitsAtRefresh != contentZoneExitCount.get() && !contentZoneWanted.get()) {
+            if (exitsAtRefresh != contentZoneExitCount.get() && !shouldFetchContents) {
                 L.d("[ModuleContent] enterContentZoneAfterRefresh, the content zone was exited while the stored requests were sent, not entering it again");
                 return;
             }
@@ -757,8 +762,7 @@ public class ModuleContent extends ModuleBase {
         if (triggersHalted.get()) {
             return;
         }
-        //the zone counts as wanted here: a refresh may have posted its entry just before, and handleContentTrigger runs after it
-        if (behaviorSettingsSettled.get() && ContentTriggers.match(configProvider.getContentTriggers(), true, configProvider.getJourneyTriggerEvents(), configProvider.getJourneyTriggerViews(), trigger) == null) {
+        if (behaviorSettingsSettled.get() && ContentTriggers.match(configProvider.getContentTriggers(), contentZoneWanted.get(), configProvider.getJourneyTriggerEvents(), configProvider.getJourneyTriggerViews(), trigger) == null) {
             return;
         }
         triggerHandler.post(() -> handleContentTrigger(trigger));
@@ -854,7 +858,7 @@ public class ModuleContent extends ModuleBase {
         earlyTriggers.clear();
 
         ModuleConfiguration configurationModule = sibling(_cly.moduleConfiguration);
-        if (configurationModule != null && !configurationModule.behaviorSettingsStoredAtInit && configProvider.getContentZoneEnabled() && !contentZoneWanted.get() && !contentZoneExited.get()) {
+        if (configurationModule != null && !configurationModule.behaviorSettingsStoredAtInit && configProvider.getContentZoneEnabled() && !shouldFetchContents && !contentZoneExited.get()) {
             L.d("[ModuleContent] settleEarlyTriggers, no behavior settings were stored at init, and the first answer has 'ecz' on, entering the content zone");
             enterContentZoneInternal(null, 0, null);
         }

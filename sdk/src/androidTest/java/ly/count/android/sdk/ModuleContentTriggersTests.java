@@ -3,6 +3,7 @@ package ly.count.android.sdk;
 import androidx.annotation.NonNull;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
@@ -64,20 +65,56 @@ public class ModuleContentTriggersTests {
     }
 
     /**
-     * A trigger recorded right after a refresh counts, as the refresh enters the zone in the next loop of the main thread
+     * The app wants the zone from a refresh on, so a trigger recorded right after it counts
+     * - with nothing to send, when the refresh enters the zone in the next loop of the main thread
+     * - with a held event, when it enters the zone once the server answered
      */
     @Test
     public void triggerRightAfterARefresh_startsARound() throws Exception {
-        runWithServer(new ServerConfigBuilder().contentTriggers(jt("e", new String[] { "purchase" })).build(), null, null, countly -> {
-            Thread.sleep(1000);
-            countly.requestQueue().flushQueues();
-            received.clear();
-            InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+        for (boolean heldEvent : new boolean[] { false, true }) {
+            runInOneMainThreadMessage(countly -> {
+                if (heldEvent) {
+                    countly.events().recordEvent("held");
+                }
                 countly.contents().refreshContentZone();
                 countly.events().recordEvent("purchase");
             });
+            Assert.assertTrue(heldEvent + " " + receivedEvents, receivedEvents.toString().contains("purchase"));
+            Countly.sharedInstance().halt();
+        }
+    }
+
+    /**
+     * What is recorded before the app enters the zone is no trigger, also when the entry follows at once
+     */
+    @Test
+    public void triggerRightBeforeTheEntry_startsNoRound() throws Exception {
+        runInOneMainThreadMessage(countly -> {
+            countly.events().recordEvent("purchase");
+            countly.contents().enterContentZone();
+        });
+        Assert.assertTrue(received.toString(), received.contains(KIND_CONTENT));
+        Assert.assertEquals(Collections.emptyList(), receivedEvents);
+    }
+
+    /**
+     * Runs calls in one message of the main thread, with "purchase" as content trigger, the settings answer applied and
+     * empty queues, and waits for what they send
+     *
+     * @param calls the calls of the app
+     */
+    private void runInOneMainThreadMessage(@NonNull Consumer<Countly> calls) throws Exception {
+        runWithServer(new ServerConfigBuilder().contentTriggers(jt("e", new String[] { "purchase" })).build(), null, null, countly -> {
+            for (int i = 0; i < 100 && countly.moduleContent.configProvider.getContentTriggers() == null; i++) {
+                Thread.sleep(100);
+            }
+            Assert.assertNotNull("no settings answer", countly.moduleContent.configProvider.getContentTriggers());
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+            countly.requestQueue().flushQueues();
+            received.clear();
+            receivedEvents.clear();
+            InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> calls.accept(countly));
             Thread.sleep(3000);
-            Assert.assertTrue(received.toString(), received.contains(KIND_EVENTS));
         });
     }
 
